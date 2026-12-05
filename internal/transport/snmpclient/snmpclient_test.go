@@ -6,7 +6,6 @@ import (
 	"net"
 	"slices"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -30,24 +29,10 @@ func mib() []gosnmp.SnmpPDU {
 	}
 }
 
-func compareOID(a, b string) int {
-	left, right := strings.Split(strings.Trim(a, "."), "."), strings.Split(strings.Trim(b, "."), ".")
-	for index := range min(len(left), len(right)) {
-		x, _ := strconv.Atoi(left[index])  //nolint:errcheck // Fixture OIDs are numeric.
-		y, _ := strconv.Atoi(right[index]) //nolint:errcheck // Fixture OIDs are numeric.
-
-		if x != y {
-			return x - y
-		}
-	}
-
-	return len(left) - len(right)
-}
-
 // next returns the first variable after oid, or endOfMibView.
 func next(oid string) gosnmp.SnmpPDU {
 	for _, pdu := range mib() {
-		if compareOID(pdu.Name, oid) > 0 {
+		if snmpclient.CompareOIDs(pdu.Name, oid) > 0 {
 			return pdu
 		}
 	}
@@ -250,6 +235,27 @@ func TestTextDecodesUTF8AndBytesKeepsOctets(t *testing.T) {
 
 		if got := test.variable.Bytes(); !slices.Equal(got, test.bytes) {
 			t.Errorf("Bytes of %s = %x, want %x", test.variable.OID, got, test.bytes)
+		}
+	}
+}
+
+func TestCompareOIDsOrdersArcsAsNumbers(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		left, right string
+		want        int
+	}{
+		{left: "1.3.6.1.9", right: "1.3.6.1.10", want: -1},
+		{left: ".1.3.6.1.2", right: "1.3.6.1.2", want: 0},
+		{left: "1.3.6", right: "1.3.6.1", want: -1},
+		{left: "1.007", right: "1.7", want: 0},
+		// An arc beyond int64, as in some vendor tables.
+		{left: "1.99999999999999999999", right: "1.100000000000000000000", want: -1},
+		{left: "2", right: "1.3", want: 1},
+	} {
+		if got := snmpclient.CompareOIDs(test.left, test.right); got != test.want {
+			t.Errorf("CompareOIDs(%q, %q) = %d, want %d", test.left, test.right, got, test.want)
 		}
 	}
 }

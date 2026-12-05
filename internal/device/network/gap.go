@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/inode64/netbrida/internal/backups"
+	"github.com/inode64/netbrida/internal/transport/snmpclient"
 
 	"github.com/inode64/netbrida/internal/action"
 )
@@ -180,11 +181,11 @@ func gapUsed(index oidIndex, walk map[string]string, used []string) []string {
 // render prints the groups in the order of their first OID, and their objects in OID order.
 func render(groups map[string][]*unread, empty []string, length int) []string {
 	for _, members := range groups {
-		slices.SortFunc(members, func(left, right *unread) int { return compareOID(left.oid, right.oid) })
+		slices.SortFunc(members, func(left, right *unread) int { return snmpclient.CompareOIDs(left.oid, right.oid) })
 	}
 
 	names := slices.SortedFunc(maps.Keys(groups), func(left, right string) int {
-		return cmp.Or(compareOID(groups[left][0].oid, groups[right][0].oid), strings.Compare(left, right))
+		return cmp.Or(snmpclient.CompareOIDs(groups[left][0].oid, groups[right][0].oid), strings.Compare(left, right))
 	})
 
 	lines := make([]string, 0, len(groups)*2) //nolint:mnd // A heading and usually one object at least.
@@ -325,7 +326,7 @@ func gapDefinitions(index oidIndex, walk []string, prefix, definitions string) [
 	lines := render(groups, []string{"", "0", "0.0"}, sampleLength+2) //nolint:mnd // As the original script.
 
 	subtrees := slices.SortedFunc(maps.Keys(unnamed), func(left, right string) int {
-		return cmp.Or(cmp.Compare(unnamed[right], unnamed[left]), compareOID(left, right))
+		return cmp.Or(cmp.Compare(unnamed[right], unnamed[left]), snmpclient.CompareOIDs(left, right))
 	})
 
 	for _, subtree := range subtrees[:min(len(subtrees), unnamedCount)] {

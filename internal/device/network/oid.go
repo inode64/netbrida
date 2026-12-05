@@ -1,13 +1,13 @@
 package network
 
 import (
-	"cmp"
 	"fmt"
 	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/transport/snmpclient"
 )
 
 var numericOID = regexp.MustCompile(`^\.?\d+(\.\d+)+$`)
@@ -22,30 +22,6 @@ func checkOID(value string) (string, error) {
 	return "." + strings.TrimPrefix(value, "."), nil
 }
 
-// compareOID orders numeric OIDs arc by arc, as snmpsim needs a snmprec sorted.
-func compareOID(left, right string) int {
-	leftArcs, rightArcs := strings.Split(left, "."), strings.Split(right, ".")
-
-	for index := range min(len(leftArcs), len(rightArcs)) {
-		order := compareArc(leftArcs[index], rightArcs[index])
-		if order != 0 {
-			return order
-		}
-	}
-
-	return cmp.Compare(len(leftArcs), len(rightArcs))
-}
-
-// compareArc compares two decimal arcs of any length without converting them.
-func compareArc(left, right string) int {
-	left, right = strings.TrimLeft(left, "0"), strings.TrimLeft(right, "0")
-	if len(left) != len(right) {
-		return cmp.Compare(len(left), len(right))
-	}
-
-	return strings.Compare(left, right)
-}
-
 // sortedLines returns the values of lines, keyed by OID, in OID order and ending in a newline.
 func sortedLines(lines map[string]string) string {
 	oids := make([]string, 0, len(lines))
@@ -53,7 +29,8 @@ func sortedLines(lines map[string]string) string {
 		oids = append(oids, oid)
 	}
 
-	slices.SortFunc(oids, compareOID)
+	// snmpsim needs a snmprec in OID order.
+	slices.SortFunc(oids, snmpclient.CompareOIDs)
 
 	var text strings.Builder
 

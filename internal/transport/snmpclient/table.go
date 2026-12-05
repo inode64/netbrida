@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"slices"
-	"strconv"
 	"strings"
 )
 
@@ -59,21 +58,33 @@ func (t Table) Indexes(prefix string) []string {
 		}
 	}
 
-	slices.SortFunc(indexes, compareIndexes)
+	slices.SortFunc(indexes, CompareOIDs)
 
 	return indexes
 }
 
-// compareIndexes orders indexes by their numbers, so that 1.10 follows 1.9.
-func compareIndexes(left, right string) int {
-	return slices.CompareFunc(strings.Split(left, "."), strings.Split(right, "."), func(a, b string) int {
-		first, firstErr := strconv.Atoi(a)
-		second, secondErr := strconv.Atoi(b)
+// CompareOIDs orders numeric OIDs, or the indexes of table rows, arc by arc, so that 1.10 follows 1.9. A
+// leading dot is ignored.
+func CompareOIDs(left, right string) int {
+	leftArcs := strings.Split(strings.TrimPrefix(left, "."), ".")
+	rightArcs := strings.Split(strings.TrimPrefix(right, "."), ".")
 
-		if firstErr != nil || secondErr != nil {
-			return strings.Compare(a, b)
+	for index := range min(len(leftArcs), len(rightArcs)) {
+		order := compareArc(leftArcs[index], rightArcs[index])
+		if order != 0 {
+			return order
 		}
+	}
 
-		return cmp.Compare(first, second)
-	})
+	return cmp.Compare(len(leftArcs), len(rightArcs))
+}
+
+// compareArc compares two decimal arcs of any length without converting them, as an arc may exceed int64.
+func compareArc(left, right string) int {
+	left, right = strings.TrimLeft(left, "0"), strings.TrimLeft(right, "0")
+	if len(left) != len(right) {
+		return cmp.Compare(len(left), len(right))
+	}
+
+	return strings.Compare(left, right)
 }
