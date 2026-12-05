@@ -6,7 +6,6 @@ package network
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sync"
 
@@ -16,17 +15,8 @@ import (
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
 )
 
-// ErrNoCommunity reports SNMP functions run without a community in the configuration.
-var ErrNoCommunity = errors.New("no SNMP community: set global.snmp.community or community_file")
-
-// agent is the SNMP access the functions need; tests replace snmpclient with a fake.
-type agent interface {
-	Get(ctx context.Context, oids ...string) ([]snmpclient.Variable, error)
-	Walk(ctx context.Context, root string, bulk bool, each func(snmpclient.Variable) error) error
-}
-
 type functions struct {
-	connect func(host string, options *snmpclient.Options) agent
+	connect snmpclient.Connect
 	// probe reports whether a host accepts TCP connections on a port; tests replace it.
 	probe func(ctx context.Context, host, port string) bool
 	// arp is the ARP table of this host, as /proc/net/arp writes it.
@@ -38,13 +28,8 @@ type functions struct {
 // Specs returns the network functions.
 func Specs() []*action.Spec {
 	return (&functions{
-		connect: connectSNMP, probe: reach.Probe, arp: "/proc/net/arp", vendorFiles: DefaultVendorFiles(),
+		connect: snmpclient.Open, probe: reach.Probe, arp: "/proc/net/arp", vendorFiles: DefaultVendorFiles(),
 	}).specs()
-}
-
-//nolint:ireturn // Tests swap the SNMP client through the agent interface.
-func connectSNMP(host string, options *snmpclient.Options) agent {
-	return snmpclient.New(host, options)
 }
 
 func (f *functions) specs() []*action.Spec {
@@ -105,20 +90,6 @@ func forEach(ctx context.Context, count, workers int, visit func(index int)) {
 
 	close(jobs)
 	group.Wait()
-}
-
-// community reads the configured community, which SNMP functions need.
-func community(req *action.Request) (string, error) {
-	value, err := req.Community()
-	if err != nil {
-		return "", err
-	}
-
-	if value == "" {
-		return "", ErrNoCommunity
-	}
-
-	return value, nil
 }
 
 // bounded returns the integer parameter name, fallback when absent, refusing values outside 1..high.

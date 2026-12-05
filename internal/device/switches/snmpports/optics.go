@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/transport/snmpclient"
 )
 
 // Transceiver diagnostics tables, all indexed by ifIndex.
@@ -116,7 +117,7 @@ func (f *functions) optics(ctx context.Context, req *action.Request) error {
 }
 
 // read adds the modules of one table; a module already found in another table keeps those values.
-func read(ctx context.Context, client agent, from source, optics map[int]optic) error {
+func read(ctx context.Context, client snmpclient.Agent, from source, optics map[int]optic) error {
 	columns, err := walk(ctx, client, from.columns...)
 	if err != nil {
 		return err

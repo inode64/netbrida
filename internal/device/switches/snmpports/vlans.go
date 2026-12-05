@@ -123,7 +123,7 @@ func (f *functions) vlans(ctx context.Context, req *action.Request) error {
 }
 
 // bridgeVlans reads Q-BRIDGE-MIB: the static table, else the current one.
-func bridgeVlans(ctx context.Context, client agent) (*vlanMap, error) {
+func bridgeVlans(ctx context.Context, client snmpclient.Agent) (*vlanMap, error) {
 	vlans := newVlanMap()
 
 	columns, err := walk(ctx, client, dot1dBasePortIfIndex, vlanStaticName, vlanStaticEgress, vlanStaticUntagged,
@@ -186,7 +186,7 @@ func (v *vlanMap) addMembers(vlan int, names map[int]string, ports, plain []int)
 
 // bridgePortNames names the bridge ports by the ifName of their interface. TP-Link JetStream switches give
 // no interface of a bridge port, whose ifIndex is then the port plus 49152.
-func bridgePortNames(ctx context.Context, client agent, bases table) (map[int]string, error) {
+func bridgePortNames(ctx context.Context, client snmpclient.Agent, bases table) (map[int]string, error) {
 	interfaces := map[int]int{}
 
 	for index, variable := range bases {
@@ -267,7 +267,7 @@ func members(list snmpclient.Variable) []int {
 }
 
 // tplinkVlans reads the TP-Link VLAN MIB.
-func tplinkVlans(ctx context.Context, client agent) (*vlanMap, error) {
+func tplinkVlans(ctx context.Context, client snmpclient.Agent) (*vlanMap, error) {
 	vlans := newVlanMap()
 
 	columns, err := walk(ctx, client, tplinkVlanPortNumber, tplinkVlanPortPvid, tplinkVlanName, tplinkVlanTagged,

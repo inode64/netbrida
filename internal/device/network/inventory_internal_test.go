@@ -79,7 +79,7 @@ func runInventory(t *testing.T, args map[string]any) (string, error) {
 
 	agents := inventoryAgents()
 	functions := &functions{
-		connect: func(host string, _ *snmpclient.Options) agent {
+		connect: func(host string, _ *snmpclient.Options) snmpclient.Agent {
 			return orSilent(agents[host])
 		},
 		probe: func(context.Context, string, string) bool { return false }, arp: "", vendorFiles: nil,

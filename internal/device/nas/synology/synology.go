@@ -56,11 +56,11 @@ const (
 
 // Specs returns the Synology functions.
 func Specs() []*action.Spec {
-	return []*action.Spec{nas.StatusSpec(nas.Synology, nas.SNMP, Read)}
+	return []*action.Spec{nas.StatusSpec(nas.Synology, snmpclient.Open, Read)}
 }
 
 // Read reads the state of a Synology NAS from its agent.
-func Read(ctx context.Context, client nas.Agent) (*nas.State, error) {
+func Read(ctx context.Context, client snmpclient.Agent) (*nas.State, error) {
 	variables, err := client.Get(ctx, systemStatus, temperature, powerStatus, systemFanStatus, cpuFanStatus,
 		modelName, serialNumber, version, upgradeAvailable)
 	if err != nil {

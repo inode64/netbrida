@@ -105,7 +105,7 @@ func runStatus(t *testing.T, community string, fake *fakeAgent) (string, error) 
 	var out bytes.Buffer
 
 	req := action.NewRequest(cfg, "imp1", cfg.Devices["imp1"], action.NewArgs(), secret.NewMasker(&out))
-	monitor := &monitor{connect: func(host string, options *snmpclient.Options) agent {
+	monitor := &monitor{connect: func(host string, options *snmpclient.Options) snmpclient.Agent {
 		if host != "192.0.2.30" || options.Community != testCommunity {
 			t.Errorf("connect(%s, %q)", host, options.Community)
 		}
@@ -212,7 +212,7 @@ func TestStatusNeedsCommunityAndPrinterMIB(t *testing.T) {
 	t.Parallel()
 
 	_, err := runStatus(t, "", agentWith(nil))
-	if !errors.Is(err, errNoCommunity) {
+	if !errors.Is(err, action.ErrNoCommunity) {
 		t.Fatalf("status without community error = %v", err)
 	}
 

@@ -87,7 +87,7 @@ func (f *functions) inventory(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	secret, err := community(req)
+	secret, err := req.SNMPCommunity()
 	if err != nil {
 		return err
 	}
@@ -148,7 +148,7 @@ func latestBackup(req *action.Request, item member) string {
 }
 
 // identify reads model, serial and firmware, from the most precise source the agent answers.
-func identify(ctx context.Context, client agent) identity {
+func identify(ctx context.Context, client snmpclient.Agent) identity {
 	found := identity{Name: "", Type: "", Model: "", Serial: "", Firmware: "", Backup: "", Error: ""}
 
 	variables, err := client.Get(ctx, tplinkHardware, tplinkSoftware, tplinkSerial, apcIdentModel,
@@ -186,7 +186,7 @@ func identify(ctx context.Context, client agent) identity {
 }
 
 // entityChassis reads the columns of the first chassis of ENTITY-MIB; empty when the agent has none.
-func entityChassis(ctx context.Context, client agent) map[string]string {
+func entityChassis(ctx context.Context, client snmpclient.Agent) map[string]string {
 	classes, err := column(ctx, client, entClass)
 	if err != nil {
 		return nil

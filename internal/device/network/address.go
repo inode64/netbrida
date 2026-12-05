@@ -63,7 +63,7 @@ func ipQuery(value string) (netip.Addr, error) {
 }
 
 // arpMAC finds addr in the ARP tables of an agent; empty when they do not hold it.
-func arpMAC(ctx context.Context, client agent, addr netip.Addr) (string, error) {
+func arpMAC(ctx context.Context, client snmpclient.Agent, addr netip.Addr) (string, error) {
 	octets := make([]string, 0, len(addr.AsSlice()))
 	for _, octet := range addr.AsSlice() {
 		octets = append(octets, strconv.Itoa(int(octet)))

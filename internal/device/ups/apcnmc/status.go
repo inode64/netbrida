@@ -3,7 +3,6 @@ package apcnmc
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -61,27 +60,15 @@ const (
 	upsTestSummary   = ".1.3.6.1.2.1.33.1.7.3.0"
 )
 
-var errNoCommunity = errors.New("no SNMP community: set global.snmp.community or community_file")
-
-// agent reads SNMP objects; tests replace the client.
-type agent interface {
-	Get(ctx context.Context, oids ...string) ([]snmpclient.Variable, error)
-}
-
 // monitor reads the state of the UPS by SNMP.
 type monitor struct {
-	connect func(host string, options *snmpclient.Options) agent
-}
-
-//nolint:ireturn // The agent interface lets tests replace the SNMP client.
-func connectSNMP(host string, options *snmpclient.Options) agent {
-	return snmpclient.New(host, options)
+	connect snmpclient.Connect
 }
 
 func statusSpecs() []*action.Spec {
 	return []*action.Spec{
 		{
-			Run: (&monitor{connect: connectSNMP}).status, Kind: config.KindUPS, Name: "status",
+			Run: (&monitor{connect: snmpclient.Open}).status, Kind: config.KindUPS, Name: "status",
 			Families: families(), Change: nil, Level: config.LevelRead, Params: nil,
 			Summary: "Show the state of the UPS by SNMP, read only: model, serial and firmware, the output " +
 				"(on line or on battery, load in % and W, voltage), the input voltage, the battery (status, " +
@@ -119,13 +106,9 @@ func (c *card) selfTest(ctx context.Context) error {
 }
 
 func (m *monitor) status(ctx context.Context, req *action.Request) error {
-	community, err := req.Community()
+	community, err := req.SNMPCommunity()
 	if err != nil {
 		return err
-	}
-
-	if community == "" {
-		return errNoCommunity
 	}
 
 	client := m.connect(req.Address(), &snmpclient.Options{

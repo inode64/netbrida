@@ -113,6 +113,22 @@ func New(host string, options *Options) *Client {
 	return &Client{host: host, options: *options}
 }
 
+// Agent is what the device functions read by SNMP through: Client, which tests replace with fakes.
+type Agent interface {
+	Get(ctx context.Context, oids ...string) ([]Variable, error)
+	Walker
+}
+
+// Connect opens the agent of host; the device functions keep one so tests can pass fakes.
+type Connect func(host string, options *Options) Agent
+
+// Open is the Connect of Client.
+//
+//nolint:ireturn // Agent lets tests replace Client.
+func Open(host string, options *Options) Agent {
+	return New(host, options)
+}
+
 // Get reads oids; objects the agent does not have are left out of the result.
 func (c *Client) Get(ctx context.Context, oids ...string) ([]Variable, error) {
 	var snmp gosnmp.GoSNMP

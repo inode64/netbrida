@@ -77,26 +77,12 @@ const (
 	defaultDevice = "1"
 )
 
-var (
-	errNoCommunity  = errors.New("no SNMP community: set global.snmp.community or community_file")
-	errNoPrinterMIB = errors.New("the SNMP agent publishes neither Printer-MIB nor the printer of " +
-		"HOST-RESOURCES-MIB")
-)
-
-// agent reads SNMP objects; tests replace the client.
-type agent interface {
-	Get(ctx context.Context, oids ...string) ([]snmpclient.Variable, error)
-	Walk(ctx context.Context, root string, bulk bool, each func(snmpclient.Variable) error) error
-}
+var errNoPrinterMIB = errors.New("the SNMP agent publishes neither Printer-MIB nor the printer of " +
+	"HOST-RESOURCES-MIB")
 
 // monitor reads the state of the printer by SNMP.
 type monitor struct {
-	connect func(host string, options *snmpclient.Options) agent
-}
-
-//nolint:ireturn // The agent interface lets tests replace the SNMP client.
-func connectSNMP(host string, options *snmpclient.Options) agent {
-	return snmpclient.New(host, options)
+	connect snmpclient.Connect
 }
 
 func families() []string { return []string{printer.PrinterMIB} }
@@ -104,7 +90,7 @@ func families() []string { return []string{printer.PrinterMIB} }
 // Specs returns the printer functions.
 func Specs() []*action.Spec {
 	return []*action.Spec{{
-		Run: (&monitor{connect: connectSNMP}).status, Kind: config.KindPrinter, Name: "status",
+		Run: (&monitor{connect: snmpclient.Open}).status, Kind: config.KindPrinter, Name: "status",
 		Families: families(), Change: nil, Level: config.LevelRead, Params: nil,
 		Summary: "Show the state of the printer by SNMP, read only: model and serial, whether it is idle or " +
 			"printing, the text of its display, its page counter, the level of each toner, ink or waste " +
@@ -115,13 +101,9 @@ func Specs() []*action.Spec {
 }
 
 func (m *monitor) status(ctx context.Context, req *action.Request) error {
-	community, err := req.Community()
+	community, err := req.SNMPCommunity()
 	if err != nil {
 		return err
-	}
-
-	if community == "" {
-		return errNoCommunity
 	}
 
 	client := m.connect(req.Address(), &snmpclient.Options{
@@ -149,7 +131,7 @@ type reading struct {
 // printerTables are the Printer-MIB tables status reads, by root.
 type printerTables map[string]snmpclient.Table
 
-func read(ctx context.Context, client agent) (*reading, error) {
+func read(ctx context.Context, client snmpclient.Agent) (*reading, error) {
 	printers, err := readTable(ctx, client, hrPrinterEntry)
 	if err != nil {
 		return nil, err
@@ -191,7 +173,7 @@ func read(ctx context.Context, client agent) (*reading, error) {
 	}, nil
 }
 
-func readTable(ctx context.Context, client agent, entry string) (snmpclient.Table, error) {
+func readTable(ctx context.Context, client snmpclient.Walker, entry string) (snmpclient.Table, error) {
 	rows, err := snmpclient.ReadTable(ctx, client, entry)
 	if err != nil {
 		return nil, fmt.Errorf("by SNMP: %w", err)

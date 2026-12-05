@@ -119,7 +119,7 @@ func (f *functions) sweep(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	secret, err := community(req)
+	secret, err := req.SNMPCommunity()
 	if err != nil {
 		return err
 	}

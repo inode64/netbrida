@@ -30,6 +30,11 @@ func (a *fakeAgent) Get(_ context.Context, oids ...string) ([]snmpclient.Variabl
 	return found, nil
 }
 
+// Walk walks nothing: status reads the card with GET only.
+func (*fakeAgent) Walk(context.Context, string, bool, func(snmpclient.Variable) error) error {
+	return nil
+}
+
 func agentWith(values map[string]string) *fakeAgent {
 	agent := &fakeAgent{values: map[string]snmpclient.Variable{}}
 
@@ -57,7 +62,7 @@ func runStatus(t *testing.T, fake *fakeAgent) (string, error) {
 	var out bytes.Buffer
 
 	req := action.NewRequest(cfg, "ups1", cfg.Devices["ups1"], action.NewArgs(), secret.NewMasker(&out))
-	monitor := &monitor{connect: func(host string, options *snmpclient.Options) agent {
+	monitor := &monitor{connect: func(host string, options *snmpclient.Options) snmpclient.Agent {
 		if host != "192.0.2.10" || options.Community != testCommunity {
 			t.Errorf("connect(%s, %q)", host, options.Community)
 		}

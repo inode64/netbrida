@@ -19,23 +19,11 @@ const (
 	kibibyte      = 1024
 )
 
-var (
-	errNoCommunity = errors.New("no SNMP community: set global.snmp.community or community_file")
-	// ErrNoMIB reports an agent without the MIB of the family configured for the NAS.
-	ErrNoMIB = errors.New("the SNMP agent does not publish the MIB of this family")
-)
-
-// Agent reads SNMP objects; tests replace the client.
-type Agent interface {
-	Get(ctx context.Context, oids ...string) ([]snmpclient.Variable, error)
-	Walk(ctx context.Context, root string, bulk bool, each func(snmpclient.Variable) error) error
-}
-
-// Connect opens an agent; tests replace it.
-type Connect func(host string, options *snmpclient.Options) Agent
+// ErrNoMIB reports an agent without the MIB of the family configured for the NAS.
+var ErrNoMIB = errors.New("the SNMP agent does not publish the MIB of this family")
 
 // Reader reads the state of a NAS of one family from its agent.
-type Reader func(ctx context.Context, client Agent) (*State, error)
+type Reader func(ctx context.Context, client snmpclient.Agent) (*State, error)
 
 // Item is a volume or a disk: its name and its state, already written for the reader.
 type Item struct {
@@ -51,15 +39,8 @@ type State struct {
 	Alarms         []string
 }
 
-// SNMP opens the agent through the SNMP client.
-//
-//nolint:ireturn // The Agent interface lets tests replace the SNMP client.
-func SNMP(host string, options *snmpclient.Options) Agent {
-	return snmpclient.New(host, options)
-}
-
 // StatusSpec is the status function of a family, whose read fills in the state.
-func StatusSpec(family string, connect Connect, read Reader) *action.Spec {
+func StatusSpec(family string, connect snmpclient.Connect, read Reader) *action.Spec {
 	return &action.Spec{
 		Run: func(ctx context.Context, req *action.Request) error {
 			return status(ctx, req, connect, read)
@@ -74,14 +55,10 @@ func StatusSpec(family string, connect Connect, read Reader) *action.Spec {
 	}
 }
 
-func status(ctx context.Context, req *action.Request, connect Connect, read Reader) error {
-	community, err := req.Community()
+func status(ctx context.Context, req *action.Request, connect snmpclient.Connect, read Reader) error {
+	community, err := req.SNMPCommunity()
 	if err != nil {
 		return err
-	}
-
-	if community == "" {
-		return errNoCommunity
 	}
 
 	client := connect(req.Address(), &snmpclient.Options{
@@ -99,7 +76,7 @@ func status(ctx context.Context, req *action.Request, connect Connect, read Read
 }
 
 // Table walks the entry of a table of the NAS.
-func Table(ctx context.Context, client Agent, entry string) (snmpclient.Table, error) {
+func Table(ctx context.Context, client snmpclient.Walker, entry string) (snmpclient.Table, error) {
 	rows, err := snmpclient.ReadTable(ctx, client, entry)
 	if err != nil {
 		return nil, fmt.Errorf("by SNMP: %w", err)

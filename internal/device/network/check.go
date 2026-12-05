@@ -48,7 +48,7 @@ func (f *functions) check(ctx context.Context, req *action.Request) error {
 
 	notes := &noter{req: req, notes: []string{}} // JSON shows no notes as [], not null.
 
-	secret, err := community(req)
+	secret, err := req.SNMPCommunity()
 	if err != nil {
 		notes.notef("no SNMP community (%v): SNMP is not checked", err)
 

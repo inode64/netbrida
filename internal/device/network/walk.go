@@ -81,7 +81,7 @@ func (f *functions) walk(ctx context.Context, req *action.Request) error {
 		roots = append(roots, root)
 	}
 
-	secret, err := community(req)
+	secret, err := req.SNMPCommunity()
 	if err != nil {
 		return err
 	}
@@ -107,7 +107,7 @@ func (f *functions) walk(ctx context.Context, req *action.Request) error {
 
 // walkRoots walks each subtree in turn. A subtree that fails is reported and the walk goes on, as a part
 // of a walk is still useful; only a walk that got nothing fails.
-func walkRoots(ctx context.Context, req *action.Request, client agent, roots []string, bulk bool) (
+func walkRoots(ctx context.Context, req *action.Request, client snmpclient.Agent, roots []string, bulk bool) (
 	map[string]string, error,
 ) {
 	lines := map[string]string{}

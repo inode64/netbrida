@@ -91,7 +91,7 @@ func fleetCatalog(t *testing.T) *action.Catalog {
 
 	agents := fleetAgents()
 	functions := &functions{
-		connect: func(host string, options *snmpclient.Options) agent {
+		connect: func(host string, options *snmpclient.Options) snmpclient.Agent {
 			if options.Community != testCommunity || agents[host] == nil {
 				return &fakeAgent{variables: nil}
 			}

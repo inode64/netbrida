@@ -43,11 +43,7 @@ const (
 	fcsErrors    = ".1.3.6.1.2.1.10.7.2.1.3"
 )
 
-var (
-	// ErrNoCommunity reports SNMP functions run without a community in the configuration.
-	ErrNoCommunity = errors.New("no SNMP community: set global.snmp.community or community_file")
-	errNoPorts     = errors.New("the SNMP agent lists no Ethernet ports")
-)
+var errNoPorts = errors.New("the SNMP agent lists no Ethernet ports")
 
 // ethernet tells whether an ifType is a physical Ethernet port: ethernetCsmacd, iso88023Csmacd, fastEther,
 // fastEtherFX or gigabitEthernet. VLAN and other virtual interfaces, of which some switches list thousands,
@@ -61,21 +57,15 @@ func ethernet(kind string) bool {
 	}
 }
 
-// agent is the SNMP access the functions need; tests replace snmpclient with a fake.
-type agent interface {
-	Get(ctx context.Context, oids ...string) ([]snmpclient.Variable, error)
-	Walk(ctx context.Context, root string, bulk bool, each func(snmpclient.Variable) error) error
-}
-
 type functions struct {
-	connect func(host string, options *snmpclient.Options) agent
+	connect snmpclient.Connect
 	// wait sleeps between two readings of the counters; tests replace it.
 	wait func(ctx context.Context, interval time.Duration) error
 }
 
 // Specs returns the functions, for every switch family.
 func Specs() []*action.Spec {
-	return (&functions{connect: connectSNMP, wait: sleep}).specs()
+	return (&functions{connect: snmpclient.Open, wait: sleep}).specs()
 }
 
 // sleep waits for interval or until ctx ends.
@@ -89,11 +79,6 @@ func sleep(ctx context.Context, interval time.Duration) error {
 	case <-timer.C:
 		return nil
 	}
-}
-
-//nolint:ireturn // Tests swap the SNMP client through the agent interface.
-func connectSNMP(host string, options *snmpclient.Options) agent {
-	return snmpclient.New(host, options)
 }
 
 func (f *functions) specs() []*action.Spec {
@@ -120,15 +105,11 @@ func spec(name, summary string, run func(context.Context, *action.Request) error
 
 // open connects to the agent of the switch with the community of the configuration.
 //
-//nolint:ireturn // The agent interface lets tests replace the SNMP client.
-func (f *functions) open(req *action.Request) (agent, error) {
-	community, err := req.Community()
+//nolint:ireturn // The Agent interface lets tests replace the SNMP client.
+func (f *functions) open(req *action.Request) (snmpclient.Agent, error) {
+	community, err := req.SNMPCommunity()
 	if err != nil {
 		return nil, err
-	}
-
-	if community == "" {
-		return nil, ErrNoCommunity
 	}
 
 	return f.connect(req.Address(), &snmpclient.Options{
@@ -140,7 +121,7 @@ func (f *functions) open(req *action.Request) (agent, error) {
 type table map[string]snmpclient.Variable
 
 // walk reads the instances under each column into one table per column.
-func walk(ctx context.Context, client agent, columns ...string) ([]table, error) {
+func walk(ctx context.Context, client snmpclient.Agent, columns ...string) ([]table, error) {
 	tables := make([]table, len(columns))
 
 	for position, column := range columns {
@@ -163,7 +144,7 @@ func walk(ctx context.Context, client agent, columns ...string) ([]table, error)
 }
 
 // get reads each column for each index, a few objects per request; objects the agent lacks are left out.
-func get(ctx context.Context, client agent, indexes []int, columns ...string) ([]table, error) {
+func get(ctx context.Context, client snmpclient.Agent, indexes []int, columns ...string) ([]table, error) {
 	tables := make([]table, len(columns))
 	for position := range tables {
 		tables[position] = table{}
@@ -207,7 +188,7 @@ type port struct {
 }
 
 // ports reads the Ethernet ports: their types by a walk, then names, descriptions and states of those only.
-func ports(ctx context.Context, client agent) ([]port, error) {
+func ports(ctx context.Context, client snmpclient.Agent) ([]port, error) {
 	types, err := walk(ctx, client, ifType)
 	if err != nil {
 		return nil, err

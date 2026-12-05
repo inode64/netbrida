@@ -97,7 +97,7 @@ func runWith(
 	var out bytes.Buffer
 
 	req := action.NewRequest(cfg, "sw1", cfg.Devices["sw1"], args, secret.NewMasker(&out))
-	functions := &functions{connect: func(host string, options *snmpclient.Options) agent {
+	functions := &functions{connect: func(host string, options *snmpclient.Options) snmpclient.Agent {
 		if host != "192.0.2.1" || options.Community != community {
 			t.Errorf("connect(%s, %q)", host, options.Community)
 		}
@@ -230,8 +230,8 @@ func TestFunctionsNeedACommunity(t *testing.T) {
 	t.Parallel()
 
 	_, err := run(t, agentOf(), "", "errors")
-	if !errors.Is(err, ErrNoCommunity) {
-		t.Fatalf("errors without community error = %v; want ErrNoCommunity", err)
+	if !errors.Is(err, action.ErrNoCommunity) {
+		t.Fatalf("errors without community error = %v; want action.ErrNoCommunity", err)
 	}
 
 	_, err = run(t, agentOf(ifType+".7 135"), testCommunity, "errors")

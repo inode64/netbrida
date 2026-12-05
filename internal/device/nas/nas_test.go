@@ -103,7 +103,7 @@ func runStatus(t *testing.T, family, community string, read nas.Reader, fake *fa
 	var out bytes.Buffer
 
 	req := action.NewRequest(cfg, "nas1", cfg.Devices["nas1"], action.NewArgs(), secret.NewMasker(&out))
-	connect := func(host string, options *snmpclient.Options) nas.Agent {
+	connect := func(host string, options *snmpclient.Options) snmpclient.Agent {
 		if host != "192.0.2.40" || options.Community != testCommunity {
 			t.Errorf("connect(%s, %q)", host, options.Community)
 		}

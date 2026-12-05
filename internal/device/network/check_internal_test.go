@@ -57,7 +57,7 @@ func runCheck(t *testing.T, args map[string]any) (string, error) {
 
 	agents := fleetAgents()
 	functions := &functions{
-		connect: func(host string, _ *snmpclient.Options) agent {
+		connect: func(host string, _ *snmpclient.Options) snmpclient.Agent {
 			if agents[host] == nil {
 				return &fakeAgent{variables: nil}
 			}

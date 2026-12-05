@@ -106,7 +106,7 @@ func (f *functions) locate(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	secret, err := community(req)
+	secret, err := req.SNMPCommunity()
 	if err != nil {
 		return err
 	}
@@ -214,7 +214,7 @@ func switchMembers(req *action.Request) ([]member, error) {
 	return switches, nil
 }
 
-func readBridge(ctx context.Context, client agent, addr netip.Addr) bridge {
+func readBridge(ctx context.Context, client snmpclient.Agent, addr netip.Addr) bridge {
 	result := bridge{err: nil, ports: map[int]string{}, interfaces: map[int]int{}, arp: "", macs: nil, neighbors: nil}
 
 	bases, err := column(ctx, client, dot1dBasePortIfIndex)
@@ -277,7 +277,7 @@ func bridgeInterfaces(bases, names map[string]string) map[int]int {
 
 // forwarding reads the forwarding table of Q-BRIDGE-MIB, with the VLAN (the filtering database) of each
 // address, else that of BRIDGE-MIB, which switches without VLAN learning keep.
-func forwarding(ctx context.Context, client agent) ([]sighting, error) {
+func forwarding(ctx context.Context, client snmpclient.Agent) ([]sighting, error) {
 	var macs []sighting
 
 	for _, root := range []string{dot1qTpFdbPort, dot1dTpFdbPort} {
@@ -330,7 +330,7 @@ func macOf(parts []string) (string, bool) {
 
 // neighbors reads the LLDP remote table, indexed by time mark, local port and remote index. The local
 // port is the bridge port on bridges, as LLDP-MIB asks; lldpLocPortId names the ports a bridge does not.
-func neighbors(ctx context.Context, client agent) []neighbor {
+func neighbors(ctx context.Context, client snmpclient.Agent) []neighbor {
 	systems, err := column(ctx, client, lldpRemSysName)
 	if err != nil {
 		return nil
@@ -483,7 +483,13 @@ func (f *functions) describeRows(ctx context.Context, rows []row, switches []mem
 }
 
 // readContext asks one switch for the state, speed and description of the ports of indexes.
-func readContext(ctx context.Context, client agent, contexts map[[2]int][3]string, switchIndex int, indexes []int) {
+func readContext(
+	ctx context.Context,
+	client snmpclient.Agent,
+	contexts map[[2]int][3]string,
+	switchIndex int,
+	indexes []int,
+) {
 	for chunk := range slices.Chunk(indexes, getChunk/3) { //nolint:mnd // Three OIDs per port.
 		oids := make([]string, 0, getChunk)
 
@@ -588,7 +594,7 @@ func printNeighbors(req *action.Request, counted bool, switches []member, bridge
 
 // chassisMACs reads the chassis IDs of the LLDP neighbors that are MAC addresses, by the index of the remote
 // table.
-func chassisMACs(ctx context.Context, client agent) map[string]string {
+func chassisMACs(ctx context.Context, client snmpclient.Agent) map[string]string {
 	found := map[string]string{}
 
 	err := client.Walk(ctx, lldpRemChassisID, false, func(variable snmpclient.Variable) error {

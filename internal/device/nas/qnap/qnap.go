@@ -41,11 +41,11 @@ const (
 
 // Specs returns the QNAP functions.
 func Specs() []*action.Spec {
-	return []*action.Spec{nas.StatusSpec(nas.QNAP, nas.SNMP, Read)}
+	return []*action.Spec{nas.StatusSpec(nas.QNAP, snmpclient.Open, Read)}
 }
 
 // Read reads the state of a QNAP NAS from its agent.
-func Read(ctx context.Context, client nas.Agent) (*nas.State, error) {
+func Read(ctx context.Context, client snmpclient.Agent) (*nas.State, error) {
 	variables, err := client.Get(ctx, modelName, systemTemperature)
 	if err != nil {
 		return nil, fmt.Errorf("by SNMP: %w", err)

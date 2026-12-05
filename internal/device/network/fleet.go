@@ -135,7 +135,7 @@ func (f *functions) fleet(ctx context.Context, req *action.Request) error {
 	notes := &noter{req: req, notes: []string{}} // JSON shows no notes as [], not null.
 
 	// Without a community the summary still tells which devices answer, by their web port.
-	secret, err := community(req)
+	secret, err := req.SNMPCommunity()
 	if err != nil {
 		notes.notef("no SNMP community (%v): reachability by web port only", err)
 
@@ -207,7 +207,7 @@ func (f *functions) summarize(
 	host, port := splitAddress(item.device.Address)
 	result := summary{state: "", family: "-", uptime: "-", detail: "", portsDown: 0, alarm: false, down: false}
 
-	var client agent
+	var client snmpclient.Agent
 
 	if options.Community != "" {
 		client = f.connect(host, options)
@@ -325,7 +325,7 @@ func compact(value time.Duration) string {
 
 // ports counts the Ethernet ports up and names those with a description that are down while enabled:
 // a port someone labelled is one that should carry something. It also returns how many those are.
-func ports(ctx context.Context, client agent) (string, int) {
+func ports(ctx context.Context, client snmpclient.Agent) (string, int) {
 	types, err := column(ctx, client, ifType)
 	if err != nil {
 		return "ports: " + err.Error(), 0
@@ -376,7 +376,7 @@ func ports(ctx context.Context, client agent) (string, int) {
 }
 
 // column walks one column of a table into values by index.
-func column(ctx context.Context, client agent, root string) (map[string]string, error) {
+func column(ctx context.Context, client snmpclient.Agent, root string) (map[string]string, error) {
 	values := map[string]string{}
 
 	err := client.Walk(ctx, root, false, func(variable snmpclient.Variable) error {
@@ -392,7 +392,7 @@ func column(ctx context.Context, client agent, root string) (map[string]string, 
 }
 
 // described returns the down ports that have a description, as "name (description)", in index order.
-func described(ctx context.Context, client agent, numbers []int) []string {
+func described(ctx context.Context, client snmpclient.Agent, numbers []int) []string {
 	slices.Sort(numbers)
 
 	var labelled []string
@@ -435,7 +435,7 @@ func described(ctx context.Context, client agent, numbers []int) []string {
 
 // upsAlarm reads the alarms of a UPS card: PowerNet-MIB on APC cards, UPS-MIB on the rest and on APC cards
 // that offer it too.
-func upsAlarm(ctx context.Context, client agent) (string, bool) {
+func upsAlarm(ctx context.Context, client snmpclient.Agent) (string, bool) {
 	var problems, notes []string
 
 	answered := false
@@ -511,7 +511,7 @@ func apcAlarms(variables []snmpclient.Variable) ([]string, []string) {
 
 // standardAlarms names the alarms of the UPS-MIB alarm table, or tells how many there are when the table
 // does not answer.
-func standardAlarms(ctx context.Context, client agent, count string) []string {
+func standardAlarms(ctx context.Context, client snmpclient.Agent, count string) []string {
 	var names []string
 
 	err := client.Walk(ctx, upsAlarmDescr, false, func(variable snmpclient.Variable) error {

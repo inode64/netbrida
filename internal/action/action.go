@@ -23,6 +23,8 @@ var (
 	ErrDenied      = errors.New("access denied")
 	ErrUnsupported = errors.New("function not supported")
 	ErrArguments   = errors.New("invalid arguments")
+	// ErrNoCommunity stops a function that reads by SNMP when the configuration has no community.
+	ErrNoCommunity = errors.New("no SNMP community: set global.snmp.community or community_file")
 	// ErrFindings ends a run that worked and found problems it was asked to fail on, such as devices down,
 	// for monitoring that only reads the exit status.
 	ErrFindings = errors.New("problems found")
@@ -210,6 +212,21 @@ func (r *Request) Community() (string, error) {
 	}
 
 	r.Masker.Add(community, "<COMMUNITY>")
+
+	return community, nil
+}
+
+// SNMPCommunity is Community for a function that cannot work without one: ErrNoCommunity when the
+// configuration has none.
+func (r *Request) SNMPCommunity() (string, error) {
+	community, err := r.Community()
+	if err != nil {
+		return "", err
+	}
+
+	if community == "" {
+		return "", ErrNoCommunity
+	}
 
 	return community, nil
 }

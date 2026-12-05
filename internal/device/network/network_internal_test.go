@@ -320,7 +320,7 @@ func fake() *functions {
 		}},
 	}
 
-	return &functions{connect: func(host string, options *snmpclient.Options) agent {
+	return &functions{connect: func(host string, options *snmpclient.Options) snmpclient.Agent {
 		if options.Community != testCommunity || agents[host] == nil {
 			return &fakeAgent{variables: nil}
 		}
@@ -380,7 +380,7 @@ func TestSweepShowsAgentsThatAnswer(t *testing.T) {
 	req.Config.Global.SNMP.Community = ""
 
 	_, err = run(t, req, out, fake().sweep)
-	if !errors.Is(err, ErrNoCommunity) {
+	if !errors.Is(err, action.ErrNoCommunity) {
 		t.Fatalf("sweep without community error = %v", err)
 	}
 }
