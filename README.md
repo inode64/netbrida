@@ -1,7 +1,7 @@
 # netbrida
 
-**Manage network switches, UPS network cards, server BMCs and radio links from the command line or
-through MCP, with one YAML file for credentials and access levels.**
+**Manage network switches, UPS network cards, server BMCs, radio links, printers and NAS from the
+command line or through MCP, with one YAML file for credentials and access levels.**
 
 [English](README.md) | [Español](README.es.md)
 
@@ -71,11 +71,13 @@ devices:
   `access` and the MCP call `log`, the `server` address devices use to reach this host (default: the source address of the
   route to each device), the `backups` directory, the SNMP `community` (or `community_file`) and the
   `management` addresses allowed after hardening.
-- **`devices`** has one entry per device: `address`, `type` (`switch`, `ups`, `bmc` or `radio`),
-  optional `family` (switches are recognized from their login page when it is missing),
+- **`devices`** has one entry per device: `address`, `type` (`switch`, `ups`, `bmc`, `radio`,
+  `printer` or `nas`), optional `family` (switches are recognized from their login page when it is
+  missing; a `nas` needs it, `synology` or `qnap`),
   `description`, `tags` (words in lowercase, such as a rack, site or role, that `--tag` selects on the
   functions acting on several devices), its own `user` and `password`/`password_file`, its own
-  `mcp.access`, and `telnet.eol` or `ssh` algorithm overrides for consoles that need them.
+  `mcp.access`, and `telnet.eol` or `ssh` algorithm overrides for consoles that need them. Printers
+  and NAS are read only by SNMP: they need the community, not a user.
 - **Access levels** are `none`, `read`, `backup`, `write` and `admin`, in that order, each including
   the ones before it. `backup` adds the functions that copy configurations and files of the device
   into the backups directory (`backup` and the `download` of UPS cards) and the `backup://` resource:
@@ -90,7 +92,7 @@ refuses to read them otherwise.
 
 ```sh
 netbrida devices [--type ups] [--tag rack-1]   # configured devices, families and access levels
-netbrida functions [switch|ups|bmc|radio|network]
+netbrida functions [switch|ups|bmc|radio|printer|nas|network]
 netbrida core-switch check               # log in to the web and out again
 netbrida core-switch backup              # download the configuration to the backups directory
 netbrida core-switch console --commands 'show switch' --commands logout
@@ -261,6 +263,9 @@ The other functions depend on the family:
 | ups | `apc-nmc` | console, info, files, download, upload, firmware, status, self-test |
 | bmc | `supermicro` | info, name, web, firmware, events, power, uid, sensors, boot |
 | radio | `airos` | exec, configure, link |
+| printer | `printer-mib` | status |
+| nas | `synology` | status |
+| nas | `qnap` | status |
 
 On Supermicro BMCs, `events` lists the system event log (SEL) through Redfish, oldest first.
 `power` shows the server's power state with read access; `on`, `off` and `cycle` need admin access.
@@ -284,6 +289,20 @@ line or on battery, load, voltage), input voltage, battery (status, charge, temp
 last self-test and the alarms, from PowerNet-MIB and else UPS-MIB. `self-test` starts a self-test from
 the card console (`ups -s start`) and needs write access; `status` shows its result about a minute
 later. The card's `password_file` holds only the password: the user comes from `user`.
+
+On printers, `status` reads the standard Printer-MIB and HOST-RESOURCES-MIB by SNMP with read access,
+so it works with printers of any brand: model and serial, whether the printer is idle or printing, the
+text of its display, its page counter, the level of each toner, ink or waste container, the errors it
+detects (such as low toner or a paper jam) and its active alerts with the tray or supply they concern.
+Alerts that only inform, such as a power up or the fuser warming up, are left out. The family is
+`printer-mib`, the default.
+
+On NAS, `status` reads by SNMP with read access the model, serial and firmware, the general state
+(status, temperature, power supplies and fans), each volume with its state and free space, and each disk
+with its model, state and temperature, and lists the alarms: a failed fan or power supply, a degraded or
+crashed volume, a damaged disk or one in bad health. Synology NAS answer through SYNOLOGY-SYSTEM, DISK
+and RAID MIBs; QNAP NAS through the system tables of NAS-MIB, whose volume and SMART states are shown as
+the NAS words them. Neither family can be told apart by its web or `sysDescr`, so a `nas` needs `family`.
 
 On airOS radios, `link` shows the wireless link from `mca-status` over SSH with read access: mode,
 ESSID, frequency, channel width, signal, noise and their difference, CCQ, rates, the airMAX capacity and
@@ -364,6 +383,9 @@ tested against real switches. `clock` on a D-Link DGS-1210 F1 (firmware 6.33) fa
 only been tested against simulated devices. The console answers of `show system-time`, `show clock` and
 `show time` are read by a generic date reader; only the FS IES3110 format comes from a real switch, so
 `clock` shows the line it read for checking.
+
+Printer `status` has been run on ten real printers, nine Kyocera and an HP Designjet. The NAS
+families have only been tested against simulated agents built from their MIBs.
 
 `netbrida functions` lists the parameters and access level of each function.
 

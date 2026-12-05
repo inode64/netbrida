@@ -17,7 +17,8 @@ import (
 )
 
 // Where inventory reads model, serial and firmware: the TP-Link system information, the identity of an APC
-// UPS (PowerNet-MIB), the chassis of ENTITY-MIB, and else sysDescr.
+// UPS (PowerNet-MIB), the DSM information of a Synology NAS, the first printer of Printer-MIB, the chassis
+// of ENTITY-MIB, and else sysDescr.
 const (
 	tplinkHardware   = ".1.3.6.1.4.1.11863.6.1.1.5.0"
 	tplinkSoftware   = ".1.3.6.1.4.1.11863.6.1.1.6.0"
@@ -25,9 +26,17 @@ const (
 	apcIdentModel    = ".1.3.6.1.4.1.318.1.1.1.1.1.1.0"
 	apcIdentFirmware = ".1.3.6.1.4.1.318.1.1.1.1.2.1.0"
 	apcIdentSerial   = ".1.3.6.1.4.1.318.1.1.1.1.2.3.0"
-	entPhysical      = ".1.3.6.1.2.1.47.1.1.1.1"
-	entClass         = entPhysical + ".5"
-	entChassis       = "3"
+	synologyModel    = ".1.3.6.1.4.1.6574.1.5.1.0"
+	synologySerial   = ".1.3.6.1.4.1.6574.1.5.2.0"
+	synologyVersion  = ".1.3.6.1.4.1.6574.1.5.3.0"
+	qnapModel        = ".1.3.6.1.4.1.24681.1.2.12.0"
+	// The printer is device 1 of HOST-RESOURCES-MIB on the printers seen; hrDeviceDescr.1 is read as its
+	// model only when prtGeneralSerialNumber.1 shows the agent is a printer's.
+	printerModel  = ".1.3.6.1.2.1.25.3.2.1.3.1"
+	printerSerial = ".1.3.6.1.2.1.43.5.1.1.17.1"
+	entPhysical   = ".1.3.6.1.2.1.47.1.1.1.1"
+	entClass      = entPhysical + ".5"
+	entChassis    = "3"
 	// Columns of entPhysicalTable.
 	entSoftware = "10"
 	entFirmware = "9"
@@ -45,7 +54,8 @@ var trailingVersion = regexp.MustCompile(`^(.+?)\s+v?(\d+(?:\.\d+)+\S*)$`)
 func (f *functions) inventorySpec() *action.Spec {
 	return spec("inventory", "List model, serial number and firmware of the devices by SNMP, read only, and the "+
 		"date of the latest backup in the backups directory (with backup access). Reads the TP-Link system "+
-		"information, PowerNet-MIB of APC cards and the chassis of ENTITY-MIB, else sysDescr; a dash is "+
+		"information, PowerNet-MIB of APC cards, the DSM information of Synology NAS, the model of QNAP NAS, "+
+		"the Printer-MIB of printers and the chassis of ENTITY-MIB, else sysDescr; a dash is "+
 		"what the agent does not publish, such as the serial of D-Link DGS-1210 switches.",
 		f.inventory,
 		slices.Concat(selection("device", true), []action.Param{
@@ -142,7 +152,8 @@ func identify(ctx context.Context, client agent) identity {
 	found := identity{Name: "", Type: "", Model: "", Serial: "", Firmware: "", Backup: "", Error: ""}
 
 	variables, err := client.Get(ctx, tplinkHardware, tplinkSoftware, tplinkSerial, apcIdentModel,
-		apcIdentFirmware, apcIdentSerial, sysDescr)
+		apcIdentFirmware, apcIdentSerial, synologyModel, synologySerial, synologyVersion, qnapModel, printerModel,
+		printerSerial, sysDescr)
 	if err != nil {
 		found.Error = err.Error()
 
@@ -151,7 +162,11 @@ func identify(ctx context.Context, client agent) identity {
 
 	values := map[string]string{}
 	for _, variable := range variables {
-		values["."+variable.OID] = strings.TrimSpace(variable.Display())
+		values["."+variable.OID] = strings.TrimSpace(variable.Text())
+	}
+
+	if values[printerSerial] == "" {
+		values[printerModel] = ""
 	}
 
 	chassis := entityChassis(ctx, client)
@@ -160,10 +175,12 @@ func identify(ctx context.Context, client agent) identity {
 	// TP-Link gives its model with the hardware version, as "SG2210MP 4.20".
 	hardware, _, _ := strings.Cut(values[tplinkHardware], " ")
 
-	found.Model = cmp.Or(hardware, values[apcIdentModel], chassis[entModel], model)
-	found.Serial = cmp.Or(values[tplinkSerial], values[apcIdentSerial], chassis[entSerial])
-	found.Firmware = cmp.Or(values[tplinkSoftware], values[apcIdentFirmware], chassis[entSoftware],
-		chassis[entFirmware], version)
+	found.Model = cmp.Or(hardware, values[apcIdentModel], values[synologyModel], values[qnapModel],
+		values[printerModel], chassis[entModel], model)
+	found.Serial = cmp.Or(values[tplinkSerial], values[apcIdentSerial], values[synologySerial],
+		values[printerSerial], chassis[entSerial])
+	found.Firmware = cmp.Or(values[tplinkSoftware], values[apcIdentFirmware], values[synologyVersion],
+		chassis[entSoftware], chassis[entFirmware], version)
 
 	return found
 }

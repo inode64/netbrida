@@ -219,3 +219,37 @@ func TestWrongCommunityTimesOut(t *testing.T) {
 		t.Fatalf("Get() with a wrong community error = %v; want an SNMP timeout", err)
 	}
 }
+
+func TestTextDecodesUTF8AndBytesKeepsOctets(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		variable snmpclient.Variable
+		text     string
+		bytes    []byte
+	}{
+		// "Bandeja vacía" in UTF-8, which net-snmp writes in hexadecimal.
+		{
+			variable: snmpclient.Variable{OID: "1", Type: snmpclient.TagHexString, Value: "42616e64656a6120766163c3ad61"},
+			text:     "Bandeja vacía", bytes: []byte("Bandeja vacía"),
+		},
+		// A MAC address is not text: it stays in hexadecimal.
+		{
+			variable: snmpclient.Variable{OID: "2", Type: snmpclient.TagHexString, Value: "001a2b3c4d5e"},
+			text:     "001a2b3c4d5e", bytes: []byte{0x00, 0x1a, 0x2b, 0x3c, 0x4d, 0x5e},
+		},
+		// A bit string whose only byte is printable arrives as text: a space is the third bit set.
+		{
+			variable: snmpclient.Variable{OID: "3", Type: snmpclient.TagString, Value: " "},
+			text:     " ", bytes: []byte{0x20},
+		},
+	} {
+		if got := test.variable.Text(); got != test.text {
+			t.Errorf("Text of %s = %q, want %q", test.variable.OID, got, test.text)
+		}
+
+		if got := test.variable.Bytes(); !slices.Equal(got, test.bytes) {
+			t.Errorf("Bytes of %s = %x, want %x", test.variable.OID, got, test.bytes)
+		}
+	}
+}

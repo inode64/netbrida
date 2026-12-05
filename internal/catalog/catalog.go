@@ -8,7 +8,12 @@ import (
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/device/bmc"
 	"github.com/inode64/netbrida/internal/device/bmc/supermicro"
+	"github.com/inode64/netbrida/internal/device/nas"
+	"github.com/inode64/netbrida/internal/device/nas/qnap"
+	"github.com/inode64/netbrida/internal/device/nas/synology"
 	"github.com/inode64/netbrida/internal/device/network"
+	"github.com/inode64/netbrida/internal/device/printer"
+	"github.com/inode64/netbrida/internal/device/printer/printermib"
 	"github.com/inode64/netbrida/internal/device/radio"
 	"github.com/inode64/netbrida/internal/device/radio/airos"
 	"github.com/inode64/netbrida/internal/device/switches"
@@ -32,11 +37,11 @@ func New() (*action.Catalog, error) {
 	)
 
 	return action.NewCatalog(
-		[]action.Kind{set.Kind(), ups.Kind(), bmc.Kind(), radio.Kind()},
+		[]action.Kind{set.Kind(), ups.Kind(), bmc.Kind(), radio.Kind(), printer.Kind(), nas.Kind()},
 		slices.Concat(
 			set.Specs(), snmpports.Specs(), tplinklegacy.Specs(), tplinknew.Specs(), dgs1510.Specs(), dgs1210.Specs(),
 			dgs2000.Specs(), fss3900.Specs(), fsies3110.Specs(), apcnmc.Specs(), supermicro.Specs(), airos.Specs(),
-			network.Specs(),
+			printermib.Specs(), synology.Specs(), qnap.Specs(), network.Specs(),
 		),
 	)
 }

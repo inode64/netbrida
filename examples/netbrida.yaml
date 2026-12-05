@@ -89,3 +89,16 @@ devices:
     user: ubnt
     password_file: /etc/netbrida/secrets/radio.pass
     description: Point-to-point link, side A
+
+  # Printers and NAS are read only by SNMP, with the community of global.snmp: no user or password.
+  office-printer:
+    address: 192.0.2.60
+    type: printer
+    description: Office multifunction printer
+
+  storage:
+    address: 192.0.2.70
+    type: nas
+    # A NAS needs its family: synology or qnap.
+    family: synology
+    description: File server

@@ -37,6 +37,19 @@ func inventoryAgents() map[string]*fakeAgent {
 			variable(entPhysical+".13.2", text, "S3900-24T4S"), variable(entPhysical+".11.2", text, "SN-FS-1"),
 			variable(entPhysical+".10.2", text, "2.2.0D"),
 		}},
+		"192.0.2.35": {variables: []snmpclient.Variable{
+			variable(sysDescr, text, "KYOCERA Document Solutions Printing System"),
+			variable(printerModel, text, "TASKalfa 308ci"), variable(printerSerial, text, "SN-PRN-1"),
+		}},
+		"192.0.2.36": {variables: []snmpclient.Variable{
+			variable(sysDescr, text, "Linux ds 4.4.302+ #72806 SMP x86_64"),
+			variable(synologyModel, text, "DS920+"), variable(synologySerial, text, "SN-NAS-1"),
+			variable(synologyVersion, text, "DSM 7.2.1-69057 Update 5"),
+		}},
+		// A device 1 of HOST-RESOURCES-MIB that is not a printer is not taken as the model.
+		"192.0.2.37": {variables: []snmpclient.Variable{
+			variable(sysDescr, text, "Linux gw 5.10"), variable(printerModel, text, "GenuineIntel CPU"),
+		}},
 	}
 }
 
@@ -56,7 +69,10 @@ func runInventory(t *testing.T, args map[string]any) (string, error) {
 		"  sw-dl:\n    address: 192.0.2.31\n    type: switch\n" +
 		"  ups-a:\n    address: 192.0.2.32\n    type: ups\n" +
 		"  sw-fs:\n    address: 192.0.2.33\n    type: switch\n" +
-		"  sw-off:\n    address: 192.0.2.34\n    type: switch\n"))
+		"  sw-off:\n    address: 192.0.2.34\n    type: switch\n" +
+		"  imp:\n    address: 192.0.2.35\n    type: printer\n" +
+		"  nas-s:\n    address: 192.0.2.36\n    type: nas\n    family: synology\n" +
+		"  sw-gw:\n    address: 192.0.2.37\n    type: switch\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,12 +122,15 @@ func TestInventoryReadsTheBestSourceOfEachDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want := "DEVICE  TYPE    MODEL                       SERIAL    FIRMWARE                BACKUP\n" +
-		"sw-dl   switch  WS6-DGS-1210-28P/F1         -         6.33.004                none\n" +
-		"sw-fs   switch  S3900-24T4S                 SN-FS-1   2.2.0D                  none\n" +
-		"sw-off  switch  no answer: request timeout  -         -                       none\n" +
-		"sw-tp   switch  SG2210MP                    SN-TP-1   4.20.25 Build 20260509  2026-12-04 03:15\n" +
-		"ups-a   ups     Smart-UPS 1500              SN-APC-1  UPS 09.3                none\n"
+	want := "DEVICE  TYPE     MODEL                       SERIAL    FIRMWARE                  BACKUP\n" +
+		"imp     printer  TASKalfa 308ci              SN-PRN-1  -                         none\n" +
+		"nas-s   nas      DS920+                      SN-NAS-1  DSM 7.2.1-69057 Update 5  none\n" +
+		"sw-dl   switch   WS6-DGS-1210-28P/F1         -         6.33.004                  none\n" +
+		"sw-fs   switch   S3900-24T4S                 SN-FS-1   2.2.0D                    none\n" +
+		"sw-gw   switch   Linux gw                    -         5.10                      none\n" +
+		"sw-off  switch   no answer: request timeout  -         -                         none\n" +
+		"sw-tp   switch   SG2210MP                    SN-TP-1   4.20.25 Build 20260509    2026-12-04 03:15\n" +
+		"ups-a   ups      Smart-UPS 1500              SN-APC-1  UPS 09.3                  none\n"
 	if output != want {
 		t.Fatalf("inventory\n%s\nwant\n%s", output, want)
 	}

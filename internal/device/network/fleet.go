@@ -245,7 +245,7 @@ func (f *functions) summarize(
 		result.detail, result.portsDown = ports(ctx, client)
 	case config.KindUPS:
 		result.detail, result.alarm = upsAlarm(ctx, client)
-	case config.KindBMC, config.KindRadio, config.KindNetwork:
+	case config.KindBMC, config.KindRadio, config.KindPrinter, config.KindNAS, config.KindNetwork:
 	}
 
 	return result

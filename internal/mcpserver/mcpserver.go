@@ -40,7 +40,8 @@ const (
 	typeString  = "string"
 )
 
-const instructions = "netbrida manages network devices (switches, UPS network cards, server BMCs and radios) " +
+const instructions = "netbrida manages network devices (switches, UPS network cards, server BMCs, radios, printers " +
+	"and NAS) " +
 	"through their web, console or SNMP. list_devices shows the devices you may use and the access granted on " +
 	"each; every other tool is one function, which takes the device by name. The resources device://NAME and " +
 	"backup://NAME/latest (with backup access) give the entry of a device and its latest backup without a " +

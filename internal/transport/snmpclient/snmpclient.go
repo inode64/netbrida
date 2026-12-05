@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/gosnmp/gosnmp"
 )
@@ -57,6 +59,37 @@ func (v Variable) Display() string {
 	}
 
 	return strings.Join(strings.Fields(string(data)), " ")
+}
+
+// Text is the value as text, like Display, but also decoding hexadecimal strings that are UTF-8 text:
+// net-snmp, and so Display, leave in hexadecimal any string with a byte outside ASCII, such as an accent.
+func (v Variable) Text() string {
+	data := v.Bytes()
+	if v.Type != TagHexString || !utf8.Valid(data) {
+		return v.Display()
+	}
+
+	text := string(data)
+	for _, char := range text {
+		if !unicode.IsPrint(char) && !unicode.IsSpace(char) {
+			return v.Display()
+		}
+	}
+
+	return strings.Join(strings.Fields(text), " ")
+}
+
+// Bytes are the octets of a string value, decoded from hexadecimal when it is in it; other values give the
+// bytes of their text.
+func (v Variable) Bytes() []byte {
+	if v.Type == TagHexString {
+		data, err := hex.DecodeString(v.Value)
+		if err == nil {
+			return data
+		}
+	}
+
+	return []byte(v.Value)
 }
 
 // Options are the community and the patience for one agent.

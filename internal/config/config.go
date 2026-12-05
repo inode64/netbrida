@@ -31,12 +31,15 @@ const (
 	KindUPS    Kind = "ups"
 	KindBMC    Kind = "bmc"
 	KindRadio  Kind = "radio"
+	// KindPrinter and KindNAS are managed only by SNMP: they need the community, not credentials.
+	KindPrinter Kind = "printer"
+	KindNAS     Kind = "nas"
 	// KindNetwork names functions that act on the network rather than on one device.
 	KindNetwork Kind = "network"
 )
 
 // Kinds lists the device types a configuration may use, in display order.
-func Kinds() []Kind { return []Kind{KindSwitch, KindUPS, KindBMC, KindRadio} }
+func Kinds() []Kind { return []Kind{KindSwitch, KindUPS, KindBMC, KindRadio, KindPrinter, KindNAS} }
 
 // ErrInvalid marks a configuration that does not follow the documented format.
 var ErrInvalid = errors.New("invalid configuration")
@@ -286,7 +289,8 @@ func (c *Config) validate() error {
 			return fmt.Errorf("device %s: %w", name, err)
 		}
 
-		if c.User(device) == "" && device.Type != KindRadio {
+		// Printers and NAS are read only by SNMP: they log in nowhere.
+		if c.User(device) == "" && !slices.Contains([]Kind{KindRadio, KindPrinter, KindNAS}, device.Type) {
 			return fmt.Errorf("device %s: %w: no user for the device or in global", name, ErrInvalid)
 		}
 	}
