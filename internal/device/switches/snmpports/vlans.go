@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/device/uniform"
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
 )
 
@@ -104,7 +105,7 @@ func (f *functions) vlans(ctx context.Context, req *action.Request) error {
 		})
 	}
 
-	err = printTable(req, []string{"VLAN", "NAME", "UNTAGGED", "TAGGED"}, rows)
+	err = uniform.PrintTable(req, append([][]string{{"VLAN", "NAME", "UNTAGGED", "TAGGED"}}, rows...))
 	if err != nil {
 		return err
 	}
@@ -119,7 +120,7 @@ func (f *functions) vlans(ctx context.Context, req *action.Request) error {
 		})
 	}
 
-	return printTable(req, []string{headPort, "PVID", "UNTAGGED", "TAGGED"}, rows)
+	return uniform.PrintTable(req, append([][]string{{headPort, "PVID", "UNTAGGED", "TAGGED"}}, rows...))
 }
 
 // bridgeVlans reads Q-BRIDGE-MIB: the static table, else the current one.

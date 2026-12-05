@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/device/uniform"
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
 )
 
@@ -113,7 +114,10 @@ func (f *functions) optics(ctx context.Context, req *action.Request) error {
 		})
 	}
 
-	return printTable(req, []string{headPort, "TEMPERATURE", "VOLTAGE", "BIAS", "TX", "RX"}, rows)
+	return uniform.PrintTable(
+		req,
+		append([][]string{{headPort, "TEMPERATURE", "VOLTAGE", "BIAS", "TX", "RX"}}, rows...),
+	)
 }
 
 // read adds the modules of one table; a module already found in another table keeps those values.

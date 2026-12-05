@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
-	"text/tabwriter"
 	"time"
 
 	"github.com/inode64/netbrida/internal/action"
@@ -293,37 +292,12 @@ func printClocks(req *action.Request, readings []reading, limit time.Duration) e
 		rows = append(rows, []string{item.item.name, string(item.item.device.Type), drift, state})
 	}
 
-	err := printTable(req, append([][]string{{headDevice, headType, "DRIFT", "STATE"}}, rows...))
+	err := uniform.PrintTable(req, append([][]string{{headDevice, headType, "DRIFT", "STATE"}}, rows...))
 	if err != nil {
 		return err
 	}
 
 	req.Printf("%d devices: %d beyond %s, %d without a reading", len(readings), beyond, limit, failed)
-
-	return nil
-}
-
-// printTable writes rows, the header first, as aligned columns without trailing spaces.
-func printTable(req *action.Request, rows [][]string) error {
-	var text bytes.Buffer
-
-	writer := tabwriter.NewWriter(&text, 0, 0, 2, ' ', 0) //nolint:mnd // Two spaces between columns.
-
-	for _, row := range rows {
-		_, err := fmt.Fprintln(writer, strings.Join(row, "\t"))
-		if err != nil {
-			return fmt.Errorf("format table: %w", err)
-		}
-	}
-
-	err := writer.Flush()
-	if err != nil {
-		return fmt.Errorf("format table: %w", err)
-	}
-
-	for line := range strings.Lines(text.String()) {
-		req.Printf("%s", strings.TrimRight(line, " \n"))
-	}
 
 	return nil
 }

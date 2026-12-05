@@ -1,7 +1,6 @@
 package supermicro
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -11,7 +10,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/inode64/netbrida/internal/action"
@@ -320,37 +318,20 @@ func compareID(left, right string) int {
 }
 
 func printEntries(req *action.Request, entries []logEntry) error {
-	var text bytes.Buffer
-
-	table := tabwriter.NewWriter(&text, 0, 0, 2, ' ', 0) //nolint:mnd // Two spaces between columns.
-
-	_, err := fmt.Fprintln(table, "ID\tCREATED\tSEVERITY\tMESSAGE")
+	rows := make([][]string, 0, 1+len(entries))
+	rows = append(rows, []string{"ID", "CREATED", "SEVERITY", "MESSAGE"})
 
 	for _, entry := range entries {
-		if err != nil {
-			break
-		}
-
 		message := strings.Join(strings.Fields(entry.Message), " ")
 		if detail := strings.TrimSpace(entry.SensorType + " " + entry.EntryCode); detail != "" &&
 			!strings.Contains(message, detail) {
 			message = strings.TrimSpace(message + " (" + detail + ")")
 		}
 
-		_, err = fmt.Fprintf(table, "%s\t%s\t%s\t%s\n", entry.ID, entry.Created, entry.Severity, message)
+		rows = append(rows, []string{entry.ID, entry.Created, entry.Severity, message})
 	}
 
-	if err == nil {
-		err = table.Flush()
-	}
-
-	if err != nil {
-		return fmt.Errorf("format events: %w", err)
-	}
-
-	_, err = req.Write(text.Bytes())
-
-	return err
+	return uniform.PrintTable(req, rows)
 }
 
 // powerWait paces the wait for a power change; tests shorten it.

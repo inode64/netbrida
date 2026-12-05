@@ -5,19 +5,17 @@
 package snmpports
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 	"time"
 	"unicode"
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/device/uniform"
 	"github.com/inode64/netbrida/internal/sleep"
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
 )
@@ -276,35 +274,6 @@ func onlyEnding(list []port, suffix string) string {
 	return ""
 }
 
-// printTable writes rows under header as aligned columns, in one masked write.
-func printTable(req *action.Request, header []string, rows [][]string) error {
-	var text bytes.Buffer
-
-	writer := tabwriter.NewWriter(&text, 0, 0, 2, ' ', 0) //nolint:mnd // Two spaces between columns.
-
-	_, err := fmt.Fprintln(writer, strings.Join(header, "\t"))
-
-	for _, row := range rows {
-		if err != nil {
-			break
-		}
-
-		_, err = fmt.Fprintln(writer, strings.Join(row, "\t"))
-	}
-
-	if err == nil {
-		err = writer.Flush()
-	}
-
-	if err != nil {
-		return fmt.Errorf("format table: %w", err)
-	}
-
-	_, err = req.Write(text.Bytes())
-
-	return err
-}
-
 func (f *functions) counters(ctx context.Context, req *action.Request) error {
 	if req.Args.Has("interval") {
 		return f.growth(ctx, req)
@@ -356,5 +325,5 @@ func (f *functions) counters(ctx context.Context, req *action.Request) error {
 
 	req.Printf("%s: %d of %d Ethernet ports have errors or discards", req.Name, withErrors, len(list))
 
-	return printTable(req, append(errorHeader(), headDescription), rows)
+	return uniform.PrintTable(req, append([][]string{append(errorHeader(), headDescription)}, rows...))
 }

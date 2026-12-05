@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"regexp"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -201,30 +203,38 @@ func SaveBackup(req *action.Request, suffix string, data []byte) (string, error)
 
 // PrintPorts writes ports as an aligned table.
 func PrintPorts(req *action.Request, ports []Port) error {
-	// One masked write for the whole table.
+	rows := make([][]string, 0, 1+len(ports))
+	rows = append(rows, []string{"PORT", "STATUS", "SPEED", "DESCRIPTION"})
+
+	for _, port := range ports {
+		rows = append(rows, []string{port.Name, port.Status, port.Speed, port.Description})
+	}
+
+	return PrintTable(req, rows)
+}
+
+// trailingSpaces is the padding tabwriter leaves after a cell when the last column of its row is empty.
+var trailingSpaces = regexp.MustCompile(`(?m) +$`)
+
+// PrintTable writes rows, the header first, as aligned columns without trailing spaces, in one masked write.
+func PrintTable(req *action.Request, rows [][]string) error {
 	var text bytes.Buffer
 
 	table := tabwriter.NewWriter(&text, 0, 0, 2, ' ', 0) //nolint:mnd // Two spaces between columns.
 
-	_, err := fmt.Fprintln(table, "PORT\tSTATUS\tSPEED\tDESCRIPTION")
-
-	for _, port := range ports {
+	for _, row := range rows {
+		_, err := fmt.Fprintln(table, strings.Join(row, "\t"))
 		if err != nil {
-			break
+			return fmt.Errorf("format table: %w", err)
 		}
-
-		_, err = fmt.Fprintf(table, "%s\t%s\t%s\t%s\n", port.Name, port.Status, port.Speed, port.Description)
 	}
 
-	if err == nil {
-		err = table.Flush()
-	}
-
+	err := table.Flush()
 	if err != nil {
-		return fmt.Errorf("format interfaces: %w", err)
+		return fmt.Errorf("format table: %w", err)
 	}
 
-	_, err = req.Write(text.Bytes())
+	_, err = req.Write(trailingSpaces.ReplaceAll(text.Bytes(), nil))
 
 	return err
 }

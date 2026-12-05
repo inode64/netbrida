@@ -1,13 +1,11 @@
 package airos
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"slices"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
@@ -76,23 +74,16 @@ func (h *host) link(ctx context.Context) error {
 	}
 
 	values := statusValues(output)
-
-	var text bytes.Buffer
-
-	table := tabwriter.NewWriter(&text, 0, 0, 2, ' ', 0) //nolint:mnd // Two spaces between columns.
+	rows := make([][]string, 0, len(linkFields()))
 	found := false
 
 	for _, field := range linkFields() {
 		value := pick(values, field.keys)
 		found = found || value != "" && slices.Contains(wireless(), field.label)
-		_, err = fmt.Fprintf(table, "%s\t%s\n", field.label, withUnit(value, field.unit))
+		rows = append(rows, []string{field.label, withUnit(value, field.unit)})
 
-		if err == nil && field.label == labelNoise {
-			_, err = fmt.Fprintf(table, "signal to noise\t%s\n", margin(values))
-		}
-
-		if err != nil {
-			return fmt.Errorf("link: %w", err)
+		if field.label == labelNoise {
+			rows = append(rows, []string{"signal to noise", margin(values)})
 		}
 	}
 
@@ -100,21 +91,18 @@ func (h *host) link(ctx context.Context) error {
 		return fmt.Errorf("%w: mca-status gave no wireless status: %q", errUnexpected, strings.TrimSpace(output))
 	}
 
-	_, err = fmt.Fprintf(table, "capacity\t%s\nchains\t%s\n", matching(values, "capacity"), matching(values, "chain"))
-	if err == nil {
-		err = table.Flush()
+	rows = append(
+		rows,
+		[]string{"capacity", matching(values, "capacity")},
+		[]string{"chains", matching(values, "chain")},
+	)
+
+	err = uniform.PrintTable(h.req, rows)
+	if err != nil || !h.req.Args.Bool("raw") {
+		return err
 	}
 
-	if err != nil {
-		return fmt.Errorf("link: %w", err)
-	}
-
-	data := text.Bytes()
-	if h.req.Args.Bool("raw") {
-		data = append(data, "\nmca-status:\n"+strings.TrimRight(output, "\n")+"\n"...)
-	}
-
-	_, err = h.req.Write(data)
+	_, err = h.req.Write([]byte("\nmca-status:\n" + strings.TrimRight(output, "\n") + "\n"))
 
 	return err
 }

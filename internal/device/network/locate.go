@@ -13,6 +13,7 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/device/uniform"
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
 )
 
@@ -530,7 +531,7 @@ func printRows(req *action.Request, rows []row) error {
 		})
 	}
 
-	return printTable(req, table)
+	return uniform.PrintTable(req, table)
 }
 
 func portName(ports map[int]string, port int) string {

@@ -119,7 +119,7 @@ func TestPrintersAlignAndSkipEmptyFields(t *testing.T) {
 
 	want := "PORT    STATUS    SPEED  DESCRIPTION\n" +
 		"1/0/1   up        1000M  Uplink\n" +
-		"1/0/10  disabled         \n" +
+		"1/0/10  disabled\n" +
 		"name: edge\nfirmware: 1.0\nuptime: 3 days\n"
 	if out.String() != want {
 		t.Fatalf("output:\n%q\nwant:\n%q", out.String(), want)

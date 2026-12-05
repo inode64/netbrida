@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/device/uniform"
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
 )
 
@@ -173,7 +174,7 @@ func printGrowth(req *action.Request, list []port, before, after []table, wait t
 		return nil
 	}
 
-	return printTable(req, append(errorHeader(), "IN", "OUT", headDescription), rows)
+	return uniform.PrintTable(req, append([][]string{append(errorHeader(), "IN", "OUT", headDescription)}, rows...))
 }
 
 // errorGrowth shows how much each error counter of the port key grew, and whether any did.

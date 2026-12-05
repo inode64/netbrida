@@ -85,7 +85,7 @@ func TestErrorsListsEthernetPortsOnly(t *testing.T) {
 
 	want := "sw1: 1 of 2 Ethernet ports have errors or discards\n" +
 		"PORT     STATUS  CRC  IN-ERRORS  IN-DISCARDS  OUT-ERRORS  OUT-DISCARDS  DESCRIPTION\n" +
-		"Gi1/0/1  up      0    0          0            0           0             \n" +
+		"Gi1/0/1  up      0    0          0            0           0\n" +
 		"Gi1/0/2  down    17   17         0            0           3             Uplink\n"
 	if output != want || agent.Largest() > getSize {
 		t.Fatalf("errors output = %q, largest GET %d", output, agent.Largest())

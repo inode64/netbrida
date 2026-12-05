@@ -12,6 +12,7 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/device/uniform"
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
 )
 
@@ -620,5 +621,5 @@ func printReport(req *action.Request, report any, rows [][]string) error {
 		return writeJSON(req, report)
 	}
 
-	return printTable(req, rows)
+	return uniform.PrintTable(req, rows)
 }

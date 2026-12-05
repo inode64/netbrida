@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/device/uniform"
 )
 
 // POWER-ETHERNET-MIB (RFC 3621): ports indexed by group and port, the power supply by group, in watts.
@@ -109,7 +110,10 @@ func (f *functions) poe(ctx context.Context, req *action.Request) error {
 		})
 	}
 
-	return printTable(req, []string{"PSE/PORT", "NAME", "POE", headStatus, "CLASS", "WATTS"}, rows)
+	return uniform.PrintTable(
+		req,
+		append([][]string{{"PSE/PORT", "NAME", "POE", headStatus, "CLASS", "WATTS"}}, rows...),
+	)
 }
 
 // standardSupplies reads POWER-ETHERNET-MIB, with the watts of the D-Link table under the same index.
