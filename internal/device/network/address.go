@@ -1,0 +1,252 @@
+package network
+
+import (
+	"bufio"
+	"context"
+	"encoding/hex"
+	"fmt"
+	"net/netip"
+	"os"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/transport/snmpclient"
+)
+
+// ARP tables of IP-MIB: ipNetToPhysical indexed by ifIndex, address type, length and address, and the older
+// ipNetToMedia, IPv4 only, by ifIndex and address.
+const (
+	ipNetToPhysicalPhysAddress = ".1.3.6.1.2.1.4.35.1.4"
+	ipNetToMediaPhysAddress    = ".1.3.6.1.2.1.4.22.1.2"
+	ifHighSpeed                = ".1.3.6.1.2.1.31.1.1.1.15"
+	// localAdministered is the bit of the first octet of a MAC address set by its owner rather than its
+	// maker, as randomized addresses of phones are: no OUI names them.
+	localAdministered = 0x02
+	vendorWidth       = 28
+	megabitsPerGiga   = 1000
+)
+
+// Address types of InetAddressType.
+const (
+	inetIPv4 = "1"
+	inetIPv6 = "2"
+)
+
+var (
+	// ouiHex and ouiPlain read the OUI files of hwdata and ieee-data, whose prefixes come as 00-00-5E (hex)
+	// and again as 00005E (base 16), and of nmap (00005E Name).
+	ouiHex   = regexp.MustCompile(`^([0-9A-Fa-f]{2})-([0-9A-Fa-f]{2})-([0-9A-Fa-f]{2})\s+\(hex\)\s+(.+)$`)
+	ouiPlain = regexp.MustCompile(`^([0-9A-Fa-f]{6})\s+(?:\(base 16\)\s+)?(.+)$`)
+)
+
+// DefaultVendorFiles are the OUI files vendor names come from, the first one present winning: hwdata,
+// ieee-data and nmap.
+func DefaultVendorFiles() []string {
+	return []string{"/usr/share/hwdata/oui.txt", "/usr/share/ieee-data/oui.txt", "/usr/share/nmap/nmap-mac-prefixes"}
+}
+
+// ipQuery reads the ip parameter.
+func ipQuery(value string) (netip.Addr, error) {
+	if value == "" {
+		return netip.Addr{}, nil
+	}
+
+	addr, err := netip.ParseAddr(value)
+	if err != nil {
+		return netip.Addr{}, fmt.Errorf("%w: %q is not an IP address", action.ErrArguments, value)
+	}
+
+	return addr.Unmap(), nil
+}
+
+// arpMAC finds addr in the ARP tables of an agent; empty when they do not hold it.
+func arpMAC(ctx context.Context, client agent, addr netip.Addr) (string, error) {
+	octets := make([]string, 0, len(addr.AsSlice()))
+	for _, octet := range addr.AsSlice() {
+		octets = append(octets, strconv.Itoa(int(octet)))
+	}
+
+	kind := inetIPv4
+	if addr.Is6() {
+		kind = inetIPv6
+	}
+
+	tables := map[string]string{
+		ipNetToPhysicalPhysAddress: "." + kind + "." + strconv.Itoa(len(octets)) + "." + strings.Join(octets, "."),
+	}
+	if addr.Is4() {
+		tables[ipNetToMediaPhysAddress] = "." + strings.Join(octets, ".")
+	}
+
+	for _, root := range []string{ipNetToPhysicalPhysAddress, ipNetToMediaPhysAddress} {
+		suffix, asked := tables[root]
+		if !asked {
+			continue
+		}
+
+		var found string
+
+		err := client.Walk(ctx, root, false, func(variable snmpclient.Variable) error {
+			if mac, ok := macValue(variable); ok && found == "" && strings.HasSuffix(variable.OID, suffix) {
+				found = mac
+			}
+
+			return nil
+		})
+		if err != nil {
+			return "", fmt.Errorf("walk %s: %w", root, err)
+		}
+
+		if found != "" {
+			return found, nil
+		}
+	}
+
+	return "", nil
+}
+
+// macValue reads a MAC address from an octet string, which the agent gives as text when its bytes happen to
+// be printable.
+func macValue(variable snmpclient.Variable) (string, bool) {
+	data := []byte(variable.Value)
+
+	if variable.Type == snmpclient.TagHexString {
+		decoded, err := hex.DecodeString(variable.Value)
+		if err != nil {
+			return "", false
+		}
+
+		data = decoded
+	}
+
+	if len(data) != macOctets || slices.Equal(data, make([]byte, macOctets)) {
+		return "", false
+	}
+
+	octets := make([]string, 0, macOctets)
+	for _, octet := range data {
+		octets = append(octets, fmt.Sprintf("%02x", octet))
+	}
+
+	return strings.Join(octets, ":"), true
+}
+
+// localMAC finds addr among the complete entries of this host's ARP table, a file such as /proc/net/arp;
+// empty when it is not there or the file cannot be read.
+func localMAC(path string, addr netip.Addr) string {
+	if path == "" || !addr.Is4() {
+		return ""
+	}
+
+	data, err := os.ReadFile(path) //nolint:gosec // The ARP table of the kernel, or a test file.
+	if err != nil {
+		return ""
+	}
+
+	// IP address, HW type, flags (0x2 is complete), HW address, mask and device.
+	const columns, complete = 6, "0x2"
+
+	for line := range strings.Lines(string(data)) {
+		fields := strings.Fields(line)
+		if len(fields) == columns && fields[0] == addr.String() && fields[2] == complete {
+			return strings.ToLower(fields[3])
+		}
+	}
+
+	return ""
+}
+
+// vendors names the makers of the OUI prefixes (six hex digits, lower case) from the first of files that
+// can be read; prefixes it does not find are left out.
+func vendors(files, prefixes []string) map[string]string {
+	names := map[string]string{}
+
+	for _, path := range files {
+		file, err := os.Open(path) //nolint:gosec // System OUI files, or test files.
+		if err != nil {
+			continue
+		}
+
+		scanner := bufio.NewScanner(file)
+		for scanner.Scan() && len(names) < len(prefixes) {
+			prefix, name := ouiLine(scanner.Text())
+			if _, known := names[prefix]; !known && slices.Contains(prefixes, prefix) {
+				names[prefix] = name
+			}
+		}
+
+		_ = file.Close() //nolint:errcheck // Read only.
+
+		return names
+	}
+
+	return names
+}
+
+func ouiLine(line string) (string, string) {
+	if match := ouiHex.FindStringSubmatch(line); match != nil {
+		return strings.ToLower(match[1] + match[2] + match[3]), strings.TrimSpace(match[4])
+	}
+
+	if match := ouiPlain.FindStringSubmatch(line); match != nil {
+		return strings.ToLower(match[1]), strings.TrimSpace(match[2])
+	}
+
+	return "", ""
+}
+
+// prefixOf is the OUI of a MAC address written with colons, and whether a maker assigned it.
+func prefixOf(mac string) (string, bool) {
+	digits := strings.ReplaceAll(mac, ":", "")
+	if len(digits) < 2*macOctets {
+		return "", false
+	}
+
+	first, err := strconv.ParseUint(digits[:2], 16, 8)
+	if err != nil || first&localAdministered != 0 {
+		return "", false
+	}
+
+	return digits[:6], true
+}
+
+// vendorOf names the maker of mac, cut to fit a table.
+func vendorOf(names map[string]string, mac string) string {
+	prefix, assigned := prefixOf(mac)
+	if !assigned {
+		return "(local)"
+	}
+
+	name := names[prefix]
+	if name == "" {
+		return "-"
+	}
+
+	if runes := []rune(name); len(runes) > vendorWidth {
+		return string(runes[:vendorWidth])
+	}
+
+	return name
+}
+
+// portState shows the state and speed of an interface, such as up 1G or down.
+func portState(oper, speed string) string {
+	state := map[string]string{"1": "up", "2": "down"}[oper]
+	if state == "" {
+		return "-"
+	}
+
+	megabits, err := strconv.Atoi(speed)
+	if state != "up" || err != nil || megabits <= 0 {
+		return state
+	}
+
+	if megabits >= megabitsPerGiga && megabits%megabitsPerGiga == 0 {
+		return state + " " + strconv.Itoa(megabits/megabitsPerGiga) + "G"
+	}
+
+	return state + " " + strconv.Itoa(megabits) + "M"
+}

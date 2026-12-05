@@ -2,22 +2,80 @@
 package cli
 
 import (
+	"bufio"
+	"cmp"
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"text/tabwriter"
 
+	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/buildinfo"
+	"github.com/inode64/netbrida/internal/catalog"
+	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/mcpserver"
 )
 
 // ErrUsage marks a command line netbrida does not accept.
 var ErrUsage = errors.New("invalid usage")
 
+// configEnv names the configuration file when -c does not.
+const configEnv = "NETBRIDA_CONFIG"
+
+// The commands netbrida takes besides a device name.
+const (
+	commandVersion    = "version"
+	commandHelp       = "help"
+	commandFunctions  = "functions"
+	commandCompletion = "completion"
+	commandDevices    = "devices"
+	commandMCP        = "mcp"
+	commandNet        = "net"
+)
+
+const usageText = `Usage:
+  netbrida [-c FILE] devices [--type TYPE] [--tag TAG]...
+                                             list the configured devices
+  netbrida [-c FILE] functions [TYPE]        list the functions and their parameters
+  netbrida [-c FILE] DEVICE FUNCTION [--PARAM VALUE]...
+                                             run a function on a device
+  netbrida [-c FILE] net FUNCTION [--PARAM VALUE]...
+                                             run a function on the network
+  netbrida [-c FILE] mcp                     serve the functions over MCP on stdin and stdout
+  netbrida completion bash|zsh|fish          print the shell completion script
+  netbrida -version                          print the build identity
+
+The configuration is FILE, else $NETBRIDA_CONFIG, else ` + config.DefaultPath + `.
+A list parameter can be repeated; when a required one is missing it is read from
+standard input, one item per line. DEVICE FUNCTION --help describes a function.
+
+Options:
+`
+
+// IO is where a run reads and writes.
+type IO struct {
+	Stdin          io.Reader
+	Stdout, Stderr io.Writer
+}
+
 // Run executes netbrida with args, which exclude the program name.
-func Run(args []string, stdout, stderr io.Writer) error {
+func Run(ctx context.Context, args []string, streams IO) error {
 	flags := flag.NewFlagSet("netbrida", flag.ContinueOnError)
-	flags.SetOutput(stderr)
+	flags.SetOutput(streams.Stderr)
+	flags.Usage = func() {
+		_, _ = fmt.Fprint(streams.Stderr, usageText) //nolint:errcheck // Usage is best effort.
+
+		flags.PrintDefaults()
+	}
+
 	showVersion := flags.Bool("version", false, "print the build identity and exit")
+	configPath := flags.String("c", "", "configuration file")
 
 	err := flags.Parse(args)
 	if errors.Is(err, flag.ErrHelp) {
@@ -28,17 +86,370 @@ func Run(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("%w: %w", ErrUsage, err)
 	}
 
-	if flags.NArg() > 0 {
-		return fmt.Errorf("%w: unexpected argument %q", ErrUsage, flags.Arg(0))
+	if *showVersion {
+		if flags.NArg() > 0 {
+			return fmt.Errorf("%w: -version takes no arguments", ErrUsage)
+		}
+
+		return printVersion(streams.Stdout)
 	}
 
-	if !*showVersion {
+	if flags.NArg() == 0 {
 		flags.Usage()
 
-		return fmt.Errorf("%w: no action requested", ErrUsage)
+		return fmt.Errorf("%w: no command", ErrUsage)
 	}
 
-	return printVersion(stdout)
+	cat, err := catalog.New()
+	if err != nil {
+		return err
+	}
+
+	command := &command{catalog: cat, streams: streams, configPath: *configPath, args: flags.Args()}
+
+	return command.run(ctx, flags)
+}
+
+type command struct {
+	catalog    *action.Catalog
+	streams    IO
+	configPath string
+	args       []string
+}
+
+func (c *command) run(ctx context.Context, flags *flag.FlagSet) error {
+	switch c.args[0] {
+	case commandVersion:
+		return printVersion(c.streams.Stdout)
+	case commandHelp:
+		flags.SetOutput(c.streams.Stdout)
+		flags.Usage()
+
+		return nil
+	case commandFunctions:
+		return c.functions()
+	case commandCompletion:
+		return printCompletion(c.args[1:], c.streams)
+	case completeCommand:
+		return c.complete(c.args[1:])
+	}
+
+	cfg, err := c.load()
+	if err != nil {
+		return err
+	}
+
+	switch c.args[0] {
+	case commandDevices:
+		return devices(cfg, c.args[1:], c.streams)
+	case commandMCP:
+		if len(c.args) > 1 {
+			return fmt.Errorf("%w: mcp takes no arguments", ErrUsage)
+		}
+
+		return mcpserver.Serve(ctx, cfg, c.catalog, buildinfo.Line())
+	case commandNet:
+		return c.invoke(ctx, cfg, "", c.args[1:])
+	default:
+		return c.invoke(ctx, cfg, c.args[0], c.args[1:])
+	}
+}
+
+func (c *command) load() (*config.Config, error) {
+	path := c.configPath
+	if path == "" {
+		path = os.Getenv(configEnv)
+	}
+
+	if path == "" {
+		path = config.DefaultPath
+	}
+
+	cfg, err := config.Load(path)
+	if err != nil {
+		return nil, err
+	}
+
+	err = c.catalog.CheckFamilies(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+
+	return cfg, nil
+}
+
+func (c *command) invoke(ctx context.Context, cfg *config.Config, device string, rest []string) error {
+	if len(rest) == 0 {
+		return fmt.Errorf("%w: name a function; netbrida functions lists them", ErrUsage)
+	}
+
+	kind := config.KindNetwork
+
+	if device != "" {
+		entry, err := cfg.Device(device)
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrUsage, err)
+		}
+
+		kind = entry.Type
+	}
+
+	spec := c.function(kind, rest[0])
+	if spec == nil {
+		return fmt.Errorf("%w: %s has no function %q; netbrida functions %s lists them", ErrUsage, kind, rest[0], kind)
+	}
+
+	if len(rest) > 1 && (rest[1] == "--help" || rest[1] == "-h") {
+		return describe(c.streams.Stdout, spec, c.catalog.Implementers(kind, spec.Name))
+	}
+
+	args, err := parseArgs(spec.Params, rest[1:], c.streams.Stdin)
+	if err != nil {
+		return err
+	}
+
+	return c.catalog.Run(ctx, &action.Invocation{
+		Progress: nil, Access: nil, Config: cfg, Out: c.streams.Stdout, Args: args, Device: device, Function: spec.Name,
+		Limit: config.LevelAdmin,
+	})
+}
+
+func (c *command) function(kind config.Kind, name string) *action.Spec {
+	for _, spec := range c.catalog.Functions(kind) {
+		if spec.Name == name {
+			return spec
+		}
+	}
+
+	return nil
+}
+
+// parseArgs reads --name value, --name=value and, for switches, --name; dashes and underscores in names
+// are the same.
+func parseArgs(params []action.Param, words []string, stdin io.Reader) (action.Args, error) {
+	args := action.NewArgs()
+
+	for index := 0; index < len(words); index++ {
+		word := words[index]
+		if !strings.HasPrefix(word, "-") {
+			return args, fmt.Errorf("%w: unexpected argument %q", ErrUsage, word)
+		}
+
+		name, value, hasValue := strings.Cut(strings.TrimLeft(word, "-"), "=")
+		name = strings.ReplaceAll(name, "-", "_")
+
+		param, found := findParam(params, name)
+		if !found {
+			return args, fmt.Errorf("%w: unknown parameter --%s", ErrUsage, name)
+		}
+
+		if !hasValue && param.Type != action.Boolean {
+			index++
+			if index >= len(words) {
+				return args, fmt.Errorf("%w: --%s needs a value", ErrUsage, name)
+			}
+
+			value = words[index]
+		}
+
+		err := setArg(args, param, value, hasValue)
+		if err != nil {
+			return args, err
+		}
+	}
+
+	return args, readMissingLines(params, args, stdin)
+}
+
+func findParam(params []action.Param, name string) (action.Param, bool) {
+	for _, param := range params {
+		if param.Name == name {
+			return param, true
+		}
+	}
+
+	return action.Param{Name: "", Description: "", Type: action.String, Required: false}, false
+}
+
+func setArg(args action.Args, param action.Param, value string, hasValue bool) error {
+	switch param.Type {
+	case action.Boolean:
+		enabled := true
+
+		if hasValue {
+			var err error
+
+			enabled, err = strconv.ParseBool(value)
+			if err != nil {
+				return fmt.Errorf("%w: --%s takes true or false", ErrUsage, param.Name)
+			}
+		}
+
+		args.Set(param.Name, enabled)
+	case action.Integer:
+		number, err := strconv.Atoi(value)
+		if err != nil {
+			return fmt.Errorf("%w: --%s takes a whole number", ErrUsage, param.Name)
+		}
+
+		args.Set(param.Name, number)
+	case action.Lines:
+		args.Set(param.Name, append(args.Lines(param.Name), value))
+	case action.String:
+		args.Set(param.Name, value)
+	}
+
+	return nil
+}
+
+// readMissingLines reads the first required list that the command line left out from standard input.
+func readMissingLines(params []action.Param, args action.Args, stdin io.Reader) error {
+	for _, param := range params {
+		if param.Type != action.Lines || !param.Required || args.Has(param.Name) {
+			continue
+		}
+
+		var lines []string
+
+		scanner := bufio.NewScanner(stdin)
+		for scanner.Scan() {
+			if line := strings.TrimRight(scanner.Text(), "\r"); strings.TrimSpace(line) != "" {
+				lines = append(lines, line)
+			}
+		}
+
+		err := scanner.Err()
+		if err != nil {
+			return fmt.Errorf("read --%s from standard input: %w", param.Name, err)
+		}
+
+		if len(lines) > 0 {
+			args.Set(param.Name, lines)
+		}
+
+		return nil
+	}
+
+	return nil
+}
+
+// deviceFilters are the parameters of the devices command.
+func deviceFilters() []action.Param {
+	return []action.Param{
+		{Name: "type", Description: "Only devices of this type.", Type: action.String, Required: false},
+		{Name: "tag", Description: "Only devices with every one of these tags.", Type: action.Lines, Required: false},
+	}
+}
+
+func devices(cfg *config.Config, words []string, streams IO) error {
+	args, err := parseArgs(deviceFilters(), words, streams.Stdin)
+	if err != nil {
+		return err
+	}
+
+	kind := config.Kind(args.String("type"))
+	if kind != "" && !slices.Contains(config.Kinds(), kind) {
+		return fmt.Errorf("%w: type %q is not one of %v", ErrUsage, kind, config.Kinds())
+	}
+
+	table := tabwriter.NewWriter(streams.Stdout, 0, 0, 2, ' ', 0) //nolint:mnd // Two spaces between columns.
+
+	_, err = fmt.Fprintln(table, "NAME\tTYPE\tFAMILY\tADDRESS\tMCP\tTAGS\tDESCRIPTION")
+
+	for _, name := range cfg.Names() {
+		if err != nil {
+			break
+		}
+
+		device, lookupErr := cfg.Device(name)
+		if lookupErr != nil {
+			return lookupErr
+		}
+
+		if kind != "" && device.Type != kind || !device.Tagged(args.Lines("tag")) {
+			continue
+		}
+
+		family := cmp.Or(device.Family, "(detected)")
+		tags := cmp.Or(strings.Join(device.Tags, ","), "-")
+
+		_, err = fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", name, device.Type, family, device.Address,
+			cfg.Access(device), tags, device.Description)
+	}
+
+	if err == nil {
+		err = table.Flush()
+	}
+
+	if err != nil {
+		return fmt.Errorf("write devices: %w", err)
+	}
+
+	return nil
+}
+
+func (c *command) functions() error {
+	kinds := append(config.Kinds(), config.KindNetwork)
+
+	if len(c.args) > 1 {
+		kinds = []config.Kind{config.Kind(c.args[1])}
+	}
+
+	for _, kind := range kinds {
+		for _, spec := range c.catalog.Functions(kind) {
+			err := describe(c.streams.Stdout, spec, c.catalog.Implementers(kind, spec.Name))
+			if err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
+}
+
+func describe(out io.Writer, spec *action.Spec, families []string) error {
+	text := fmt.Appendf(nil, "%s %s (%s access", spec.Kind, spec.Name, spec.Level)
+	if top := spec.Top(); top != spec.Level {
+		text = fmt.Appendf(text, ", %s to change", top)
+	}
+
+	if len(families) > 0 && spec.Kind != config.KindNetwork {
+		text = fmt.Appendf(text, "; %s", strings.Join(families, ", "))
+	}
+
+	text = fmt.Appendf(text, ")\n    %s\n", spec.Summary)
+
+	for _, param := range spec.Params {
+		required := ""
+		if param.Required {
+			required = " (required)"
+		}
+
+		text = fmt.Appendf(text, "    --%s %s%s: %s\n", strings.ReplaceAll(param.Name, "_", "-"),
+			typeName(param.Type), required, param.Description)
+	}
+
+	_, err := out.Write(append(text, '\n'))
+	if err != nil {
+		return fmt.Errorf("write functions: %w", err)
+	}
+
+	return nil
+}
+
+func typeName(kind action.ParamType) string {
+	switch kind {
+	case action.Integer:
+		return "NUMBER"
+	case action.Boolean:
+		return "[=true|false]"
+	case action.Lines:
+		return "LINE..."
+	case action.String:
+		return "TEXT"
+	}
+
+	return ""
 }
 
 func printVersion(stdout io.Writer) error {

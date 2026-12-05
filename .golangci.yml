@@ -25,8 +25,53 @@ linters:
             - $all
           allow:
             - $gostd
+            - github.com/gosnmp/gosnmp$
+            - github.com/jlaffaye/ftp$
+            - github.com/modelcontextprotocol/go-sdk/mcp$
+            - go.yaml.in/yaml/v3$
+            - golang.org/x/crypto/ssh$
             - github.com/inode64/netbrida$
             - github.com/inode64/netbrida/
+        mcp-adapter:
+          list-mode: lax
+          files:
+            - $all
+            - '!**/internal/mcpserver/*.go'
+          deny:
+            - pkg: github.com/modelcontextprotocol/go-sdk
+              desc: Keep the MCP SDK in internal/mcpserver.
+        yaml-adapter:
+          list-mode: lax
+          files:
+            - $all
+            - '!**/internal/config/*.go'
+          deny:
+            - pkg: go.yaml.in/yaml
+              desc: Read and write the configuration through internal/config.
+        ssh-adapter:
+          list-mode: lax
+          files:
+            - $all
+            - '!**/internal/transport/sshclient/*.go'
+          deny:
+            - pkg: golang.org/x/crypto/ssh
+              desc: Use internal/transport/sshclient instead of the SSH library.
+        ftp-adapter:
+          list-mode: lax
+          files:
+            - $all
+            - '!**/internal/transport/ftpclient/*.go'
+          deny:
+            - pkg: github.com/jlaffaye/ftp
+              desc: Use internal/transport/ftpclient instead of the FTP library.
+        snmp-adapter:
+          list-mode: lax
+          files:
+            - $all
+            - '!**/internal/transport/snmpclient/*.go'
+          deny:
+            - pkg: github.com/gosnmp/gosnmp
+              desc: Use internal/transport/snmpclient instead of the SNMP library.
     errcheck:
       check-type-assertions: true
       check-blank: true

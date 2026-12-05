@@ -1,0 +1,11 @@
+ System Description   - JetStream 24-Port Gigabit L2+ Managed Switch with 4 SFP Slots
+ System Name          - SW1
+ System Location      - Rack 1
+ Contact Information  - www.tp-link.com
+ Hardware Version     - TL-SG3428 2.0
+ Software Version     - 2.0.11 Build 20230602 Rel.76586
+ Bootloader Version   - TP-LINK  BOOTUTIL(v1.0.0)
+ Mac Address          - 00-00-5E-00-53-01
+ System Time          - 2026-12-04 21:18:37
+ Running Time         - 5 day - 23 hour - 52 min - 5 sec
+

@@ -1,0 +1,410 @@
+// Package sshclient opens SSH sessions to device consoles: an interactive shell fed one command at a time,
+// a single command, and legacy SCP copies.
+package sshclient
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"path"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+)
+
+const (
+	port           = "22"
+	connectTimeout = 8 * time.Second
+	terminalWidth  = 200
+	terminalHeight = 50
+	fileMode       = 0o644
+	closePause     = 2 * time.Second
+	statusOK       = 0
+	statusWarning  = 1
+)
+
+// ErrSCP reports a refused or malformed SCP exchange.
+var ErrSCP = errors.New("scp failed")
+
+// ErrAuth marks a login the server refused, as opposed to a network or protocol failure.
+var ErrAuth = errors.New("ssh login refused")
+
+// ClientVersion is the identification netbrida sends to SSH servers.
+const ClientVersion = "SSH-2.0-netbrida"
+
+// Options are the credentials and algorithm overrides for one device.
+type Options struct {
+	User, Password string
+	// HostKeyAlgorithms replaces the default list, which adds ssh-rsa to the secure algorithms because many
+	// devices only have an RSA key; a device that closes when offered the full list may need ssh-rsa alone.
+	HostKeyAlgorithms []string
+	KeyExchanges      []string
+	Ciphers           []string
+}
+
+// Client is an authenticated connection.
+type Client struct {
+	client *ssh.Client
+}
+
+// Dial connects to host and logs in with the password, also answering keyboard-interactive prompts with it.
+// Device host keys are not verified: they change with every reset and nothing records them.
+func Dial(ctx context.Context, host string, options *Options) (*Client, error) {
+	return dial(ctx, net.JoinHostPort(host, port), options)
+}
+
+func dial(ctx context.Context, address string, options *Options) (*Client, error) {
+	config := new(ssh.ClientConfig)
+	config.User = options.User
+	config.Auth = []ssh.AuthMethod{
+		ssh.Password(options.Password),
+		ssh.KeyboardInteractive(func(_, _ string, questions []string, _ []bool) ([]string, error) {
+			answers := make([]string, len(questions))
+			for index := range answers {
+				answers[index] = options.Password
+			}
+
+			return answers, nil
+		}),
+	}
+	// The cryptlib server of APC NMC cards drops the handshake when the client calls itself exactly
+	// "SSH-2.0-Go", the library default; any other name works.
+	config.ClientVersion = ClientVersion
+	config.HostKeyCallback = ssh.InsecureIgnoreHostKey() //nolint:gosec // See the function comment.
+	config.HostKeyAlgorithms = options.HostKeyAlgorithms
+	config.Timeout = connectTimeout
+
+	if len(config.HostKeyAlgorithms) == 0 {
+		config.HostKeyAlgorithms = slices.Concat(ssh.SupportedAlgorithms().HostKeys, []string{ssh.KeyAlgoRSA})
+	}
+
+	config.KeyExchanges = options.KeyExchanges
+	config.Ciphers = options.Ciphers
+
+	dialer := new(net.Dialer)
+	dialer.Timeout = connectTimeout
+
+	conn, err := dialer.DialContext(ctx, "tcp", address)
+	if err != nil {
+		return nil, fmt.Errorf("ssh %s: %w", address, err)
+	}
+
+	clientConn, channels, requests, err := ssh.NewClientConn(conn, address, config)
+	if err != nil {
+		_ = conn.Close() //nolint:errcheck // The handshake error is the one to report.
+
+		// x/crypto/ssh reports a refused login only in the text of its error.
+		if strings.Contains(err.Error(), "unable to authenticate") {
+			return nil, fmt.Errorf("ssh %s: %w: %w", address, ErrAuth, err)
+		}
+
+		return nil, fmt.Errorf("ssh %s: %w", address, err)
+	}
+
+	return &Client{client: ssh.NewClient(clientConn, channels, requests)}, nil
+}
+
+// Alive sends a keepalive request, as ssh -o ServerAliveInterval does, and reports whether the server
+// answered before ctx ended; a connection the server dropped without telling is closed.
+func (c *Client) Alive(ctx context.Context) bool {
+	answered := make(chan error, 1)
+
+	go func() {
+		// Any reply counts, a refusal of the request included: only a dead connection gives none.
+		_, _, err := c.client.SendRequest("keepalive@openssh.com", true, nil)
+		answered <- err
+	}()
+
+	select {
+	case err := <-answered:
+		return err == nil
+	case <-ctx.Done():
+		_ = c.Close() //nolint:errcheck // The connection is given up.
+
+		return false
+	}
+}
+
+// Close ends the connection.
+func (c *Client) Close() error {
+	err := c.client.Close()
+	if err != nil && !errors.Is(err, net.ErrClosed) {
+		return fmt.Errorf("close ssh: %w", err)
+	}
+
+	return nil
+}
+
+// Shell opens a terminal, as ssh -tt does, waits initial, sends each command followed by CR LF and pause, and
+// returns the transcript without carriage returns. The session is closed after a last pause: consoles that
+// never send an exit status are not an error.
+func (c *Client) Shell(ctx context.Context, commands []string, initial, pause time.Duration) (string, error) {
+	session, err := c.client.NewSession()
+	if err != nil {
+		return "", fmt.Errorf("ssh session: %w", err)
+	}
+
+	defer session.Close() //nolint:errcheck // Closed on purpose; the transcript is the result.
+
+	var output buffer
+
+	session.Stdout = &output
+	session.Stderr = &output
+
+	stdin, err := session.StdinPipe()
+	if err != nil {
+		return "", fmt.Errorf("ssh stdin: %w", err)
+	}
+
+	err = session.RequestPty("vt100", terminalHeight, terminalWidth, ssh.TerminalModes{})
+	if err != nil {
+		return "", fmt.Errorf("ssh terminal: %w", err)
+	}
+
+	err = session.Shell()
+	if err != nil {
+		return "", fmt.Errorf("ssh shell: %w", err)
+	}
+
+	err = sleep(ctx, initial)
+
+	for _, command := range commands {
+		if err != nil {
+			break
+		}
+
+		_, err = io.WriteString(stdin, command+"\r\n")
+		if err == nil {
+			err = sleep(ctx, pause)
+		}
+	}
+
+	if err == nil {
+		err = sleep(ctx, closePause)
+	}
+
+	return strings.ReplaceAll(output.String(), "\r", ""), err
+}
+
+// Run executes command without a terminal, with stdin as its input, and returns its output and errors.
+func (c *Client) Run(command string, stdin io.Reader) (string, error) {
+	session, err := c.client.NewSession()
+	if err != nil {
+		return "", fmt.Errorf("ssh session: %w", err)
+	}
+
+	defer session.Close() //nolint:errcheck // Run has finished with the session.
+
+	var output buffer
+
+	session.Stdout = &output
+	session.Stderr = &output
+	session.Stdin = stdin
+
+	err = session.Run(command)
+	if err != nil {
+		return output.String(), fmt.Errorf("ssh %q: %w", command, err)
+	}
+
+	return output.String(), nil
+}
+
+// Get copies remote into out with the legacy SCP protocol, as scp -O does, and returns its size. Some
+// devices end the transfer with a failure status even after sending the whole file, which the caller
+// judges by the size.
+func (c *Client) Get(remote string, out io.Writer) (int64, error) {
+	session, stdin, reader, err := c.scp("scp -f " + quote(remote))
+	if err != nil {
+		return 0, err
+	}
+
+	defer session.Close() //nolint:errcheck // The copy result is what matters.
+
+	_, err = stdin.Write([]byte{statusOK})
+	if err != nil {
+		return 0, fmt.Errorf("scp request: %w", err)
+	}
+
+	header, err := reader.ReadString('\n')
+	if err != nil {
+		return 0, fmt.Errorf("scp header: %w", err)
+	}
+
+	size, err := parseHeader(header)
+	if err != nil {
+		return 0, err
+	}
+
+	_, err = stdin.Write([]byte{statusOK})
+	if err != nil {
+		return 0, fmt.Errorf("scp request: %w", err)
+	}
+
+	copied, err := io.CopyN(out, reader, size)
+	if err != nil {
+		return copied, fmt.Errorf("scp data: %w", err)
+	}
+
+	// The status after the data and the exit status are informative only; see the function comment.
+	_, _ = reader.ReadByte()             //nolint:errcheck // See above.
+	_, _ = stdin.Write([]byte{statusOK}) //nolint:errcheck // See above.
+	_ = stdin.Close()                    //nolint:errcheck // See above.
+	_ = session.Wait()                   //nolint:errcheck // See above.
+
+	return copied, nil
+}
+
+// Put copies size bytes of source to remote with the legacy SCP protocol.
+func (c *Client) Put(remote string, source io.Reader, size int64) error {
+	session, stdin, reader, err := c.scp("scp -t " + quote(remote))
+	if err != nil {
+		return err
+	}
+
+	defer session.Close() //nolint:errcheck // The copy result is what matters.
+
+	err = status(reader)
+	if err == nil {
+		_, err = fmt.Fprintf(stdin, "C%04o %d %s\n", fileMode, size, path.Base(remote))
+	}
+
+	if err == nil {
+		err = status(reader)
+	}
+
+	if err == nil {
+		_, err = io.CopyN(stdin, source, size)
+	}
+
+	if err == nil {
+		_, err = stdin.Write([]byte{statusOK})
+	}
+
+	if err == nil {
+		err = status(reader)
+	}
+
+	if err != nil {
+		return fmt.Errorf("scp put %s: %w", remote, err)
+	}
+
+	_ = stdin.Close()  //nolint:errcheck // The device confirmed the data; see Get.
+	_ = session.Wait() //nolint:errcheck // See Get.
+
+	return nil
+}
+
+func (c *Client) scp(command string) (*ssh.Session, io.WriteCloser, *bufio.Reader, error) {
+	session, err := c.client.NewSession()
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("ssh session: %w", err)
+	}
+
+	stdin, err := session.StdinPipe()
+	if err == nil {
+		var stdout io.Reader
+
+		stdout, err = session.StdoutPipe()
+		if err == nil {
+			err = session.Start(command)
+			if err == nil {
+				return session, stdin, bufio.NewReader(stdout), nil
+			}
+		}
+	}
+
+	_ = session.Close() //nolint:errcheck // The setup error is the one to report.
+
+	return nil, nil, nil, fmt.Errorf("start %s: %w", command, err)
+}
+
+func status(reader *bufio.Reader) error {
+	code, err := reader.ReadByte()
+	if err != nil {
+		return fmt.Errorf("scp status: %w", err)
+	}
+
+	if code == statusOK {
+		return nil
+	}
+
+	message, _ := reader.ReadString('\n') //nolint:errcheck // The status code already reports the failure.
+
+	return fmt.Errorf("%w: %s", ErrSCP, strings.TrimSpace(message))
+}
+
+func parseHeader(header string) (int64, error) {
+	if header != "" && (header[0] == statusWarning || header[0] == statusWarning+1) {
+		return 0, fmt.Errorf("%w: %s", ErrSCP, strings.TrimSpace(header[1:]))
+	}
+
+	fields := strings.Fields(header)
+	if len(fields) < 3 || !strings.HasPrefix(fields[0], "C") {
+		return 0, fmt.Errorf("%w: unexpected header %q", ErrSCP, strings.TrimSpace(header))
+	}
+
+	size, err := strconv.ParseInt(fields[1], 10, 64)
+	if err != nil || size < 0 {
+		return 0, fmt.Errorf("%w: bad size in %q", ErrSCP, strings.TrimSpace(header))
+	}
+
+	return size, nil
+}
+
+var plainPath = regexp.MustCompile(`^[A-Za-z0-9._/][A-Za-z0-9._/-]*$`)
+
+// quote leaves a plain path bare, as OpenSSH scp sends it: APC NMC cards do not parse shell quotes and look
+// for a file named with them. Other paths are quoted for a shell.
+func quote(text string) string {
+	if plainPath.MatchString(text) {
+		return text
+	}
+
+	return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'"
+}
+
+func sleep(ctx context.Context, wait time.Duration) error {
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("ssh session: %w", ctx.Err())
+	}
+}
+
+// buffer is a bytes.Buffer safe for the concurrent writes of stdout and stderr.
+type buffer struct {
+	data bytes.Buffer
+	mu   sync.Mutex
+}
+
+func (b *buffer) Write(data []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	n, err := b.data.Write(data)
+	if err != nil {
+		return n, fmt.Errorf("buffer: %w", err)
+	}
+
+	return n, nil
+}
+
+func (b *buffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.data.String()
+}

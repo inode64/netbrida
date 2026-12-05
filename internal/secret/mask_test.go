@@ -1,0 +1,62 @@
+package secret_test
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"testing"
+
+	"github.com/inode64/netbrida/internal/secret"
+)
+
+func TestMaskerHidesSecretsSplitAcrossWrites(t *testing.T) {
+	t.Parallel()
+
+	var out bytes.Buffer
+
+	masker := secret.NewMasker(&out)
+	masker.Add("S3cr3tPass", "<PASSWORD>")
+	masker.Add("S3cr3tPassword", "<OTHER>")
+	masker.Add("ab", "<SHORT>")
+
+	for _, chunk := range []string{"user admin password S3cr", "3tPass\nnext S3cr3tPassword", " end"} {
+		_, err := masker.Write([]byte(chunk))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	err := masker.Flush()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := out.String()
+	if strings.Contains(got, "S3cr3t") || got != "user admin password <PASSWORD>\nnext <OTHER> end" {
+		t.Fatalf("masked output = %q", got)
+	}
+
+	if masker.Mask("cab") != "cab" {
+		t.Fatal("a value shorter than three characters was masked")
+	}
+}
+
+var errTest = errors.New("request failed")
+
+func TestMaskerErrorKeepsTheChain(t *testing.T) {
+	t.Parallel()
+
+	masker := secret.NewMasker(io.Discard)
+	masker.Add("p@ss word", "<PASSWORD>")
+
+	err := masker.Error(fmt.Errorf("GET /x?pwd=p%%40ss+word: %w", errTest))
+	if err.Error() != "GET /x?pwd=<PASSWORD>: request failed" || !errors.Is(err, errTest) {
+		t.Fatalf("masked error = %q, chain kept %v", err, errors.Is(err, errTest))
+	}
+
+	if masker.Error(nil) != nil || !errors.Is(masker.Error(errTest), errTest) {
+		t.Fatal("Error changes errors without secrets")
+	}
+}

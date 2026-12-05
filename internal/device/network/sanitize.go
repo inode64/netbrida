@@ -1,0 +1,205 @@
+package network
+
+import (
+	"bytes"
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+
+	"github.com/inode64/netbrida/internal/backups"
+
+	"github.com/inode64/netbrida/internal/action"
+)
+
+// ErrPrivate reports a sanitized walk that still matches a forbidden expression.
+var ErrPrivate = errors.New("private data left")
+
+const hexPrefix = "hex:"
+
+// rules turn a private walk into a public fixture.
+type rules struct {
+	// Set fixes values by OID, such as sysName, sysContact or serial numbers.
+	Set map[string]string `json:"set"`
+	// Keep lists the OID prefixes kept; empty keeps everything.
+	Keep []string `json:"keep"`
+	// Drop lists prefixes dropped among the kept ones, such as ARP, routes or sessions.
+	Drop []string `json:"drop"`
+	// Replace holds [old, new] pairs for OIDs and values. In hexadecimal values the pair also applies
+	// hex-encoded, and pairs written hex:aabbcc are searched as raw hexadecimal.
+	Replace [][]string `json:"replace"`
+	// Forbid holds expressions that must not match the result, case insensitively.
+	Forbid []string `json:"forbid"`
+}
+
+func parseRules(data []byte) (*rules, error) {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+
+	parsed := new(rules)
+
+	err := decoder.Decode(parsed)
+	if err != nil {
+		return nil, fmt.Errorf("%w: rules: %w", action.ErrArguments, err)
+	}
+
+	for _, pair := range parsed.Replace {
+		if len(pair) != 2 { //nolint:mnd // A pair.
+			return nil, fmt.Errorf("%w: rules: each replace entry is [old, new]", action.ErrArguments)
+		}
+	}
+
+	parsed.Keep = trimDots(parsed.Keep)
+	parsed.Drop = trimDots(parsed.Drop)
+
+	set := make(map[string]string, len(parsed.Set))
+	for oid, value := range parsed.Set {
+		set[strings.TrimPrefix(oid, ".")] = value
+	}
+
+	parsed.Set = set
+
+	return parsed, nil
+}
+
+func trimDots(prefixes []string) []string {
+	trimmed := make([]string, 0, len(prefixes))
+	for _, prefix := range prefixes {
+		trimmed = append(trimmed, strings.TrimPrefix(prefix, "."))
+	}
+
+	return trimmed
+}
+
+// under reports whether oid is prefix or below it; an empty prefix covers everything.
+func under(oid string, prefixes []string) bool {
+	for _, prefix := range prefixes {
+		if prefix == "" || oid == prefix || strings.HasPrefix(oid, prefix+".") {
+			return true
+		}
+	}
+
+	return false
+}
+
+func (r *rules) replace(text string, isHex bool) string {
+	for _, pair := range r.Replace {
+		previous, next := pair[0], pair[1]
+
+		switch {
+		case isHex && strings.HasPrefix(previous, hexPrefix):
+			previous, next = strings.TrimPrefix(previous, hexPrefix), strings.TrimPrefix(next, hexPrefix)
+		case isHex:
+			previous, next = hex.EncodeToString([]byte(previous)), hex.EncodeToString([]byte(next))
+		case strings.HasPrefix(previous, hexPrefix):
+			continue
+		}
+
+		text = strings.ReplaceAll(text, previous, next)
+	}
+
+	return text
+}
+
+// sanitize applies the rules to the snmprec lines and refuses a result that still matches a forbidden
+// expression.
+func sanitize(lines []string, rules *rules) (string, int, error) {
+	output := map[string]string{}
+
+	for number, line := range lines {
+		fields := strings.SplitN(line, "|", 3) //nolint:mnd // OID, type and value.
+		if len(fields) != 3 {                  //nolint:mnd // OID, type and value.
+			return "", 0, fmt.Errorf("%w: line %d is not OID|type|value", action.ErrArguments, number+1)
+		}
+
+		oid, tag, value := fields[0], fields[1], fields[2]
+		if (len(rules.Keep) > 0 && !under(oid, rules.Keep)) || under(oid, rules.Drop) {
+			continue
+		}
+
+		oid = rules.replace(oid, false)
+
+		fixed, isSet := rules.Set[oid]
+		if !isSet {
+			fixed = rules.replace(value, tag == "4x")
+		}
+
+		output[oid] = oid + "|" + tag + "|" + fixed
+	}
+
+	text := sortedLines(output)
+
+	var matched []string
+
+	for _, expression := range rules.Forbid {
+		pattern, err := regexp.Compile("(?i)" + expression)
+		if err != nil {
+			return "", 0, fmt.Errorf("%w: forbid %q: %w", action.ErrArguments, expression, err)
+		}
+
+		if pattern.MatchString(text) {
+			matched = append(matched, expression)
+		}
+	}
+
+	if len(matched) > 0 {
+		return "", 0, fmt.Errorf("%w: %q still match; nothing written", ErrPrivate, matched)
+	}
+
+	return text, len(output), nil
+}
+
+func (f *functions) sanitizeSpec() *action.Spec {
+	return spec("sanitize", "Make a public fixture from a private snmprec of the backups directory: keep and "+
+		"drop OID prefixes, replace text in OIDs and values (also hex-encoded in hexadecimal values), fix "+
+		"values by OID, and refuse to write when a forbidden expression still matches.", f.sanitize,
+		param("input", action.String, true, "snmprec file in the backups directory."),
+		param("output", action.String, true, "Fixture file to create there."),
+		param("rules", action.String, true, `JSON rules, or the name of a .json file in the backups directory: `+
+			`{"keep": [OID prefixes, default all], "drop": [prefixes], "replace": [[old, new]], `+
+			`"set": {OID: value}, "forbid": [expressions]}.`))
+}
+
+func (*functions) sanitize(_ context.Context, req *action.Request) error {
+	files, err := backups.Open(req)
+	if err != nil {
+		return err
+	}
+
+	defer files.Close() //nolint:errcheck // Nothing was written through the root itself.
+
+	source := []byte(req.Args.String("rules"))
+	if !strings.HasPrefix(strings.TrimSpace(string(source)), "{") {
+		source, err = files.Read(string(source))
+		if err != nil {
+			return err
+		}
+	}
+
+	parsed, err := parseRules(source)
+	if err != nil {
+		return err
+	}
+
+	data, err := files.Read(req.Args.String("input"))
+	if err != nil {
+		return err
+	}
+
+	text, count, err := sanitize(textLines(data), parsed)
+	if err != nil {
+		return err
+	}
+
+	path, err := files.Create(req.Args.String("output"), []byte(text))
+	if err != nil {
+		return err
+	}
+
+	req.Printf("%d lines -> %s", count, path)
+
+	return nil
+}

@@ -1,0 +1,192 @@
+package action
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"math"
+	"strings"
+)
+
+// ParamType is the type of a function parameter.
+type ParamType int
+
+// Parameter types.
+const (
+	// String is free text, such as a name or a file path.
+	String ParamType = iota
+	// Integer is a whole number.
+	Integer
+	// Boolean is a switch; on the command line, a flag without a value.
+	Boolean
+	// Lines is a list of strings, such as console commands; the command line reads it from standard input.
+	Lines
+)
+
+// Param is one parameter of a function.
+type Param struct {
+	Name        string
+	Description string
+	Type        ParamType
+	Required    bool
+}
+
+// Args holds the parameter values of one run.
+type Args struct {
+	values map[string]any
+}
+
+// NewArgs returns an empty set of values.
+func NewArgs() Args { return Args{values: map[string]any{}} }
+
+// Set stores a value.
+func (a Args) Set(name string, value any) { a.values[name] = value }
+
+// Has reports whether name was given.
+func (a Args) Has(name string) bool {
+	_, found := a.values[name]
+
+	return found
+}
+
+// String returns a text value, empty when absent.
+func (a Args) String(name string) string {
+	value, _ := a.values[name].(string) //nolint:errcheck // A missing value reads as empty.
+
+	return value
+}
+
+// Int returns a number, zero when absent.
+func (a Args) Int(name string) int {
+	value, _ := a.values[name].(int) //nolint:errcheck // A missing value reads as zero.
+
+	return value
+}
+
+// Bool returns a switch, false when absent.
+func (a Args) Bool(name string) bool {
+	value, _ := a.values[name].(bool) //nolint:errcheck // A missing value reads as false.
+
+	return value
+}
+
+// Lines returns a list, empty when absent.
+func (a Args) Lines(name string) []string {
+	value, _ := a.values[name].([]string) //nolint:errcheck // A missing value reads as empty.
+
+	return value
+}
+
+// Check verifies that every required parameter was given and that no unknown one was.
+func (s *Spec) Check(args Args) error {
+	for _, param := range s.Params {
+		if param.Required && !args.Has(param.Name) {
+			return fmt.Errorf("%w: %s needs %s", ErrArguments, s.Name, param.Name)
+		}
+	}
+
+	for name := range args.values {
+		if !s.hasParam(name) {
+			return fmt.Errorf("%w: %s has no parameter %s", ErrArguments, s.Name, name)
+		}
+	}
+
+	return nil
+}
+
+func (s *Spec) hasParam(name string) bool {
+	for _, param := range s.Params {
+		if param.Name == name {
+			return true
+		}
+	}
+
+	return false
+}
+
+// DecodeJSON reads MCP arguments, a JSON object, for params; device is skipped, the caller reads it.
+func DecodeJSON(params []Param, raw json.RawMessage) (Args, error) {
+	args := NewArgs()
+
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return args, nil
+	}
+
+	var object map[string]json.RawMessage
+
+	err := json.Unmarshal(raw, &object)
+	if err != nil {
+		return args, fmt.Errorf("%w: arguments must be a JSON object: %w", ErrArguments, err)
+	}
+
+	for _, param := range params {
+		value, given := object[param.Name]
+		if !given || string(value) == "null" {
+			continue
+		}
+
+		decoded, err := decodeValue(param, value)
+		if err != nil {
+			return args, err
+		}
+
+		args.Set(param.Name, decoded)
+	}
+
+	return args, nil
+}
+
+func decodeValue(param Param, raw json.RawMessage) (any, error) {
+	switch param.Type {
+	case String:
+		var text string
+
+		err := decodeInto(param, raw, &text)
+
+		return text, err
+	case Integer:
+		var number float64
+
+		err := decodeInto(param, raw, &number)
+		if err != nil {
+			return 0, err
+		}
+
+		if number != math.Trunc(number) || math.Abs(number) > math.MaxInt32 {
+			return 0, fmt.Errorf("%w: %s must be a whole number", ErrArguments, param.Name)
+		}
+
+		return int(number), nil
+	case Boolean:
+		var flag bool
+
+		err := decodeInto(param, raw, &flag)
+
+		return flag, err
+	case Lines:
+		var lines []string
+
+		err := decodeInto(param, raw, &lines)
+		if err != nil {
+			var text string
+			if json.Unmarshal(raw, &text) != nil {
+				return nil, err
+			}
+
+			lines = strings.Split(strings.TrimRight(text, "\n"), "\n")
+		}
+
+		return lines, nil
+	default:
+		return nil, fmt.Errorf("%w: %s has an unknown type", ErrArguments, param.Name)
+	}
+}
+
+func decodeInto(param Param, raw json.RawMessage, target any) error {
+	err := json.Unmarshal(raw, target)
+	if err != nil {
+		return fmt.Errorf("%w: %s: %w", ErrArguments, param.Name, err)
+	}
+
+	return nil
+}

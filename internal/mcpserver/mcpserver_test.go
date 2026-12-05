@@ -1,0 +1,324 @@
+package mcpserver_test
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/mcpserver"
+)
+
+func echo(_ context.Context, req *action.Request) error {
+	req.Printf("%s %s %v", req.Name, req.Args.String(textParam), req.Args.Lines("items"))
+
+	return nil
+}
+
+const (
+	textParam   = "text"
+	deviceKey   = "device"
+	readDevice  = "sw-read"
+	writeDevice = "sw-write"
+	showName    = "show"
+	showTool    = "switch_show"
+)
+
+func testCatalog(t *testing.T) *action.Catalog {
+	t.Helper()
+
+	params := []action.Param{
+		{Name: textParam, Description: "Text.", Type: action.String, Required: true},
+		{Name: "items", Description: "Items.", Type: action.Lines, Required: false},
+	}
+
+	catalog, err := action.NewCatalog([]action.Kind{
+		{Resolve: nil, Kind: config.KindSwitch, Families: []string{"fam-a", "fam-b"}},
+	}, []*action.Spec{
+		{
+			Run: echo, Kind: config.KindSwitch, Name: showName, Summary: "Show.", Families: nil, Params: params,
+			Change: nil, Level: config.LevelRead,
+		},
+		{
+			Run: echo, Kind: config.KindSwitch, Name: "reboot", Summary: "Reboot.", Families: nil, Params: nil,
+			Change: nil, Level: config.LevelAdmin,
+		},
+		{
+			Run: echo, Kind: config.KindSwitch, Name: "save", Summary: "Save.", Families: []string{"fam-b"},
+			Params: nil, Change: nil, Level: config.LevelWrite,
+		},
+		{
+			Run: echo, Kind: config.KindNetwork, Name: "sweep", Summary: "Sweep.", Families: nil, Params: params,
+			Change: nil, Level: config.LevelRead,
+		},
+		{
+			Run: echo, Kind: config.KindSwitch, Name: "led", Summary: "LED.", Families: nil, Params: params,
+			Level: config.LevelRead, Change: &action.Change{
+				Asked: func(args action.Args) bool { return args.String(textParam) != showName },
+				Level: config.LevelWrite,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return catalog
+}
+
+func connect(t *testing.T) *mcp.ClientSession {
+	t.Helper()
+
+	return connectWith(t, nil)
+}
+
+func connectWith(t *testing.T, options *mcp.ClientOptions) *mcp.ClientSession {
+	t.Helper()
+
+	cfg, err := config.Parse([]byte(`global:
+  user: admin
+  password: Secret123
+  mcp:
+    access: read
+devices:
+  sw-write:
+    address: 192.0.2.1
+    type: switch
+    family: fam-a
+    mcp:
+      access: write
+  sw-read:
+    address: 192.0.2.2
+    type: switch
+    family: fam-b
+  sw-hidden:
+    address: 192.0.2.3
+    type: switch
+    family: fam-a
+    mcp:
+      access: none
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+
+	_, err = mcpserver.NewServer(cfg, testCatalog(t), "test").Connect(t.Context(), serverTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	implementation := new(mcp.Implementation)
+	implementation.Name = "test"
+
+	session, err := mcp.NewClient(implementation, options).Connect(t.Context(), clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = session.Close() }) //nolint:errcheck // Test cleanup.
+
+	return session
+}
+
+func call(t *testing.T, session *mcp.ClientSession, name string, args map[string]any) (string, bool) {
+	t.Helper()
+
+	params := new(mcp.CallToolParams)
+	params.Name, params.Arguments = name, args
+
+	result, err := session.CallTool(t.Context(), params)
+	if err != nil {
+		t.Fatalf("CallTool(%s): %v", name, err)
+	}
+
+	text, isText := result.Content[0].(*mcp.TextContent)
+	if !isText {
+		t.Fatalf("CallTool(%s) content is %T", name, result.Content[0])
+	}
+
+	return text.Text, result.IsError
+}
+
+func TestToolsFollowAccessLevels(t *testing.T) {
+	t.Parallel()
+
+	session := connect(t)
+
+	tools, err := session.ListTools(t.Context(), new(mcp.ListToolsParams))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	devices := map[string][]string{}
+
+	for _, tool := range tools.Tools {
+		schema, _ := tool.InputSchema.(map[string]any)         //nolint:errcheck // Checked below.
+		properties, _ := schema["properties"].(map[string]any) //nolint:errcheck // Checked below.
+		device, _ := properties[deviceKey].(map[string]any)    //nolint:errcheck // Checked below.
+		names, _ := device["enum"].([]any)                     //nolint:errcheck // Checked below.
+
+		devices[tool.Name] = nil
+
+		for _, name := range names {
+			text, isText := name.(string)
+			if !isText {
+				t.Fatalf("tool %s lists device %v", tool.Name, name)
+			}
+
+			devices[tool.Name] = append(devices[tool.Name], text)
+		}
+	}
+
+	// reboot needs admin, which no device grants; save is fam-b only and sw-read grants only read.
+	want := map[string][]string{
+		"list_devices": nil, showTool: {readDevice, writeDevice}, "network_sweep": nil,
+		"switch_led": {readDevice, writeDevice},
+	}
+	if len(devices) != len(want) {
+		t.Fatalf("tools = %v; want %v", devices, want)
+	}
+
+	for name, names := range want {
+		if got, found := devices[name]; !found || !slices.Equal(got, names) {
+			t.Fatalf("tool %s devices = %v; want %v", name, got, names)
+		}
+	}
+}
+
+func TestToolsAnnotateTheLevelOfAChange(t *testing.T) {
+	t.Parallel()
+
+	tools, err := connect(t).ListTools(t.Context(), new(mcp.ListToolsParams))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A tool that reads unless asked to change the device is annotated as one that changes it.
+	for _, tool := range tools.Tools {
+		readOnly := tool.Name != "switch_led"
+		if tool.Annotations.ReadOnlyHint != readOnly {
+			t.Errorf("tool %s ReadOnlyHint = %t; want %t", tool.Name, tool.Annotations.ReadOnlyHint, readOnly)
+		}
+
+		if !readOnly &&
+			!strings.HasSuffix(tool.Description, "Needs read access to read and write to change the device.") {
+			t.Errorf("tool %s description = %q", tool.Name, tool.Description)
+		}
+	}
+}
+
+func TestCallsCheckDevicesAndArguments(t *testing.T) {
+	t.Parallel()
+
+	session := connect(t)
+
+	text, isError := call(t, session, showTool,
+		map[string]any{deviceKey: readDevice, textParam: "hi", "items": "a\nb"})
+	if isError || text != "sw-read hi [a b]\n" {
+		t.Fatalf("switch_show = %q, error %v", text, isError)
+	}
+
+	for _, args := range []map[string]any{
+		{deviceKey: "sw-hidden", textParam: "hi"},
+		{deviceKey: readDevice},
+		{deviceKey: readDevice, textParam: "hi", "other": 1},
+		{textParam: "hi"},
+	} {
+		text, isError = call(t, session, showTool, args)
+		if !isError || !strings.HasPrefix(text, "error: ") {
+			t.Errorf("switch_show(%v) = %q, error %v; want a tool error", args, text, isError)
+		}
+	}
+
+	text, isError = call(t, session, "network_sweep", map[string]any{textParam: "net"})
+	if isError || text != " net []\n" {
+		t.Fatalf("network_sweep = %q, error %v", text, isError)
+	}
+
+	text, _ = call(t, session, "list_devices", nil)
+	if strings.Contains(text, "sw-hidden") || !strings.Contains(text, "sw-write: switch, family fam-a") ||
+		!strings.Contains(text, "network (no device): access read") {
+		t.Fatalf("list_devices = %q", text)
+	}
+}
+
+func TestCallsCheckTheLevelOfAChange(t *testing.T) {
+	t.Parallel()
+
+	session := connect(t)
+
+	// led reads with read access and changes the device only with write access.
+	text, isError := call(t, session, "switch_led", map[string]any{deviceKey: readDevice, textParam: showName})
+	if isError || text != "sw-read show []\n" {
+		t.Fatalf("switch_led show = %q, error %v", text, isError)
+	}
+
+	text, isError = call(t, session, "switch_led", map[string]any{deviceKey: readDevice, textParam: "on"})
+	if !isError || !strings.Contains(text, "needs write access") {
+		t.Fatalf("switch_led on with read access = %q, error %v; want a denial", text, isError)
+	}
+
+	text, isError = call(t, session, "switch_led", map[string]any{deviceKey: writeDevice, textParam: "on"})
+	if isError || text != "sw-write on []\n" {
+		t.Fatalf("switch_led on with write access = %q, error %v", text, isError)
+	}
+}
+
+func TestCallsWithAProgressTokenReportEachLine(t *testing.T) {
+	t.Parallel()
+
+	var (
+		lock     sync.Mutex
+		messages []string
+		tokens   []any
+	)
+
+	options := new(mcp.ClientOptions)
+	options.ProgressNotificationHandler = func(_ context.Context, req *mcp.ProgressNotificationClientRequest) {
+		lock.Lock()
+		defer lock.Unlock()
+
+		messages = append(messages, req.Params.Message)
+		tokens = append(tokens, req.Params.ProgressToken)
+	}
+
+	session := connectWith(t, options)
+
+	params := new(mcp.CallToolParams)
+	params.Name = showTool
+	params.Arguments = map[string]any{deviceKey: readDevice, textParam: "Secret123"}
+	params.SetProgressToken("call-1")
+
+	_, err := session.CallTool(t.Context(), params)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Without a token the client gets no notifications.
+	call(t, session, showTool, map[string]any{deviceKey: readDevice, textParam: "plain"})
+
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		lock.Lock()
+		got := slices.Clone(messages)
+		lock.Unlock()
+
+		if len(got) > 0 || time.Now().After(deadline) {
+			break
+		}
+	}
+
+	lock.Lock()
+	defer lock.Unlock()
+
+	if len(messages) != 1 || len(tokens) != 1 || messages[0] != readDevice+" Secret123 []" || tokens[0] != "call-1" {
+		t.Fatalf("progress messages %q, tokens %v", messages, tokens)
+	}
+}

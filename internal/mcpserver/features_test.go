@@ -1,0 +1,362 @@
+package mcpserver_test
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/mcpserver"
+)
+
+const (
+	fixturePassword  = "Secret123"
+	fixtureCommunity = "fixture-ro"
+	// copyDevice may also take backups, and read them.
+	copyDevice = "sw-copy"
+	readURI    = "device://" + readDevice
+	copyURI    = "device://" + copyDevice
+	backupURI  = "backup://" + copyDevice + "/latest"
+)
+
+// fileConfig is a configuration read from a file, with a call log and a backups directory in dir.
+func fileConfig(dir, extra string) string {
+	return "global:\n  user: admin\n  password: " + fixturePassword + "\n  backups: " + filepath.Join(dir, "backups") +
+		"\n  snmp:\n    community: " + fixtureCommunity + "\n  mcp:\n    access: read\n    log: " +
+		filepath.Join(dir, "calls.log") + "\ndevices:\n  sw-read:\n    address: 192.0.2.2\n    type: switch\n" +
+		"    family: fam-b\n  sw-hidden:\n    address: 192.0.2.3\n    type: switch\n    family: fam-a\n" +
+		"    mcp:\n      access: none\n" + extra
+}
+
+func writeFile(t *testing.T, path, text string) {
+	t.Helper()
+
+	err := os.WriteFile(path, []byte(text), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// serveFile connects a client to a server on the configuration of fileConfig with extra devices; it returns
+// the directory.
+func serveFile(t *testing.T, extra string) (*mcp.ClientSession, string) {
+	t.Helper()
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "netbrida.yaml")
+	writeFile(t, path, fileConfig(dir, extra))
+
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+
+	_, err = mcpserver.NewServer(cfg, testCatalog(t), "test").Connect(t.Context(), serverTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	implementation := new(mcp.Implementation)
+	implementation.Name = "test"
+
+	session, err := mcp.NewClient(implementation, nil).Connect(t.Context(), clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = session.Close() }) //nolint:errcheck // Test cleanup.
+
+	return session, dir
+}
+
+func readResource(t *testing.T, session *mcp.ClientSession, uri string) ([]*mcp.ResourceContents, error) {
+	t.Helper()
+
+	params := new(mcp.ReadResourceParams)
+	params.URI = uri
+
+	result, err := session.ReadResource(t.Context(), params)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // The test reads the error as the server sent it.
+	}
+
+	return result.Contents, nil
+}
+
+func resourceURIs(t *testing.T, session *mcp.ClientSession) []string {
+	t.Helper()
+
+	listed, err := session.ListResources(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	uris := make([]string, 0, len(listed.Resources))
+	for _, item := range listed.Resources {
+		uris = append(uris, item.URI)
+	}
+
+	return uris
+}
+
+// writeBackups leaves two backups of copyDevice, the newest with a text and a binary file, and one of
+// readDevice and of sw-hidden.
+func writeBackups(t *testing.T, dir string) {
+	t.Helper()
+
+	backups := filepath.Join(dir, "backups")
+
+	err := os.Mkdir(backups, 0o700)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	writeFile(t, filepath.Join(backups, "sw-copy-20261201-100000.cfg"), "hostname old\n")
+	writeFile(t, filepath.Join(backups, "sw-copy-20261205-090000.cfg"), "hostname sw\nsnmp-server community "+
+		fixtureCommunity+" ro\nuser admin password "+fixturePassword+"\nwpa.1.psk=linkkey\n"+
+		"ssh user admin authentication-method password\nend\n\x00")
+	writeFile(t, filepath.Join(backups, "sw-copy-20261205-090000.bin"), "\x00\x01config")
+	writeFile(t, filepath.Join(backups, "sw-read-20261205-090000.cfg"), "hostname read\n")
+	writeFile(t, filepath.Join(backups, "sw-hidden-20261205-090000.cfg"), "hostname hidden\n")
+}
+
+// serveBackups serves copyDevice, with backup access, next to the devices of fileConfig, with the backups of
+// writeBackups.
+func serveBackups(t *testing.T) *mcp.ClientSession {
+	t.Helper()
+
+	session, dir := serveFile(t, "  "+copyDevice+":\n    address: 192.0.2.4\n    type: switch\n    family: fam-b\n"+
+		"    mcp:\n      access: backup\n")
+	writeBackups(t, dir)
+
+	return session
+}
+
+func TestResourcesFollowTheAccessLevel(t *testing.T) {
+	t.Parallel()
+
+	session := serveBackups(t)
+
+	uris := resourceURIs(t, session)
+	slices.Sort(uris)
+
+	if !slices.Equal(uris, []string{backupURI, copyURI, readURI}) {
+		t.Fatalf("resources = %q", uris)
+	}
+
+	// Read access tells neither the backup nor its name.
+	entry, err := readResource(t, session, readURI)
+	if err != nil || !strings.Contains(entry[0].Text, "sw-read: switch, family fam-b, address 192.0.2.2") ||
+		strings.Contains(entry[0].Text, "latest backup") {
+		t.Fatalf("device resource of %s = %v, %v", readDevice, entry, err)
+	}
+
+	entry, err = readResource(t, session, copyURI)
+	if err != nil ||
+		!strings.Contains(entry[0].Text, "latest backup: sw-copy-20261205-090000.bin, sw-copy-20261205-090000.cfg") {
+		t.Fatalf("device resource of %s = %v, %v", copyDevice, entry, err)
+	}
+
+	for _, uri := range []string{"backup://" + readDevice + "/latest", "device://sw-hidden"} {
+		_, err = readResource(t, session, uri)
+		if err == nil {
+			t.Fatalf("%s was read", uri)
+		}
+	}
+}
+
+func TestBackupResourceHidesSecrets(t *testing.T) {
+	t.Parallel()
+
+	files, err := readResource(t, serveBackups(t), backupURI)
+	if err != nil || len(files) != 2 {
+		t.Fatalf("backup resource = %v, %v", files, err)
+	}
+
+	if !strings.HasPrefix(files[0].Text, "sw-copy-20261205-090000.bin: binary file of 8 bytes, not shown") {
+		t.Fatalf("binary backup = %q", files[0].Text)
+	}
+
+	text := files[1].Text
+	for _, secret := range []string{fixturePassword, fixtureCommunity, "linkkey"} {
+		if strings.Contains(text, secret) {
+			t.Fatalf("backup shows %q:\n%s", secret, text)
+		}
+	}
+
+	if !strings.HasPrefix(text, "hostname sw\n") || !strings.Contains(text, "wpa.1.psk=<HIDDEN>") ||
+		!strings.HasSuffix(text, "authentication-method password\nend\n") {
+		t.Fatalf("backup text = %q", text)
+	}
+}
+
+func TestPromptsNameTheToolsToCall(t *testing.T) {
+	t.Parallel()
+
+	session := connect(t)
+
+	listed, err := session.ListPrompts(t.Context(), nil)
+	if err != nil || len(listed.Prompts) != 5 {
+		t.Fatalf("prompts = %v, %v", listed, err)
+	}
+
+	params := new(mcp.GetPromptParams)
+	params.Name, params.Arguments = "port_down", map[string]string{deviceKey: readDevice, "port": "7"}
+
+	result, err := session.GetPrompt(t.Context(), params)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	text, isText := result.Messages[0].Content.(*mcp.TextContent)
+	if !isText || !strings.Contains(text.Text, "Port 7 of switch sw-read") ||
+		!strings.Contains(text.Text, "switch_errors on sw-read") {
+		t.Fatalf("port_down = %#v", result.Messages[0].Content)
+	}
+
+	params.Arguments = map[string]string{deviceKey: readDevice}
+
+	_, err = session.GetPrompt(t.Context(), params)
+	if err == nil {
+		t.Fatal("port_down without a port succeeded")
+	}
+
+	params.Name, params.Arguments = "server_down", map[string]string{
+		"bmc": "bmc1", "mac": "00:00:5e:00:53:01", "ups": "ups1",
+	}
+
+	result, err = session.GetPrompt(t.Context(), params)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	text, isText = result.Messages[0].Content.(*mcp.TextContent)
+	if !isText || !strings.Contains(text.Text, "bmc_sensors on bmc1") ||
+		!strings.Contains(text.Text, "network_locate with mac 00:00:5e:00:53:01") ||
+		!strings.Contains(text.Text, "ups_status on ups1") {
+		t.Fatalf("server_down = %#v", result.Messages[0].Content)
+	}
+}
+
+// logLines reads the call log of dir.
+func logLines(t *testing.T, dir string) []map[string]any {
+	t.Helper()
+
+	path := filepath.Join(dir, "calls.log")
+
+	info, err := os.Stat(path)
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("call log %v, %v", info, err)
+	}
+
+	data, err := os.ReadFile(path) //nolint:gosec // The test's own directory.
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var lines []map[string]any
+
+	for line := range strings.Lines(string(data)) {
+		var decoded map[string]any
+
+		err = json.Unmarshal([]byte(line), &decoded)
+		if err != nil {
+			t.Fatalf("call log line %q: %v", line, err)
+		}
+
+		lines = append(lines, decoded)
+	}
+
+	return lines
+}
+
+func TestCallLogHidesSecrets(t *testing.T) {
+	t.Parallel()
+
+	session, dir := serveFile(t, "")
+
+	// show echoes its text without reading the password: only the log knows to hide it.
+	call(t, session, showTool, map[string]any{deviceKey: readDevice, textParam: fixturePassword + " " +
+		fixtureCommunity})
+	call(t, session, "list_devices", nil)
+	call(t, session, showTool, map[string]any{deviceKey: "sw-hidden", textParam: "x"})
+
+	data, err := os.ReadFile(filepath.Join(dir, "calls.log")) //nolint:gosec // The test's own directory.
+	if err != nil || strings.Contains(string(data), fixturePassword) ||
+		strings.Contains(string(data), fixtureCommunity) {
+		t.Fatalf("call log shows a secret, or fails (%v):\n%s", err, data)
+	}
+
+	lines := logLines(t, dir)
+	if len(lines) != 3 {
+		t.Fatalf("call log has %d lines", len(lines))
+	}
+
+	arguments, isMap := lines[0]["arguments"].(map[string]any)
+	if lines[0]["tool"] != showTool || lines[0]["device"] != readDevice || lines[0]["result"] != "ok" || !isMap ||
+		arguments[textParam] != "<PASSWORD> <COMMUNITY>" || lines[0]["output"] != "sw-read <PASSWORD> <COMMUNITY> []\n" {
+		t.Fatalf("show line = %v", lines[0])
+	}
+
+	refusal, isText := lines[2]["error"].(string)
+	if lines[1]["tool"] != "list_devices" || lines[2]["result"] != "error" || !isText ||
+		!strings.Contains(refusal, "no switch device called") {
+		t.Fatalf("list_devices and refused lines = %v, %v", lines[1], lines[2])
+	}
+}
+
+func TestConfigurationChangesWithoutANewSession(t *testing.T) {
+	t.Parallel()
+
+	session, dir := serveFile(t, "")
+	path := filepath.Join(dir, "netbrida.yaml")
+
+	if text, _ := call(t, session, "list_devices", nil); strings.Contains(text, "sw-new") {
+		t.Fatalf("list_devices before the change:\n%s", text)
+	}
+
+	writeFile(t, path, fileConfig(dir, "  sw-new:\n    address: 192.0.2.9\n    type: switch\n    family: fam-a\n"))
+
+	if text, _ := call(t, session, "list_devices", nil); !strings.Contains(text, "sw-new: switch, family fam-a") {
+		t.Fatalf("list_devices after adding sw-new:\n%s", text)
+	}
+
+	if text, failed := call(t, session, showTool, map[string]any{deviceKey: "sw-new", textParam: "x"}); failed {
+		t.Fatalf("show on sw-new: %s", text)
+	}
+
+	if uris := resourceURIs(t, session); !slices.Contains(uris, "device://sw-new") {
+		t.Fatalf("resources after adding sw-new = %q", uris)
+	}
+
+	// A file saved half way leaves the configuration in use.
+	writeFile(t, path, "devices:\n  sw-new: {address: 192.0.2.9, type: router}\n")
+
+	if text, _ := call(t, session, "list_devices", nil); !strings.Contains(text, "sw-new: switch") {
+		t.Fatalf("list_devices after a broken file:\n%s", text)
+	}
+
+	var reloads []string
+
+	for _, line := range logLines(t, dir) {
+		if line["tool"] == "reload" {
+			outcome, isText := line["result"].(string)
+			if !isText {
+				t.Fatalf("reload line = %v", line)
+			}
+
+			reloads = append(reloads, outcome)
+		}
+	}
+
+	if !slices.Equal(reloads, []string{"ok", "error"}) {
+		t.Fatalf("reloads logged = %q", reloads)
+	}
+}

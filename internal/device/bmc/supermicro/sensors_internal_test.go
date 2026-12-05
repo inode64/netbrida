@@ -1,0 +1,96 @@
+package supermicro
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/config"
+)
+
+func TestSensorsListThePresentReadingsAndTheAlarms(t *testing.T) {
+	t.Parallel()
+
+	_, address := newFake(t)
+	req, out := request(t, address, nil)
+
+	output := finish(t, req, out, sensors(t.Context(), req))
+
+	want := "SENSOR              READING           THRESHOLDS                   HEALTH\n" +
+		"CPU Temp            48 °C             warn 95 °C, critical 100 °C  OK\n" +
+		"FAN1                2000 RPM          critical below 500 RPM       OK\n" +
+		"Power Supply Bay 1  out 145 W, 230 V  -                            OK\n" +
+		"Power Supply Bay 2  -                 -                            Critical\n" +
+		"12V                 12.32 V           -                            OK\n" +
+		"power System Power Control: 285 W (average 296 W, peak 327 W) of 800 W\n" +
+		"redundancy PowerSupply Redundancy Group 1: Failover, Warning, 1 needed\n" +
+		"bmc1: 2 not OK: Power Supply Bay 2 Critical; redundancy PowerSupply Redundancy Group 1: Warning\n"
+	if output != want {
+		t.Fatalf("sensors output\n%s\nwant\n%s", output, want)
+	}
+}
+
+func TestBootShowsAndSetsTheOverrideByTheNamesOfTheBMC(t *testing.T) {
+	t.Parallel()
+
+	fake, address := newFake(t)
+	fake.bootTarget, fake.bootEnabled = "None", "Disabled"
+
+	req, out := request(t, address, nil)
+
+	output := finish(t, req, out, boot(t.Context(), req))
+	if output != "bmc1: boot override None, Disabled, mode UEFI (targets: None, Pxe, Hdd, CD/DVD, BiosSetup, "+
+		"UsbKey, UefiHdd)\n" {
+		t.Fatalf("boot show = %q", output)
+	}
+
+	for _, test := range []struct {
+		args          map[string]any
+		patch, result string
+	}{
+		{args: map[string]any{paramTarget: "cd"}, patch: `{"Boot":{"BootSourceOverrideEnabled":"Once",` +
+			`"BootSourceOverrideTarget":"CD/DVD"}}`, result: "CD/DVD, Once"},
+		{args: map[string]any{paramTarget: "uefihdd", "persistent": true}, patch: `{"Boot":{` +
+			`"BootSourceOverrideEnabled":"Continuous","BootSourceOverrideTarget":"UefiHdd"}}`, result: "UefiHdd, Continuous"},
+		{args: map[string]any{paramTarget: "none"}, patch: `{"Boot":{"BootSourceOverrideEnabled":"Disabled",` +
+			`"BootSourceOverrideTarget":"None"}}`, result: "None, Disabled"},
+	} {
+		req, out = request(t, address, test.args)
+
+		output = finish(t, req, out, boot(t.Context(), req))
+		if !strings.HasPrefix(output, "bmc1: boot override "+test.result+",") ||
+			fake.changes[len(fake.changes)-1] != `PATCH `+systemPath+` "sys1" `+test.patch {
+			t.Fatalf("boot %v = %q, changes %v", test.args, output, fake.changes)
+		}
+	}
+
+	req, _ = request(t, address, map[string]any{paramTarget: "floppy"})
+
+	err := boot(t.Context(), req)
+	if !errors.Is(err, action.ErrArguments) {
+		t.Fatalf("boot to a target the BMC does not list error = %v", err)
+	}
+}
+
+func TestBootNeedsAdminAccessToChange(t *testing.T) {
+	t.Parallel()
+
+	for _, spec := range sensorSpecs() {
+		if spec.Name != "boot" {
+			continue
+		}
+
+		show := action.NewArgs()
+		change := action.NewArgs()
+		change.Set(paramTarget, "pxe")
+
+		if spec.Needs(show) != config.LevelRead || spec.Needs(change) != config.LevelAdmin {
+			t.Fatalf("boot needs %s to show and %s to change", spec.Needs(show), spec.Needs(change))
+		}
+
+		return
+	}
+
+	t.Fatal("no boot function")
+}

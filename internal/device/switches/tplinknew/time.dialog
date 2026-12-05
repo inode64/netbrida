@@ -1,0 +1,13 @@
+;; TP-Link JetStream console: time by NTP from SERVER, Madrid zone (UTC+01:00 with the European
+;; summer time rule) and save.
+User:	@USER@	20
+Password:	@PASSWORD@	15
+>	enable	15
+#	configure	15
+\(config\)#	system-time ntp UTC+01:00 @SERVER@ @SERVER@ 12	15
+\(config\)#	system-time dst predefined Europe	15
+\(config\)#	end	15
+#	copy running-config startup-config	15
+#	show system-time	60
+#	show system-time ntp	15
+#	exit	15

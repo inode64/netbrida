@@ -1,0 +1,273 @@
+package snmpports
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/secret"
+	"github.com/inode64/netbrida/internal/transport/snmpclient"
+)
+
+const testCommunity = "Comm7x9"
+
+// fakeAgent answers from a list of variables and counts the objects each GET asks for.
+type fakeAgent struct {
+	variables []snmpclient.Variable
+	largest   int
+}
+
+func (a *fakeAgent) Get(_ context.Context, oids ...string) ([]snmpclient.Variable, error) {
+	a.largest = max(a.largest, len(oids))
+
+	var found []snmpclient.Variable
+
+	for _, oid := range oids {
+		for _, variable := range a.variables {
+			if "."+variable.OID == oid {
+				found = append(found, variable)
+			}
+		}
+	}
+
+	return found, nil
+}
+
+func (a *fakeAgent) Walk(_ context.Context, root string, _ bool, each func(snmpclient.Variable) error) error {
+	for _, variable := range a.variables {
+		if strings.HasPrefix("."+variable.OID+".", root+".") {
+			err := each(variable)
+			if err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
+}
+
+// agentOf builds an agent from "OID value" lines; a value in double quotes is a string.
+func agentOf(lines ...string) *fakeAgent {
+	agent := new(fakeAgent)
+
+	for _, line := range lines {
+		oid, value, _ := strings.Cut(line, " ")
+		kind := snmpclient.TagInteger
+
+		if text, quoted := strings.CutPrefix(value, `"`); quoted {
+			kind, value = snmpclient.TagString, strings.TrimSuffix(text, `"`)
+		}
+
+		agent.variables = append(agent.variables, snmpclient.Variable{
+			OID: strings.TrimPrefix(oid, "."), Type: kind, Value: value,
+		})
+	}
+
+	return agent
+}
+
+func run(t *testing.T, fake *fakeAgent, community, name string) (string, error) {
+	t.Helper()
+
+	return runWith(t, fake, community, name, action.NewArgs(), nil)
+}
+
+// runWith runs name with args; wait stands for the pause between two readings.
+func runWith(
+	t *testing.T, fake *fakeAgent, community, name string, args action.Args,
+	wait func(context.Context, time.Duration) error,
+) (string, error) {
+	t.Helper()
+
+	text := "global:\n  user: admin\n  password: Secret123\n"
+	if community != "" {
+		text += "  snmp:\n    community: " + community + "\n"
+	}
+
+	cfg, err := config.Parse([]byte(text + "devices:\n  sw1:\n    address: 192.0.2.1\n    type: switch\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+
+	req := action.NewRequest(cfg, "sw1", cfg.Devices["sw1"], args, secret.NewMasker(&out))
+	functions := &functions{connect: func(host string, options *snmpclient.Options) agent {
+		if host != "192.0.2.1" || options.Community != community {
+			t.Errorf("connect(%s, %q)", host, options.Community)
+		}
+
+		return fake
+	}, wait: wait}
+
+	for _, spec := range functions.specs() {
+		if spec.Name == name {
+			err = spec.Run(t.Context(), req)
+		}
+	}
+
+	flushErr := req.Masker.Flush()
+	if flushErr != nil {
+		t.Fatal(flushErr)
+	}
+
+	return out.String(), err
+}
+
+func TestErrorsListsEthernetPortsOnly(t *testing.T) {
+	t.Parallel()
+
+	lines := []string{
+		ifType + ".1 6", ifType + ".2 6", ifType + ".100 135",
+		ifName + `.1 "Gi1/0/1"`, ifName + `.2 "Gi1/0/2"`, ifName + `.100 "vlan100"`, ifAlias + `.2 "Uplink"`,
+		ifOperStatus + ".1 1", ifOperStatus + ".2 2",
+		fcsErrors + ".1 0", fcsErrors + ".2 17", ifInErrors + ".1 0", ifInErrors + ".2 17",
+		ifInDiscards + ".1 0", ifInDiscards + ".2 0", ifOutErrors + ".1 0", ifOutErrors + ".2 0",
+		ifOutDiscard + ".1 0", ifOutDiscard + ".2 3",
+	}
+	agent := agentOf(lines...)
+
+	output, err := run(t, agent, testCommunity, "errors")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := "sw1: 1 of 2 Ethernet ports have errors or discards\n" +
+		"PORT     STATUS  CRC  IN-ERRORS  IN-DISCARDS  OUT-ERRORS  OUT-DISCARDS  DESCRIPTION\n" +
+		"Gi1/0/1  up      0    0          0            0           0             \n" +
+		"Gi1/0/2  down    17   17         0            0           3             Uplink\n"
+	if output != want || agent.largest > getSize {
+		t.Fatalf("errors output = %q, largest GET %d", output, agent.largest)
+	}
+}
+
+func TestPoEReadsTPLinkPortsAndBudget(t *testing.T) {
+	t.Parallel()
+
+	// TP-Link numbers ifIndex from 49153 and indexes its PoE table by port number.
+	output, err := run(t, agentOf(
+		ifType+".49153 6", ifType+".49154 6",
+		ifName+`.49153 "gigabitEthernet 1/0/1"`, ifName+`.49154 "gigabitEthernet 1/0/2"`,
+		pethAdmin+".1.1 1", pethAdmin+".1.2 1", pethDetection+".1.1 3", pethDetection+".1.2 2",
+		pethClass+".1.1 5", pethClass+".1.2 1",
+		tplinkPortStatus+".1 1", tplinkPortStatus+".2 0", tplinkPortPower+".1 65", tplinkPortPower+".2 0",
+		tplinkPortClass+".1 4", tplinkPortClass+".2 7", tplinkPowerStatus+".1 2", tplinkPowerStatus+".2 0",
+		tplinkGlobal+".1.0 1250", tplinkGlobal+".3.0 65", tplinkGlobal+".4.0 1185",
+	), testCommunity, "poe")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := "PoE budget: 6.5 W used of 125.0 W, 118.5 W left\n" +
+		"PSE/PORT  NAME                   POE       STATUS      CLASS  WATTS\n" +
+		"1/1       gigabitEthernet 1/0/1  enabled   delivering  4      6.5\n" +
+		"1/2       gigabitEthernet 1/0/2  disabled  off         -      0.0\n"
+	if output != want {
+		t.Fatalf("poe output = %q", output)
+	}
+}
+
+func TestPoEReadsDLinkWatts(t *testing.T) {
+	t.Parallel()
+
+	output, err := run(t, agentOf(
+		ifType+".1 6", ifName+`.1 "1/0/1"`,
+		pethAdmin+".1.1 1", pethDetection+".1.1 3", pethClass+".1.1 3", dlinkPortPower+".1.1 4300",
+		pethPower+".1 370", pethOperStatus+".1 1", pethConsumption+".1 4",
+	), testCommunity, "poe")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !strings.Contains(output, "PSE 1: on, 4 W used of 370 W\n") ||
+		!strings.Contains(output, "1/1       1/0/1  enabled  delivering  2      4.3\n") {
+		t.Fatalf("poe output = %q", output)
+	}
+
+	output, err = run(t, agentOf(ifType+".1 6"), testCommunity, "poe")
+	if err != nil || !strings.Contains(output, "no PoE port reported") {
+		t.Fatalf("poe without PoE = %q, %v", output, err)
+	}
+}
+
+func TestOpticsConvertsEachTable(t *testing.T) {
+	t.Parallel()
+
+	tables := sources()
+	tplinkDDM, dlinkDDM, bdcomDDM := tables[0].columns, tables[1].columns, tables[2].columns
+
+	output, err := run(t, agentOf(
+		ifType+".25 6", ifType+".26 6", ifName+`.25 "Gi0/25"`, ifName+`.26 "Gi0/26"`,
+		// FS (BDCOM): no received power reported.
+		bdcomDDM[0]+".25 10240", bdcomDDM[1]+".25 33000", bdcomDDM[2]+".25 3000", bdcomDDM[3]+".25 -250",
+		bdcomDDM[4]+".25 -65535",
+		// D-Link: no light at all on the receiver.
+		dlinkDDM[0]+".26 41500", dlinkDDM[1]+".26 330", dlinkDDM[2]+".26 6", dlinkDDM[3]+".26 5012",
+		dlinkDDM[4]+".26 0",
+		// TP-Link: the table names its port; "--" for a value it lacks.
+		tplinkDDMPort+`.49177 "1/0/25"`, tplinkDDM[0]+`.49177 "35.5"`, tplinkDDM[3]+`.49177 "0.2512"`,
+		tplinkDDM[4]+`.49177 "--"`,
+	), testCommunity, "optics")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := "PORT    TEMPERATURE  VOLTAGE  BIAS    TX        RX\n" +
+		"Gi0/25  40.0 C       3.30 V   6.0 mA  -2.5 dBm  -\n" +
+		"Gi0/26  41.5 C       3.30 V   6.0 mA  -3.0 dBm  no light\n" +
+		"1/0/25  35.5 C       -        -       -6.0 dBm  -\n"
+	if output != want {
+		t.Fatalf("optics output = %q", output)
+	}
+}
+
+func TestFunctionsNeedACommunity(t *testing.T) {
+	t.Parallel()
+
+	_, err := run(t, agentOf(), "", "errors")
+	if !errors.Is(err, ErrNoCommunity) {
+		t.Fatalf("errors without community error = %v; want ErrNoCommunity", err)
+	}
+
+	_, err = run(t, agentOf(ifType+".7 135"), testCommunity, "errors")
+	if !errors.Is(err, errNoPorts) {
+		t.Fatalf("errors without Ethernet ports error = %v; want errNoPorts", err)
+	}
+}
+
+func TestNamedMatchesTheIndexOrTheOnlyPortNumber(t *testing.T) {
+	t.Parallel()
+
+	const portFive = "Port 5"
+
+	list := []port{
+		{name: "gigabitEthernet 1/0/1", alias: "", status: "", index: 49153},
+		{name: "gigabitEthernet 1/0/11", alias: "", status: "", index: 49163},
+		{name: "gigabitEthernet 2/0/1", alias: "", status: "", index: 49205},
+		{name: portFive, alias: "", status: "", index: 5},
+		// As a TP-Link SG2210MP, which reports its VLAN interface as Ethernet.
+		{name: "Vlan-interface1", alias: "", status: "", index: 1},
+	}
+
+	for _, test := range []struct {
+		want          string
+		group, number int
+	}{
+		{want: "gigabitEthernet 1/0/11", group: 0, number: 11},
+		{want: portFive, group: 0, number: 5},
+		{want: "Vlan-interface1", group: 0, number: 1},
+		{want: "", group: 0, number: 3},
+		{want: "gigabitEthernet 1/0/1", group: 1, number: 1},
+		{want: "gigabitEthernet 2/0/1", group: 2, number: 1},
+		{want: portFive, group: 1, number: 5},
+	} {
+		if got := named(list, test.group, test.number); got != test.want {
+			t.Errorf("named(%d, %d) = %q; want %q", test.group, test.number, got, test.want)
+		}
+	}
+}

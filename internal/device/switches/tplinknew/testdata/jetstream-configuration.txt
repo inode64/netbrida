@@ -1,0 +1,5 @@
+ Port      State       Speed     Duplex    FlowCtrl    Jumbo       Description
+ ----      -----       -----     ------    --------    -----       -----------
+ Gi1/0/1   Enable      Auto      Auto      Disable     Disable     
+ Gi1/0/2   Enable      Auto      Auto      Disable     Disable     Wifi AP
+

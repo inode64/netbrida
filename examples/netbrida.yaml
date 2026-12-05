@@ -1,0 +1,91 @@
+# Example netbrida configuration. Install it as /etc/netbrida/netbrida.yaml with mode 0600:
+# netbrida refuses a configuration, password file or community file that group or others can read.
+#
+# Addresses are from the documentation ranges; replace them with your own.
+
+global:
+  # Credentials every device uses unless it sets its own.
+  user: admin
+  # A file holding only the password (mode 0600); "password: ..." inline also works.
+  password_file: /etc/netbrida/secrets/switches.pass
+  # Access MCP clients get to every device that does not set its own, and to the network functions:
+  # none (default), read, backup, write or admin. backup adds copying configurations and files of the
+  # device, which hold its passwords and keys, and reading them through the backup:// resource.
+  mcp:
+    access: read
+    # File where the MCP server appends one JSON line per call (tool, device, arguments, result and the
+    # start of the output), with passwords and the community hidden; created owner-only. Unset logs nothing.
+    # log: /var/log/netbrida/mcp-calls.log
+  # Address devices use to reach this host for syslog, SNTP and TFTP; when unset, the source address of
+  # the route to each device.
+  # server: 192.0.2.254
+  # Where backup functions store configurations (default /var/lib/netbrida/backups).
+  backups: /var/lib/netbrida/backups
+  # Read-only community the security function leaves on switches and SNMP functions use.
+  snmp:
+    community_file: /etc/netbrida/secrets/snmp.community
+  # Addresses allowed to manage switches after the security function; this host first.
+  management:
+    - 192.0.2.254
+    - 192.0.2.253
+
+devices:
+  core-switch:
+    address: 192.0.2.1
+    type: switch
+    # Optional: without it, netbrida recognizes the family from the web login page on each run.
+    family: dlink-dgs1210
+    description: Core switch, rack 1
+    # Words that --tag selects on the functions over several devices, such as net fleet --tag rack-1.
+    tags: [core, rack-1]
+    mcp:
+      access: write
+
+  office-switch:
+    address: 192.0.2.7
+    type: switch
+    description: Office floor switch
+    # Credentials of its own.
+    user: manager
+    password_file: /etc/netbrida/secrets/office-switch.pass
+
+  edge-switch:
+    address: 192.0.2.29
+    type: switch
+    family: fs-ies3110
+    description: Industrial switch
+    # This console needs CRLF, and its SSH server only accepts an RSA host key offer.
+    telnet:
+      eol: crlf
+    ssh:
+      host_key_algorithms:
+        - ssh-rsa
+    # Not offered to MCP clients at all.
+    mcp:
+      access: none
+
+  ups-1:
+    address: 192.0.2.40
+    type: ups
+    family: apc-nmc
+    user: apc
+    # The file holds only the password; the user is the one above.
+    password_file: /etc/netbrida/secrets/ups.pass
+    description: Rack UPS network card
+    tags: [rack-1, power]
+
+  server-bmc:
+    address: 192.0.2.50
+    type: bmc
+    family: supermicro
+    user: ADMIN
+    password_file: /etc/netbrida/secrets/bmc.pass
+    description: Main server BMC
+
+  link-a:
+    address: 198.51.100.10
+    type: radio
+    family: airos
+    user: ubnt
+    password_file: /etc/netbrida/secrets/radio.pass
+    description: Point-to-point link, side A

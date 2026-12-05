@@ -1,0 +1,8 @@
+;; TP-Link JetStream console: firmware by TFTP from SERVER (IMAGE, relative to the TFTP root).
+;; Answers Y to the confirmation and Y only to the question about rebooting.
+User:	@USER@	20
+Password:	@PASSWORD@	15
+>	enable	15
+#	firmware upgrade ip-address @SERVER@ filename @IMAGE@	15
+\([Yy]/[Nn]\)	Y	60
+(?i)reboot[^\n]*\([Yy]/[Nn]\)	Y	900

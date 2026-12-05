@@ -1,19 +1,39 @@
-// Command netbrida is an MCP server for network switches, IP cameras, network printers and server BMCs.
+// D-Link DGS-2000 switches encrypt their web login with a 512-bit RSA key of their own, which Go refuses
+// by default; the key only protects the login on the management network, and nothing else uses RSA keys
+// that short.
+//
+//go:debug rsa1024min=0
+
+// Command netbrida manages network switches, UPS network cards, server BMCs and radio links from the
+// command line or as an MCP server.
 package main
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"os"
+	"os/signal"
+	"syscall"
 
+	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/cli"
 )
 
-// exitUsage is the conventional status of a rejected command line.
-const exitUsage = 2
+const (
+	// exitUsage is the conventional status of a rejected command line.
+	exitUsage = 2
+	// exitFindings tells monitoring that a strict run worked and found problems, apart from a failed run.
+	exitFindings = 3
+)
 
 func main() {
-	err := cli.Run(os.Args[1:], os.Stdout, os.Stderr)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+
+	err := cli.Run(ctx, os.Args[1:], cli.IO{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr})
+
+	stop()
+
 	if err == nil {
 		return
 	}
@@ -22,6 +42,10 @@ func main() {
 
 	if errors.Is(err, cli.ErrUsage) {
 		os.Exit(exitUsage)
+	}
+
+	if errors.Is(err, action.ErrFindings) {
+		os.Exit(exitFindings)
 	}
 
 	os.Exit(1)

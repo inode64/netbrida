@@ -1,0 +1,256 @@
+// Package uniform defines the functions several device types offer under one name, with one parameter list
+// and one output format, so MCP clients and scripts read every device the same way.
+package uniform
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"text/tabwriter"
+	"time"
+
+	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/backups"
+	"github.com/inode64/netbrida/internal/config"
+)
+
+// Names of the shared functions.
+const (
+	Interfaces = "interfaces"
+	Uptime     = "uptime"
+	SNMP       = "snmp"
+	Backup     = "backup"
+	Restore    = "restore"
+	Reboot     = "reboot"
+)
+
+// Parameters of the shared functions.
+const (
+	ParamState = "state"
+	ParamFile  = "file"
+	ParamVia   = "via"
+)
+
+// Channels check logs in through.
+const (
+	ViaWeb     = "web"
+	ViaConsole = "console"
+)
+
+// Check is the name of the login check.
+const Check = "check"
+
+// CheckSpec logs in through the web or the console with the configured credentials and logs out. Every
+// device type shares its name and parameter, so a check of many devices asks each one the same way.
+func CheckSpec(kind config.Kind, families []string, note string, run Run) *action.Spec {
+	return spec(kind, Check, "Log in with the configured credentials and log out, read only, through the web "+
+		"or the console; a channel the family cannot check this way fails as unsupported."+note,
+		config.LevelRead, []action.Param{{
+			Name: ParamVia, Type: action.String, Required: false,
+			Description: "web or console (default the channel the family manages the device by).",
+		}}, families, run)
+}
+
+// CheckVia returns the channel a check asks for, fallback when none, refusing other values.
+func CheckVia(req *action.Request, fallback string) (string, error) {
+	switch via := req.Args.String(ParamVia); via {
+	case "":
+		return fallback, nil
+	case ViaWeb, ViaConsole:
+		return via, nil
+	default:
+		return "", fmt.Errorf("%w: via must be web or console, not %q", action.ErrArguments, via)
+	}
+}
+
+// NoCheck reports a channel the family of req has no login check for.
+func NoCheck(req *action.Request, via string) error {
+	return fmt.Errorf("%w: no %s login check for %s (%s)", action.ErrUnsupported, via, req.Name, req.Family)
+}
+
+// States of the snmp function.
+const (
+	StateShow    = "show"
+	StateEnable  = "enable"
+	StateDisable = "disable"
+)
+
+// Status of a port.
+const (
+	StatusUp       = "up"
+	StatusDown     = "down"
+	StatusDisabled = "disabled"
+)
+
+// Run is the body of a function.
+type Run func(ctx context.Context, req *action.Request) error
+
+// Port is one network interface as the interfaces function lists it. Name is how the device calls it and
+// how the ports function of switches takes it back.
+type Port struct {
+	Name, Status, Speed, Description string
+}
+
+// System is what the uptime function shows; empty fields are left out.
+type System struct {
+	Name, Model, Firmware, Uptime string
+}
+
+// InterfacesSpec lists the interfaces.
+func InterfacesSpec(kind config.Kind, families []string, note string, run Run) *action.Spec {
+	return spec(kind, Interfaces, "List the network interfaces with their state (up, down or disabled), "+
+		"speed and description, read only."+note, config.LevelRead, nil, families, run)
+}
+
+// UptimeSpec shows how long the device has been running.
+func UptimeSpec(kind config.Kind, families []string, note string, run Run) *action.Spec {
+	return spec(kind, Uptime, "Show how long the device has been running, with its name, model and firmware "+
+		"version where it reports them, read only."+note, config.LevelRead, nil, families, run)
+}
+
+// SNMPSpec shows, enables or disables the SNMP agent.
+func SNMPSpec(kind config.Kind, families []string, note string, run Run) *action.Spec {
+	return spec(kind, SNMP, "Show, enable or disable the SNMP agent of the device. Enabling keeps the "+
+		"communities and users the device already has; disabling stops monitoring such as LibreNMS. A change "+
+		"is saved so it survives a reboot, and the function shows the resulting state."+note,
+		config.LevelAdmin, []action.Param{{
+			Name: ParamState, Type: action.String, Required: false,
+			Description: "show (default), enable or disable.",
+		}}, families, run)
+}
+
+// BackupSpec downloads the configuration.
+func BackupSpec(kind config.Kind, families []string, note string, run Run) *action.Spec {
+	return spec(kind, Backup, "Download the configuration the device starts with, as the backup of its web "+
+		"or console does, into the backups directory with owner-only permissions; restore takes the file "+
+		"back."+note, config.LevelBackup, nil, families, run)
+}
+
+// RestoreSpec loads a configuration saved by backup.
+func RestoreSpec(kind config.Kind, families []string, note string, run Run) *action.Spec {
+	return spec(kind, Restore, "Load into the device a configuration file of the backups directory, as "+
+		"backup saved it, the way the restore of its web or console does. Some devices apply it at once and "+
+		"others on their next start or by rebooting themselves; the output says which. Take a backup first."+
+		note, config.LevelAdmin, []action.Param{{
+		Name: ParamFile, Type: action.String, Required: true,
+		Description: "File in the backups directory, by name or by its absolute path there.",
+	}}, families, run)
+}
+
+// RebootSpec reboots the device.
+func RebootSpec(kind config.Kind, families []string, note string, run Run) *action.Spec {
+	return spec(kind, Reboot, "Reboot the device without saving its running configuration and wait until "+
+		"it answers again."+note, config.LevelAdmin, nil, families, run)
+}
+
+// State returns the state argument of the snmp function.
+func State(req *action.Request) (string, error) {
+	switch state := req.Args.String(ParamState); state {
+	case "", StateShow:
+		return StateShow, nil
+	case StateEnable, StateDisable:
+		return state, nil
+	default:
+		return "", fmt.Errorf("%w: state must be show, enable or disable, not %q", action.ErrArguments, state)
+	}
+}
+
+// ReadRestore returns the content of the file argument of the restore function, which must be in the
+// backups directory.
+func ReadRestore(req *action.Request) ([]byte, error) {
+	files, err := backups.Open(req)
+	if err != nil {
+		return nil, err
+	}
+
+	defer files.Close() //nolint:errcheck // Read-only.
+
+	data, err := files.Read(req.Args.String(ParamFile))
+	if err != nil {
+		return nil, err
+	}
+
+	if len(data) == 0 {
+		return nil, fmt.Errorf("%w: %s is empty", action.ErrArguments, req.Args.String(ParamFile))
+	}
+
+	return data, nil
+}
+
+// SaveBackup stores data in a new owner-only file of the backups directory named after the device and the
+// time, ending in suffix, and returns its path.
+func SaveBackup(req *action.Request, suffix string, data []byte) (string, error) {
+	files, err := backups.Open(req)
+	if err != nil {
+		return "", err
+	}
+
+	path, err := files.Create(req.Name+"-"+time.Now().Format("20060102-150405")+suffix, data)
+
+	closeErr := files.Close()
+	if err == nil {
+		err = closeErr
+	}
+
+	if err != nil {
+		return "", fmt.Errorf("backup of %s: %w", req.Name, err)
+	}
+
+	return path, nil
+}
+
+// PrintPorts writes ports as an aligned table.
+func PrintPorts(req *action.Request, ports []Port) error {
+	// One masked write for the whole table.
+	var text bytes.Buffer
+
+	table := tabwriter.NewWriter(&text, 0, 0, 2, ' ', 0) //nolint:mnd // Two spaces between columns.
+
+	_, err := fmt.Fprintln(table, "PORT\tSTATUS\tSPEED\tDESCRIPTION")
+
+	for _, port := range ports {
+		if err != nil {
+			break
+		}
+
+		_, err = fmt.Fprintf(table, "%s\t%s\t%s\t%s\n", port.Name, port.Status, port.Speed, port.Description)
+	}
+
+	if err == nil {
+		err = table.Flush()
+	}
+
+	if err != nil {
+		return fmt.Errorf("format interfaces: %w", err)
+	}
+
+	_, err = req.Write(text.Bytes())
+
+	return err
+}
+
+// PrintSystem writes the fields of system that the device reported.
+func PrintSystem(req *action.Request, system System) {
+	for _, field := range [...]struct{ label, value string }{
+		{"name", system.Name}, {"model", system.Model}, {"firmware", system.Firmware}, {"uptime", system.Uptime},
+	} {
+		if field.value != "" {
+			req.Printf("%s: %s", field.label, field.value)
+		}
+	}
+}
+
+func spec(kind config.Kind, name, summary string, level config.Level, params []action.Param, families []string,
+	run Run,
+) *action.Spec {
+	return &action.Spec{
+		Run:      run,
+		Kind:     kind,
+		Name:     name,
+		Summary:  summary,
+		Families: families,
+		Params:   params,
+		Change:   nil,
+		Level:    level,
+	}
+}

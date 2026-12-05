@@ -1,0 +1,322 @@
+package network
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/transport/snmpclient"
+)
+
+// Families of the test catalogs.
+const (
+	famX   = "fam-x"
+	apcNMC = "apc-nmc"
+)
+
+const fleetConfig = `global:
+  user: admin
+  password: Secret123
+  snmp:
+    community: fixture-ro
+devices:
+  sw-a:
+    address: 192.0.2.20
+    type: switch
+  ups-a:
+    address: 192.0.2.21
+    type: ups
+    family: apc-nmc
+    tags: [site-a, power]
+  ups-b:
+    address: 192.0.2.22
+    type: ups
+    tags: [site-b, power]
+  bmc-a:
+    address: 192.0.2.23
+    type: bmc
+  sw-hidden:
+    address: 192.0.2.24
+    type: switch
+`
+
+func variable(oid, kind, value string) snmpclient.Variable {
+	return snmpclient.Variable{OID: strings.TrimPrefix(oid, "."), Type: kind, Value: value}
+}
+
+// fleetAgents are a switch with a labelled port down, an APC card with alarms in both MIBs, and nothing else:
+// ups-b answers only on its web port and bmc-a not at all.
+func fleetAgents() map[string]*fakeAgent {
+	port := func(index, kind, admin, oper string) []snmpclient.Variable {
+		return []snmpclient.Variable{
+			variable(ifType+"."+index, snmpclient.TagInteger, kind),
+			variable(ifAdminStatus+"."+index, snmpclient.TagInteger, admin),
+			variable(ifOperStatus+"."+index, snmpclient.TagInteger, oper),
+		}
+	}
+
+	switchVariables := []snmpclient.Variable{
+		// 41 days and 3 hours, in hundredths of a second.
+		variable(sysUpTime, snmpclient.TagTimeTicks, "355320000"),
+		variable(ifName+".2", snmpclient.TagString, "gi2"), variable(ifAlias+".2", snmpclient.TagString, "cam-patio"),
+		variable(ifName+".5", snmpclient.TagString, "gi5"),
+	}
+	for _, ports := range [][]snmpclient.Variable{
+		port("1", "6", "1", "1"), port("2", "6", "1", "2"), port("3", "6", "2", "2"), port("4", "24", "1", "1"),
+		port("5", "117", "1", "2"),
+	} {
+		switchVariables = append(switchVariables, ports...)
+	}
+
+	return map[string]*fakeAgent{
+		"192.0.2.20": {variables: switchVariables},
+		"192.0.2.21": {variables: []snmpclient.Variable{
+			variable(sysUpTime, snmpclient.TagTimeTicks, "30000"),
+			variable(apcBattery, snmpclient.TagInteger, "2"), variable(apcReplace, snmpclient.TagInteger, "2"),
+			variable(apcOutput, snmpclient.TagInteger, "3"), variable(upsAlarmsPresent, snmpclient.TagInteger, "1"),
+			variable(upsAlarmDescr+".1", snmpclient.TagOID, upsWellKnown+"2"),
+		}},
+	}
+}
+
+func fleetCatalog(t *testing.T) *action.Catalog {
+	t.Helper()
+
+	agents := fleetAgents()
+	functions := &functions{
+		connect: func(host string, options *snmpclient.Options) agent {
+			if options.Community != testCommunity || agents[host] == nil {
+				return &fakeAgent{variables: nil}
+			}
+
+			return agents[host]
+		},
+		probe: func(_ context.Context, host, port string) bool { return host == "192.0.2.22" && port == "443" },
+		arp:   "", vendorFiles: nil,
+	}
+
+	family := func(name string) action.Resolver {
+		return func(context.Context, *config.Config, string, *config.Device) (string, error) { return name, nil }
+	}
+
+	catalog, err := action.NewCatalog([]action.Kind{
+		{Resolve: family(famX), Kind: config.KindSwitch, Families: []string{famX}},
+		{Resolve: family(apcNMC), Kind: config.KindUPS, Families: []string{apcNMC}},
+		{Resolve: nil, Kind: config.KindBMC, Families: []string{testBMCFamily}},
+	}, functions.specs())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return catalog
+}
+
+func runFleet(t *testing.T, args map[string]any) (string, []string, error) {
+	t.Helper()
+
+	cfg, err := config.Parse([]byte(fleetConfig))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	values := action.NewArgs()
+	for name, value := range args {
+		values.Set(name, value)
+	}
+
+	var (
+		out    bytes.Buffer
+		lock   sync.Mutex
+		status []string
+	)
+
+	err = fleetCatalog(t).Run(t.Context(), &action.Invocation{
+		Config: cfg, Out: &out, Args: values, Device: "", Function: "fleet", Limit: config.LevelRead,
+		Progress: func(line string) {
+			lock.Lock()
+			defer lock.Unlock()
+
+			status = append(status, line)
+		},
+		Access: func(device *config.Device) config.Level {
+			if device.Address == testBMCAddress {
+				return config.LevelNone
+			}
+
+			return config.LevelRead
+		},
+	})
+
+	return out.String(), status, err
+}
+
+func TestFleetSummarizesEachDeviceInOneLine(t *testing.T) {
+	t.Parallel()
+
+	output, status, err := runFleet(t, map[string]any{"parallel": 2})
+	if err != nil {
+		t.Fatalf("fleet: %v\n%s", err, output)
+	}
+
+	want := []string{
+		`^bmc-a +bmc +- +DOWN +-$`,
+		`^sw-a +switch +fam-x +up +41d3h +ports 1/4 up; down: gi2 \(cam-patio\)$`,
+		`^ups-a +ups +apc-nmc +up +5m +UPS ALARM: battery needs replacing; on battery$`,
+		`^ups-b +ups +apc-nmc +up \(tcp/443, no SNMP\) +-$`,
+		`^4 devices: 3 answer, 1 down, 1 UPS alarms$`,
+	}
+
+	lines := strings.Split(strings.TrimSuffix(output, "\n"), "\n")
+	if len(lines) != len(want) {
+		t.Fatalf("fleet output has %d lines; want %d:\n%s", len(lines), len(want), output)
+	}
+
+	for index, pattern := range want {
+		if !regexp.MustCompile(pattern).MatchString(lines[index]) {
+			t.Fatalf("line %d = %q; want %s", index, lines[index], pattern)
+		}
+	}
+
+	if !strings.Contains(strings.Join(status, "\n"), "fleet: 4 of 4 devices") {
+		t.Fatalf("progress %q", status)
+	}
+}
+
+func TestFleetTakesOnlyDevicesTheCallerReads(t *testing.T) {
+	t.Parallel()
+
+	output, _, err := runFleet(t, map[string]any{paramDevices: []string{"ups-a", testSwitchA}})
+	if err != nil || !strings.HasPrefix(output, "ups-a ") ||
+		!strings.HasSuffix(output, "2 devices: 2 answer, 0 down, 1 UPS alarms\n") {
+		t.Fatalf("fleet of ups-a and sw-a = %q, %v", output, err)
+	}
+
+	for _, name := range []string{"sw-hidden", "missing"} {
+		_, _, err = runFleet(t, map[string]any{paramDevices: []string{name}})
+		if !errors.Is(err, action.ErrArguments) || !strings.Contains(err.Error(), "no device called") {
+			t.Fatalf("fleet of %s error = %v", name, err)
+		}
+	}
+
+	_, _, err = runFleet(t, map[string]any{"parallel": 33})
+	if !errors.Is(err, action.ErrArguments) {
+		t.Fatalf("fleet with 33 at once error = %v", err)
+	}
+}
+
+func TestFleetReportsJSONAndFailsWhenStrict(t *testing.T) {
+	t.Parallel()
+
+	output, _, err := runFleet(t, map[string]any{paramJSON: true, "strict": true})
+	if !errors.Is(err, action.ErrFindings) ||
+		!strings.Contains(err.Error(), "1 devices down, 1 UPS alarms, 1 described ports down") {
+		t.Fatalf("strict fleet error = %v", err)
+	}
+
+	var report fleetReport
+
+	err = json.Unmarshal([]byte(output), &report)
+	if err != nil {
+		t.Fatalf("fleet JSON: %v\n%s", err, output)
+	}
+
+	if len(report.Devices) != 4 || report.Answer != 3 || report.Down != 1 || report.Alarms != 1 ||
+		report.PortsDown != 1 || report.Devices[1].Name != testSwitchA || report.Devices[1].PortsDown != 1 {
+		t.Fatalf("fleet report = %+v", report)
+	}
+
+	// Without strict the same problems are only reported.
+	_, _, err = runFleet(t, map[string]any{paramJSON: true})
+	if err != nil {
+		t.Fatalf("fleet JSON error = %v", err)
+	}
+}
+
+func TestFleetNarrowsByTypeAndTags(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		args map[string]any
+		want string
+	}{
+		{args: map[string]any{paramType: "ups"}, want: "ups-a ups-b"},
+		{args: map[string]any{paramTag: []string{"power"}}, want: "ups-a ups-b"},
+		{args: map[string]any{paramTag: []string{"power", "site-b"}}, want: "ups-b"},
+		{args: map[string]any{paramType: "switch", paramDevices: []string{testSwitchA, "ups-a"}}, want: testSwitchA},
+	} {
+		output, _, err := runFleet(t, test.args)
+		if err != nil {
+			t.Fatalf("fleet %v: %v", test.args, err)
+		}
+
+		var names []string
+
+		for line := range strings.Lines(output) {
+			if name, _, found := strings.Cut(line, " "); found && !strings.HasSuffix(name, ":") &&
+				!strings.HasPrefix(line, "1 device") && !strings.HasPrefix(line, "2 devices") {
+				names = append(names, name)
+			}
+		}
+
+		if strings.Join(names, " ") != test.want {
+			t.Fatalf("fleet %v listed %q; want %s:\n%s", test.args, names, test.want, output)
+		}
+	}
+
+	for _, args := range []map[string]any{{paramType: "router"}, {paramTag: []string{"site-c"}}} {
+		_, _, err := runFleet(t, args)
+		if !errors.Is(err, action.ErrArguments) {
+			t.Fatalf("fleet %v error = %v; want ErrArguments", args, err)
+		}
+	}
+}
+
+func TestUPSAlarmReadsEitherMIB(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name      string
+		want      string
+		variables []snmpclient.Variable
+		alarm     bool
+	}{
+		{
+			name: "nothing", variables: []snmpclient.Variable{variable(sysUpTime, snmpclient.TagTimeTicks, "1")},
+			want: "UPS: no PowerNet-MIB or UPS-MIB alarm data", alarm: false,
+		},
+		{name: "trim", variables: []snmpclient.Variable{
+			variable(apcBattery, snmpclient.TagInteger, "2"), variable(apcOutput, snmpclient.TagInteger, "12"),
+		}, want: "UPS ok: on smart trim", alarm: false},
+		{name: "rfc1628", variables: []snmpclient.Variable{
+			variable(upsAlarmsPresent, snmpclient.TagInteger, "2"),
+			variable(upsAlarmDescr+".3", snmpclient.TagOID, upsWellKnown+"3"),
+			variable(upsAlarmDescr+".4", snmpclient.TagOID, "1.3.6.1.4.1.99999.1"),
+		}, want: "UPS ALARM: low battery; alarm 1.3.6.1.4.1.99999.1", alarm: true},
+		{name: "clear", variables: []snmpclient.Variable{
+			variable(apcBattery, snmpclient.TagInteger, "2"), variable(apcReplace, snmpclient.TagInteger, "1"),
+			variable(apcOutput, snmpclient.TagInteger, "2"), variable(upsAlarmsPresent, snmpclient.TagInteger, "0"),
+		}, want: "UPS ok", alarm: false},
+	} {
+		text, alarm := upsAlarm(t.Context(), &fakeAgent{variables: test.variables})
+		if text != test.want || alarm != test.alarm {
+			t.Fatalf("%s: upsAlarm = %q, %t; want %q, %t", test.name, text, alarm, test.want, test.alarm)
+		}
+	}
+}
+
+func TestCompactShowsTheTwoLargestUnits(t *testing.T) {
+	t.Parallel()
+
+	for ticks, want := range map[string]string{"355320000": "41d3h", "1872000": "5h12m", "42000": "7m", "x": "-"} {
+		if got := uptime([]snmpclient.Variable{variable(sysUpTime, snmpclient.TagTimeTicks, ticks)}); got != want {
+			t.Fatalf("uptime(%s) = %q; want %q", ticks, got, want)
+		}
+	}
+}

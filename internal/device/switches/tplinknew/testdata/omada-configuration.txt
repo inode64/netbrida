@@ -1,0 +1,7 @@
+ Port      State       Speed     Duplex    FlowCtrl    Description
+ ----      -----       -----     ------    --------    -----------
+ Gi1/0/1   Enable      Auto      Auto      Disable     Uplink A
+ Gi1/0/2   Enable      Auto      Auto      Disable     Printer
+ Gi1/0/3   Disable     Auto      Auto      Disable     
+ Gi1/0/9   Enable      1000M     Auto      Disable     
+

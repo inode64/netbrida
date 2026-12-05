@@ -1,0 +1,5 @@
+ Port      Status      Speed     Duplex    FlowCtrl    Jumbo       Active-Medium
+ ----      ------      -----     ------    --------    -----       -------------
+ Gi1/0/1   LinkDown    N/A       N/A       N/A         Disable     Copper
+ Gi1/0/2   LinkUp      1000M     Full      Disable     Disable     Copper
+

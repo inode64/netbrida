@@ -3,12 +3,27 @@ package cli_test
 import (
 	"bytes"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/cli"
 )
+
+func run(t *testing.T, stdin string, args ...string) (string, string, error) {
+	t.Helper()
+
+	var stdout, stderr bytes.Buffer
+
+	err := cli.Run(t.Context(), args, cli.IO{Stdin: strings.NewReader(stdin), Stdout: &stdout, Stderr: &stderr})
+
+	return stdout.String(), stderr.String(), err
+}
 
 func TestVersionPrintsBuildIdentity(t *testing.T) {
 	t.Parallel()
@@ -17,20 +32,17 @@ func TestVersionPrintsBuildIdentity(t *testing.T) {
 		t.Run(flag, func(t *testing.T) {
 			t.Parallel()
 
-			var stdout, stderr bytes.Buffer
-
-			err := cli.Run([]string{flag}, &stdout, &stderr)
+			output, stderr, err := run(t, "", flag)
 			if err != nil {
-				t.Fatalf("Run(%q) error = %v; stderr %q", flag, err, stderr.String())
+				t.Fatalf("Run(%q) error = %v; stderr %q", flag, err, stderr)
 			}
 
-			output := stdout.String()
 			if !strings.HasPrefix(output, "netbrida ") || !strings.Contains(output, runtime.Version()) {
 				t.Fatalf("Run(%q) output = %q; want program name and Go version", flag, output)
 			}
 
-			if strings.Count(output, "\n") != 1 || stderr.Len() != 0 {
-				t.Fatalf("Run(%q) output = %q, stderr = %q; want one stdout line", flag, output, stderr.String())
+			if strings.Count(output, "\n") != 1 || stderr != "" {
+				t.Fatalf("Run(%q) output = %q, stderr = %q; want one stdout line", flag, output, stderr)
 			}
 		})
 	}
@@ -39,15 +51,13 @@ func TestVersionPrintsBuildIdentity(t *testing.T) {
 func TestHelpSucceeds(t *testing.T) {
 	t.Parallel()
 
-	var stdout, stderr bytes.Buffer
-
-	err := cli.Run([]string{"-h"}, &stdout, &stderr)
+	stdout, stderr, err := run(t, "", "-h")
 	if err != nil {
 		t.Fatalf("Run(-h) error = %v", err)
 	}
 
-	if stdout.Len() != 0 || !strings.Contains(stderr.String(), "-version") {
-		t.Fatalf("Run(-h) stdout = %q, stderr = %q; want usage on stderr only", stdout.String(), stderr.String())
+	if stdout != "" || !strings.Contains(stderr, "-version") || !strings.Contains(stderr, "DEVICE FUNCTION") {
+		t.Fatalf("Run(-h) stdout = %q, stderr = %q; want usage on stderr only", stdout, stderr)
 	}
 }
 
@@ -62,16 +72,135 @@ func TestRejectsInvalidUsage(t *testing.T) {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			t.Parallel()
 
-			var stdout, stderr bytes.Buffer
-
-			err := cli.Run(args, &stdout, &stderr)
+			stdout, _, err := run(t, "", args...)
 			if !errors.Is(err, cli.ErrUsage) {
 				t.Fatalf("Run(%q) error = %v; want ErrUsage", args, err)
 			}
 
-			if stdout.Len() != 0 {
-				t.Fatalf("Run(%q) stdout = %q; want nothing", args, stdout.String())
+			if stdout != "" {
+				t.Fatalf("Run(%q) stdout = %q; want nothing", args, stdout)
 			}
 		})
+	}
+}
+
+func TestFunctionsDescribesParameters(t *testing.T) {
+	t.Parallel()
+
+	output, _, err := run(t, "", "functions", "switch")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, want := range []string{
+		"switch detect (read access", "switch password (admin access", "--new-password-file TEXT (required)",
+		"dlink-dgs1210", "switch clock (read access", "switch optics (read access",
+	} {
+		if !strings.Contains(output, want) {
+			t.Fatalf("functions output lacks %q:\n%s", want, output)
+		}
+	}
+
+	// Functions that read unless their arguments change the device name both levels.
+	output, _, err = run(t, "", "functions", "bmc")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, want := range []string{
+		"bmc power (read access, admin to change; supermicro)", "bmc uid (read access, write to change; supermicro)",
+		"bmc events (read access; supermicro)",
+	} {
+		if !strings.Contains(output, want) {
+			t.Fatalf("functions output lacks %q:\n%s", want, output)
+		}
+	}
+}
+
+// writeConfig stores an owner-only configuration with one switch at address.
+func writeConfig(t *testing.T, address string) string {
+	t.Helper()
+
+	path := filepath.Join(t.TempDir(), "netbrida.yaml")
+	text := "global:\n  user: admin\n  password: Secret123\n  mcp:\n    access: read\n" +
+		"devices:\n  sw1:\n    address: " + address + "\n    type: switch\n    description: Test switch\n"
+
+	err := os.WriteFile(path, []byte(text), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return path
+}
+
+func TestDevicesAndDetect(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`<form><input name="encryptedpw"></form>`)) //nolint:errcheck // Test server.
+	}))
+	defer server.Close()
+
+	path := writeConfig(t, strings.TrimPrefix(server.URL, "http://"))
+
+	output, _, err := run(t, "", "-c", path, "devices")
+	if err != nil || !strings.Contains(output, "sw1") || !strings.Contains(output, "(detected)") ||
+		!strings.Contains(output, "read") {
+		t.Fatalf("devices = %q, %v", output, err)
+	}
+
+	for _, filter := range [][]string{{"--type", "ups"}, {"--tag", "rack-1"}} {
+		output, _, err = run(t, "", append([]string{"-c", path, "devices"}, filter...)...)
+		if err != nil || strings.Contains(output, "sw1") {
+			t.Fatalf("devices %q = %q, %v", filter, output, err)
+		}
+	}
+
+	_, _, err = run(t, "", "-c", path, "devices", "--type", "router")
+	if !errors.Is(err, cli.ErrUsage) {
+		t.Fatalf("devices --type router error = %v; want ErrUsage", err)
+	}
+
+	output, _, err = run(t, "", "-c", path, "sw1", "detect")
+	if err != nil || !strings.Contains(output, "sw1: dlink-dgs1210 (http)") {
+		t.Fatalf("detect = %q, %v", output, err)
+	}
+
+	_, _, err = run(t, "", "-c", path, "sw1", "detect", "--bogus", "1")
+	if !errors.Is(err, cli.ErrUsage) {
+		t.Fatalf("detect --bogus error = %v; want ErrUsage", err)
+	}
+
+	_, _, err = run(t, "", "-c", path, "sw1", "nothing")
+	if !errors.Is(err, cli.ErrUsage) {
+		t.Fatalf("unknown function error = %v; want ErrUsage", err)
+	}
+}
+
+func TestRequiredListsComeFromStandardInput(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/Encrypt.js" {
+			writer.WriteHeader(http.StatusNotFound)
+
+			return
+		}
+
+		_, _ = writer.Write([]byte(`<input name="encryptedpw">`)) //nolint:errcheck // Test server.
+	}))
+	defer server.Close()
+
+	path := writeConfig(t, strings.TrimPrefix(server.URL, "http://"))
+
+	_, _, err := run(t, "", "-c", path, "sw1", "ports")
+	if !errors.Is(err, action.ErrArguments) {
+		t.Fatalf("ports without descriptions error = %v; want ErrArguments", err)
+	}
+
+	// With the list read, the run gets as far as the login, which this server refuses.
+	_, _, err = run(t, "9|Uplink\n", "-c", path, "sw1", "ports")
+	if err == nil || errors.Is(err, action.ErrArguments) || errors.Is(err, cli.ErrUsage) {
+		t.Fatalf("ports with descriptions error = %v; want a login failure", err)
 	}
 }

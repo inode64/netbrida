@@ -1,0 +1,176 @@
+package network
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"net/netip"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/inode64/netbrida/internal/backups"
+
+	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/transport/snmpclient"
+)
+
+const (
+	walkRequestTimeout = 5 * time.Second
+	walkRetries        = 1
+	// subtreeLimit bounds each subtree, as a slow agent can take minutes over a large table.
+	subtreeLimit = 15 * time.Minute
+	// walkStatusEvery is how many OIDs a walk reads between two progress messages.
+	walkStatusEvery = 1000
+)
+
+var hostName = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$`)
+
+// target splits an agent address, an IP address or a host name with an optional :port.
+func target(value string) (string, uint16, error) {
+	host, port := value, uint64(0)
+
+	name, number, splitErr := net.SplitHostPort(value)
+	if splitErr == nil {
+		host = name
+
+		var err error
+
+		port, err = strconv.ParseUint(number, 10, 16)
+		if err != nil || port == 0 {
+			return "", 0, fmt.Errorf("%w: bad port in %q", action.ErrArguments, value)
+		}
+	}
+
+	_, addressErr := netip.ParseAddr(host)
+	if addressErr != nil && !hostName.MatchString(host) {
+		return "", 0, fmt.Errorf("%w: %q is not an IP address or host name", action.ErrArguments, value)
+	}
+
+	return host, uint16(port), nil
+}
+
+func (f *functions) walkSpec() *action.Spec {
+	return spec("snmp-walk", "Walk subtrees of an SNMP v2c agent, read only, with the community of the "+
+		"configuration, and save them as a snmprec (OID|type|value, sorted, for snmpsim) in the backups "+
+		"directory. Uses GETNEXT unless bulk is set: some agents, such as several TP-Link switches, do not "+
+		"answer GETBULK. Each subtree gets at most 15 minutes.", f.walk,
+		param("host", action.String, true, "Agent address: an IP address or host name, with :port when not 161."),
+		param("oids", action.Lines, true, "Subtrees to walk, one per line, such as .1.3.6.1.2.1.1."),
+		param("bulk", action.Boolean, false, "Walk with GETBULK."),
+		param("file", action.String, false, "snmprec file to create in the backups directory "+
+			"(default snmp-HOST-DATE.snmprec)."),
+		param("print", action.Boolean, false, "Show the snmprec lines instead of saving them."))
+}
+
+func (f *functions) walk(ctx context.Context, req *action.Request) error {
+	host, port, err := target(req.Args.String("host"))
+	if err != nil {
+		return err
+	}
+
+	roots := make([]string, 0, len(req.Args.Lines("oids")))
+
+	for _, value := range req.Args.Lines("oids") {
+		root, oidErr := checkOID(value)
+		if oidErr != nil {
+			return oidErr
+		}
+
+		roots = append(roots, root)
+	}
+
+	secret, err := community(req)
+	if err != nil {
+		return err
+	}
+
+	client := f.connect(host, &snmpclient.Options{
+		Community: secret, Timeout: walkRequestTimeout, Retries: walkRetries, Port: port,
+	})
+
+	lines, err := walkRoots(ctx, req, client, roots, req.Args.Bool("bulk"))
+	if err != nil {
+		return err
+	}
+
+	text := sortedLines(lines)
+	if req.Args.Bool("print") {
+		_, err = req.Write([]byte(text))
+
+		return err
+	}
+
+	return save(req, text, len(lines), strings.ReplaceAll(req.Args.String("host"), ":", "_"))
+}
+
+// walkRoots walks each subtree in turn. A subtree that fails is reported and the walk goes on, as a part
+// of a walk is still useful; only a walk that got nothing fails.
+func walkRoots(ctx context.Context, req *action.Request, client agent, roots []string, bulk bool) (
+	map[string]string, error,
+) {
+	lines := map[string]string{}
+
+	var failure error
+
+	for _, root := range roots {
+		start, count := time.Now(), 0
+		subtree, cancel := context.WithTimeout(ctx, subtreeLimit)
+
+		err := client.Walk(subtree, root, bulk, func(variable snmpclient.Variable) error {
+			lines[variable.OID] = variable.Snmprec()
+			count++
+
+			if count%walkStatusEvery == 0 {
+				req.Statusf("%s: %d OIDs so far (%s)", root, count, time.Since(start).Round(time.Second))
+			}
+
+			return nil
+		})
+
+		cancel()
+
+		if err != nil {
+			failure = err
+			req.Printf("%s: %d OIDs, then %v", root, count, err)
+
+			if ctx.Err() != nil {
+				return nil, fmt.Errorf("walk: %w", ctx.Err())
+			}
+
+			continue
+		}
+
+		req.Printf("%s: %d OIDs in %s", root, count, time.Since(start).Round(time.Second))
+	}
+
+	if len(lines) == 0 && failure != nil {
+		return nil, failure
+	}
+
+	return lines, nil
+}
+
+func save(req *action.Request, text string, count int, host string) error {
+	files, err := backups.Open(req)
+	if err != nil {
+		return err
+	}
+
+	defer files.Close() //nolint:errcheck // The file itself is closed by create.
+
+	name := req.Args.String("file")
+	if name == "" {
+		name = "snmp-" + host + "-" + time.Now().Format("20060102-150405") + ".snmprec"
+	}
+
+	path, err := files.Create(name, []byte(text))
+	if err != nil {
+		return err
+	}
+
+	req.Printf("%d OIDs -> %s", count, path)
+
+	return nil
+}

@@ -1,0 +1,231 @@
+package network
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync/atomic"
+
+	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/backups"
+	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/transport/snmpclient"
+)
+
+// Where inventory reads model, serial and firmware: the TP-Link system information, the identity of an APC
+// UPS (PowerNet-MIB), the chassis of ENTITY-MIB, and else sysDescr.
+const (
+	tplinkHardware   = ".1.3.6.1.4.1.11863.6.1.1.5.0"
+	tplinkSoftware   = ".1.3.6.1.4.1.11863.6.1.1.6.0"
+	tplinkSerial     = ".1.3.6.1.4.1.11863.6.1.1.8.0"
+	apcIdentModel    = ".1.3.6.1.4.1.318.1.1.1.1.1.1.0"
+	apcIdentFirmware = ".1.3.6.1.4.1.318.1.1.1.1.2.1.0"
+	apcIdentSerial   = ".1.3.6.1.4.1.318.1.1.1.1.2.3.0"
+	entPhysical      = ".1.3.6.1.2.1.47.1.1.1.1"
+	entClass         = entPhysical + ".5"
+	entChassis       = "3"
+	// Columns of entPhysicalTable.
+	entSoftware = "10"
+	entFirmware = "9"
+	entSerial   = "11"
+	entModel    = "13"
+	// inventoryWidth cuts a sysDescr that serves as the model.
+	inventoryWidth = 40
+	backupLayout   = "2006-01-02 15:04"
+	missing        = "-"
+)
+
+// trailingVersion is a firmware version at the end of a sysDescr, as "WS6-DGS-1210-28P/F1 6.33.004".
+var trailingVersion = regexp.MustCompile(`^(.+?)\s+v?(\d+(?:\.\d+)+\S*)$`)
+
+func (f *functions) inventorySpec() *action.Spec {
+	return spec("inventory", "List model, serial number and firmware of the devices by SNMP, read only, and the "+
+		"date of the latest backup in the backups directory (with backup access). Reads the TP-Link system "+
+		"information, PowerNet-MIB of APC cards and the chassis of ENTITY-MIB, else sysDescr; a dash is "+
+		"what the agent does not publish, such as the serial of D-Link DGS-1210 switches.",
+		f.inventory,
+		slices.Concat(selection("device", true), []action.Param{
+			param("parallel", action.Integer, false, "Devices asked at once (default 8, at most 32)."),
+			jsonParam(),
+		})...,
+	)
+}
+
+// identity is the inventory line of a device.
+type identity struct {
+	Name     string `json:"name"`
+	Type     string `json:"type"`
+	Model    string `json:"model"`
+	Serial   string `json:"serial"`
+	Firmware string `json:"firmware"`
+	Backup   string `json:"backup"`
+	Error    string `json:"error,omitempty"`
+}
+
+func (f *functions) inventory(ctx context.Context, req *action.Request) error {
+	workers, err := bounded(req, "parallel", fleetParallel, 32) //nolint:mnd // See the parameter.
+	if err != nil {
+		return err
+	}
+
+	members, err := fleetMembers(req)
+	if err != nil {
+		return err
+	}
+
+	secret, err := community(req)
+	if err != nil {
+		return err
+	}
+
+	options := &snmpclient.Options{Community: secret, Timeout: fleetTimeout, Retries: 1, Port: 0}
+	found := make([]identity, len(members))
+
+	var finished atomic.Int64
+
+	forEach(ctx, len(members), workers, func(index int) {
+		item := members[index]
+		host, _ := splitAddress(item.device.Address)
+		found[index] = identify(ctx, f.connect(host, options))
+		found[index].Name, found[index].Type = item.name, string(item.device.Type)
+		found[index].Backup = latestBackup(req, item)
+
+		req.Statusf("inventory: %d of %d devices", finished.Add(1), len(members))
+	})
+
+	if ctx.Err() != nil {
+		return fmt.Errorf("inventory: %w", ctx.Err())
+	}
+
+	rows := make([][]string, 0, 1+len(found))
+	rows = append(rows, []string{headDevice, headType, "MODEL", "SERIAL", "FIRMWARE", "BACKUP"})
+
+	for _, item := range found {
+		model := item.Model
+		if item.Error != "" {
+			model = "no answer: " + item.Error
+		}
+
+		rows = append(rows, []string{
+			item.Name, item.Type, cmp.Or(model, missing), cmp.Or(item.Serial, missing),
+			cmp.Or(item.Firmware, missing), item.Backup,
+		})
+	}
+
+	return printReport(req, map[string]any{paramDevices: found}, rows)
+}
+
+// latestBackup is the time of the newest backup of the device, for a caller with backup access.
+func latestBackup(req *action.Request, item member) string {
+	if !req.Allows(item.device, config.LevelBackup) {
+		return missing
+	}
+
+	files, stamp, err := backups.Latest(req.Backups(), item.name)
+
+	switch {
+	case err != nil:
+		return err.Error()
+	case len(files) == 0:
+		return "none"
+	default:
+		return stamp.Format(backupLayout)
+	}
+}
+
+// identify reads model, serial and firmware, from the most precise source the agent answers.
+func identify(ctx context.Context, client agent) identity {
+	found := identity{Name: "", Type: "", Model: "", Serial: "", Firmware: "", Backup: "", Error: ""}
+
+	variables, err := client.Get(ctx, tplinkHardware, tplinkSoftware, tplinkSerial, apcIdentModel,
+		apcIdentFirmware, apcIdentSerial, sysDescr)
+	if err != nil {
+		found.Error = err.Error()
+
+		return found
+	}
+
+	values := map[string]string{}
+	for _, variable := range variables {
+		values["."+variable.OID] = strings.TrimSpace(variable.Display())
+	}
+
+	chassis := entityChassis(ctx, client)
+	model, version := describedModel(values[sysDescr])
+
+	// TP-Link gives its model with the hardware version, as "SG2210MP 4.20".
+	hardware, _, _ := strings.Cut(values[tplinkHardware], " ")
+
+	found.Model = cmp.Or(hardware, values[apcIdentModel], chassis[entModel], model)
+	found.Serial = cmp.Or(values[tplinkSerial], values[apcIdentSerial], chassis[entSerial])
+	found.Firmware = cmp.Or(values[tplinkSoftware], values[apcIdentFirmware], chassis[entSoftware],
+		chassis[entFirmware], version)
+
+	return found
+}
+
+// entityChassis reads the columns of the first chassis of ENTITY-MIB; empty when the agent has none.
+func entityChassis(ctx context.Context, client agent) map[string]string {
+	classes, err := column(ctx, client, entClass)
+	if err != nil {
+		return nil
+	}
+
+	var indexes []int
+
+	for index, class := range classes {
+		number, convErr := strconv.Atoi(index)
+		if convErr == nil && class == entChassis {
+			indexes = append(indexes, number)
+		}
+	}
+
+	if len(indexes) == 0 {
+		return nil
+	}
+
+	index := strconv.Itoa(slices.Min(indexes))
+	columns := []string{entModel, entSerial, entSoftware, entFirmware}
+	oids := make([]string, 0, len(columns))
+
+	for _, name := range columns {
+		oids = append(oids, entPhysical+"."+name+"."+index)
+	}
+
+	variables, err := client.Get(ctx, oids...)
+	if err != nil {
+		return nil
+	}
+
+	found := map[string]string{}
+
+	for _, variable := range variables {
+		for _, name := range columns {
+			if variable.OID == strings.TrimPrefix(entPhysical, ".")+"."+name+"."+index {
+				found[name] = strings.TrimSpace(variable.Display())
+			}
+		}
+	}
+
+	return found
+}
+
+// describedModel reads a sysDescr as a model, and a firmware version when it ends in one.
+func describedModel(description string) (string, string) {
+	description, _, _ = strings.Cut(strings.TrimSpace(description), "\n")
+	model, version := description, ""
+
+	if match := trailingVersion.FindStringSubmatch(description); match != nil {
+		model, version = match[1], match[2]
+	}
+
+	if runes := []rune(model); len(runes) > inventoryWidth {
+		model = string(runes[:inventoryWidth])
+	}
+
+	return model, version
+}

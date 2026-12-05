@@ -1,0 +1,196 @@
+package switches
+
+import (
+	"context"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/inode64/netbrida/internal/device/uniform"
+
+	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/config"
+)
+
+// The functions below are implemented by several families. Each family builds its spec with these
+// constructors so the MCP server can publish one tool per function with one parameter list.
+
+// Run is the body of a function.
+type Run = uniform.Run
+
+func shared(name, summary string, level config.Level, params []action.Param, family string, run Run) *action.Spec {
+	return &action.Spec{
+		Run: run, Kind: config.KindSwitch, Name: name, Summary: summary, Families: []string{family},
+		Params: params, Change: nil, Level: level,
+	}
+}
+
+// BackupSpec downloads the configuration.
+func BackupSpec(family string, run Run) *action.Spec {
+	return uniform.BackupSpec(config.KindSwitch, []string{family}, " D-Link DGS-1210 switches keep two "+
+		"configurations and both are downloaded.", run)
+}
+
+// RestoreSpec loads a configuration saved by backup.
+func RestoreSpec(family string, run Run) *action.Spec {
+	return uniform.RestoreSpec(config.KindSwitch, []string{family}, " D-Link DGS-1210 (into the configuration "+
+		"it boots from) and TP-Link new switches reboot to apply it; D-Link DGS-1510, DGS-2000 and FS S3900 "+
+		"switches apply it on their next start, so reboot them next without saving; TP-Link legacy switches "+
+		"apply it at once or reboot.", run)
+}
+
+// InterfacesSpec lists the ports.
+func InterfacesSpec(family string, run Run) *action.Spec {
+	return uniform.InterfacesSpec(config.KindSwitch, []string{family}, " The port names are the ones ports "+
+		"takes.", run)
+}
+
+// UptimeSpec shows how long the switch has been running.
+func UptimeSpec(family string, run Run) *action.Spec {
+	return uniform.UptimeSpec(config.KindSwitch, []string{family}, "", run)
+}
+
+// SNMPSpec shows, enables or disables the SNMP agent.
+func SNMPSpec(family string, run Run) *action.Spec {
+	return uniform.SNMPSpec(config.KindSwitch, []string{family}, " FS S3900 switches have no switch for the "+
+		"agent and only show its state.", run)
+}
+
+// ConfigureSpec sets the name and sends syslog to this host.
+func ConfigureSpec(family string, run Run) *action.Spec {
+	return shared("configure", "Set the system name, when given, and send syslog to the address the switch "+
+		"reaches this host by (UDP 514), then save the startup configuration.", config.LevelWrite, []action.Param{
+		{Name: "name", Description: "System name.", Type: action.String, Required: false},
+		{Name: "skip_syslog", Description: "Leave syslog untouched.", Type: action.Boolean, Required: false},
+		{
+			Name: "syslog_level", Type: action.Integer, Required: false,
+			Description: "Highest syslog severity to send, 0-7 (default 6, or 7 on TP-Link; " +
+				"use 5 when the switch floods with learned MAC messages).",
+		},
+	}, family, run)
+}
+
+// TimeSpec takes the time from this host.
+func TimeSpec(family string, run Run) *action.Spec {
+	return shared("time", "Take the time by SNTP from the address the switch reaches this host by, in "+
+		"Central European time (UTC+01:00) with summer time from the last Sunday of March to the last Sunday "+
+		"of October where the family sets it by this function (not on TP-Link legacy), optionally set the "+
+		"system name where the family supports it, and save the startup configuration.", config.LevelWrite,
+		[]action.Param{{Name: "name", Description: "System name to set too.", Type: action.String, Required: false}},
+		family, run)
+}
+
+// SecuritySpec hardens the switch.
+func SecuritySpec(family string, run Run) *action.Spec {
+	return shared("security", "Harden the switch: keep only the read-only SNMP community of the "+
+		"configuration, disable vendor discovery protocols, limit broadcast storms and allow management only "+
+		"from global.management, whose first address must be this host's. Then save.", config.LevelAdmin, nil,
+		family, run)
+}
+
+// PortsSpec sets port descriptions.
+func PortsSpec(family string, run Run) *action.Spec {
+	return shared("ports", "Set port descriptions and save the startup configuration.", config.LevelWrite,
+		[]action.Param{{
+			Name: "descriptions", Type: action.Lines, Required: true,
+			Description: "One PORT|text line per port, PORT as interfaces names it (such as 9|Uplink); an empty " +
+				"text removes the description.",
+		}}, family, run)
+}
+
+// ClockSpec compares the switch clock with this host's.
+func ClockSpec(family string, run Run) *action.Spec {
+	return uniform.ClockSpec(config.KindSwitch, []string{family}, " Switches: TP-Link legacy by the time page "+
+		"of the web, the others by the console (show system-time, show clock or show time), so the margin "+
+		"includes the console pauses.", run)
+}
+
+// ConsoleClock reads the clock from the answer to command in the console transcript read returns, and shows
+// it with the difference from this host's clock.
+func ConsoleClock(ctx context.Context, req *action.Request, command string,
+	read func(context.Context) (string, error),
+) error {
+	reading, err := uniform.ReadClock(ctx, func(ctx context.Context) (uniform.Answer, error) {
+		transcript, err := read(ctx)
+		if err != nil {
+			return uniform.Answer{}, err
+		}
+
+		// From the echo of the command on, so the login banner, which may carry dates, is left out.
+		if index := strings.LastIndex(transcript, command); command != "" && index >= 0 {
+			transcript = transcript[index+len(command):]
+		}
+
+		return uniform.FindClock(transcript, time.Now())
+	})
+	if err != nil {
+		return err
+	}
+
+	uniform.PrintClock(req, &reading)
+
+	return nil
+}
+
+// RebootSpec reboots without saving.
+func RebootSpec(family string, run Run) *action.Spec {
+	return uniform.RebootSpec(config.KindSwitch, []string{family}, "", run)
+}
+
+// Port parses one PORT|text line of the ports function into the port and its description.
+func Port(line string) (string, string, error) {
+	name, description, found := strings.Cut(line, "|")
+	name = strings.TrimSpace(name)
+
+	if !found || name == "" || strings.ContainsAny(description, "\r\n\"") {
+		return "", "", fmt.Errorf("%w: %q is not a PORT|text line (text without quotes or line breaks)",
+			action.ErrArguments, line)
+	}
+
+	return name, strings.TrimSpace(description), nil
+}
+
+// FirmwareSpec upgrades the firmware.
+func FirmwareSpec(family string, run Run) *action.Spec {
+	return shared("firmware", "Upgrade the firmware through the web. D-Link DGS-1210: writes the image not in "+
+		"use, checks it has version, boots from it and reboots, keeping the old one as fallback. TP-Link "+
+		"legacy: only when the hardware string matches exactly; take a backup first.", config.LevelAdmin,
+		[]action.Param{
+			{Name: "image", Description: "Firmware file on this host.", Type: action.String, Required: true},
+			{
+				Name: "version", Description: "Version the image carries (D-Link DGS-1210).",
+				Type: action.String, Required: false,
+			},
+			{
+				Name: "hardware", Description: "Exact hardware string the switch must report (TP-Link legacy).",
+				Type: action.String, Required: false,
+			},
+		}, family, run)
+}
+
+// Required returns the value of a parameter this family needs although the shared function does not.
+func Required(req *action.Request, name string) (string, error) {
+	value := req.Args.String(name)
+	if value == "" {
+		return "", fmt.Errorf("%w: %s needs %s on %s", action.ErrArguments, req.Name, name, req.Family)
+	}
+
+	return value, nil
+}
+
+var longHex = regexp.MustCompile(`[0-9A-F]{32,}`)
+
+// Brief returns the start of a device answer on one line, with session tokens hidden.
+func Brief(text string, limit int) string {
+	text = longHex.ReplaceAllString(oneLine(text), "<G>")
+	if len(text) > limit {
+		return text[:limit]
+	}
+
+	return text
+}
+
+var newlines = regexp.MustCompile(`[\r\n]+`)
+
+func oneLine(text string) string { return newlines.ReplaceAllString(text, "") }

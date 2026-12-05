@@ -1,17 +1,26 @@
 # netbrida
 
-**An MCP server, written in Go, for managing network switches, IP cameras, network printers,
-and server BMCs, with IPMI support.**
+**Manage network switches, UPS network cards, server BMCs and radio links from the command line or
+through MCP, with one YAML file for credentials and access levels.**
 
 [English](README.md) | [Español](README.es.md)
 
-> **Status:** early development. The repository holds the project structure and its quality
-> checks; the MCP server is not implemented yet, and `netbrida --version` is the only command.
+netbrida talks to each device the way its web interface or console does (HTTP forms, JSON, telnet,
+SSH, SCP, FTP, SNMP), so the devices need nothing installed. Every function is defined once and
+offered both as a command and as an MCP tool, limited by the access level the configuration grants.
+
+> **Status:** early development. The functions come from field-tested shell scripts; some families
+> have only been tested against simulated devices. See [Families](#families).
 
 ## Contents
 
 - [Requirements](#requirements)
 - [Building from source](#building-from-source)
+- [Configuration](#configuration)
+- [Command line](#command-line)
+- [MCP server](#mcp-server)
+- [Families](#families)
+- [Security](#security)
 - [Development](#development)
 - [License](#license)
 
@@ -37,6 +46,341 @@ Make uses `GOAMD64=v1` by default to maintain compatibility with older x86-64 CP
 You can identify a build with `make build VERSION=v1.2.3` and check the result
 using `netbrida --version`.
 
+## Configuration
+
+netbrida reads `/etc/netbrida/netbrida.yaml`, or the file named by `-c` or `NETBRIDA_CONFIG`.
+[`examples/netbrida.yaml`](examples/netbrida.yaml) is a commented example.
+
+```yaml
+global:
+  user: admin
+  password_file: /etc/netbrida/secrets/switches.pass
+  mcp:
+    access: read
+devices:
+  core-switch:
+    address: 192.0.2.1
+    type: switch
+    description: Core switch
+    tags: [core, rack-1]
+    mcp:
+      access: write
+```
+
+- **`global`** holds the default `user` and `password` (or `password_file`), the default MCP
+  `access` and the MCP call `log`, the `server` address devices use to reach this host (default: the source address of the
+  route to each device), the `backups` directory, the SNMP `community` (or `community_file`) and the
+  `management` addresses allowed after hardening.
+- **`devices`** has one entry per device: `address`, `type` (`switch`, `ups`, `bmc` or `radio`),
+  optional `family` (switches are recognized from their login page when it is missing),
+  `description`, `tags` (words in lowercase, such as a rack, site or role, that `--tag` selects on the
+  functions acting on several devices), its own `user` and `password`/`password_file`, its own
+  `mcp.access`, and `telnet.eol` or `ssh` algorithm overrides for consoles that need them.
+- **Access levels** are `none`, `read`, `backup`, `write` and `admin`, in that order, each including
+  the ones before it. `backup` adds the functions that copy configurations and files of the device
+  into the backups directory (`backup` and the `download` of UPS cards) and the `backup://` resource:
+  those copies hold passwords and keys that `read` never shows. A device without `mcp.access` inherits
+  the global one; without either, MCP clients cannot see it. Network functions use the global level.
+  The command line always runs with `admin`.
+
+The configuration and every password or community file must be mode `0600` or `0400`; netbrida
+refuses to read them otherwise.
+
+## Command line
+
+```sh
+netbrida devices [--type ups] [--tag rack-1]   # configured devices, families and access levels
+netbrida functions [switch|ups|bmc|radio|network]
+netbrida core-switch check               # log in to the web and out again
+netbrida core-switch backup              # download the configuration to the backups directory
+netbrida core-switch console --commands 'show switch' --commands logout
+netbrida core-switch time --name core-switch
+netbrida core-switch web --help          # parameters of one function
+netbrida net snmp-sweep --networks 192.0.2.0/24
+netbrida net fleet                       # one line per device, without logging in
+netbrida net check                       # web, console and SNMP logins of every device
+netbrida net locate --mac 00:00:5e:00:53:01   # switch port of a MAC, and LLDP neighbors
+netbrida net locate --ip 192.0.2.80      # the same for an IP address, through the ARP tables
+netbrida net inventory --tag rack-1      # model, serial, firmware and latest backup
+netbrida net clock --type switch --max-drift 5s
+netbrida net fleet --json --strict       # exit status 3 when the summary finds a problem
+```
+
+Parameters are `--name value`; dashes and underscores are interchangeable. A list parameter can be
+repeated, and a required list that is missing is read from standard input, one item per line:
+
+```sh
+printf '%s\n' '2|Warehouse AP' '9|Uplink' | netbrida core-switch ports
+```
+
+netbrida exits with status 2 on a wrong command line, 3 when a run with `--strict` worked and found
+problems, and 1 on any other failure.
+
+`netbrida completion bash|zsh|fish` prints a completion script for that shell: it completes the commands,
+the device names of the configuration, the functions the family of each device offers, their parameters,
+and the values of `--type`, `--tag` and `--devices`. Load it from the shell's startup file:
+
+```sh
+source <(netbrida completion bash)       # ~/.bashrc
+source <(netbrida completion zsh)        # ~/.zshrc, after compinit
+netbrida completion fish | source        # ~/.config/fish/config.fish
+```
+
+## MCP server
+
+`netbrida mcp` serves MCP over standard input and output. Run it on the host that reaches the
+devices, directly or through SSH:
+
+```sh
+claude mcp add netbrida -- ssh root@gateway.example.net netbrida mcp
+```
+
+The server offers `list_devices` and one tool per function, named `<type>_<function>` (for example
+`switch_backup` or `network_snmp_sweep`). Each tool lists only the devices whose access level
+reaches the function's level, and functions no device allows are not offered at all. Tool
+annotations mark read-only and destructive tools.
+
+Some functions only read unless their arguments ask for a change, such as `bmc power` with `show` or
+with `on`. They are offered at the reading level, and a call that asks for the change needs the
+higher level; their annotations and description follow the higher level.
+
+Within one `netbrida mcp` process, a call on a device reuses the session the previous call left on it
+instead of logging in again. This covers the web of every switch family, the TP-Link console, the
+Supermicro web that `backup` uses and the airOS SSH connection. A session waits two minutes for the next
+call and lives ten minutes at most; it is logged out when it expires and when the server ends, and at
+most one session per device is kept. Functions at admin level and `check` log in on their own and keep
+nothing, as they end sessions or must test the password. A read that fails with a kept session is tried
+once more with a new login; a change is not. The APC console, which allows a single session that an
+operator may need, and the DGS-1510 and IES3110 consoles still log in and out on every call. The command
+line always logs out.
+
+The server also offers resources and prompts. `device://NAME` is the `list_devices` entry of a device,
+with `backup` access also the name of its latest backup, and `backup://NAME/latest` is that backup: the
+newest files the backup function left for the device in the backups directory. Text files are shown with
+the configured passwords and community hidden, and with the value after any key or keyword that names a
+password, secret, key, PSK or community; binary files, such as a Supermicro `.bin`, are only named.
+`device://` needs `read` access to the device and `backup://` needs `backup`. The prompts `port_down`
+(device and port), `maintenance_window` (optional devices), `ups_review` (device), `server_down` (BMC,
+and optionally the MAC address of the server and its UPS: power, events, sensors, switch port and UPS)
+and `radio_link_check` (the radios at both ends: the link of each, and the errors and PoE of the switch
+ports that feed them) are short read-only procedures that name the tools to call in order.
+
+With `global.mcp.log` set to an absolute path, the server appends one JSON line per call to that file,
+on the host it runs on: time, tool, device, arguments, result or error, the first 4 KiB of the output,
+its size and the duration. Every configured password and the community are hidden in all of them, also
+in the arguments, which runs do not mask. The file is created with mode `0600`. Reloads are logged too.
+
+The server reads the configuration file again before a request when the file changed, so a device added
+to it is offered without a new session: the lists of tools and resources follow, and the client is told
+they changed. A file that does not load, such as one saved half way, leaves the configuration in use. A
+session kept for a device is not reused after a reload; the next call logs in again.
+
+A call that carries a progress token receives a notification with each line of output as the function
+writes it, and another every 15 seconds while it runs, so a client that gives up after a minute
+without news sees `firmware`, `reboot`, `snmp-walk` and `snmp-sweep` advance.
+
+## Families
+
+Every switch family has `detect` (recognize the family from the login page, without logging in),
+`check` (log in to the web and out, or to the console with `--via console` on TP-Link new), `save`,
+`console` (telnet or SSH), `dialog` (an expect-style telnet script) and `web` (log in and request
+pages).
+
+Every device type shares these functions, on the families that support them:
+
+| Function | Access | What it does |
+| --- | --- | --- |
+| `interfaces` | read | Interfaces with state, speed and description; not on `apc-nmc`. |
+| `uptime` | read | Name, model, firmware and time since the last start. |
+| `snmp` | admin | Show the SNMP agent state, or enable or disable it and save; `fs-s3900` only shows it. |
+| `ports` | write | Switches: set or clear port descriptions, one `PORT\|text` line per port. |
+| `password` | admin | Change the password to the one in a file (generated when missing), check it, record it. |
+| `backup` | backup | Download the startup configuration into the backups directory. |
+| `restore` | admin | Load a file of the backups directory; not on `fs-ies3110`. |
+| `reboot` | admin | Restart without saving and wait for the device to come back. |
+| `clock` | read | Read the device clock and its drift from this host's, with the margin of the request. |
+| `check` | read | Log in with the configured credentials and out, through `--via web` or `--via console`. |
+
+`check` tests the credentials without keeping a session. The web is the default on switches and
+Supermicro BMCs (a Redfish request, which takes none of the BMC's few web sessions), and the console on
+APC cards (SSH when offered, else telnet) and airOS radios (SSH). On switches only TP-Link new consoles
+are checked, as the other consoles do not tell a refused login apart; a channel a family cannot check
+fails as unsupported.
+
+`clock` is for correlating logs: it shows the device time, the line it was read from, this host's
+time and the difference, and the difference between the UTC offsets when the device gives one. A
+device that gives no offset is compared as local time of this host; a date whose day and month order
+is unclear is read as the one nearer to today, with a note. TP-Link legacy switches are read through
+the web time page, the other switches through the console (`show system-time` on TP-Link new, `show
+clock` on DGS-1510, FS S3900 and FS IES3110, `show time` on DGS-1210 and DGS-2000), APC cards with
+`date`, Supermicro BMCs through the Redfish manager and airOS radios with `date` over SSH. `time`
+sets and saves the clock; `clock` only reads it.
+
+Every switch family also has three read-only SNMP functions. They use the configured community, so the
+switch's SNMP agent must be enabled:
+
+- `poe`: per port, whether PoE is enabled, the detection status, the class and the watts, and the
+  power budget. Watts per port come from the TP-Link and D-Link PoE MIBs; POWER-ETHERNET-MIB has none.
+- `errors`: per Ethernet port, CRC (FCS) errors and input and output errors and discards. They are
+  counters since the switch started or they were cleared. `--interval 10s` reads them twice that far
+  apart (5 minutes at most) and shows only the ports whose errors or discards grew, or whose traffic
+  reached `--saturation` percent of their speed (80 by default), with the growth and the traffic.
+- `optics`: transceiver diagnostics (DOM/DDM), with temperature, voltage, bias and transmitted and
+  received power in dBm, from the TP-Link, D-Link and FS tables.
+- `vlans`: each VLAN with its name and how many ports carry it, then each port with its PVID and the
+  VLANs it sends untagged and tagged, from Q-BRIDGE-MIB, or the TP-Link VLAN MIB on JetStream switches
+  that publish none there. D-Link DGS-1210 switches (F1, firmware 6.33) publish neither, so it fails on
+  them.
+
+How the device applies a restored file depends on the family. D-Link DGS-1210 and TP-Link new
+switches reboot to apply it. D-Link DGS-1510, DGS-2000 and FS S3900 switches apply it on their next
+start: reboot them next, without saving. TP-Link legacy switches apply it at once or reboot.
+
+Some functions need the console:
+
+- TP-Link new switches use telnet for `interfaces`, `uptime`, `snmp` and `ports`. A switch that only
+  offers SSH cannot run them.
+- TP-Link legacy switches with the 2015 web do `reboot` through the console. That telnet answers
+  "Password required, but none set" and refuses every session, so `reboot` fails on them.
+- After several failed logins, TP-Link telnet refuses logins for about five minutes. Connections to
+  port 23 that leave without logging in count as failures.
+- On D-Link DGS-2000 switches, `disable clipaging` in a console changes the running configuration;
+  netbrida does not send it.
+
+The other functions depend on the family:
+
+| Type | Family | Own functions |
+| --- | --- | --- |
+| switch | `tplink-legacy` | configure, time, firmware |
+| switch | `tplink-new` | time, json, firmware-tftp, poe-cycle |
+| switch | `dlink-dgs1510` | time |
+| switch | `dlink-dgs1210` | configure, time, security, firmware |
+| switch | `dlink-dgs2000` | time, rpc-get |
+| switch | `fs-s3900` | |
+| switch | `fs-ies3110` | |
+| ups | `apc-nmc` | console, info, files, download, upload, firmware, status, self-test |
+| bmc | `supermicro` | info, name, web, firmware, events, power, uid, sensors, boot |
+| radio | `airos` | exec, configure, link |
+
+On Supermicro BMCs, `events` lists the system event log (SEL) through Redfish, oldest first.
+`power` shows the server's power state with read access; `on`, `off` and `cycle` need admin access.
+`off` asks the operating system to shut down and waits up to five minutes, and `--force` cuts the
+power instead. `uid` shows the identify light with read access, and `blink`, `on` and `off` need
+write access. `reboot` restarts only the BMC; the server stays on. `sensors` shows the temperatures and
+their thresholds, the fans, the power supplies with their redundancy and the power the server draws
+(Redfish Thermal and Power), and lists again at the end any reading whose health is not OK. `boot` shows
+the boot override with read access; `--target pxe`, `bios`, `cd`, `hdd`, `usb` or `none` sets it for the
+next boot (every boot with `--persistent`) and needs admin access. Nothing restarts: the server takes it
+at its next boot.
+
+On TP-Link new switches, `poe-cycle --port Gi1/0/5` turns the PoE of a port off and on again through the
+console (5 seconds by default, `--off` up to 60), to restart the camera or access point it feeds, and
+needs write access. It refuses a port whose PoE it cannot read as enabled, so it never powers a port that
+was off; once the power is off, it turns it back on even when a later step fails or the run is cancelled.
+The configuration is not saved. The other families have no `poe-cycle`.
+
+On APC cards, `status` reads the UPS by SNMP with read access: model, serial and firmware, output (on
+line or on battery, load, voltage), input voltage, battery (status, charge, temperature, runtime), the
+last self-test and the alarms, from PowerNet-MIB and else UPS-MIB. `self-test` starts a self-test from
+the card console (`ups -s start`) and needs write access; `status` shows its result about a minute
+later. The card's `password_file` holds only the password: the user comes from `user`.
+
+On airOS radios, `link` shows the wireless link from `mca-status` over SSH with read access: mode,
+ESSID, frequency, channel width, signal, noise and their difference, CCQ, rates, the airMAX capacity and
+the signal of each chain. Firmware versions name some values differently: one that is missing shows as
+`-`, and `--raw` adds every line of `mca-status`.
+
+The network functions, `netbrida net FUNCTION`, need no device: `sadp` finds Hikvision devices by
+multicast, `snmp-sweep` and `snmp-walk` read SNMP agents with the configured community, and
+`snmprec`, `sanitize`, `snmp-gap` and `snmp-gap-defs` turn walks into snmprec files and compare them,
+reading and writing only in the backups directory.
+
+`--devices`, `--tag` and `--type` select the devices of `fleet`, `check`, `clock`, `time-sync`, `backup`
+and `inventory`: a device must carry every tag given. Through MCP they take only the devices the client
+may read.
+
+`fleet` summarizes the configured devices in one line each without logging in to any: whether they
+answer SNMP, or else TCP 443 or 80 (never the console port, as TP-Link switches count bare telnet
+connections as failed logins), family, uptime, on switches the Ethernet ports up and the enabled ports
+with a description that are down, and on UPS cards the PowerNet-MIB and UPS-MIB alarms. `--devices`
+picks devices and `--parallel` sets how many are asked at once (8 by default, at most 32). Through
+MCP it shows only the devices the client may read.
+
+`check` runs the `check` of every configured device through the web and through the console, and asks
+its SNMP agent for `sysName` with the configured community; it prints one line per device and then the
+failures, such as a refused password or a closed console port. A web without a login check is only
+probed by TCP, and a console without one is left alone. Each device takes one or two logins:
+`--parallel` is 4 by default, at most 16. `fleet` and `check` take `--json`, which prints one JSON
+object instead of the table, and `--strict`, which ends with status 3 when the summary finds a problem
+(a device that does not answer, a port down, a UPS alarm, a failed login), for monitoring.
+
+`clock` reads the clock of every device with its own `clock` function and lists them by their drift
+from this host's, those beyond `--max-drift` (5s by default) first. `time-sync` does the same and then
+runs `time` on the devices beyond the limit, which needs write access: switches take the time by SNTP
+from this host and save. Devices whose family has no `time` are listed to set by hand. `backup` takes the
+backup of every device asked for, with backup access, and lists the failures and the families without
+one. `inventory` lists model, serial and firmware by SNMP (the TP-Link system information, PowerNet-MIB,
+ENTITY-MIB, else `sysDescr`) and, with backup access, the date of the latest backup; it takes `--json`.
+
+`locate` answers where a MAC address is and which switches are neighbors, by SNMP and without logging
+in. It reads the forwarding table of each configured switch (Q-BRIDGE-MIB with the VLAN, else
+BRIDGE-MIB) and its LLDP-MIB neighbors. With `--mac` (a whole address or part of it, with any
+separators) it prints MAC, switch, port and VLAN: first the ports without an LLDP neighbor, where the
+device hangs, noting ports that hold several addresses (an unmanaged switch or access point behind), and
+then the ports with a neighbor, marked as uplinks. A neighbor whose LLDP chassis ID is the address
+asked for, such as a camera or phone that speaks LLDP, is not taken as an uplink. Each line adds the
+maker of the address, from the IEEE OUI list of the system (`/usr/share/hwdata/oui.txt`,
+`/usr/share/ieee-data/oui.txt` or `nmap-mac-prefixes`), and the state, speed and description of the
+port. `--ip` finds the MAC address of an IP address in the ARP table of this host, else in those of the
+switches, and goes on as `--mac`. It always ends with the neighbors of each switch and the switches that
+did not answer. The switch's SNMP agent must be enabled.
+
+These functions have been tested against real devices, all of them read-only. The rest have only been
+tested against simulated devices, including every function that changes a device:
+
+| Family | Tested on devices |
+| --- | --- |
+| `tplink-legacy` | detect, check, backup, interfaces (web and T2600G console), uptime, snmp show |
+| `tplink-new` | detect, check, json (load and read), interfaces, uptime, snmp show, backup, poe, vlans |
+| `dlink-dgs1510` | detect, check, console, interfaces, uptime, snmp show, backup |
+| `dlink-dgs1210` | detect, check, backup, console, web, interfaces, uptime, snmp show, poe, errors |
+| `dlink-dgs2000` | detect, check, rpc-get, interfaces, uptime, snmp show, backup |
+| `fs-s3900` | detect, check, interfaces, uptime, snmp show, backup |
+| `apc-nmc` | info (telnet and SSH), files (FTP), download (SCP), uptime, snmp show, backup |
+| `supermicro` | info, interfaces, uptime, snmp show, backup, sensors, boot (show) |
+| `airos` | exec, interfaces, uptime, snmp show, backup |
+
+`backup` fails on a Supermicro BMC with firmware 3.78.04. The BMC writes the file, but its download
+answers "File Not Found" to the same requests that work on firmware 3.89. The firmware tested without
+problems are 1.82, 3.89 and 01.74.26. Firmware 3.78.04 also refuses web logins after four within about
+20 minutes, even when each one logged out.
+
+Of the network functions, `locate` (with `--mac` and `--ip`), `inventory` and `check --json` have been
+tested against real switches. `clock` on a D-Link DGS-1210 F1 (firmware 6.33) fails: the switch answers
+`show time` with "Invalid input", so `net clock` lists it without a reading.
+
+`clock` on the other families, `optics`, `events`, `power`, `uid`, `fleet`, `status`, `self-test`,
+`poe-cycle`, setting `boot`, `time-sync`, the reuse of sessions and the progress notifications have
+only been tested against simulated devices. The console answers of `show system-time`, `show clock` and
+`show time` are read by a generic date reader; only the FS IES3110 format comes from a real switch, so
+`clock` shows the line it read for checking.
+
+`netbrida functions` lists the parameters and access level of each function.
+
+## Security
+
+- Passwords, session tokens and SNMP communities are replaced by `<PASSWORD>`, `<TOKEN>` and
+  `<COMMUNITY>` in all output and error messages, also in their URL-encoded forms.
+- Passwords never appear on a command line: netbrida reads them from the configuration or from
+  owner-only files.
+- Device certificates and SSH host keys are not verified: devices regenerate them on every reset.
+  Use netbrida only on management networks you trust.
+- On D-Link DGS-1210 switches some form handlers change the device even on `GET`, and one left a
+  switch without its web until it rebooted. netbrida only posts to handlers; when using the `web`
+  function, request only pages and the data scripts they load.
+- Functions that can lock out management (`security`), reboot a device or replace its firmware need
+  `admin` access.
+
 ## Development
 
 | Command | Purpose |
@@ -46,6 +390,10 @@ using `netbrida --version`.
 | `make fmt` | Format the Go code. |
 | `make test` | Run the tests with the race detector and write coverage to `bin/coverage.out`. |
 | `make fuzz FUZZ_PACKAGE=./internal/x FUZZ_TARGET=FuzzX` | Fuzz one target. |
+
+The code is organized by device type and family: `internal/device/<type>/<family>/` holds the
+functions of one family, `internal/transport/` the protocols, `internal/action` the function
+catalog shared by `internal/cli` and `internal/mcpserver`.
 
 ## License
 

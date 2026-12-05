@@ -1,0 +1,65 @@
+package airos
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/device/uniform"
+)
+
+// linkStatus has the shape of mca-status, a device line of pairs and then one pair per line, with made-up
+// values and a key per chain.
+const linkStatus = "deviceName=radio-test,deviceId=00:00:5E:00:53:01,firmwareVersion=XC.v8.7.25," +
+	"platform=LiteBeam 5AC,deviceIp=192.0.2.20\nwlanOpmode=sta-ptp\nessid=link, north\nfreq=5200\nchanbw=80\n" +
+	"signal=-58\nrssi=38\nnoise=-92\nwlanTxRate=650\nwlanRxRate=585\nwlanConnections=1\n" +
+	"wlanPollingCapacity=480000\nchain0Signal=-60\nchain1Signal=-61\n"
+
+func TestLinkReadsMCAStatus(t *testing.T) {
+	t.Parallel()
+
+	fake := newFakeRadio(t)
+	radio, req, out := testHost(t, fake, map[string]any{"raw": true})
+
+	err := radio.link(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	text := output(t, req, out)
+	for _, want := range []string{
+		"mode             sta-ptp\n", "ESSID            link, north\n", "frequency        5200 MHz\n",
+		"channel width    80 MHz\n", "signal           -58 dBm\n", "noise            -92 dBm\n",
+		"signal to noise  34 dB\n", "CCQ              -\n", "TX rate          650 Mbit/s\n",
+		"capacity         wlanPollingCapacity=480000\n", "chains           chain0Signal=-60, chain1Signal=-61\n",
+		"\nmca-status:\ndeviceName=radio-test,",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("link output lacks %q:\n%s", want, text)
+		}
+	}
+
+	if values := statusValues(linkStatus); values["platform"] != "LiteBeam 5AC" || values["essid"] != "link, north" {
+		t.Fatalf("statusValues = %v", values)
+	}
+}
+
+func TestCheckLogsInBySSH(t *testing.T) {
+	t.Parallel()
+
+	fake := newFakeRadio(t)
+	radio, req, out := testHost(t, fake, nil)
+
+	err := radio.check(t.Context())
+	if err != nil || output(t, req, out) != "radio1 (airos): console login as admin accepted (SSH)\n" {
+		t.Fatalf("check = %q, %v", out.String(), err)
+	}
+
+	web, _, _ := testHost(t, fake, map[string]any{uniform.ParamVia: uniform.ViaWeb})
+
+	err = web.check(t.Context())
+	if !errors.Is(err, action.ErrUnsupported) {
+		t.Fatalf("check of the web error = %v", err)
+	}
+}

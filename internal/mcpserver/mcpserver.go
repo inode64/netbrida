@@ -1,0 +1,469 @@
+// Package mcpserver offers the catalog functions as MCP tools over stdin and stdout, limited to the access
+// level the configuration grants each device and the network.
+package mcpserver
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/secret"
+)
+
+// maxOutput bounds what one call returns; device pages and transcripts rarely come close.
+const maxOutput = 1 << 20
+
+const (
+	// sessionIdle is how long a session waits for the next call on its device, below the idle timeout of
+	// every device seen (five minutes or more); sessionAge is how long one lives at all.
+	sessionIdle = 2 * time.Minute
+	sessionAge  = 10 * time.Minute
+	// heartbeat is how often a call that lasts tells a client that asked for progress that it still runs:
+	// some clients give up on a call after a minute without news.
+	heartbeat = 15 * time.Second
+)
+
+const (
+	deviceParam = "device"
+	schemaType  = "type"
+	typeString  = "string"
+)
+
+const instructions = "netbrida manages network devices (switches, UPS network cards, server BMCs and radios) " +
+	"through their web, console or SNMP. list_devices shows the devices you may use and the access granted on " +
+	"each; every other tool is one function, which takes the device by name. The resources device://NAME and " +
+	"backup://NAME/latest (with backup access) give the entry of a device and its latest backup without a " +
+	"call, and the prompts port_down, maintenance_window, ups_review, server_down and radio_link_check are " +
+	"read-only procedures. Passwords, tokens and SNMP " +
+	"communities are hidden in the output. Functions with admin access can lock out management or reboot a " +
+	"device: confirm with the user before running them."
+
+// ErrArguments reports a call with arguments the tool does not take.
+var ErrArguments = errors.New("invalid arguments")
+
+// Serve runs the MCP server until the client disconnects or ctx ends. Calls on a device reuse the session
+// the last one left while it is fresh: an agent chains several calls, and some devices lock their console
+// or web after a few logins.
+func Serve(ctx context.Context, cfg *config.Config, catalog *action.Catalog, version string) error {
+	catalog.KeepSessions(sessionIdle, sessionAge)
+	defer catalog.CloseSessions(context.WithoutCancel(ctx))
+
+	err := NewServer(cfg, catalog, version).Run(ctx, new(mcp.StdioTransport))
+	if err != nil {
+		return fmt.Errorf("mcp server: %w", err)
+	}
+
+	return nil
+}
+
+// NewServer registers list_devices, one tool per function that some device, or the network, allows, a
+// resource for each device and its latest backup, and the prompts. A configuration read from a file is read
+// again when the file changes, before the next request: adding a device needs no new session.
+func NewServer(cfg *config.Config, catalog *action.Catalog, version string) *mcp.Server {
+	implementation := new(mcp.Implementation)
+	implementation.Name = "netbrida"
+	implementation.Version = version
+
+	options := new(mcp.ServerOptions)
+	options.Instructions = instructions
+	// No logging capability: progress goes into each tool result. Resources are announced even without a
+	// device to read: a configuration read again may add the first one.
+	options.Capabilities = new(mcp.ServerCapabilities)
+	options.Capabilities.Resources = new(mcp.ResourceCapabilities)
+	options.Capabilities.Resources.ListChanged = true
+
+	server := mcp.NewServer(implementation, options)
+	tools := &toolset{
+		config: atomic.Pointer[config.Config]{}, secrets: atomic.Pointer[secret.Masker]{}, catalog: catalog,
+		server: server, tools: nil, resources: nil, log: callLog{mu: sync.Mutex{}}, stamp: stampOf(cfg.Path),
+		heartbeat: heartbeat, mu: sync.Mutex{},
+	}
+
+	server.AddTool(tool("list_devices", "List the devices you may use: type, family, address, description, "+
+		"access level and the functions that level allows.", config.LevelRead, config.LevelRead, schema(nil, nil)),
+		tools.listDevices)
+
+	tools.install(cfg)
+	addPrompts(server)
+	server.AddReceivingMiddleware(tools.reloading)
+
+	return server
+}
+
+type toolset struct {
+	// config is the configuration in use, which a reload replaces while calls run.
+	config atomic.Pointer[config.Config]
+	// secrets hides the passwords and the community of the configuration in the call log.
+	secrets atomic.Pointer[secret.Masker]
+	catalog *action.Catalog
+	server  *mcp.Server
+	// tools and resources are the names registered for the configuration in use.
+	tools, resources []string
+	log              callLog
+	stamp            stamp
+	heartbeat        time.Duration
+	// mu serializes reloads.
+	mu sync.Mutex
+}
+
+func (t *toolset) cfg() *config.Config { return t.config.Load() }
+
+// install puts cfg in use and registers the tools and resources it allows, removing those it no longer
+// does; the server tells clients that the lists changed.
+func (t *toolset) install(cfg *config.Config) {
+	t.config.Store(cfg)
+	t.secrets.Store(secretsOf(cfg))
+
+	var tools []string
+
+	for _, spec := range t.catalog.Specs() {
+		if !slices.Contains(tools, spec.Tool()) && t.add(spec) {
+			tools = append(tools, spec.Tool())
+		}
+	}
+
+	t.server.RemoveTools(missing(t.tools, tools)...)
+	t.tools = tools
+
+	resources := t.addResources(cfg)
+	t.server.RemoveResources(missing(t.resources, resources)...)
+	t.resources = resources
+}
+
+// missing lists the names of before that now lacks.
+func missing(before, now []string) []string {
+	return slices.DeleteFunc(slices.Clone(before), func(name string) bool { return slices.Contains(now, name) })
+}
+
+// add registers the tool of spec when some device of its kind, or the network, allows it.
+func (t *toolset) add(spec *action.Spec) bool {
+	devices := t.devices(spec)
+	if spec.Kind != config.KindNetwork && len(devices) == 0 {
+		return false
+	}
+
+	if spec.Kind == config.KindNetwork && t.cfg().Access(nil) < spec.Level {
+		return false
+	}
+
+	description := spec.Summary
+	if spec.Kind != config.KindNetwork {
+		description += fmt.Sprintf(" Families: %s.",
+			strings.Join(t.catalog.Implementers(spec.Kind, spec.Name), ", "))
+	}
+
+	t.server.AddTool(tool(spec.Tool(), description, spec.Level, spec.Top(), schema(spec.Params, devices)),
+		func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return t.call(ctx, spec, req.Params.Arguments, progressOf(req)), nil
+		})
+
+	return true
+}
+
+// devices lists the devices of the spec kind whose access reaches its level and whose configured family,
+// if any, implements it.
+func (t *toolset) devices(spec *action.Spec) []string {
+	if spec.Kind == config.KindNetwork {
+		return nil
+	}
+
+	families := t.catalog.Implementers(spec.Kind, spec.Name)
+	cfg := t.cfg()
+
+	var names []string
+
+	for _, name := range cfg.Names() {
+		device, err := cfg.Device(name)
+		if err != nil || device.Type != spec.Kind || cfg.Access(device) < spec.Level {
+			continue
+		}
+
+		if device.Family != "" && !slices.Contains(families, device.Family) {
+			continue
+		}
+
+		names = append(names, name)
+	}
+
+	return names
+}
+
+func (t *toolset) call(
+	ctx context.Context, spec *action.Spec, raw json.RawMessage, progress *reporter,
+) *mcp.CallToolResult {
+	started := time.Now()
+	device, output, err := t.run(ctx, spec, raw, progress)
+	t.record(spec.Tool(), device, raw, output, err, started)
+
+	return result(output, err)
+}
+
+// run checks the arguments and the access of the call and runs its function, returning the device, if
+// any, and the masked output.
+func (t *toolset) run(ctx context.Context, spec *action.Spec, raw json.RawMessage, progress *reporter) (
+	string, string, error,
+) {
+	device, args, err := arguments(spec, raw)
+	if err != nil {
+		return device, "", err
+	}
+
+	cfg := t.cfg()
+	limit := cfg.Access(nil)
+
+	if spec.Kind != config.KindNetwork {
+		entry, lookupErr := cfg.Device(device)
+		if lookupErr != nil || entry.Type != spec.Kind || cfg.Access(entry) == config.LevelNone {
+			return device, "", fmt.Errorf("%w: no %s device called %q is available", ErrArguments, spec.Kind, device)
+		}
+
+		limit = cfg.Access(entry)
+	}
+
+	var output limitedBuffer
+
+	invocation := &action.Invocation{
+		Config: cfg, Out: &output, Progress: nil, Access: cfg.Access, Args: args, Device: device,
+		Function: spec.Name, Limit: limit,
+	}
+
+	if progress != nil {
+		invocation.Progress = func(line string) { progress.send(ctx, line) }
+
+		stop := progress.beat(ctx, spec.Tool(), t.heartbeat)
+		defer stop()
+	}
+
+	err = t.catalog.Run(ctx, invocation)
+
+	return device, output.String(), err
+}
+
+// arguments splits the device from the function arguments and refuses names the tool does not take.
+func arguments(spec *action.Spec, raw json.RawMessage) (string, action.Args, error) {
+	var object map[string]json.RawMessage
+
+	if len(bytes.TrimSpace(raw)) > 0 {
+		err := json.Unmarshal(raw, &object)
+		if err != nil {
+			return "", action.NewArgs(), fmt.Errorf("%w: arguments must be a JSON object: %w", ErrArguments, err)
+		}
+	}
+
+	var device string
+
+	for name, value := range object {
+		switch {
+		case name == deviceParam && spec.Kind != config.KindNetwork:
+			err := json.Unmarshal(value, &device)
+			if err != nil {
+				return "", action.NewArgs(), fmt.Errorf("%w: device must be a name", ErrArguments)
+			}
+		case !slices.ContainsFunc(spec.Params, func(param action.Param) bool { return param.Name == name }):
+			return "", action.NewArgs(), fmt.Errorf("%w: %s takes no %q", ErrArguments, spec.Tool(), name)
+		}
+	}
+
+	if spec.Kind != config.KindNetwork && device == "" {
+		return "", action.NewArgs(), fmt.Errorf("%w: %s needs a device", ErrArguments, spec.Tool())
+	}
+
+	args, err := action.DecodeJSON(spec.Params, raw)
+
+	return device, args, err
+}
+
+func (t *toolset) listDevices(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	started := time.Now()
+	cfg := t.cfg()
+
+	var text []byte
+
+	for _, name := range cfg.Names() {
+		device, err := cfg.Device(name)
+		if err != nil || cfg.Access(device) == config.LevelNone {
+			continue
+		}
+
+		text = append(text, t.describe(cfg, name, device)...)
+	}
+
+	if network := t.allowedNetwork(cfg); len(network) > 0 {
+		text = fmt.Appendf(text, "network (no device): access %s\n    functions: %s\n", cfg.Access(nil),
+			strings.Join(network, ", "))
+	}
+
+	if len(text) == 0 {
+		text = []byte("No device is available to MCP clients: set mcp.access in the configuration.\n")
+	}
+
+	t.record("list_devices", "", req.Params.Arguments, string(text), nil, started)
+
+	return result(string(text), nil), nil
+}
+
+// describe is the entry of list_devices for one device the client may use.
+func (t *toolset) describe(cfg *config.Config, name string, device *config.Device) string {
+	level := cfg.Access(device)
+
+	family := device.Family
+	if family == "" {
+		family = "detected on use"
+	}
+
+	text := fmt.Sprintf("%s: %s, family %s, address %s, access %s", name, device.Type, family, device.Address,
+		level)
+
+	if device.Description != "" {
+		text += ", " + device.Description
+	}
+
+	return text + "\n    functions: " + strings.Join(t.allowed(device, level), ", ") + "\n"
+}
+
+func (t *toolset) allowed(device *config.Device, level config.Level) []string {
+	var names []string
+
+	for _, spec := range t.catalog.Functions(device.Type) {
+		families := t.catalog.Implementers(device.Type, spec.Name)
+		if spec.Level <= level && (device.Family == "" || slices.Contains(families, device.Family)) {
+			names = append(names, spec.Tool())
+		}
+	}
+
+	return names
+}
+
+func (t *toolset) allowedNetwork(cfg *config.Config) []string {
+	var names []string
+
+	for _, spec := range t.catalog.Functions(config.KindNetwork) {
+		if spec.Level <= cfg.Access(nil) {
+			names = append(names, spec.Tool())
+		}
+	}
+
+	return names
+}
+
+// tool describes a function that needs level, or top when its arguments ask for a change; the annotations
+// follow top, the most the tool can do.
+func tool(name, description string, level, top config.Level, inputSchema map[string]any) *mcp.Tool {
+	annotations := new(mcp.ToolAnnotations)
+	annotations.ReadOnlyHint = top <= config.LevelRead
+	destructive := top >= config.LevelAdmin
+	annotations.DestructiveHint = &destructive
+	openWorld := true
+	annotations.OpenWorldHint = &openWorld
+
+	needs := " Needs " + level.String() + " access."
+	if top != level {
+		needs = " Needs " + level.String() + " access to read and " + top.String() + " to change the device."
+	}
+
+	definition := new(mcp.Tool)
+	definition.Name = name
+	definition.Description = description + needs
+	definition.InputSchema = inputSchema
+	definition.Annotations = annotations
+
+	return definition
+}
+
+func schema(params []action.Param, devices []string) map[string]any {
+	properties := map[string]any{}
+	required := []string{}
+
+	if len(devices) > 0 {
+		properties[deviceParam] = map[string]any{
+			schemaType: typeString, "enum": devices, "description": "Device name, as list_devices shows it.",
+		}
+		required = append(required, deviceParam)
+	}
+
+	for _, param := range params {
+		property := map[string]any{"description": param.Description}
+
+		switch param.Type {
+		case action.Integer:
+			property[schemaType] = "integer"
+		case action.Boolean:
+			property[schemaType] = "boolean"
+		case action.Lines:
+			property[schemaType] = "array"
+			property["items"] = map[string]any{schemaType: typeString}
+		case action.String:
+			property[schemaType] = typeString
+		}
+
+		properties[param.Name] = property
+
+		if param.Required {
+			required = append(required, param.Name)
+		}
+	}
+
+	return map[string]any{
+		schemaType: "object", "properties": properties, "required": required, "additionalProperties": false,
+	}
+}
+
+func result(output string, err error) *mcp.CallToolResult {
+	answer := new(mcp.CallToolResult)
+
+	if err != nil {
+		answer.IsError = true
+
+		if output != "" && !strings.HasSuffix(output, "\n") {
+			output += "\n"
+		}
+
+		output += "error: " + err.Error()
+	}
+
+	text := new(mcp.TextContent)
+	text.Text = output
+	answer.Content = []mcp.Content{text}
+
+	return answer
+}
+
+// limitedBuffer keeps the first maxOutput bytes and notes that the rest was cut.
+type limitedBuffer struct {
+	data bytes.Buffer
+	cut  bool
+}
+
+// Write accepts everything, so the masker in front sees no short write.
+func (b *limitedBuffer) Write(data []byte) (int, error) {
+	size := len(data)
+
+	room := maxOutput - b.data.Len()
+	if room < len(data) {
+		b.cut = true
+		data = data[:max(room, 0)]
+	}
+
+	b.data.Write(data) //nolint:errcheck // bytes.Buffer writes do not fail.
+
+	return size, nil
+}
+
+func (b *limitedBuffer) String() string {
+	if b.cut {
+		return b.data.String() + "\n[output cut]\n"
+	}
+
+	return b.data.String()
+}

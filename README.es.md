@@ -1,25 +1,33 @@
 # netbrida
 
-**Servidor MCP escrito en Go para gestionar switches de red, cámaras IP, impresoras de red
-y BMC de servidores, con soporte de IPMI.**
+**Gestiona switches, tarjetas de red de SAI, BMC de servidores y radioenlaces desde la línea de
+órdenes o por MCP, con un único fichero YAML para credenciales y niveles de acceso.**
 
 [English](README.md) | [Español](README.es.md)
 
-> **Estado:** desarrollo inicial. El repositorio contiene la estructura del proyecto y sus
-> comprobaciones de calidad; el servidor MCP aún no está implementado y `netbrida --version`
-> es la única orden.
+netbrida habla con cada equipo como lo hace su web o su consola (formularios HTTP, JSON, telnet,
+SSH, SCP, FTP, SNMP), así que no hace falta instalar nada en ellos. Cada función se define una vez y
+se ofrece como orden y como herramienta MCP, limitada por el nivel de acceso que da la configuración.
+
+> **Estado:** desarrollo inicial. Las funciones vienen de scripts de shell probados en producción;
+> algunas familias solo se han probado con equipos simulados. Ver [Familias](#familias).
 
 ## Contenido
 
 - [Requisitos](#requisitos)
 - [Compilar desde el código fuente](#compilar-desde-el-código-fuente)
+- [Configuración](#configuración)
+- [Línea de órdenes](#línea-de-órdenes)
+- [Servidor MCP](#servidor-mcp)
+- [Familias](#familias)
+- [Seguridad](#seguridad)
 - [Desarrollo](#desarrollo)
 - [Licencia](#licencia)
 
 ## Requisitos
 
-- **Go 1.27.4 o posterior y Make** para compilar desde el código fuente. Los binarios se
-  compilan sin CGO y no necesitan Go instalado para ejecutarse.
+- **Go 1.27.4 o posterior y Make** para compilar. Los binarios se generan sin CGO y no
+  necesitan Go instalado para ejecutarse.
 - **Python 3 y Node.js** solo para instalar las herramientas de análisis que usa `make check`.
 
 ## Compilar desde el código fuente
@@ -31,25 +39,375 @@ make build
 sudo make install
 ```
 
-El binario se genera en `bin/netbrida` y se instala en `/usr/bin/netbrida`. Puedes cambiar
-el destino con `PREFIX` y `BINDIR`; `DESTDIR` permite preparar paquetes.
+El binario se genera en `bin/netbrida` y se instala en `/usr/bin/netbrida`. El destino se
+ajusta con `PREFIX` y `BINDIR`; `DESTDIR` sirve para empaquetar.
 
 Make usa `GOAMD64=v1` por defecto para mantener la compatibilidad con CPU x86-64 antiguas.
-Puedes identificar una compilación con `make build VERSION=v1.2.3` y comprobar el resultado
-con `netbrida --version`.
+Una compilación se identifica con `make build VERSION=v1.2.3` y se comprueba con
+`netbrida --version`.
+
+## Configuración
+
+netbrida lee `/etc/netbrida/netbrida.yaml`, o el fichero que indiquen `-c` o `NETBRIDA_CONFIG`.
+[`examples/netbrida.yaml`](examples/netbrida.yaml) es un ejemplo comentado.
+
+```yaml
+global:
+  user: admin
+  password_file: /etc/netbrida/secrets/switches.pass
+  mcp:
+    access: read
+devices:
+  core-switch:
+    address: 192.0.2.1
+    type: switch
+    description: Switch principal
+    tags: [core, rack-1]
+    mcp:
+      access: write
+```
+
+- **`global`** contiene el `user` y la `password` (o `password_file`) por defecto, el `access` MCP
+  por defecto y el `log` de llamadas MCP, la dirección `server` por la que los equipos llegan a este
+  servidor (por defecto, la de origen de la ruta hacia cada equipo), el directorio `backups`, la `community` SNMP (o
+  `community_file`) y las direcciones `management` que quedan autorizadas al endurecer.
+- **`devices`** tiene una entrada por equipo: `address`, `type` (`switch`, `ups`, `bmc` o `radio`),
+  `family` opcional (los switches se reconocen por su página de login si falta), `description`, `tags`
+  (palabras en minúscula, como un rack, una sede o una función, que `--tag` selecciona en las funciones
+  que actúan sobre varios equipos), su propio `user` y `password`/`password_file`, su propio
+  `mcp.access` y los ajustes `telnet.eol` o de algoritmos `ssh` para las consolas que los necesitan.
+- **Niveles de acceso**: `none`, `read`, `backup`, `write` y `admin`, en ese orden, y cada uno incluye
+  los anteriores. `backup` añade las funciones que copian configuraciones y ficheros del equipo al
+  directorio de copias (`backup` y el `download` de las tarjetas de SAI) y el resource `backup://`:
+  esas copias guardan contraseñas y claves que `read` nunca muestra. Un equipo sin `mcp.access` hereda
+  el global; sin ninguno de los dos, los clientes MCP no lo ven. Las funciones de red usan el nivel
+  global. La línea de órdenes trabaja siempre con `admin`.
+
+La configuración y cada fichero de contraseña o comunidad deben tener modo `0600` o `0400`; si no,
+netbrida se niega a leerlos.
+
+## Línea de órdenes
+
+```sh
+netbrida devices [--type ups] [--tag rack-1]   # equipos, familias y niveles de acceso
+netbrida functions [switch|ups|bmc|radio|network]
+netbrida core-switch check               # entra en la web y sale
+netbrida core-switch backup              # descarga la configuración al directorio de copias
+netbrida core-switch console --commands 'show switch' --commands logout
+netbrida core-switch time --name core-switch
+netbrida core-switch web --help          # parámetros de una función
+netbrida net snmp-sweep --networks 192.0.2.0/24
+netbrida net fleet                       # una línea por equipo, sin entrar en ninguno
+netbrida net check                       # login web, de consola y SNMP de cada equipo
+netbrida net locate --mac 00:00:5e:00:53:01   # puerto de switch de una MAC, y vecinos LLDP
+netbrida net locate --ip 192.0.2.80      # lo mismo para una IP, por las tablas ARP
+netbrida net inventory --tag rack-1      # modelo, número de serie, firmware y última copia
+netbrida net clock --type switch --max-drift 5s
+netbrida net fleet --json --strict       # termina con estado 3 si el resumen encuentra un problema
+```
+
+Los parámetros son `--nombre valor`; guiones y guiones bajos son equivalentes. Un parámetro de lista
+se puede repetir, y una lista obligatoria que falte se lee de la entrada estándar, un elemento por
+línea:
+
+```sh
+printf '%s\n' '2|AP almacén' '9|Enlace' | netbrida core-switch ports
+```
+
+netbrida termina con estado 2 ante una línea de órdenes errónea, 3 cuando una ejecución con `--strict`
+funcionó y encontró problemas, y 1 ante cualquier otro fallo.
+
+`netbrida completion bash|zsh|fish` imprime un guion de autocompletado para ese shell: completa las
+órdenes, los nombres de equipo de la configuración, las funciones que ofrece la familia de cada equipo,
+sus parámetros y los valores de `--type`, `--tag` y `--devices`. Se carga desde el fichero de arranque del
+shell:
+
+```sh
+source <(netbrida completion bash)       # ~/.bashrc
+source <(netbrida completion zsh)        # ~/.zshrc, después de compinit
+netbrida completion fish | source        # ~/.config/fish/config.fish
+```
+
+## Servidor MCP
+
+`netbrida mcp` sirve MCP por la entrada y la salida estándar. Se ejecuta en el servidor que llega a
+los equipos, directamente o por SSH:
+
+```sh
+claude mcp add netbrida -- ssh root@gateway.example.net netbrida mcp
+```
+
+El servidor ofrece `list_devices` y una herramienta por función, con el nombre `<tipo>_<función>`
+(por ejemplo `switch_backup` o `network_snmp_sweep`). Cada herramienta enumera solo los equipos cuyo
+nivel de acceso alcanza el de la función, y las funciones que ningún equipo permite no se ofrecen.
+Las anotaciones marcan las herramientas de solo lectura y las destructivas.
+
+Algunas funciones solo leen salvo que sus argumentos pidan un cambio, como `bmc power` con `show` o
+con `on`. Se ofrecen con el nivel de lectura, y una llamada que pide el cambio necesita el nivel
+superior; sus anotaciones y su descripción siguen el nivel superior.
+
+Dentro de un mismo proceso `netbrida mcp`, una llamada a un equipo reutiliza la sesión que dejó en él la
+anterior en vez de volver a entrar. Vale para la web de todas las familias de switch, la consola
+TP-Link, la web de Supermicro que usa `backup` y la conexión SSH de airOS. Una sesión espera dos minutos
+la siguiente llamada y vive diez como mucho; se cierra al caducar y al terminar el servidor, y se guarda
+como mucho una por equipo. Las funciones de nivel admin y `check` entran por su cuenta y no guardan
+nada, porque cierran sesiones o deben probar la contraseña. Una lectura que falla con una sesión
+guardada se repite una vez con un login nuevo; un cambio no. La consola de APC, que admite una sola
+sesión que puede necesitar un operador, y las consolas de DGS-1510 e IES3110 siguen entrando y saliendo
+en cada llamada. La línea de órdenes siempre cierra la sesión.
+
+El servidor ofrece también resources y prompts. `device://NOMBRE` es la entrada de `list_devices` de un
+equipo, con acceso `backup` también el nombre de su última copia, y `backup://NOMBRE/latest` es esa
+copia: los ficheros más recientes que la función de copia dejó para el equipo en el directorio de
+copias. Los ficheros de texto se muestran con las contraseñas y la comunidad de la configuración
+ocultas, y con el valor que sigue a cualquier clave o palabra que nombre una contraseña, secreto, clave,
+PSK o comunidad; los binarios, como el `.bin` de Supermicro, solo se nombran. `device://` necesita
+acceso `read` al equipo y `backup://`, acceso `backup`. Los prompts `port_down` (equipo y puerto),
+`maintenance_window` (equipos, opcional), `ups_review` (equipo), `server_down` (BMC y, opcionales, la
+MAC del servidor y su SAI: alimentación, eventos, sensores, puerto de switch y SAI) y `radio_link_check`
+(las radios de los dos extremos: el enlace de cada una, y los errores y el PoE de los puertos de switch
+que las alimentan) son procedimientos cortos de solo lectura que nombran las herramientas a llamar en
+orden.
+
+Con `global.mcp.log` apuntando a una ruta absoluta, el servidor añade a ese fichero una línea JSON por
+llamada, en el host donde corre: hora, herramienta, equipo, argumentos, resultado o error, los primeros
+4 KiB de la salida, su tamaño y la duración. Todas las contraseñas configuradas y la comunidad se ocultan
+en todos ellos, también en los argumentos, que las ejecuciones no enmascaran. El fichero se crea con
+modo `0600`. También se registran las recargas.
+
+El servidor vuelve a leer el fichero de configuración antes de una petición cuando ha cambiado, así que
+un equipo añadido se ofrece sin abrir otra sesión: las listas de herramientas y resources lo siguen, y
+se avisa al cliente de que han cambiado. Un fichero que no carga, como uno guardado a medias, deja en uso
+la configuración anterior. Una sesión guardada de un equipo no se reutiliza tras una recarga; la
+siguiente llamada vuelve a entrar.
+
+Una llamada que trae un progress token recibe una notificación con cada línea de salida según la
+escribe la función, y otra cada 15 segundos mientras dura, así que un cliente que se rinde tras un
+minuto sin noticias ve avanzar `firmware`, `reboot`, `snmp-walk` y `snmp-sweep`.
+
+## Familias
+
+Todas las familias de switch tienen `detect` (reconoce la familia por la página de login, sin
+entrar), `check` (entra y sale de la web, o de la consola con `--via console` en TP-Link nuevo),
+`save`, `console` (telnet o SSH), `dialog` (un guion tipo «expect» por telnet) y `web` (entra y pide
+páginas).
+
+Todos los tipos de equipo comparten estas funciones, en las familias que las admiten:
+
+| Función | Acceso | Qué hace |
+| --- | --- | --- |
+| `interfaces` | read | Interfaces con su estado, velocidad y descripción; no en `apc-nmc`. |
+| `uptime` | read | Nombre, modelo, firmware y tiempo desde el último arranque. |
+| `snmp` | admin | Muestra el estado del agente SNMP, o lo activa o desactiva y guarda; `fs-s3900` solo lo muestra. |
+| `ports` | write | Switches: pone o quita descripciones de puerto, una línea `PUERTO\|texto` por puerto. |
+| `password` | admin | Cambia la contraseña por la de un fichero (que genera si no existe), la comprueba y la anota. |
+| `backup` | backup | Descarga la configuración de arranque al directorio de copias. |
+| `restore` | admin | Carga un fichero del directorio de copias; no en `fs-ies3110`. |
+| `reboot` | admin | Reinicia sin guardar y espera a que el equipo vuelva. |
+| `clock` | read | Lee el reloj del equipo y su deriva respecto a este servidor, con el margen de la petición. |
+| `check` | read | Entra con las credenciales configuradas y sale, por `--via web` o `--via console`. |
+
+`check` prueba las credenciales sin guardar sesión. La web es lo predeterminado en switches y BMC
+Supermicro (una petición Redfish, que no gasta ninguna de las pocas sesiones web del BMC), y la consola
+en tarjetas APC (SSH si lo ofrecen, si no telnet) y radios airOS (SSH). En switches solo se comprueba la
+consola de TP-Link nuevo, porque las demás no distinguen un login rechazado; un canal que una familia no
+puede comprobar falla como no soportado.
+
+`clock` sirve para correlacionar logs: muestra la hora del equipo, la línea de la que se leyó, la de
+este servidor y la diferencia, y la diferencia entre los desfases UTC cuando el equipo da el suyo. Un
+equipo que no da desfase se compara como hora local de este servidor; una fecha en la que no se sabe
+el orden de día y mes se lee como la más cercana a hoy, con una nota. Los switches TP-Link legacy se
+leen por la página de hora de la web y los demás por la consola (`show system-time` en TP-Link nuevos,
+`show clock` en DGS-1510, FS S3900 y FS IES3110, `show time` en DGS-1210 y DGS-2000); las tarjetas APC
+con `date`, los BMC Supermicro por el manager de Redfish y las radios airOS con `date` por SSH. `time`
+pone y guarda la hora; `clock` solo la lee.
+
+Todas las familias de switch tienen además tres funciones SNMP de solo lectura. Usan la comunidad de la
+configuración, así que el agente SNMP del switch debe estar activo:
+
+- `poe`: por puerto, si el PoE está activado, el estado de detección, la clase y los vatios, y el
+  presupuesto de potencia. Los vatios por puerto salen de las MIB PoE de TP-Link y D-Link;
+  POWER-ETHERNET-MIB no los tiene.
+- `errors`: por puerto Ethernet, errores CRC (FCS) y errores y descartes de entrada y salida. Son
+  contadores desde que arrancó el switch o se pusieron a cero. `--interval 10s` los lee dos veces con
+  esa separación (5 minutos como mucho) y muestra solo los puertos cuyos errores o descartes crecieron,
+  o cuyo tráfico llegó al `--saturation` por ciento de su velocidad (80 por defecto), con el crecimiento
+  y el tráfico.
+- `optics`: diagnóstico de los transceptores (DOM/DDM), con temperatura, tensión, corriente de
+  polarización y potencia transmitida y recibida en dBm, de las tablas de TP-Link, D-Link y FS.
+- `vlans`: cada VLAN con su nombre y cuántos puertos la llevan, y después cada puerto con su PVID y las
+  VLAN que envía sin etiqueta y con etiqueta, de Q-BRIDGE-MIB, o de la MIB de VLAN de TP-Link en los
+  JetStream que no las publican ahí. Los D-Link DGS-1210 (F1, firmware 6.33) no las publican en ninguna,
+  así que en ellos falla.
+
+Cómo aplica el equipo un fichero restaurado depende de la familia. Los switches D-Link DGS-1210 y
+TP-Link nuevos reinician para aplicarlo. Los D-Link DGS-1510, DGS-2000 y FS S3900 lo aplican en el
+siguiente arranque: hay que reiniciarlos después, sin guardar. Los TP-Link legacy lo aplican al
+momento o reinician.
+
+Algunas funciones necesitan la consola:
+
+- Los TP-Link nuevos usan telnet para `interfaces`, `uptime`, `snmp` y `ports`. Un switch que solo
+  ofrece SSH no puede ejecutarlas.
+- Los TP-Link legacy con la web de 2015 hacen `reboot` por la consola. Ese telnet contesta
+  «Password required, but none set» y rechaza todas las sesiones, así que `reboot` falla en ellos.
+- Tras varios logins fallidos, el telnet de TP-Link rechaza logins durante unos cinco minutos. Las
+  conexiones al puerto 23 que se van sin entrar cuentan como fallos.
+- En los D-Link DGS-2000, `disable clipaging` en una consola cambia la configuración en curso;
+  netbrida no lo envía.
+
+Las demás funciones dependen de la familia:
+
+| Tipo | Familia | Funciones propias |
+| --- | --- | --- |
+| switch | `tplink-legacy` | configure, time, firmware |
+| switch | `tplink-new` | time, json, firmware-tftp, poe-cycle |
+| switch | `dlink-dgs1510` | time |
+| switch | `dlink-dgs1210` | configure, time, security, firmware |
+| switch | `dlink-dgs2000` | time, rpc-get |
+| switch | `fs-s3900` | |
+| switch | `fs-ies3110` | |
+| ups | `apc-nmc` | console, info, files, download, upload, firmware, status, self-test |
+| bmc | `supermicro` | info, name, web, firmware, events, power, uid, sensors, boot |
+| radio | `airos` | exec, configure, link |
+
+En los BMC Supermicro, `events` muestra el registro de eventos del sistema (SEL) por Redfish, del más
+antiguo al más reciente. `power` muestra el estado de alimentación del servidor con acceso read; `on`,
+`off` y `cycle` necesitan admin. `off` pide al sistema operativo que se apague y espera hasta cinco
+minutos, y `--force` corta la alimentación. `uid` muestra la luz de identificación con acceso read, y
+`blink`, `on` y `off` necesitan write. `reboot` reinicia solo el BMC; el servidor sigue encendido.
+`sensors` muestra las temperaturas y sus umbrales, los ventiladores, las fuentes con su redundancia y la
+potencia que consume el servidor (Thermal y Power de Redfish), y repite al final las lecturas cuya salud
+no es OK. `boot` muestra el arranque forzado con acceso read; `--target pxe`, `bios`, `cd`, `hdd`, `usb`
+o `none` lo fija para el siguiente arranque (para todos con `--persistent`) y necesita admin. No reinicia
+nada: el servidor lo toma en su siguiente arranque.
+
+En los switches TP-Link nuevos, `poe-cycle --port Gi1/0/5` apaga y vuelve a encender el PoE de un puerto
+por la consola (5 segundos por defecto, `--off` hasta 60), para reiniciar la cámara o el punto de acceso
+que alimenta, y necesita write. Rechaza un puerto cuyo PoE no puede leer como activado, así que nunca da
+corriente a un puerto que estaba apagado; una vez cortada, la vuelve a dar aunque falle un paso
+posterior o se cancele la ejecución. No guarda la configuración. Las demás familias no tienen
+`poe-cycle`.
+
+En las tarjetas APC, `status` lee el SAI por SNMP con acceso read: modelo, número de serie y firmware,
+salida (en línea o en batería, carga, tensión), tensión de entrada, batería (estado, carga, temperatura,
+autonomía), el último autotest y las alarmas, de PowerNet-MIB y si no de UPS-MIB. `self-test` lanza un
+autotest desde la consola de la tarjeta (`ups -s start`) y necesita write; `status` muestra su resultado
+un minuto después. El `password_file` de la tarjeta guarda solo la contraseña: el usuario sale de `user`.
+
+En radios airOS, `link` muestra el enlace inalámbrico a partir de `mca-status` por SSH con acceso read:
+modo, ESSID, frecuencia, ancho de canal, señal, ruido y su diferencia, CCQ, velocidades, la capacidad
+airMAX y la señal de cada cadena. Las versiones de firmware nombran algunos valores de otra forma: el que
+falta sale como `-`, y `--raw` añade todas las líneas de `mca-status`.
+
+Las funciones de red, `netbrida net FUNCIÓN`, no necesitan equipo: `sadp` encuentra equipos Hikvision
+por multicast, `snmp-sweep` y `snmp-walk` leen agentes SNMP con la comunidad de la configuración, y
+`snmprec`, `sanitize`, `snmp-gap` y `snmp-gap-defs` convierten recorridos en ficheros snmprec y los
+comparan, leyendo y escribiendo solo en el directorio de copias.
+
+`--devices`, `--tag` y `--type` eligen los equipos de `fleet`, `check`, `clock`, `time-sync`, `backup` e
+`inventory`: un equipo debe llevar todas las etiquetas dadas. Por MCP solo toman los equipos que el
+cliente puede leer.
+
+`fleet` resume los equipos configurados en una línea cada uno sin entrar en ninguno: si responden por
+SNMP, o si no por TCP 443 u 80 (nunca el puerto de consola, porque los switches TP-Link cuentan las
+conexiones telnet sin login como intentos fallidos), familia, uptime, en los switches los puertos
+Ethernet activos y los puertos habilitados con descripción que están caídos, y en los SAI las alarmas
+de PowerNet-MIB y UPS-MIB. `--devices` elige equipos y `--parallel` cuántos se consultan a la vez (8
+por defecto, 32 como mucho). Por MCP muestra solo los equipos que el cliente puede leer.
+
+`check` ejecuta el `check` de cada equipo configurado por la web y por la consola, y pide `sysName` a su
+agente SNMP con la comunidad de la configuración; imprime una línea por equipo y después los fallos,
+como una contraseña rechazada o un puerto de consola cerrado. Una web sin comprobación de login solo se
+sondea por TCP, y una consola sin ella no se toca. Cada equipo cuesta uno o dos logins: `--parallel` es
+4 por defecto, 16 como mucho. `fleet` y `check` admiten `--json`, que imprime un objeto JSON en vez de
+la tabla, y `--strict`, que termina con estado 3 cuando el resumen encuentra un problema (un equipo que
+no responde, un puerto caído, una alarma de SAI, un login fallido), para la monitorización.
+
+`clock` lee el reloj de cada equipo con su propia función `clock` y los ordena por su deriva respecto a
+este servidor, primero los que pasan de `--max-drift` (5s por defecto). `time-sync` hace lo mismo y
+después ejecuta `time` en los que pasan del límite, lo que necesita write: los switches toman la hora
+por SNTP de este servidor y guardan. Los equipos cuya familia no tiene `time` se listan para ponerles la
+hora a mano. `backup` hace la copia de cada equipo pedido, con acceso backup, y lista los fallos y las
+familias sin copia. `inventory` lista modelo, número de serie y firmware por SNMP (la información de
+sistema de TP-Link, PowerNet-MIB, ENTITY-MIB y si no `sysDescr`) y, con acceso backup, la fecha de la
+última copia; admite `--json`.
+
+`locate` responde dónde está una MAC y qué switches son vecinos, por SNMP y sin entrar en ninguno. Lee
+la tabla de reenvío de cada switch configurado (Q-BRIDGE-MIB con la VLAN, si no BRIDGE-MIB) y sus vecinos
+de LLDP-MIB. Con `--mac` (la dirección entera o una parte, con cualquier separador) imprime MAC, switch,
+puerto y VLAN: primero los puertos sin vecino LLDP, donde cuelga el equipo, señalando los puertos con
+varias direcciones (un switch no gestionado o un punto de acceso detrás), y después los puertos con
+vecino, marcados como enlace de subida. Un vecino cuyo chassis ID de LLDP es la dirección buscada, como
+una cámara o un teléfono que hablan LLDP, no se toma como enlace de subida. Cada línea añade el
+fabricante de la dirección, de la lista OUI del IEEE del sistema (`/usr/share/hwdata/oui.txt`,
+`/usr/share/ieee-data/oui.txt` o `nmap-mac-prefixes`), y el estado, la velocidad y la descripción del
+puerto. `--ip` busca la MAC de una dirección IP en la tabla ARP de este servidor, si no en las de los
+switches, y sigue como `--mac`. Siempre termina con los vecinos de cada switch y los switches que no
+respondieron. El agente SNMP del switch debe estar activo.
+
+Estas funciones se han probado con equipos reales, todas de lectura. El resto solo se ha probado con
+equipos simulados, incluidas todas las que cambian un equipo:
+
+| Familia | Probadas con equipos |
+| --- | --- |
+| `tplink-legacy` | detect, check, backup, interfaces (web y consola del T2600G), uptime, snmp show |
+| `tplink-new` | detect, check, json (load y read), interfaces, uptime, snmp show, backup, poe, vlans |
+| `dlink-dgs1510` | detect, check, console, interfaces, uptime, snmp show, backup |
+| `dlink-dgs1210` | detect, check, backup, console, web, interfaces, uptime, snmp show, poe, errors |
+| `dlink-dgs2000` | detect, check, rpc-get, interfaces, uptime, snmp show, backup |
+| `fs-s3900` | detect, check, interfaces, uptime, snmp show, backup |
+| `apc-nmc` | info (telnet y SSH), files (FTP), download (SCP), uptime, snmp show, backup |
+| `supermicro` | info, interfaces, uptime, snmp show, backup, sensors, boot (show) |
+| `airos` | exec, interfaces, uptime, snmp show, backup |
+
+`backup` falla en un BMC Supermicro con firmware 3.78.04. El BMC escribe el fichero, pero su descarga
+responde «File Not Found» a las mismas peticiones que funcionan con el firmware 3.89. Los firmware
+probados sin problemas son 1.82, 3.89 y 01.74.26. El firmware 3.78.04 además rechaza el login web tras
+cuatro en unos 20 minutos, aunque cada uno haya cerrado sesión.
+
+De las funciones de red, `locate` (con `--mac` y con `--ip`), `inventory` y `check --json` se han
+probado con switches reales. `clock` falla en un D-Link DGS-1210 F1 (firmware 6.33): el switch responde
+«Invalid input» a `show time`, así que `net clock` lo lista sin lectura.
+
+`clock` en las demás familias, `optics`, `events`, `power`, `uid`, `fleet`, `status`, `self-test`,
+`poe-cycle`, fijar `boot`, `time-sync`, la reutilización de sesiones y las notificaciones de progreso
+solo se han probado con equipos simulados. Las respuestas de consola de `show system-time`, `show clock`
+y `show time` las lee un lector genérico de fechas; solo el formato del FS IES3110 viene de un switch
+real, así que `clock` muestra la línea que leyó para poder comprobarla.
+
+`netbrida functions` muestra los parámetros y el nivel de acceso de cada función.
+
+## Seguridad
+
+- Contraseñas, tokens de sesión y comunidades SNMP se sustituyen por `<PASSWORD>`, `<TOKEN>` y
+  `<COMMUNITY>` en toda la salida y en los mensajes de error, también codificados para URL.
+- Las contraseñas nunca van en la línea de órdenes: netbrida las lee de la configuración o de
+  ficheros accesibles solo por su dueño.
+- No se verifican los certificados ni las claves SSH de los equipos: los regeneran en cada reinicio
+  a fábrica. Usa netbrida solo en redes de gestión de confianza.
+- En los D-Link DGS-1210 algunos manejadores de formularios modifican el equipo incluso con `GET`, y
+  uno dejó un switch sin web hasta reiniciarlo. netbrida solo hace POST a los manejadores; con la
+  función `web`, pide solo páginas y los scripts de datos que cargan.
+- Las funciones que pueden dejar fuera la gestión (`security`), reiniciar un equipo o cambiar su
+  firmware necesitan acceso `admin`.
 
 ## Desarrollo
 
-| Orden | Para qué sirve |
+| Orden | Para qué |
 | --- | --- |
-| `make tools` | Instala en `bin/` las herramientas de análisis fijadas en `tools/versions.mk`. |
-| `make check` | Análisis estático, seguridad, compilación y pruebas; la misma puerta que ejecuta CI. |
+| `make tools` | Instala en `bin/` las herramientas de análisis fijadas (versiones en `tools/versions.mk`). |
+| `make check` | Análisis estático, comprobaciones de seguridad, compilación y pruebas; lo mismo que CI. |
 | `make fmt` | Formatea el código Go. |
-| `make test` | Ejecuta las pruebas con el detector de carreras y guarda la cobertura en `bin/coverage.out`. |
-| `make fuzz FUZZ_PACKAGE=./internal/x FUZZ_TARGET=FuzzX` | Ejecuta fuzzing sobre un objetivo. |
+| `make test` | Ejecuta las pruebas con el detector de carreras y deja la cobertura en `bin/coverage.out`. |
+| `make fuzz FUZZ_PACKAGE=./internal/x FUZZ_TARGET=FuzzX` | Fuzzing de un objetivo. |
+
+El código se organiza por tipo de equipo y familia: `internal/device/<tipo>/<familia>/` contiene las
+funciones de una familia, `internal/transport/` los protocolos e `internal/action` el catálogo de
+funciones que comparten `internal/cli` e `internal/mcpserver`.
 
 ## Licencia
 
-netbrida es software libre con licencia **GPL-3.0-or-later**. Puedes redistribuirlo
-y modificarlo según la versión 3 de la Licencia Pública General de GNU o cualquier
-versión posterior. Se distribuye sin garantía. Consulta [LICENSE](LICENSE).
+netbrida es software libre con licencia **GPL-3.0-or-later**. Puedes redistribuirlo y
+modificarlo según la versión 3 de la Licencia Pública General de GNU o cualquier versión
+posterior. Se distribuye sin ninguna garantía. Consulta [LICENSE](LICENSE).

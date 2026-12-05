@@ -1,0 +1,607 @@
+package network
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"net/netip"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync/atomic"
+
+	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/transport/snmpclient"
+)
+
+// OIDs locate reads: the bridge ports of BRIDGE-MIB, the forwarding tables of Q-BRIDGE-MIB and BRIDGE-MIB,
+// and the neighbors LLDP-MIB learned.
+const (
+	dot1dBasePortIfIndex = ".1.3.6.1.2.1.17.1.4.1.2"
+	dot1dTpFdbPort       = ".1.3.6.1.2.1.17.4.3.1.2"
+	dot1qTpFdbPort       = ".1.3.6.1.2.1.17.7.1.2.2.1.2"
+	lldpLocPortID        = ".1.0.8802.1.1.2.1.3.7.1.3"
+	lldpRemChassisID     = ".1.0.8802.1.1.2.1.4.1.1.5"
+	lldpRemPortID        = ".1.0.8802.1.1.2.1.4.1.1.7"
+	lldpRemPortDesc      = ".1.0.8802.1.1.2.1.4.1.1.8"
+	lldpRemSysName       = ".1.0.8802.1.1.2.1.4.1.1.9"
+)
+
+const (
+	macOctets      = 6
+	locateParallel = 8
+	// jetstreamBridgeIfIndex is what the ifIndex of a bridge port of a TP-Link JetStream switch adds to it.
+	jetstreamBridgeIfIndex = 49152
+	// sharedPort is how many addresses a port without an LLDP neighbor holds before the table notes that
+	// something, such as an unmanaged switch or an access point, sits behind it.
+	sharedPort = 2
+)
+
+var (
+	// macSeparators are what people write between the digits of a MAC address.
+	macSeparators = regexp.MustCompile(`[\s:.-]`)
+	// macDigits is a MAC address or a part of it, without separators.
+	macDigits = regexp.MustCompile(`^[0-9a-f]{2,12}$`)
+)
+
+func (f *functions) locateSpec() *action.Spec {
+	return spec("locate", "Find where a device is and which switches are neighbors, by SNMP over the "+
+		"configured switches you may read, without logging in: the forwarding table (Q-BRIDGE-MIB, else "+
+		"BRIDGE-MIB) and the LLDP-MIB neighbors. With mac, or with ip, whose MAC address comes from the ARP "+
+		"table of this host or of the switches (IP-MIB), a table of MAC, maker, switch, port, its state, speed "+
+		"and description, and VLAN: the ports without an LLDP neighbor first, as that is where the device "+
+		"hangs; a port with an LLDP neighbor is marked as an uplink. Then the neighbors of every switch, and "+
+		"the switches that did not answer.",
+		f.locate,
+		slices.Concat([]action.Param{
+			param(paramMAC, action.String, false, "MAC address, or part of it (any separators); without it or "+
+				"ip, only the neighbors and how many addresses each switch learned."),
+			param("ip", action.String, false, "IP address of the device, instead of mac."),
+		}, selection("switch", false), []action.Param{
+			param("parallel", action.Integer, false, "Switches asked at once (default 8, at most 32)."),
+		})...,
+	)
+}
+
+// sighting is a MAC address in the forwarding table of a switch.
+type sighting struct {
+	mac, vlan string
+	port      int
+}
+
+// neighbor is what LLDP learned on a local port.
+type neighbor struct {
+	// chassis is the chassis ID when it is a MAC address, as on most devices.
+	system, port, chassis string
+	local                 int
+}
+
+// bridge is what locate read from one switch.
+type bridge struct {
+	err error
+	// ports names the bridge ports by the ifName of their interface, and interfaces gives that ifIndex.
+	ports      map[int]string
+	interfaces map[int]int
+	// arp is the MAC address the ARP table of the switch gives for the IP address asked for.
+	arp       string
+	macs      []sighting
+	neighbors []neighbor
+}
+
+func (f *functions) locate(ctx context.Context, req *action.Request) error {
+	query, addr, err := locateQuery(req)
+	if err != nil {
+		return err
+	}
+
+	workers, err := bounded(req, "parallel", locateParallel, 32) //nolint:mnd // See the parameter.
+	if err != nil {
+		return err
+	}
+
+	switches, err := switchMembers(req)
+	if err != nil {
+		return err
+	}
+
+	secret, err := community(req)
+	if err != nil {
+		return err
+	}
+
+	options := &snmpclient.Options{Community: secret, Timeout: fleetTimeout, Retries: 1, Port: 0}
+	bridges := make([]bridge, len(switches))
+
+	var finished atomic.Int64
+
+	forEach(ctx, len(switches), workers, func(index int) {
+		host, _ := splitAddress(switches[index].device.Address)
+		bridges[index] = readBridge(ctx, f.connect(host, options), addr)
+
+		req.Statusf("locate: %d of %d switches", finished.Add(1), len(switches))
+	})
+
+	if ctx.Err() != nil {
+		return fmt.Errorf("locate: %w", ctx.Err())
+	}
+
+	if addr.IsValid() {
+		query = f.resolve(req, addr, switches, bridges)
+	}
+
+	if query != "" {
+		err = f.printSightings(ctx, req, query, switches, bridges, options)
+		if err != nil {
+			return err
+		}
+	}
+
+	printNeighbors(req, query == "" && !addr.IsValid(), switches, bridges)
+
+	return nil
+}
+
+// locateQuery reads mac or ip: the hex digits of a MAC address, or an IP address.
+func locateQuery(req *action.Request) (string, netip.Addr, error) {
+	query, err := macQuery(req.Args.String(paramMAC))
+	if err != nil {
+		return "", netip.Addr{}, err
+	}
+
+	addr, err := ipQuery(req.Args.String("ip"))
+	if err != nil {
+		return "", netip.Addr{}, err
+	}
+
+	if query != "" && addr.IsValid() {
+		return "", netip.Addr{}, fmt.Errorf("%w: give mac or ip, not both", action.ErrArguments)
+	}
+
+	return query, addr, nil
+}
+
+// resolve finds the MAC address of addr in the ARP table of this host, else of the switches, and returns
+// its digits; empty when no table holds it.
+func (f *functions) resolve(req *action.Request, addr netip.Addr, switches []member, bridges []bridge) string {
+	mac, source := localMAC(f.arp, addr), "this host"
+
+	for index := range bridges {
+		if mac == "" && bridges[index].arp != "" {
+			mac, source = bridges[index].arp, switches[index].name
+		}
+	}
+
+	if mac == "" {
+		req.Printf("no ARP table of this host or of the switches holds %s: the device may be silent or on "+
+			"a network they do not route; ping it from a host of its network and try again", addr)
+
+		return ""
+	}
+
+	req.Printf("%s is %s (ARP table of %s)", addr, mac, source)
+
+	return strings.ReplaceAll(mac, ":", "")
+}
+
+// macQuery returns the hex digits of a MAC address or part of it, lower case.
+func macQuery(value string) (string, error) {
+	if value == "" {
+		return "", nil
+	}
+
+	digits := strings.ToLower(macSeparators.ReplaceAllString(value, ""))
+	if !macDigits.MatchString(digits) {
+		return "", fmt.Errorf("%w: %q is not a MAC address or part of one", action.ErrArguments, value)
+	}
+
+	return digits, nil
+}
+
+// switchMembers lists the switches among the devices asked for, or every switch the caller may read.
+func switchMembers(req *action.Request) ([]member, error) {
+	members, err := fleetMembers(req)
+	if err != nil {
+		return nil, err
+	}
+
+	switches := slices.DeleteFunc(members, func(item member) bool { return item.device.Type != config.KindSwitch })
+	if len(switches) == 0 {
+		return nil, fmt.Errorf("%w: no switch is available", action.ErrArguments)
+	}
+
+	return switches, nil
+}
+
+func readBridge(ctx context.Context, client agent, addr netip.Addr) bridge {
+	result := bridge{err: nil, ports: map[int]string{}, interfaces: map[int]int{}, arp: "", macs: nil, neighbors: nil}
+
+	bases, err := column(ctx, client, dot1dBasePortIfIndex)
+	if err != nil {
+		result.err = err
+
+		return result
+	}
+
+	// Without names the ports keep their numbers.
+	names, _ := column(ctx, client, ifName) //nolint:errcheck // See above.
+
+	result.interfaces = bridgeInterfaces(bases, names)
+
+	for port, ifIndex := range result.interfaces {
+		result.ports[port] = cmp.Or(names[strconv.Itoa(ifIndex)], "port "+strconv.Itoa(port))
+	}
+
+	result.macs, result.err = forwarding(ctx, client)
+	if result.err == nil {
+		result.neighbors = neighbors(ctx, client)
+	}
+
+	// The ARP table is a hint: some agents, such as a TP-Link SG2210MP, walk it out of order, and the
+	// forwarding table still tells where the address is.
+	if result.err == nil && addr.IsValid() {
+		result.arp, _ = arpMAC(ctx, client, addr) //nolint:errcheck // See above.
+	}
+
+	return result
+}
+
+// bridgeInterfaces maps each bridge port to its ifIndex, from dot1dBasePortIfIndex.
+func bridgeInterfaces(bases, names map[string]string) map[int]int {
+	interfaces := map[int]int{}
+
+	for index, value := range bases {
+		port, portErr := strconv.Atoi(index)
+		ifIndex, indexErr := strconv.Atoi(value)
+
+		if portErr == nil && indexErr == nil {
+			interfaces[port] = ifIndex
+		}
+	}
+
+	if len(interfaces) > 0 {
+		return interfaces
+	}
+
+	// TP-Link JetStream switches give no interface of a bridge port, whose ifIndex is the port plus 49152.
+	for index := range names {
+		ifIndex, convErr := strconv.Atoi(index)
+		if convErr == nil && ifIndex > jetstreamBridgeIfIndex {
+			interfaces[ifIndex-jetstreamBridgeIfIndex] = ifIndex
+		}
+	}
+
+	return interfaces
+}
+
+// forwarding reads the forwarding table of Q-BRIDGE-MIB, with the VLAN (the filtering database) of each
+// address, else that of BRIDGE-MIB, which switches without VLAN learning keep.
+func forwarding(ctx context.Context, client agent) ([]sighting, error) {
+	var macs []sighting
+
+	for _, root := range []string{dot1qTpFdbPort, dot1dTpFdbPort} {
+		ports, err := column(ctx, client, root)
+		if err != nil {
+			return nil, err
+		}
+
+		for index, value := range ports {
+			port, convErr := strconv.Atoi(value)
+			parts := strings.Split(index, ".")
+
+			// Port 0 is the switch itself or an address it does not know the port of.
+			if convErr != nil || port == 0 || len(parts) < macOctets {
+				continue
+			}
+
+			mac, ok := macOf(parts[len(parts)-macOctets:])
+			if ok {
+				macs = append(
+					macs,
+					sighting{mac: mac, vlan: strings.Join(parts[:len(parts)-macOctets], "."), port: port},
+				)
+			}
+		}
+
+		if len(macs) > 0 {
+			break
+		}
+	}
+
+	return macs, nil
+}
+
+// macOf writes the six decimal sub-identifiers of an index as a MAC address.
+func macOf(parts []string) (string, bool) {
+	octets := make([]string, 0, macOctets)
+
+	for _, part := range parts {
+		value, err := strconv.ParseUint(part, 10, 8)
+		if err != nil {
+			return "", false
+		}
+
+		octets = append(octets, fmt.Sprintf("%02x", value))
+	}
+
+	return strings.Join(octets, ":"), true
+}
+
+// neighbors reads the LLDP remote table, indexed by time mark, local port and remote index. The local
+// port is the bridge port on bridges, as LLDP-MIB asks; lldpLocPortId names the ports a bridge does not.
+func neighbors(ctx context.Context, client agent) []neighbor {
+	systems, err := column(ctx, client, lldpRemSysName)
+	if err != nil {
+		return nil
+	}
+
+	ports, _ := column(ctx, client, lldpRemPortID)          //nolint:errcheck // A neighbor without a port id
+	descriptions, _ := column(ctx, client, lldpRemPortDesc) //nolint:errcheck // still has a name.
+	chassis := chassisMACs(ctx, client)
+
+	found := make([]neighbor, 0, len(systems))
+
+	for index, system := range systems {
+		parts := strings.Split(index, ".")
+
+		// The time mark, the local port and the remote index.
+		const indexParts, localPart = 3, 1
+		if len(parts) != indexParts {
+			continue
+		}
+
+		local, convErr := strconv.Atoi(parts[localPart])
+		if convErr != nil {
+			continue
+		}
+
+		found = append(found, neighbor{
+			system: cmp.Or(system, "?"), port: cmp.Or(descriptions[index], ports[index], "?"),
+			chassis: chassis[index], local: local,
+		})
+	}
+
+	return found
+}
+
+// row is a line of the MAC table.
+type row struct {
+	mac, vendor, device, port, state, vlan, description, note string
+	// switchIndex is the switch of the row among those asked, and ifIndex the interface of its port.
+	switchIndex, ifIndex int
+	uplink               bool
+}
+
+func (f *functions) printSightings(
+	ctx context.Context, req *action.Request, query string, switches []member, bridges []bridge,
+	options *snmpclient.Options,
+) error {
+	rows := make([]row, 0, len(switches))
+
+	for index := range switches {
+		rows = append(rows, sightingRows(query, index, switches[index].name, &bridges[index])...)
+	}
+
+	if len(rows) == 0 {
+		req.Printf("no switch has learned a MAC address matching %q", cmp.Or(req.Args.String(paramMAC), query))
+
+		return nil
+	}
+
+	// The ports without a neighbor first: that is where the device hangs.
+	uplinks := func(line row) int {
+		if line.uplink {
+			return 1
+		}
+
+		return 0
+	}
+
+	slices.SortStableFunc(rows, func(left, right row) int {
+		return cmp.Or(uplinks(left)-uplinks(right), strings.Compare(left.mac, right.mac),
+			strings.Compare(left.device, right.device), strings.Compare(left.port, right.port))
+	})
+
+	f.describeRows(ctx, rows, switches, options)
+
+	return printRows(req, rows)
+}
+
+// sightingRows are the rows of the addresses matching query on one switch.
+func sightingRows(query string, switchIndex int, name string, found *bridge) []row {
+	counts := map[int]int{}
+
+	for _, seen := range found.macs {
+		counts[seen.port]++
+	}
+
+	var rows []row
+
+	for _, seen := range found.macs {
+		if !strings.Contains(strings.ReplaceAll(seen.mac, ":", ""), query) {
+			continue
+		}
+
+		line := row{
+			mac: seen.mac, vendor: "-", device: name, port: portName(found.ports, seen.port), state: "-",
+			vlan: cmp.Or(seen.vlan, "-"), description: "", note: "", switchIndex: switchIndex,
+			ifIndex: found.interfaces[seen.port], uplink: false,
+		}
+
+		// A camera or an access point may speak LLDP itself: then it is the neighbor, not something behind.
+		itself := slices.IndexFunc(found.neighbors, func(peer neighbor) bool {
+			return peer.local == seen.port && peer.chassis == seen.mac
+		})
+
+		if peers := peersOn(found.neighbors, seen.port, seen.mac); len(peers) > 0 {
+			line.uplink, line.note = true, "uplink to "+strings.Join(peers, ", ")
+		} else if itself >= 0 {
+			line.note = "LLDP: " + found.neighbors[itself].system + " " + found.neighbors[itself].port
+		} else if counts[seen.port] >= sharedPort {
+			line.note = fmt.Sprintf("%d addresses on the port", counts[seen.port])
+		}
+
+		rows = append(rows, line)
+	}
+
+	return rows
+}
+
+// describeRows adds what tells what is connected without asking interfaces: the maker of each address and
+// the state, speed and description of each port.
+func (f *functions) describeRows(ctx context.Context, rows []row, switches []member, options *snmpclient.Options) {
+	var prefixes []string
+
+	asked := map[int][]int{}
+
+	for _, line := range rows {
+		if prefix, assigned := prefixOf(line.mac); assigned && !slices.Contains(prefixes, prefix) {
+			prefixes = append(prefixes, prefix)
+		}
+
+		if line.ifIndex > 0 && !slices.Contains(asked[line.switchIndex], line.ifIndex) {
+			asked[line.switchIndex] = append(asked[line.switchIndex], line.ifIndex)
+		}
+	}
+
+	names := vendors(f.vendorFiles, prefixes)
+	contexts := map[[2]int][3]string{}
+
+	for switchIndex, indexes := range asked {
+		host, _ := splitAddress(switches[switchIndex].device.Address)
+		readContext(ctx, f.connect(host, options), contexts, switchIndex, indexes)
+	}
+
+	for index := range rows {
+		line := &rows[index]
+		known := contexts[[2]int{line.switchIndex, line.ifIndex}]
+		line.vendor = vendorOf(names, line.mac)
+		line.state = portState(known[0], known[1])
+		line.description = known[2]
+	}
+}
+
+// readContext asks one switch for the state, speed and description of the ports of indexes.
+func readContext(ctx context.Context, client agent, contexts map[[2]int][3]string, switchIndex int, indexes []int) {
+	for chunk := range slices.Chunk(indexes, getChunk/3) { //nolint:mnd // Three OIDs per port.
+		oids := make([]string, 0, getChunk)
+
+		for _, ifIndex := range chunk {
+			key := "." + strconv.Itoa(ifIndex)
+			oids = append(oids, ifOperStatus+key, ifHighSpeed+key, ifAlias+key)
+		}
+
+		// A port whose state the switch does not tell keeps a dash.
+		variables, _ := client.Get(ctx, oids...) //nolint:errcheck // See above.
+		for _, variable := range variables {
+			storeContext(contexts, switchIndex, variable)
+		}
+	}
+}
+
+// storeContext keeps an answer about a port: its state, speed or description.
+func storeContext(contexts map[[2]int][3]string, switchIndex int, variable snmpclient.Variable) {
+	for position, column := range []string{ifOperStatus, ifHighSpeed, ifAlias} {
+		index, found := strings.CutPrefix(variable.OID, strings.TrimPrefix(column, ".")+".")
+		ifIndex, err := strconv.Atoi(index)
+
+		if found && err == nil {
+			known := contexts[[2]int{switchIndex, ifIndex}]
+			known[position] = variable.Display()
+			contexts[[2]int{switchIndex, ifIndex}] = known
+		}
+	}
+}
+
+func printRows(req *action.Request, rows []row) error {
+	table := make([][]string, 0, 1+len(rows))
+	table = append(table, []string{"MAC", "VENDOR", "SWITCH", "PORT", "STATE", "VLAN", "DESCRIPTION", "NOTE"})
+
+	for _, line := range rows {
+		table = append(table, []string{
+			line.mac, line.vendor, line.device, line.port, line.state, line.vlan, line.description, line.note,
+		})
+	}
+
+	return printTable(req, table)
+}
+
+func portName(ports map[int]string, port int) string {
+	return cmp.Or(ports[port], strconv.Itoa(port))
+}
+
+// peersOn names the neighbors LLDP learned on a bridge port, but the device whose MAC address is mac.
+func peersOn(found []neighbor, port int, mac string) []string {
+	var peers []string
+
+	for _, peer := range found {
+		if peer.local == port && (mac == "" || peer.chassis != mac) {
+			peers = append(peers, peer.system+" "+peer.port)
+		}
+	}
+
+	slices.Sort(peers)
+
+	return peers
+}
+
+// printNeighbors writes the LLDP neighbors of each switch, with how many addresses it learned when no MAC
+// was asked for, and the switches that did not answer.
+func printNeighbors(req *action.Request, counted bool, switches []member, bridges []bridge) {
+	req.Printf("neighbors:")
+
+	var silent []string
+
+	for index, item := range switches {
+		found := bridges[index]
+		if found.err != nil {
+			silent = append(silent, item.name+": "+found.err.Error())
+
+			continue
+		}
+
+		heading := item.name
+		if counted {
+			heading += fmt.Sprintf(" (%d addresses)", len(found.macs))
+		}
+
+		if len(found.neighbors) == 0 {
+			req.Printf("  %s: none by LLDP", heading)
+
+			continue
+		}
+
+		links := make([]string, 0, len(found.neighbors))
+		for _, peer := range found.neighbors {
+			links = append(links, fmt.Sprintf("%s -> %s %s", portName(found.ports, peer.local), peer.system, peer.port))
+		}
+
+		slices.Sort(links)
+		req.Printf("  %s: %s", heading, strings.Join(links, "; "))
+	}
+
+	for _, line := range silent {
+		req.Printf("no answer from %s", line)
+	}
+}
+
+// chassisMACs reads the chassis IDs of the LLDP neighbors that are MAC addresses, by the index of the remote
+// table.
+func chassisMACs(ctx context.Context, client agent) map[string]string {
+	found := map[string]string{}
+
+	err := client.Walk(ctx, lldpRemChassisID, false, func(variable snmpclient.Variable) error {
+		if mac, ok := macValue(variable); ok {
+			found[strings.TrimPrefix(variable.OID, strings.TrimPrefix(lldpRemChassisID, ".")+".")] = mac
+		}
+
+		return nil
+	})
+	if err != nil {
+		// Without chassis IDs every neighbor counts as an uplink, as before.
+		return nil
+	}
+
+	return found
+}

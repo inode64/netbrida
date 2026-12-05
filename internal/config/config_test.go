@@ -1,0 +1,209 @@
+package config_test
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/inode64/netbrida/internal/config"
+)
+
+const sample = `# Shared settings.
+global:
+  user: admin
+  password_file: PASSFILE
+  management: [192.0.2.2]
+  mcp:
+    access: read
+
+devices:
+  # The core switch.
+  sw-core:
+    address: 192.0.2.10
+    type: switch
+    family: dlink-dgs1210
+    description: Core switch
+    tags: [rack-1, core]
+    mcp:
+      access: write
+  ups1:
+    address: 192.0.2.20
+    type: ups
+    user: apc
+    password: ups-secret
+    mcp:
+      access: none
+`
+
+// writeConfig writes sample, with the path of its password file, to an owner-only file.
+func writeConfig(t *testing.T) string {
+	t.Helper()
+
+	dir := t.TempDir()
+	passFile := filepath.Join(dir, "common.pass")
+
+	err := os.WriteFile(passFile, []byte("CommonPass1\n"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	path := filepath.Join(dir, "netbrida.yaml")
+
+	err = os.WriteFile(path, []byte(strings.ReplaceAll(sample, "PASSFILE", passFile)), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return path
+}
+
+func TestLoadResolvesCredentialsAndAccess(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := config.Load(writeConfig(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	core, err := cfg.Device("sw-core")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ups, err := cfg.Device("ups1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	password, err := cfg.Password(core)
+	if err != nil || password != "CommonPass1" || cfg.User(core) != "admin" {
+		t.Fatalf("core credentials = %q/%q, %v; want the global ones", cfg.User(core), password, err)
+	}
+
+	password, err = cfg.Password(ups)
+	if err != nil || password != "ups-secret" || cfg.User(ups) != "apc" {
+		t.Fatalf("ups credentials = %q/%q, %v; want its own", cfg.User(ups), password, err)
+	}
+
+	if cfg.Access(core) != config.LevelWrite || cfg.Access(ups) != config.LevelNone ||
+		cfg.Access(nil) != config.LevelRead {
+		t.Fatalf("access = %v, %v, %v; want write, none and the global read",
+			cfg.Access(core), cfg.Access(ups), cfg.Access(nil))
+	}
+}
+
+func TestTaggedNeedsEveryTag(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := config.Load(writeConfig(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	core, err := cfg.Device("sw-core")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !core.Tagged([]string{"core", "rack-1"}) || core.Tagged([]string{"core", "rack-2"}) || !core.Tagged(nil) {
+		t.Fatalf("tags of sw-core = %q", core.Tags)
+	}
+}
+
+func TestLoadRefusesReadableFiles(t *testing.T) {
+	t.Parallel()
+
+	path := writeConfig(t)
+
+	err := os.Chmod(path, 0o644) //nolint:gosec // The test needs a file others can read.
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = config.Load(path)
+	if !errors.Is(err, config.ErrInvalid) {
+		t.Fatalf("Load() of a 0644 file error = %v; want ErrInvalid", err)
+	}
+}
+
+func TestParseRejectsInvalidDefinitions(t *testing.T) {
+	t.Parallel()
+
+	//nolint:gosec // Fixtures with fake passwords exercise the validation.
+	for name, text := range map[string]string{
+		"unknown field":    "global:\n  usr: admin\n",
+		"reserved name":    "devices:\n  mcp: {address: 192.0.2.1, type: switch, user: a}\n",
+		"unknown type":     "devices:\n  sw: {address: 192.0.2.1, type: router, user: a}\n",
+		"no address":       "devices:\n  sw: {type: switch, user: a}\n",
+		"no user":          "devices:\n  sw: {address: 192.0.2.1, type: switch}\n",
+		"two passwords":    "devices:\n  sw: {address: 192.0.2.1, type: switch, user: a, password: x, password_file: /y}\n",
+		"bad access level": "global:\n  mcp: {access: root}\n",
+		"relative mcp log": "global:\n  mcp: {access: read, log: calls.log}\n",
+		"device mcp log":   "devices:\n  sw: {address: 192.0.2.1, type: switch, user: a, mcp: {log: /x}}\n",
+		"bad eol":          "devices:\n  sw: {address: 192.0.2.1, type: switch, user: a, telnet: {eol: crcr}}\n",
+		"bad tag":          "devices:\n  sw: {address: 192.0.2.1, type: switch, user: a, tags: [Rack 1]}\n",
+		"bad management":   "global:\n  management: [gateway]\n",
+		"two documents":    "global: {}\n---\nglobal: {}\n",
+	} {
+		_, err := config.Parse([]byte(text))
+		if err == nil {
+			t.Errorf("%s: Parse() accepted %q", name, text)
+		}
+	}
+}
+
+func TestSetDevicePasswordFileKeepsComments(t *testing.T) {
+	t.Parallel()
+
+	path := writeConfig(t)
+
+	err := config.SetDevicePasswordFile(path, "ups1", "/root/new.pass")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	data, err := os.ReadFile(path) //nolint:gosec // The file was created under t.TempDir.
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	text := string(data)
+	if strings.Contains(text, "ups-secret") || !strings.Contains(text, "password_file: /root/new.pass") ||
+		!strings.Contains(text, "# The core switch.") {
+		t.Fatalf("updated configuration:\n%s", text)
+	}
+
+	backups, err := filepath.Glob(path + ".2*")
+	if err != nil || len(backups) != 1 {
+		t.Fatalf("backups = %v, %v; want one copy of the previous file", backups, err)
+	}
+
+	info, err := os.Stat(path)
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("mode after update = %v, %v; want 0600", info.Mode(), err)
+	}
+
+	err = config.SetDevicePasswordFile(path, "missing", "/root/new.pass")
+	if !errors.Is(err, config.ErrInvalid) {
+		t.Fatalf("SetDevicePasswordFile(missing) error = %v; want ErrInvalid", err)
+	}
+}
+
+func TestLevelsKeepTheirOrderAndNames(t *testing.T) {
+	t.Parallel()
+
+	// Each level includes the ones before it: backup sits between reading and changing the device.
+	for index, name := range []string{"none", "read", "backup", "write", "admin"} {
+		level, err := config.ParseLevel(name)
+		if err != nil || level.String() != name || int(level) != index {
+			t.Fatalf("ParseLevel(%q) = %v (%d), %v; want position %d", name, level, int(level), err, index)
+		}
+	}
+
+	_, err := config.ParseLevel("copy")
+	if !errors.Is(err, config.ErrInvalid) {
+		t.Fatalf("ParseLevel(copy) error = %v; want ErrInvalid", err)
+	}
+}

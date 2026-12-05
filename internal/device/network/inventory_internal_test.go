@@ -1,0 +1,137 @@
+package network
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/transport/snmpclient"
+)
+
+func inventoryAgents() map[string]*fakeAgent {
+	text := snmpclient.TagString
+
+	return map[string]*fakeAgent{
+		"192.0.2.30": {variables: []snmpclient.Variable{
+			variable(sysDescr, text, "JetStream 8-Port Gigabit Smart Switch"),
+			variable(tplinkHardware, text, "SG2210MP 4.20"), variable(tplinkSoftware, text, "4.20.25 Build 20260509"),
+			variable(tplinkSerial, text, "SN-TP-1"),
+		}},
+		"192.0.2.31": {variables: []snmpclient.Variable{
+			variable(sysDescr, text, "WS6-DGS-1210-28P/F1 6.33.004"),
+		}},
+		"192.0.2.32": {variables: []snmpclient.Variable{
+			variable(sysDescr, text, "APC Web/SNMP Management Card"),
+			variable(apcIdentModel, text, "Smart-UPS 1500"), variable(apcIdentFirmware, text, "UPS 09.3"),
+			variable(apcIdentSerial, text, "SN-APC-1"),
+		}},
+		"192.0.2.33": {variables: []snmpclient.Variable{
+			variable(sysDescr, text, "FS switch"),
+			variable(entClass+".1", snmpclient.TagInteger, "11"), variable(entClass+".2", snmpclient.TagInteger, "3"),
+			variable(entPhysical+".13.2", text, "S3900-24T4S"), variable(entPhysical+".11.2", text, "SN-FS-1"),
+			variable(entPhysical+".10.2", text, "2.2.0D"),
+		}},
+	}
+}
+
+func runInventory(t *testing.T, args map[string]any) (string, error) {
+	t.Helper()
+
+	dir := t.TempDir()
+
+	err := os.WriteFile(filepath.Join(dir, "sw-tp-20261204-031500.cfg"), []byte("config"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := config.Parse([]byte("global:\n  user: admin\n  password: Secret123\n  backups: " + dir +
+		"\n  snmp:\n    community: " + testCommunity + "\ndevices:\n" +
+		"  sw-tp:\n    address: 192.0.2.30\n    type: switch\n" +
+		"  sw-dl:\n    address: 192.0.2.31\n    type: switch\n" +
+		"  ups-a:\n    address: 192.0.2.32\n    type: ups\n" +
+		"  sw-fs:\n    address: 192.0.2.33\n    type: switch\n" +
+		"  sw-off:\n    address: 192.0.2.34\n    type: switch\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	agents := inventoryAgents()
+	functions := &functions{
+		connect: func(host string, _ *snmpclient.Options) agent {
+			return orSilent(agents[host])
+		},
+		probe: func(context.Context, string, string) bool { return false }, arp: "", vendorFiles: nil,
+	}
+
+	catalog, err := action.NewCatalog(nil, functions.specs())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	values := action.NewArgs()
+	for name, value := range args {
+		values.Set(name, value)
+	}
+
+	var out bytes.Buffer
+
+	err = catalog.Run(t.Context(), &action.Invocation{
+		Config: cfg, Out: &out, Progress: nil, Access: nil, Args: values, Device: "", Function: "inventory",
+		Limit: config.LevelRead,
+	})
+
+	return out.String(), err
+}
+
+// orSilent stands for an agent that does not answer when the test has none for the host.
+func orSilent(found *fakeAgent) *fakeAgent {
+	if found == nil {
+		return &fakeAgent{variables: nil}
+	}
+
+	return found
+}
+
+func TestInventoryReadsTheBestSourceOfEachDevice(t *testing.T) {
+	t.Parallel()
+
+	output, err := runInventory(t, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := "DEVICE  TYPE    MODEL                       SERIAL    FIRMWARE                BACKUP\n" +
+		"sw-dl   switch  WS6-DGS-1210-28P/F1         -         6.33.004                none\n" +
+		"sw-fs   switch  S3900-24T4S                 SN-FS-1   2.2.0D                  none\n" +
+		"sw-off  switch  no answer: request timeout  -         -                       none\n" +
+		"sw-tp   switch  SG2210MP                    SN-TP-1   4.20.25 Build 20260509  2026-12-04 03:15\n" +
+		"ups-a   ups     Smart-UPS 1500              SN-APC-1  UPS 09.3                none\n"
+	if output != want {
+		t.Fatalf("inventory\n%s\nwant\n%s", output, want)
+	}
+
+	output, err = runInventory(t, map[string]any{paramJSON: true, paramType: "ups"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var report struct {
+		Devices []identity `json:"devices"`
+	}
+
+	err = json.Unmarshal([]byte(output), &report)
+	if err != nil || len(report.Devices) != 1 || report.Devices[0].Serial != "SN-APC-1" {
+		t.Fatalf("inventory JSON = %v\n%s", err, output)
+	}
+
+	if model, version := describedModel("Linux bmc 4.14\nmore"); model != "Linux bmc" || version != "4.14" ||
+		strings.Contains(model, "\n") {
+		t.Fatalf("describedModel = %q, %q", model, version)
+	}
+}

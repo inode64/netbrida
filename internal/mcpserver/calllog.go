@@ -1,0 +1,140 @@
+package mcpserver
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/secret"
+)
+
+// logOutput is how much of the output of a call the log keeps: enough to see what it answered, not a walk.
+const logOutput = 4 << 10
+
+// callLog appends one JSON line per call to the file global.mcp.log names. The server runs by SSH on the
+// host that reaches the devices, so the log stays there, owner-only.
+type callLog struct {
+	mu sync.Mutex
+}
+
+// entry is one line of the call log.
+type entry struct {
+	Time      string  `json:"time"`
+	Tool      string  `json:"tool"`
+	Device    string  `json:"device,omitempty"`
+	Arguments any     `json:"arguments,omitempty"`
+	Result    string  `json:"result"`
+	Error     string  `json:"error,omitempty"`
+	Output    string  `json:"output,omitempty"`
+	Bytes     int     `json:"output_bytes"`
+	Seconds   float64 `json:"seconds"`
+}
+
+// secretsOf collects the passwords of every device and of global, and the community, which arguments may
+// carry: the output of a run hides only the secrets the run read.
+func secretsOf(cfg *config.Config) *secret.Masker {
+	masker := secret.NewMasker(io.Discard)
+
+	add := func(value string, err error, label string) {
+		if err == nil && value != "" {
+			masker.Add(value, label)
+		}
+	}
+
+	password, err := cfg.Password(nil)
+	add(password, err, "<PASSWORD>")
+
+	for _, name := range cfg.Names() {
+		device, deviceErr := cfg.Device(name)
+		if deviceErr == nil {
+			password, err = cfg.Password(device)
+			add(password, err, "<PASSWORD>")
+		}
+	}
+
+	community, err := cfg.Community()
+	add(community, err, "<COMMUNITY>")
+
+	return masker
+}
+
+// record logs a call when the configuration names a log. A log that cannot be written does not fail the
+// call: the server says so on its standard error, which MCP clients keep in their own log.
+func (t *toolset) record(tool, device string, arguments json.RawMessage, output string, err error, started time.Time) {
+	path := t.cfg().Global.MCP.Log
+	if path == "" {
+		return
+	}
+
+	// The output and the error come masked from the run; every configured secret is hidden once more, in
+	// the arguments too, which are the client's own, before JSON escapes any of them.
+	secrets := t.secrets.Load()
+	line := entry{
+		Time: started.Format(time.RFC3339), Tool: tool, Device: device, Arguments: nil, Result: "ok", Error: "",
+		Output: secrets.Mask(output[:min(len(output), logOutput)]), Bytes: len(output),
+		Seconds: time.Since(started).Round(time.Millisecond).Seconds(),
+	}
+
+	var decoded any
+	if json.Unmarshal(arguments, &decoded) == nil {
+		line.Arguments = masked(secrets, decoded)
+	}
+
+	if err != nil {
+		line.Result, line.Error = "error", secrets.Mask(err.Error())
+	}
+
+	writeErr := t.log.append(path, &line)
+	if writeErr != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "netbrida: call log: %v\n", writeErr) //nolint:errcheck // Nowhere else to say it.
+	}
+}
+
+// masked hides the secrets in every string of a decoded JSON value.
+func masked(secrets *secret.Masker, value any) any {
+	switch typed := value.(type) {
+	case string:
+		return secrets.Mask(typed)
+	case []any:
+		for index, item := range typed {
+			typed[index] = masked(secrets, item)
+		}
+	case map[string]any:
+		for key, item := range typed {
+			typed[key] = masked(secrets, item)
+		}
+	}
+
+	return value
+}
+
+func (l *callLog) append(path string, line *entry) error {
+	var data bytes.Buffer
+
+	encoder := json.NewEncoder(&data)
+	// The labels of hidden secrets, such as <PASSWORD>, stay readable.
+	encoder.SetEscapeHTML(false)
+
+	err := encoder.Encode(line)
+	if err != nil {
+		return fmt.Errorf("encode %s: %w", path, err)
+	}
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // The operator names it.
+	if err != nil {
+		return fmt.Errorf("open %s: %w", path, err)
+	}
+
+	_, err = file.Write(data.Bytes())
+
+	return errors.Join(err, file.Close())
+}

@@ -1,0 +1,391 @@
+// Package config loads the netbrida YAML file: global defaults, the devices and their MCP access levels.
+package config
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	"go.yaml.in/yaml/v3"
+)
+
+// DefaultPath is read when neither -c nor NETBRIDA_CONFIG names another file.
+const DefaultPath = "/etc/netbrida/netbrida.yaml"
+
+// maxSize bounds the configuration read into memory.
+const maxSize = 1 << 20
+
+// Kind is the type of a device, which decides the functions and families it can have.
+type Kind string
+
+// Device types.
+const (
+	KindSwitch Kind = "switch"
+	KindUPS    Kind = "ups"
+	KindBMC    Kind = "bmc"
+	KindRadio  Kind = "radio"
+	// KindNetwork names functions that act on the network rather than on one device.
+	KindNetwork Kind = "network"
+)
+
+// Kinds lists the device types a configuration may use, in display order.
+func Kinds() []Kind { return []Kind{KindSwitch, KindUPS, KindBMC, KindRadio} }
+
+// ErrInvalid marks a configuration that does not follow the documented format.
+var ErrInvalid = errors.New("invalid configuration")
+
+// reservedNames are CLI words that cannot also name a device.
+func reservedNames() []string {
+	return []string{"completion", "devices", "functions", "help", "mcp", "net", "version"}
+}
+
+var deviceName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
+
+// Credentials are a user and a password, given inline or read from an owner-only file.
+type Credentials struct {
+	User         string `yaml:"user"`
+	Password     string `yaml:"password"`
+	PasswordFile string `yaml:"password_file"`
+}
+
+// MCP holds the access level granted to MCP clients; nil inherits it.
+type MCP struct {
+	Access *Level `yaml:"access"`
+}
+
+// GlobalMCP is the MCP section of global: the default access and the call log of the server.
+type GlobalMCP struct {
+	MCP `yaml:",inline"`
+
+	// Log is an absolute path where the MCP server appends one line per call, with secrets hidden; empty
+	// records nothing.
+	Log string `yaml:"log"`
+}
+
+// SNMP holds the read-only community devices are given and sweeps use.
+type SNMP struct {
+	Community     string `yaml:"community"`
+	CommunityFile string `yaml:"community_file"`
+}
+
+// SSH overrides the algorithms offered to one device; empty lists keep the defaults.
+type SSH struct {
+	HostKeyAlgorithms []string `yaml:"host_key_algorithms"`
+	KeyExchanges      []string `yaml:"key_exchanges"`
+	Ciphers           []string `yaml:"ciphers"`
+}
+
+// Telnet overrides the line ending one device expects: lf, crlf or cr.
+type Telnet struct {
+	EOL string `yaml:"eol"`
+}
+
+// Global holds the defaults shared by every device and the settings of the network.
+type Global struct {
+	MCP         GlobalMCP   `yaml:"mcp"`
+	Credentials Credentials `yaml:",inline"`
+
+	// Server is the address devices use to reach this host for syslog, NTP and TFTP;
+	// empty uses the source address of the route to each device.
+	Server string `yaml:"server"`
+	// Backups is the directory where backup functions store device configurations.
+	Backups string `yaml:"backups"`
+	SNMP    SNMP   `yaml:"snmp"`
+	// Management lists the addresses allowed to manage devices, this host first.
+	Management []string `yaml:"management"`
+}
+
+// Device is one managed device.
+type Device struct {
+	MCP         MCP         `yaml:"mcp"`
+	Credentials Credentials `yaml:",inline"`
+
+	Address     string `yaml:"address"`
+	Type        Kind   `yaml:"type"`
+	Family      string `yaml:"family"`
+	Description string `yaml:"description"`
+	// Tags group devices, such as by rack, site or role, for the functions that act on several.
+	Tags   []string `yaml:"tags"`
+	Telnet Telnet   `yaml:"telnet"`
+	SSH    SSH      `yaml:"ssh"`
+}
+
+// Tagged reports whether the device carries every one of tags.
+func (d *Device) Tagged(tags []string) bool {
+	for _, tag := range tags {
+		if !slices.Contains(d.Tags, tag) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// Config is a loaded configuration file.
+type Config struct {
+	Devices map[string]*Device `yaml:"devices"`
+	// Path is the file the configuration was read from, which password changes rewrite.
+	Path   string `yaml:"-"`
+	Global Global `yaml:"global"`
+}
+
+// Load reads and validates the configuration at path, which must not be readable by group or others.
+func Load(path string) (*Config, error) {
+	data, err := readPrivate(path, maxSize)
+	if err != nil {
+		return nil, err
+	}
+
+	cfg, err := Parse(data)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+
+	cfg.Path = path
+
+	return cfg, nil
+}
+
+// Parse decodes and validates a configuration document.
+func Parse(data []byte) (*Config, error) {
+	cfg := new(Config)
+
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	decoder.KnownFields(true)
+
+	err := decoder.Decode(cfg)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("decode configuration: %w", err)
+	}
+
+	var extra any
+
+	err = decoder.Decode(&extra)
+	if !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("%w: it must contain one YAML document", ErrInvalid)
+	}
+
+	err = cfg.validate()
+	if err != nil {
+		return nil, err
+	}
+
+	return cfg, nil
+}
+
+// Names returns the device names in sorted order.
+func (c *Config) Names() []string {
+	names := make([]string, 0, len(c.Devices))
+	for name := range c.Devices {
+		names = append(names, name)
+	}
+
+	slices.Sort(names)
+
+	return names
+}
+
+// Device returns the device called name.
+func (c *Config) Device(name string) (*Device, error) {
+	device, found := c.Devices[name]
+	if !found {
+		return nil, fmt.Errorf("%w: no device called %q", ErrInvalid, name)
+	}
+
+	// A name with nothing after it in the YAML file.
+	if device == nil {
+		return nil, fmt.Errorf("%w: device %s has an empty definition", ErrInvalid, name)
+	}
+
+	return device, nil
+}
+
+// User is the user of device, else the global one.
+func (c *Config) User(device *Device) string {
+	if device != nil && device.Credentials.User != "" {
+		return device.Credentials.User
+	}
+
+	return c.Global.Credentials.User
+}
+
+// Password reads the password of device, else the global one.
+func (c *Config) Password(device *Device) (string, error) {
+	if device != nil && (device.Credentials.Password != "" || device.Credentials.PasswordFile != "") {
+		return secretValue(device.Credentials.Password, device.Credentials.PasswordFile)
+	}
+
+	if c.Global.Credentials.Password == "" && c.Global.Credentials.PasswordFile == "" {
+		return "", fmt.Errorf("%w: no password for the device or in global", ErrInvalid)
+	}
+
+	return secretValue(c.Global.Credentials.Password, c.Global.Credentials.PasswordFile)
+}
+
+// Access is the MCP level of device, else the global one; none when neither sets it.
+func (c *Config) Access(device *Device) Level {
+	if device != nil && device.MCP.Access != nil {
+		return *device.MCP.Access
+	}
+
+	if c.Global.MCP.Access != nil {
+		return *c.Global.MCP.Access
+	}
+
+	return LevelNone
+}
+
+// Community reads the SNMP community of the network, empty when none is configured.
+func (c *Config) Community() (string, error) {
+	if c.Global.SNMP.Community == "" && c.Global.SNMP.CommunityFile == "" {
+		return "", nil
+	}
+
+	return secretValue(c.Global.SNMP.Community, c.Global.SNMP.CommunityFile)
+}
+
+func secretValue(inline, file string) (string, error) {
+	if file == "" {
+		return inline, nil
+	}
+
+	data, err := readPrivate(file, maxSize)
+	if err != nil {
+		return "", err
+	}
+
+	value := strings.TrimRight(string(data), "\r\n")
+	if value == "" {
+		return "", fmt.Errorf("%w: %s is empty", ErrInvalid, file)
+	}
+
+	return value, nil
+}
+
+func (c *Config) validate() error {
+	err := c.Global.validate()
+	if err != nil {
+		return fmt.Errorf("global: %w", err)
+	}
+
+	for _, name := range c.Names() {
+		device, err := c.Device(name)
+		if err != nil {
+			return err
+		}
+
+		err = validateDevice(name, device)
+		if err != nil {
+			return fmt.Errorf("device %s: %w", name, err)
+		}
+
+		if c.User(device) == "" && device.Type != KindRadio {
+			return fmt.Errorf("device %s: %w: no user for the device or in global", name, ErrInvalid)
+		}
+	}
+
+	return nil
+}
+
+func (g *Global) validate() error {
+	err := g.Credentials.validate()
+	if err != nil {
+		return err
+	}
+
+	if g.SNMP.Community != "" && g.SNMP.CommunityFile != "" {
+		return fmt.Errorf("%w: snmp sets both community and community_file", ErrInvalid)
+	}
+
+	if g.MCP.Log != "" && !filepath.IsAbs(g.MCP.Log) {
+		return fmt.Errorf("%w: mcp log %q is not an absolute path", ErrInvalid, g.MCP.Log)
+	}
+
+	if g.Server != "" && net.ParseIP(g.Server) == nil {
+		return fmt.Errorf("%w: server %q is not an IP address", ErrInvalid, g.Server)
+	}
+
+	for _, address := range g.Management {
+		if net.ParseIP(address) == nil {
+			return fmt.Errorf("%w: management address %q is not an IP address", ErrInvalid, address)
+		}
+	}
+
+	return nil
+}
+
+func (c *Credentials) validate() error {
+	if c.Password != "" && c.PasswordFile != "" {
+		return fmt.Errorf("%w: both password and password_file are set", ErrInvalid)
+	}
+
+	return nil
+}
+
+func validateDevice(name string, device *Device) error {
+	if !deviceName.MatchString(name) || slices.Contains(reservedNames(), name) {
+		return fmt.Errorf("%w: names use lowercase letters, digits, dots, dashes and underscores, "+
+			"and cannot be %s", ErrInvalid, strings.Join(reservedNames(), ", "))
+	}
+
+	if device.Address == "" || strings.ContainsAny(device.Address, " /\\@") {
+		return fmt.Errorf("%w: address must be an IP address or host name", ErrInvalid)
+	}
+
+	if !slices.Contains(Kinds(), device.Type) {
+		return fmt.Errorf("%w: type %q is not one of %v", ErrInvalid, device.Type, Kinds())
+	}
+
+	for _, tag := range device.Tags {
+		if !deviceName.MatchString(tag) {
+			return fmt.Errorf("%w: tag %q: tags use lowercase letters, digits, dots, dashes and underscores",
+				ErrInvalid, tag)
+		}
+	}
+
+	switch device.Telnet.EOL {
+	case "", "lf", "crlf", "cr":
+	default:
+		return fmt.Errorf("%w: telnet eol must be lf, crlf or cr", ErrInvalid)
+	}
+
+	return device.Credentials.validate()
+}
+
+// readPrivate reads a file holding secrets, refusing one that group or others can access.
+func readPrivate(path string, limit int64) ([]byte, error) {
+	file, err := os.Open(path) //nolint:gosec // Operators name these files in their own configuration.
+	if err != nil {
+		return nil, fmt.Errorf("open %s: %w", path, err)
+	}
+
+	defer file.Close() //nolint:errcheck // Read-only; a close error cannot lose data.
+
+	info, err := file.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("stat %s: %w", path, err)
+	}
+
+	if info.Mode().Perm()&0o077 != 0 {
+		return nil, fmt.Errorf("%w: %s holds secrets and must be mode 0600 or 0400, not %04o",
+			ErrInvalid, path, info.Mode().Perm())
+	}
+
+	data, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("%w: %s is larger than %d bytes", ErrInvalid, path, limit)
+	}
+
+	return data, nil
+}

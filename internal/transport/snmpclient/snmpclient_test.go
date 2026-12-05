@@ -1,0 +1,221 @@
+package snmpclient_test
+
+import (
+	"context"
+	"errors"
+	"net"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gosnmp/gosnmp"
+
+	"github.com/inode64/netbrida/internal/transport/snmpclient"
+)
+
+const community = "fixture-ro"
+
+// mib is the agent content, in OID order.
+func mib() []gosnmp.SnmpPDU {
+	return []gosnmp.SnmpPDU{
+		{Name: ".1.3.6.1.2.1.1.1.0", Type: gosnmp.OctetString, Value: []byte("Switch\nrev 2")},
+		{Name: ".1.3.6.1.2.1.1.2.0", Type: gosnmp.ObjectIdentifier, Value: ".1.3.6.1.4.1.99999.1"},
+		{Name: ".1.3.6.1.2.1.1.3.0", Type: gosnmp.TimeTicks, Value: uint32(4200)},
+		{Name: ".1.3.6.1.2.1.1.5.0", Type: gosnmp.OctetString, Value: []byte("sw-test")},
+		{Name: ".1.3.6.1.2.1.2.2.1.6.1", Type: gosnmp.OctetString, Value: []byte{0x00, 0x1a, 0x2b, 0x3c, 0x4d, 0x5e}},
+		{Name: ".1.3.6.1.2.1.4.20.1.1.192.0.2.10", Type: gosnmp.IPAddress, Value: "192.0.2.10"},
+		{Name: ".1.3.6.1.2.1.31.1.1.1.6.1", Type: gosnmp.Counter64, Value: uint64(1) << 40},
+	}
+}
+
+func compareOID(a, b string) int {
+	left, right := strings.Split(strings.Trim(a, "."), "."), strings.Split(strings.Trim(b, "."), ".")
+	for index := range min(len(left), len(right)) {
+		x, _ := strconv.Atoi(left[index])  //nolint:errcheck // Fixture OIDs are numeric.
+		y, _ := strconv.Atoi(right[index]) //nolint:errcheck // Fixture OIDs are numeric.
+
+		if x != y {
+			return x - y
+		}
+	}
+
+	return len(left) - len(right)
+}
+
+// next returns the first variable after oid, or endOfMibView.
+func next(oid string) gosnmp.SnmpPDU {
+	for _, pdu := range mib() {
+		if compareOID(pdu.Name, oid) > 0 {
+			return pdu
+		}
+	}
+
+	return gosnmp.SnmpPDU{Name: oid, Type: gosnmp.EndOfMibView, Value: nil}
+}
+
+func answer(request *gosnmp.SnmpPacket) []gosnmp.SnmpPDU {
+	var variables []gosnmp.SnmpPDU
+
+	for _, asked := range request.Variables {
+		switch request.PDUType {
+		case gosnmp.GetRequest:
+			index := slices.IndexFunc(mib(), func(pdu gosnmp.SnmpPDU) bool { return pdu.Name == asked.Name })
+			if index < 0 {
+				variables = append(variables, gosnmp.SnmpPDU{Name: asked.Name, Type: gosnmp.NoSuchObject, Value: nil})
+			} else {
+				variables = append(variables, mib()[index])
+			}
+		case gosnmp.GetNextRequest:
+			variables = append(variables, next(asked.Name))
+		case gosnmp.GetBulkRequest:
+			oid := asked.Name
+			for range request.MaxRepetitions {
+				pdu := next(oid)
+				variables = append(variables, pdu)
+
+				if pdu.Type == gosnmp.EndOfMibView {
+					break
+				}
+
+				oid = pdu.Name
+			}
+		case gosnmp.Sequence, gosnmp.GetResponse, gosnmp.SetRequest, gosnmp.Trap, gosnmp.InformRequest,
+			gosnmp.SNMPv2Trap, gosnmp.Report:
+		}
+	}
+
+	return variables
+}
+
+// agent answers SNMP v2c requests with the right community on a random local port.
+func agent(t *testing.T) uint16 {
+	t.Helper()
+
+	var config net.ListenConfig
+
+	conn, err := config.ListenPacket(t.Context(), "udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { conn.Close() }) //nolint:errcheck,gosec // Test cleanup.
+
+	go func() {
+		decoder := new(gosnmp.GoSNMP)
+		decoder.Version = gosnmp.Version2c
+		buffer := make([]byte, 65535)
+
+		for {
+			size, peer, readErr := conn.ReadFrom(buffer)
+			if readErr != nil {
+				return
+			}
+
+			request, decodeErr := decoder.SnmpDecodePacket(buffer[:size])
+			if decodeErr != nil || request.Community != community {
+				continue
+			}
+
+			response := new(gosnmp.SnmpPacket)
+			response.Version, response.Community = gosnmp.Version2c, request.Community
+			response.PDUType, response.RequestID = gosnmp.GetResponse, request.RequestID
+			response.Variables = answer(request)
+
+			data, marshalErr := response.MarshalMsg()
+			if marshalErr == nil {
+				_, _ = conn.WriteTo(data, peer) //nolint:errcheck // A lost answer fails the test by timeout.
+			}
+		}
+	}()
+
+	_, port, err := net.SplitHostPort(conn.LocalAddr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	number, err := strconv.ParseUint(port, 10, 16)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return uint16(number)
+}
+
+func dial(port uint16, secret string) *snmpclient.Client {
+	return snmpclient.New("127.0.0.1", &snmpclient.Options{
+		Community: secret, Timeout: 500 * time.Millisecond, Retries: 0, Port: port,
+	})
+}
+
+func TestGetConvertsValuesAndSkipsMissingObjects(t *testing.T) {
+	t.Parallel()
+
+	client := dial(agent(t), community)
+
+	variables, err := client.Get(t.Context(), ".1.3.6.1.2.1.1.2.0", ".1.3.6.1.2.1.1.5.0", ".1.3.6.1.2.1.1.1.0",
+		".1.3.6.1.2.1.1.9.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	lines := make([]string, 0, len(variables))
+	for _, variable := range variables {
+		lines = append(lines, variable.Snmprec())
+	}
+
+	want := []string{
+		"1.3.6.1.2.1.1.2.0|6|1.3.6.1.4.1.99999.1", "1.3.6.1.2.1.1.5.0|4|sw-test",
+		"1.3.6.1.2.1.1.1.0|4x|5377697463680a7265762032",
+	}
+	if !slices.Equal(lines, want) {
+		t.Fatalf("Get() = %q; want %q", lines, want)
+	}
+
+	if variables[2].Display() != "Switch rev 2" {
+		t.Fatalf("Display() = %q", variables[2].Display())
+	}
+}
+
+func TestWalkWithGetNextAndGetBulk(t *testing.T) {
+	t.Parallel()
+
+	port := agent(t)
+
+	for _, bulk := range []bool{false, true} {
+		var lines []string
+
+		client := dial(port, community)
+
+		err := client.Walk(t.Context(), ".1.3.6.1.2.1", bulk, func(variable snmpclient.Variable) error {
+			lines = append(lines, variable.Snmprec())
+
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("Walk(bulk %v) error = %v", bulk, err)
+		}
+
+		want := []string{
+			"1.3.6.1.2.1.1.1.0|4x|5377697463680a7265762032", "1.3.6.1.2.1.1.2.0|6|1.3.6.1.4.1.99999.1",
+			"1.3.6.1.2.1.1.3.0|67|4200", "1.3.6.1.2.1.1.5.0|4|sw-test", "1.3.6.1.2.1.2.2.1.6.1|4x|001a2b3c4d5e",
+			"1.3.6.1.2.1.4.20.1.1.192.0.2.10|64|192.0.2.10", "1.3.6.1.2.1.31.1.1.1.6.1|70|1099511627776",
+		}
+		if !slices.Equal(lines, want) {
+			t.Fatalf("Walk(bulk %v) = %q; want %q", bulk, lines, want)
+		}
+	}
+}
+
+func TestWrongCommunityTimesOut(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	_, err := dial(agent(t), "wrong").Get(ctx, ".1.3.6.1.2.1.1.5.0")
+	if err == nil || errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Get() with a wrong community error = %v; want an SNMP timeout", err)
+	}
+}

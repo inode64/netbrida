@@ -1,0 +1,7 @@
+ Port      Status      Speed     Duplex    FlowCtrl    Active-Medium   LAG   Linkdown-Status Description
+ ----      ------      -----     ------    --------    -------------   ---   ------------    -----------
+ Gi1/0/1   LinkUp      1000M     Full      Disable     Copper          N/A   N/A             Uplink A
+ Gi1/0/2   LinkDown    N/A       N/A       N/A         Copper          N/A   N/A             Printer
+ Gi1/0/3   LinkDown    N/A       N/A       N/A         Copper          N/A   N/A             
+ Gi1/0/9   LinkUp      100M      Half      Disable     Fiber           N/A   N/A             
+
