@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -17,6 +18,7 @@ import (
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/device/uniform"
 	"github.com/inode64/netbrida/internal/secret"
+	"github.com/inode64/netbrida/internal/transport/web"
 )
 
 const (
@@ -391,5 +393,37 @@ func TestFamilyIsNeverGuessed(t *testing.T) {
 	_, err := resolve(t.Context(), nil, "cam1", nil)
 	if !errors.Is(err, ErrFamily) {
 		t.Fatalf("resolve error = %v; want ErrFamily", err)
+	}
+}
+
+func TestOnlyARefusedConnectionCountsAsRefused(t *testing.T) {
+	t.Parallel()
+
+	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	closed := listener.Addr().String()
+
+	err = listener.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = web.New(closed).Get(t.Context(), hikvisionInfo)
+	if !refused(err) {
+		t.Fatalf("a closed port: refused(%v) = false", err)
+	}
+
+	address := serve(t, &fakeDigest{pages: nil, requests: 0, lock: sync.Mutex{}}, false)
+
+	response, err := web.New(address).Get(t.Context(), hikvisionInfo)
+	if err != nil {
+		t.Fatalf("an answering camera: %v (refused: %t)", err, refused(err))
+	}
+
+	if response.Status != http.StatusUnauthorized {
+		t.Fatalf("an answering camera answered %d", response.Status)
 	}
 }

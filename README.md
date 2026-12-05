@@ -313,14 +313,15 @@ ESSID, frequency, channel width, signal, noise and their difference, CCQ, rates,
 the signal of each chain. Firmware versions name some values differently: one that is missing shows as
 `-`, and `--raw` adds every line of `mca-status`.
 
-Cameras are only read, with the credentials of the device, through the HTTP API of their maker:
-`check`, `uptime` (name, model and firmware; netbrida reads no uptime from these APIs) and `clock`.
-Dahua (`magicBox.cgi` and `global.cgi`) and Hikvision (ISAPI) ask for HTTP Digest, which netbrida
-answers once per request. Reolink opens a token session through `/cgi-bin/api.cgi`, only over HTTPS
-because its login carries the password in its body, and logs out after each function. Cameras lock the
-account or the address after a few refused logins, so a function stops at the first refusal and never
-tries the password again. Dahua and Reolink give their time without UTC offset. A `camera` needs `family`:
-its web changes more with the firmware than with the maker.
+Cameras are only read, with the credentials of the device, through the HTTP API of their maker: `check`,
+`uptime` (name, model and firmware; netbrida reads no uptime from these APIs) and `clock`. Dahua
+(`magicBox.cgi` and `global.cgi`) and Hikvision (ISAPI) ask for HTTP Digest, which netbrida answers once
+per request, over HTTP or over HTTPS when the camera refuses HTTP connections. Reolink opens a token
+session through `/cgi-bin/api.cgi`, only over HTTPS because its login carries the password in its body,
+and logs out after each function. Cameras lock the account or the address after a few refused logins, so
+a function stops at the first refusal and never tries the password again. Dahua and Reolink give their
+time without UTC offset. A `camera` needs `family`: its web changes more with the firmware than with the
+maker.
 
 The network functions, `netbrida net FUNCTION`, need no device: `sadp` finds Hikvision devices by
 multicast, `snmp-sweep` and `snmp-walk` read SNMP agents with the configured community, and

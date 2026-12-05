@@ -328,11 +328,12 @@ falta sale como `-`, y `--raw` añade todas las líneas de `mca-status`.
 Las cámaras solo se leen, con las credenciales del equipo, por la API HTTP de su fabricante: `check`,
 `uptime` (nombre, modelo y firmware; netbrida no lee el tiempo encendido de estas API) y `clock`. Dahua
 (`magicBox.cgi` y `global.cgi`) y Hikvision (ISAPI) piden HTTP Digest, que netbrida responde una vez por
-petición. Reolink abre una sesión con token por `/cgi-bin/api.cgi`, solo por HTTPS porque su login lleva
-la contraseña en el cuerpo, y la cierra al terminar cada función. Las cámaras bloquean la cuenta o la
-dirección tras unos pocos logins rechazados, así que una función se detiene en el primer rechazo y nunca
-vuelve a probar la contraseña. Dahua y Reolink dan su hora sin desfase UTC. Una `camera` necesita
-`family`: su web cambia más con el firmware que con el fabricante.
+petición, por HTTP o por HTTPS cuando la cámara rechaza las conexiones HTTP. Reolink abre una sesión con
+token por `/cgi-bin/api.cgi`, solo por HTTPS porque su login lleva la contraseña en el cuerpo, y la
+cierra al terminar cada función. Las cámaras bloquean la cuenta o la dirección tras unos pocos logins
+rechazados, así que una función se detiene en el primer rechazo y nunca vuelve a probar la contraseña.
+Dahua y Reolink dan su hora sin desfase UTC. Una `camera` necesita `family`: su web cambia más con el
+firmware que con el fabricante.
 
 Las funciones de red, `netbrida net FUNCIÓN`, no necesitan equipo: `sadp` encuentra equipos Hikvision
 por multicast, `snmp-sweep` y `snmp-walk` leen agentes SNMP con la comunidad de la configuración, y

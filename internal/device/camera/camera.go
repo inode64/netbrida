@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"strings"
 
@@ -138,7 +139,17 @@ func digestGet(ctx context.Context, req *action.Request, path string) (string, e
 		return "", err
 	}
 
-	response, err := web.New(req.Address()).Get(ctx, path, web.Digest(req.User(), password))
+	session := web.New(req.Address())
+
+	response, err := session.Get(ctx, path, web.Digest(req.User(), password))
+	// Some recorders answer only over HTTPS. A refused connection reached nothing, so trying HTTPS costs no
+	// login attempt.
+	if refused(err) {
+		session.UseHTTPS()
+
+		response, err = session.Get(ctx, path, web.Digest(req.User(), password))
+	}
+
 	if err != nil {
 		return "", err
 	}
@@ -152,4 +163,11 @@ func digestGet(ctx context.Context, req *action.Request, path string) (string, e
 		return "", fmt.Errorf("%w: %s (%s) answered %d to %s", errUnexpected, req.Name, req.Family, response.Status,
 			path)
 	}
+}
+
+// refused reports a connection the device refused, before any request reached it.
+func refused(err error) bool {
+	var dial *net.OpError
+
+	return errors.As(err, &dial) && dial.Op == "dial"
 }
