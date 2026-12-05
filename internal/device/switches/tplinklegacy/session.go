@@ -248,14 +248,7 @@ func oneLine(text string) string {
 
 // with opens a session, runs work and logs out.
 func with(ctx context.Context, req *action.Request, work func(*Session) error) error {
-	return switches.With(ctx, req, Family(), func(conn *switches.Conn) error {
-		session, isLegacy := conn.Session.(*Session)
-		if !isLegacy {
-			return fmt.Errorf("%w: not a TP-Link legacy session", switches.ErrUnexpected)
-		}
-
-		return work(session)
-	})
+	return switches.WithSession(ctx, req, Family(), work)
 }
 
 // quotedValues returns the strings of the first match of pattern in page.

@@ -146,6 +146,18 @@ func With(ctx context.Context, req *action.Request, family *Family, work func(*C
 	}, work)
 }
 
+// WithSession is With for a family whose functions work on its own session type, S.
+func WithSession[S Session](ctx context.Context, req *action.Request, family *Family, work func(S) error) error {
+	return With(ctx, req, family, func(conn *Conn) error {
+		session, matches := conn.Session.(S)
+		if !matches {
+			return fmt.Errorf("%w: not a %s session", ErrUnexpected, family.Name)
+		}
+
+		return work(session)
+	})
+}
+
 // Detect recognizes the family of a switch from its web root, switching the session to HTTPS when the
 // switch only answers properly there.
 func Detect(ctx context.Context, session *web.Session) (string, error) {

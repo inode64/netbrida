@@ -228,12 +228,5 @@ func (s *Session) data(ctx context.Context, script string) (string, error) {
 
 // with opens a session, runs work and logs out.
 func with(ctx context.Context, req *action.Request, work func(*Session) error) error {
-	return switches.With(ctx, req, Family(), func(conn *switches.Conn) error {
-		session, isDGS := conn.Session.(*Session)
-		if !isDGS {
-			return fmt.Errorf("%w: not a DGS-1210 session", switches.ErrUnexpected)
-		}
-
-		return work(session)
-	})
+	return switches.WithSession(ctx, req, Family(), work)
 }

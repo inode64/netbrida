@@ -209,14 +209,7 @@ func outcome(answer string) string {
 
 // with opens a session, runs work and logs out.
 func with(ctx context.Context, req *action.Request, work func(*Session) error) error {
-	return switches.With(ctx, req, Family(), func(conn *switches.Conn) error {
-		session, isDGS := conn.Session.(*Session)
-		if !isDGS {
-			return fmt.Errorf("%w: not a DGS-2000 session", switches.ErrUnexpected)
-		}
-
-		return work(session)
-	})
+	return switches.WithSession(ctx, req, Family(), work)
 }
 
 // cut returns at most limit bytes of text on one line, as the script showed RPC answers.

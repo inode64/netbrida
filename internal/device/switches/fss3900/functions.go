@@ -443,12 +443,5 @@ func waitBack(ctx context.Context, req *action.Request) error {
 
 // with opens a session, runs work and logs out.
 func with(ctx context.Context, req *action.Request, work func(*Session) error) error {
-	return switches.With(ctx, req, Family(), func(conn *switches.Conn) error {
-		session, isFS := conn.Session.(*Session)
-		if !isFS {
-			return fmt.Errorf("%w: not an FS S3900 session", switches.ErrUnexpected)
-		}
-
-		return work(session)
-	})
+	return switches.WithSession(ctx, req, Family(), work)
 }

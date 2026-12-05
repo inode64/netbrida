@@ -212,12 +212,5 @@ func (s *Session) Logout(ctx context.Context) error {
 
 // with opens a session, runs work and logs out.
 func with(ctx context.Context, req *action.Request, work func(*Session) error) error {
-	return switches.With(ctx, req, Family(), func(conn *switches.Conn) error {
-		session, isNew := conn.Session.(*Session)
-		if !isNew {
-			return fmt.Errorf("%w: not a TP-Link session", switches.ErrUnexpected)
-		}
-
-		return work(session)
-	})
+	return switches.WithSession(ctx, req, Family(), work)
 }
