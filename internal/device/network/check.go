@@ -13,8 +13,13 @@ import (
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
 )
 
+const (
+	checkAtOnce = 4
+	checkMost   = 16
+)
+
 // checkParallel is lower than fleetParallel: each device takes one or two logins.
-const checkParallel = 4
+func checkParallel() parallel { return parallel{fallback: checkAtOnce, most: checkMost} }
 
 func (f *functions) checkSpec() *action.Spec {
 	return spec("check", "Check the configured devices you may read, one line each: log in and out of the web "+
@@ -23,7 +28,7 @@ func (f *functions) checkSpec() *action.Spec {
 		"without a login check is only probed by TCP; a console without one is left alone, as TP-Link "+
 		"switches count bare telnet connections as failed logins. The failures follow the table.", f.check,
 		slices.Concat(selection("device", true), []action.Param{
-			param("parallel", action.Integer, false, "Devices checked at once (default 4, at most 16)."),
+			checkParallel().param("Devices checked"),
 		}, reportParams())...,
 	)
 }
@@ -36,7 +41,7 @@ type verdict struct {
 }
 
 func (f *functions) check(ctx context.Context, req *action.Request) error {
-	workers, err := bounded(req, "parallel", checkParallel, 16) //nolint:mnd // See the parameter.
+	workers, err := checkParallel().workers(req)
 	if err != nil {
 		return err
 	}

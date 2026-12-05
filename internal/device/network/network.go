@@ -92,6 +92,21 @@ func forEach(ctx context.Context, count, workers int, visit func(index int)) {
 	group.Wait()
 }
 
+// parallel is the parallel parameter of a function that acts on several devices: how many it takes at once
+// unless asked, and at most.
+type parallel struct{ fallback, most int }
+
+// param declares the parameter; subject is what is taken at once, such as "Devices asked".
+func (p parallel) param(subject string) action.Param {
+	return param("parallel", action.Integer, false,
+		fmt.Sprintf("%s at once (default %d, at most %d).", subject, p.fallback, p.most))
+}
+
+// workers reads the parameter.
+func (p parallel) workers(req *action.Request) (int, error) {
+	return bounded(req, "parallel", p.fallback, p.most)
+}
+
 // bounded returns the integer parameter name, fallback when absent, refusing values outside 1..high.
 func bounded(req *action.Request, name string, fallback, high int) (int, error) {
 	if !req.Args.Has(name) {

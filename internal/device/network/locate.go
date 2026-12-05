@@ -31,8 +31,9 @@ const (
 )
 
 const (
-	macOctets      = 6
-	locateParallel = 8
+	macOctets    = 6
+	locateAtOnce = 8
+	locateMost   = 32
 	// jetstreamBridgeIfIndex is what the ifIndex of a bridge port of a TP-Link JetStream switch adds to it.
 	jetstreamBridgeIfIndex = 49152
 	// sharedPort is how many addresses a port without an LLDP neighbor holds before the table notes that
@@ -46,6 +47,8 @@ var (
 	// macDigits is a MAC address or a part of it, without separators.
 	macDigits = regexp.MustCompile(`^[0-9a-f]{2,12}$`)
 )
+
+func locateParallel() parallel { return parallel{fallback: locateAtOnce, most: locateMost} }
 
 func (f *functions) locateSpec() *action.Spec {
 	return spec("locate", "Find where a device is and which switches are neighbors, by SNMP over the "+
@@ -61,7 +64,7 @@ func (f *functions) locateSpec() *action.Spec {
 				"ip, only the neighbors and how many addresses each switch learned."),
 			param("ip", action.String, false, "IP address of the device, instead of mac."),
 		}, selection("switch", false), []action.Param{
-			param("parallel", action.Integer, false, "Switches asked at once (default 8, at most 32)."),
+			locateParallel().param("Switches asked"),
 		})...,
 	)
 }
@@ -97,7 +100,7 @@ func (f *functions) locate(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	workers, err := bounded(req, "parallel", locateParallel, 32) //nolint:mnd // See the parameter.
+	workers, err := locateParallel().workers(req)
 	if err != nil {
 		return err
 	}

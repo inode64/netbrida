@@ -17,8 +17,8 @@ import (
 )
 
 const (
-	eachParallel = 4
-	eachMost     = 8
+	eachAtOnce = 4
+	eachMost   = 8
 	// timeFunction is the switch function that takes the time by SNTP from this host.
 	timeFunction = "time"
 	maxDrift     = 5 * time.Second
@@ -50,13 +50,11 @@ func runEach(
 	return outcomes
 }
 
-func eachWorkers(req *action.Request) (int, error) {
-	return bounded(req, "parallel", eachParallel, eachMost)
-}
+// eachParallel takes few devices at once: each run logs in.
+func eachParallel() parallel { return parallel{fallback: eachAtOnce, most: eachMost} }
 
 func eachParams(what string) []action.Param {
-	return append(selection("device", true),
-		param("parallel", action.Integer, false, "Devices "+what+" at once (default 4, at most 8)."))
+	return append(selection("device", true), eachParallel().param("Devices "+what))
 }
 
 func (f *functions) backupSpec() *action.Spec {
@@ -69,7 +67,7 @@ func (f *functions) backupSpec() *action.Spec {
 }
 
 func (*functions) backup(ctx context.Context, req *action.Request) error {
-	workers, err := eachWorkers(req)
+	workers, err := eachParallel().workers(req)
 	if err != nil {
 		return err
 	}
@@ -180,7 +178,7 @@ func (*functions) timeSync(ctx context.Context, req *action.Request) error {
 		return nil
 	}
 
-	workers, _ := eachWorkers(req) //nolint:errcheck // readClocks checked it.
+	workers, _ := eachParallel().workers(req) //nolint:errcheck // readClocks checked it.
 
 	for index, result := range runEach(ctx, req, wrong, workers, timeFunction, action.NewArgs()) {
 		switch {
@@ -210,7 +208,7 @@ func readClocks(ctx context.Context, req *action.Request) ([]reading, time.Durat
 		return nil, 0, err
 	}
 
-	workers, err := eachWorkers(req)
+	workers, err := eachParallel().workers(req)
 	if err != nil {
 		return nil, 0, err
 	}

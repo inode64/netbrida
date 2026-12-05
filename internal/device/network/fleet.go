@@ -35,10 +35,11 @@ const (
 )
 
 const (
-	fleetParallel = 8
-	fleetTimeout  = 2 * time.Second
-	ticksPerSec   = 100
-	statusUp      = "1"
+	fleetAtOnce  = 8
+	fleetMost    = 32
+	fleetTimeout = 2 * time.Second
+	ticksPerSec  = 100
+	statusUp     = "1"
 	// downShown is how many down ports a line names before it only counts the rest.
 	downShown = 8
 	// getChunk is how many OIDs one SNMP GET asks for; small agents refuse larger requests.
@@ -74,6 +75,9 @@ func apcOutputs() map[string]string {
 	}
 }
 
+// fleetParallel is also the parallel parameter of inventory: both only ask by SNMP.
+func fleetParallel() parallel { return parallel{fallback: fleetAtOnce, most: fleetMost} }
+
 // apcMains lists the upsBasicOutputStatus values of a UPS that feeds its load from the mains, correcting
 // the voltage or saving energy: worth a note, not an alarm.
 func apcMains() []string { return []string{"4", "12", "13", "14", "18", "20", "23"} }
@@ -85,7 +89,7 @@ func (f *functions) fleetSpec() *action.Spec {
 		"(PowerNet-MIB and UPS-MIB). The family of a device that does not name one in the configuration "+
 		"comes from its web root page, as runs on it find it.", f.fleet,
 		slices.Concat(selection("device", true), []action.Param{
-			param("parallel", action.Integer, false, "Devices asked at once (default 8, at most 32)."),
+			fleetParallel().param("Devices asked"),
 		}, reportParams())...,
 	)
 }
@@ -123,7 +127,7 @@ type summary struct {
 }
 
 func (f *functions) fleet(ctx context.Context, req *action.Request) error {
-	workers, err := bounded(req, "parallel", fleetParallel, 32) //nolint:mnd // See the parameter.
+	workers, err := fleetParallel().workers(req)
 	if err != nil {
 		return err
 	}

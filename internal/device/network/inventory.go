@@ -59,7 +59,7 @@ func (f *functions) inventorySpec() *action.Spec {
 		"what the agent does not publish, such as the serial of D-Link DGS-1210 switches.",
 		f.inventory,
 		slices.Concat(selection("device", true), []action.Param{
-			param("parallel", action.Integer, false, "Devices asked at once (default 8, at most 32)."),
+			fleetParallel().param("Devices asked"),
 			jsonParam(),
 		})...,
 	)
@@ -77,7 +77,7 @@ type identity struct {
 }
 
 func (f *functions) inventory(ctx context.Context, req *action.Request) error {
-	workers, err := bounded(req, "parallel", fleetParallel, 32) //nolint:mnd // See the parameter.
+	workers, err := fleetParallel().workers(req)
 	if err != nil {
 		return err
 	}
