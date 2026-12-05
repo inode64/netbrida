@@ -110,11 +110,11 @@ func TestUptime(t *testing.T) {
 		t.Fatalf("uptime output = %q", output)
 	}
 
-	// The test configuration has no community, so the uptime is missing and says why.
+	// The test configuration has no community, so the uptime is missing and says why, without asking the BMC.
 	req, out = request(t, address, nil)
 
 	output = finish(t, req, out, uptime(t.Context(), req))
-	if !strings.Contains(output, "firmware: 01.74.11\nuptime: not reported: ") {
+	if !strings.Contains(output, "firmware: 01.74.11\nuptime: not reported: "+action.ErrNoCommunity.Error()+"\n") {
 		t.Fatalf("uptime without community output = %q", output)
 	}
 }

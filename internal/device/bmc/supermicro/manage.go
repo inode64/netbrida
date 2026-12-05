@@ -177,7 +177,7 @@ func showUptime(ctx context.Context, req *action.Request,
 }
 
 func snmpUptime(ctx context.Context, req *action.Request) (string, error) {
-	community, err := req.Community()
+	community, err := req.SNMPCommunity()
 	if err != nil {
 		return "", err
 	}
