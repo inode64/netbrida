@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/inode64/netbrida/internal/action"
@@ -323,6 +324,28 @@ func TestCheckLogsInAndOut(t *testing.T) {
 	_, err = run(t, cfg, catalog, "check", action.NewArgs())
 	if !errors.Is(err, switches.ErrBlocked) {
 		t.Fatalf("check with full sessions error = %v; want ErrBlocked", err)
+	}
+}
+
+// Without a community, security would add an empty one and delete the others, so it stops before it
+// connects.
+func TestSecurityNeedsTheCommunityBeforeConnecting(t *testing.T) {
+	t.Parallel()
+
+	var requests atomic.Int32
+
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests.Add(1) }))
+	t.Cleanup(server.Close)
+
+	cfg, catalog := setup(t, hostOf(server))
+	// The rest of what security needs is there: this host first in the management list.
+	cfg.Global.Server = "127.0.0.1"
+	cfg.Global.Management = []string{"127.0.0.1"}
+
+	_, err := run(t, cfg, catalog, "security", action.NewArgs())
+	if !errors.Is(err, action.ErrNoCommunity) || requests.Load() != 0 {
+		t.Fatalf("security without community error = %v after %d requests; want ErrNoCommunity and none",
+			err, requests.Load())
 	}
 }
 

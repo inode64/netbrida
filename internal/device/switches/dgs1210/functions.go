@@ -730,7 +730,7 @@ func (s *Session) boot(
 // cuts off anyone not listed, so the first address must be this host's and each one is checked before the
 // next.
 func security(ctx context.Context, req *action.Request) error {
-	community, err := req.Community()
+	community, err := req.SNMPCommunity()
 	if err != nil {
 		return err
 	}
