@@ -301,12 +301,7 @@ func (*session) Close(context.Context) error { return nil }
 
 func reboot(ctx context.Context, req *action.Request) error {
 	return resetBMC(ctx, req, func(ctx context.Context) error {
-		err := waitReboot(ctx, req, resetDown, resetBack)
-		if err != nil {
-			return err
-		}
-
-		return report(ctx, req)
+		return waitReboot(ctx, req, resetDown, resetBack)
 	})
 }
 

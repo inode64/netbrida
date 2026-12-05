@@ -281,16 +281,11 @@ func (c *cgi) flash(ctx context.Context, req *action.Request) error {
 		return fmt.Errorf("firmware state: %w", err)
 	}
 
-	err = waitReboot(ctx, req, downLimit, backLimit)
-	if err != nil {
-		return err
-	}
-
-	return report(ctx, req)
+	return waitReboot(ctx, req, downLimit, backLimit)
 }
 
 // waitReboot waits up to down for the BMC to leave the network and then for its web to answer again,
-// within back of the start.
+// within back of the start, and reports its firmware.
 func waitReboot(ctx context.Context, req *action.Request, down, back time.Duration) error {
 	start := time.Now()
 
@@ -314,7 +309,7 @@ func waitReboot(ctx context.Context, req *action.Request, down, back time.Durati
 	req.Printf("%s %s: answers after %s", time.Now().Format(time.TimeOnly), req.Name,
 		time.Since(start).Round(time.Second))
 
-	return nil
+	return report(ctx, req)
 }
 
 // report reads the firmware by Redfish, which answers some time after the web.

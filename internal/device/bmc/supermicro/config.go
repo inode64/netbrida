@@ -136,12 +136,7 @@ func configFile(response *web.Response) ([]byte, error) {
 // restore sends a configuration file and waits for the BMC to restart and answer by Redfish.
 func restore(ctx context.Context, req *action.Request) error {
 	return restoreConfig(ctx, req, func(ctx context.Context) error {
-		err := waitReboot(ctx, req, resetDown, resetBack)
-		if err != nil {
-			return err
-		}
-
-		return report(ctx, req)
+		return waitReboot(ctx, req, resetDown, resetBack)
 	})
 }
 
