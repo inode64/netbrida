@@ -1,7 +1,7 @@
 # netbrida
 
-**Manage network switches, UPS network cards, server BMCs, radio links, printers and NAS from the
-command line or through MCP, with one YAML file for credentials and access levels.**
+**Manage network switches, UPS network cards, server BMCs, radio links, IP cameras, printers and NAS
+from the command line or through MCP, with one YAML file for credentials and access levels.**
 
 [English](README.md) | [Español](README.es.md)
 
@@ -72,8 +72,9 @@ devices:
   route to each device), the `backups` directory, the SNMP `community` (or `community_file`) and the
   `management` addresses allowed after hardening.
 - **`devices`** has one entry per device: `address`, `type` (`switch`, `ups`, `bmc`, `radio`,
-  `printer` or `nas`), optional `family` (switches are recognized from their login page when it is
-  missing; a `nas` needs it, `synology` or `qnap`),
+  `camera`, `printer` or `nas`), optional `family` (switches are recognized from their login page when it
+  is missing; a `camera` needs it, `dahua`, `hikvision` or `reolink`, and so does a `nas`, `synology` or
+  `qnap`),
   `description`, `tags` (words in lowercase, such as a rack, site or role, that `--tag` selects on the
   functions acting on several devices), its own `user` and `password`/`password_file`, its own
   `mcp.access`, and `telnet.eol` or `ssh` algorithm overrides for consoles that need them. Printers
@@ -92,7 +93,7 @@ refuses to read them otherwise.
 
 ```sh
 netbrida devices [--type ups] [--tag rack-1]   # configured devices, families and access levels
-netbrida functions [switch|ups|bmc|radio|printer|nas|network]
+netbrida functions [switch|ups|bmc|radio|camera|printer|nas|network]
 netbrida core-switch check               # log in to the web and out again
 netbrida core-switch backup              # download the configuration to the backups directory
 netbrida core-switch console --commands 'show switch' --commands logout
@@ -205,9 +206,9 @@ Every device type shares these functions, on the families that support them:
 
 `check` tests the credentials without keeping a session. The web is the default on switches and
 Supermicro BMCs (a Redfish request, which takes none of the BMC's few web sessions), and the console on
-APC cards (SSH when offered, else telnet) and airOS radios (SSH). On switches only TP-Link new consoles
-are checked, as the other consoles do not tell a refused login apart; a channel a family cannot check
-fails as unsupported.
+APC cards (SSH when offered, else telnet) and airOS radios (SSH). Cameras are checked through the HTTP
+API of their maker, with a single attempt. On switches only TP-Link new consoles are checked, as the
+other consoles do not tell a refused login apart; a channel a family cannot check fails as unsupported.
 
 `clock` is for correlating logs: it shows the device time, the line it was read from, this host's
 time and the difference, and the difference between the UTC offsets when the device gives one. A
@@ -215,8 +216,8 @@ device that gives no offset is compared as local time of this host; a date whose
 is unclear is read as the one nearer to today, with a note. TP-Link legacy switches are read through
 the web time page, the other switches through the console (`show system-time` on TP-Link new, `show
 clock` on DGS-1510, FS S3900 and FS IES3110, `show time` on DGS-1210 and DGS-2000), APC cards with
-`date`, Supermicro BMCs through the Redfish manager and airOS radios with `date` over SSH. `time`
-sets and saves the clock; `clock` only reads it.
+`date`, Supermicro BMCs through the Redfish manager, airOS radios with `date` over SSH and cameras
+through their HTTP API. `time` sets and saves the clock; `clock` only reads it.
 
 Every switch family also has three read-only SNMP functions. They use the configured community, so the
 switch's SNMP agent must be enabled:
@@ -263,6 +264,9 @@ The other functions depend on the family:
 | ups | `apc-nmc` | console, info, files, download, upload, firmware, status, self-test |
 | bmc | `supermicro` | info, name, web, firmware, events, power, uid, sensors, boot |
 | radio | `airos` | exec, configure, link |
+| camera | `dahua` | |
+| camera | `hikvision` | |
+| camera | `reolink` | |
 | printer | `printer-mib` | status |
 | nas | `synology` | status |
 | nas | `qnap` | status |
@@ -308,6 +312,15 @@ On airOS radios, `link` shows the wireless link from `mca-status` over SSH with 
 ESSID, frequency, channel width, signal, noise and their difference, CCQ, rates, the airMAX capacity and
 the signal of each chain. Firmware versions name some values differently: one that is missing shows as
 `-`, and `--raw` adds every line of `mca-status`.
+
+Cameras are only read, with the credentials of the device, through the HTTP API of their maker:
+`check`, `uptime` (name, model and firmware; netbrida reads no uptime from these APIs) and `clock`.
+Dahua (`magicBox.cgi` and `global.cgi`) and Hikvision (ISAPI) ask for HTTP Digest, which netbrida
+answers once per request. Reolink opens a token session through `/cgi-bin/api.cgi`, only over HTTPS
+because its login carries the password in its body, and logs out after each function. Cameras lock the
+account or the address after a few refused logins, so a function stops at the first refusal and never
+tries the password again. Dahua and Reolink give their time without UTC offset. A `camera` needs `family`:
+its web changes more with the firmware than with the maker.
 
 The network functions, `netbrida net FUNCTION`, need no device: `sadp` finds Hikvision devices by
 multicast, `snmp-sweep` and `snmp-walk` read SNMP agents with the configured community, and
@@ -385,7 +398,9 @@ only been tested against simulated devices. The console answers of `show system-
 `clock` shows the line it read for checking.
 
 Printer `status` has been run on ten real printers, nine Kyocera and an HP Designjet. The NAS
-families have only been tested against simulated agents built from their MIBs.
+families have only been tested against simulated agents built from their MIBs. The camera families
+have only been tested against simulated cameras; their answers without credentials (the Digest
+challenges of Dahua and Hikvision, Reolink's "please login first") come from real ones.
 
 `netbrida functions` lists the parameters and access level of each function.
 

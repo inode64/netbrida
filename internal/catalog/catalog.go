@@ -8,6 +8,7 @@ import (
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/device/bmc"
 	"github.com/inode64/netbrida/internal/device/bmc/supermicro"
+	"github.com/inode64/netbrida/internal/device/camera"
 	"github.com/inode64/netbrida/internal/device/nas"
 	"github.com/inode64/netbrida/internal/device/nas/qnap"
 	"github.com/inode64/netbrida/internal/device/nas/synology"
@@ -37,11 +38,11 @@ func New() (*action.Catalog, error) {
 	)
 
 	return action.NewCatalog(
-		[]action.Kind{set.Kind(), ups.Kind(), bmc.Kind(), radio.Kind(), printer.Kind(), nas.Kind()},
+		[]action.Kind{set.Kind(), ups.Kind(), bmc.Kind(), radio.Kind(), camera.Kind(), printer.Kind(), nas.Kind()},
 		slices.Concat(
 			set.Specs(), snmpports.Specs(), tplinklegacy.Specs(), tplinknew.Specs(), dgs1510.Specs(), dgs1210.Specs(),
 			dgs2000.Specs(), fss3900.Specs(), fsies3110.Specs(), apcnmc.Specs(), supermicro.Specs(), airos.Specs(),
-			printermib.Specs(), synology.Specs(), qnap.Specs(), network.Specs(),
+			camera.Specs(), printermib.Specs(), synology.Specs(), qnap.Specs(), network.Specs(),
 		),
 	)
 }

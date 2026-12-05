@@ -1,7 +1,7 @@
 # netbrida
 
-**Gestiona switches, tarjetas de red de SAI, BMC de servidores, radioenlaces, impresoras y NAS desde
-la línea de órdenes o por MCP, con un único fichero YAML para credenciales y niveles de acceso.**
+**Gestiona switches, tarjetas de red de SAI, BMC de servidores, radioenlaces, cámaras IP, impresoras y
+NAS desde la línea de órdenes o por MCP, con un único fichero YAML para credenciales y niveles de acceso.**
 
 [English](README.md) | [Español](README.es.md)
 
@@ -72,8 +72,9 @@ devices:
   servidor (por defecto, la de origen de la ruta hacia cada equipo), el directorio `backups`, la `community` SNMP (o
   `community_file`) y las direcciones `management` que quedan autorizadas al endurecer.
 - **`devices`** tiene una entrada por equipo: `address`, `type` (`switch`, `ups`, `bmc`, `radio`,
-  `printer` o `nas`), `family` opcional (los switches se reconocen por su página de login si falta; un
-  `nas` la necesita, `synology` o `qnap`), `description`, `tags`
+  `camera`, `printer` o `nas`), `family` opcional (los switches se reconocen por su página de login si
+  falta; una `camera` la necesita, `dahua`, `hikvision` o `reolink`, y también un `nas`, `synology` o
+  `qnap`), `description`, `tags`
   (palabras en minúscula, como un rack, una sede o una función, que `--tag` selecciona en las funciones
   que actúan sobre varios equipos), su propio `user` y `password`/`password_file`, su propio
   `mcp.access` y los ajustes `telnet.eol` o de algoritmos `ssh` para las consolas que los necesitan.
@@ -92,7 +93,7 @@ netbrida se niega a leerlos.
 
 ```sh
 netbrida devices [--type ups] [--tag rack-1]   # equipos, familias y niveles de acceso
-netbrida functions [switch|ups|bmc|radio|printer|nas|network]
+netbrida functions [switch|ups|bmc|radio|camera|printer|nas|network]
 netbrida core-switch check               # entra en la web y sale
 netbrida core-switch backup              # descarga la configuración al directorio de copias
 netbrida core-switch console --commands 'show switch' --commands logout
@@ -211,9 +212,10 @@ Todos los tipos de equipo comparten estas funciones, en las familias que las adm
 
 `check` prueba las credenciales sin guardar sesión. La web es lo predeterminado en switches y BMC
 Supermicro (una petición Redfish, que no gasta ninguna de las pocas sesiones web del BMC), y la consola
-en tarjetas APC (SSH si lo ofrecen, si no telnet) y radios airOS (SSH). En switches solo se comprueba la
-consola de TP-Link nuevo, porque las demás no distinguen un login rechazado; un canal que una familia no
-puede comprobar falla como no soportado.
+en tarjetas APC (SSH si lo ofrecen, si no telnet) y radios airOS (SSH). Las cámaras se comprueban por la
+API HTTP de su fabricante, con un solo intento. En switches solo se comprueba la consola de TP-Link
+nuevo, porque las demás no distinguen un login rechazado; un canal que una familia no puede comprobar
+falla como no soportado.
 
 `clock` sirve para correlacionar logs: muestra la hora del equipo, la línea de la que se leyó, la de
 este servidor y la diferencia, y la diferencia entre los desfases UTC cuando el equipo da el suyo. Un
@@ -221,8 +223,8 @@ equipo que no da desfase se compara como hora local de este servidor; una fecha 
 el orden de día y mes se lee como la más cercana a hoy, con una nota. Los switches TP-Link legacy se
 leen por la página de hora de la web y los demás por la consola (`show system-time` en TP-Link nuevos,
 `show clock` en DGS-1510, FS S3900 y FS IES3110, `show time` en DGS-1210 y DGS-2000); las tarjetas APC
-con `date`, los BMC Supermicro por el manager de Redfish y las radios airOS con `date` por SSH. `time`
-pone y guarda la hora; `clock` solo la lee.
+con `date`, los BMC Supermicro por el manager de Redfish, las radios airOS con `date` por SSH y las
+cámaras por su API HTTP. `time` pone y guarda la hora; `clock` solo la lee.
 
 Todas las familias de switch tienen además tres funciones SNMP de solo lectura. Usan la comunidad de la
 configuración, así que el agente SNMP del switch debe estar activo:
@@ -272,6 +274,9 @@ Las demás funciones dependen de la familia:
 | ups | `apc-nmc` | console, info, files, download, upload, firmware, status, self-test |
 | bmc | `supermicro` | info, name, web, firmware, events, power, uid, sensors, boot |
 | radio | `airos` | exec, configure, link |
+| camera | `dahua` | |
+| camera | `hikvision` | |
+| camera | `reolink` | |
 | printer | `printer-mib` | status |
 | nas | `synology` | status |
 | nas | `qnap` | status |
@@ -319,6 +324,15 @@ En radios airOS, `link` muestra el enlace inalámbrico a partir de `mca-status` 
 modo, ESSID, frecuencia, ancho de canal, señal, ruido y su diferencia, CCQ, velocidades, la capacidad
 airMAX y la señal de cada cadena. Las versiones de firmware nombran algunos valores de otra forma: el que
 falta sale como `-`, y `--raw` añade todas las líneas de `mca-status`.
+
+Las cámaras solo se leen, con las credenciales del equipo, por la API HTTP de su fabricante: `check`,
+`uptime` (nombre, modelo y firmware; netbrida no lee el tiempo encendido de estas API) y `clock`. Dahua
+(`magicBox.cgi` y `global.cgi`) y Hikvision (ISAPI) piden HTTP Digest, que netbrida responde una vez por
+petición. Reolink abre una sesión con token por `/cgi-bin/api.cgi`, solo por HTTPS porque su login lleva
+la contraseña en el cuerpo, y la cierra al terminar cada función. Las cámaras bloquean la cuenta o la
+dirección tras unos pocos logins rechazados, así que una función se detiene en el primer rechazo y nunca
+vuelve a probar la contraseña. Dahua y Reolink dan su hora sin desfase UTC. Una `camera` necesita
+`family`: su web cambia más con el firmware que con el fabricante.
 
 Las funciones de red, `netbrida net FUNCIÓN`, no necesitan equipo: `sadp` encuentra equipos Hikvision
 por multicast, `snmp-sweep` y `snmp-walk` leen agentes SNMP con la comunidad de la configuración, y
@@ -397,7 +411,9 @@ y `show time` las lee un lector genérico de fechas; solo el formato del FS IES3
 real, así que `clock` muestra la línea que leyó para poder comprobarla.
 
 `status` de impresoras se ha ejecutado en diez impresoras reales, nueve Kyocera y un HP Designjet. Las
-familias de NAS solo se han probado con agentes simulados construidos a partir de sus MIB.
+familias de NAS solo se han probado con agentes simulados construidos a partir de sus MIB. Las familias
+de cámaras solo se han probado con cámaras simuladas; sus respuestas sin credenciales (los desafíos
+Digest de Dahua y Hikvision, el «please login first» de Reolink) vienen de cámaras reales.
 
 `netbrida functions` muestra los parámetros y el nivel de acceso de cada función.
 

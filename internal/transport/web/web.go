@@ -215,6 +215,7 @@ func (s *Session) Cookie(name string) string {
 
 type settings struct {
 	header    http.Header
+	digest    *credentials
 	referer   string
 	query     Form
 	timeout   time.Duration
@@ -317,7 +318,9 @@ func writeFile(writer *multipart.Writer, field, name string, content io.Reader) 
 func (s *Session) Do(
 	ctx context.Context, method, path, contentType string, body []byte, options ...Option,
 ) (*Response, error) {
-	set := &settings{header: http.Header{}, referer: s.URL("/"), query: nil, timeout: DefaultTimeout, redirects: 0}
+	set := &settings{
+		header: http.Header{}, digest: nil, referer: s.URL("/"), query: nil, timeout: DefaultTimeout, redirects: 0,
+	}
 	for _, option := range options {
 		option(set)
 	}
@@ -331,7 +334,7 @@ func (s *Session) Do(
 	}
 
 	for hop := 0; ; hop++ {
-		response, err := s.send(ctx, method, target, contentType, body, set)
+		response, err := s.exchange(ctx, method, target, contentType, body, set)
 		if err != nil {
 			return nil, err
 		}
@@ -365,6 +368,28 @@ func separator(path string) string {
 	}
 
 	return "?"
+}
+
+// exchange sends one request and, when it carries Digest credentials and the device asks for them, sends it
+// once more answering the challenge.
+func (s *Session) exchange(
+	ctx context.Context, method, target, contentType string, body []byte, set *settings,
+) (*Response, error) {
+	response, err := s.send(ctx, method, target, contentType, body, set)
+	if err != nil || set.digest == nil || response.Status != http.StatusUnauthorized {
+		return response, err
+	}
+
+	authorization, err := set.digest.authorization(response.Header, method, target)
+	if err != nil {
+		return nil, fmt.Errorf("%s %s: %w", method, target, err)
+	}
+
+	answered := *set
+	answered.header = set.header.Clone()
+	answered.header.Set("Authorization", authorization)
+
+	return s.send(ctx, method, target, contentType, body, &answered)
 }
 
 func (s *Session) send(

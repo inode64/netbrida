@@ -31,6 +31,8 @@ const (
 	KindUPS    Kind = "ups"
 	KindBMC    Kind = "bmc"
 	KindRadio  Kind = "radio"
+	// KindCamera is an IP camera or recorder, read through the HTTP API of its maker.
+	KindCamera Kind = "camera"
 	// KindPrinter and KindNAS are managed only by SNMP: they need the community, not credentials.
 	KindPrinter Kind = "printer"
 	KindNAS     Kind = "nas"
@@ -39,7 +41,9 @@ const (
 )
 
 // Kinds lists the device types a configuration may use, in display order.
-func Kinds() []Kind { return []Kind{KindSwitch, KindUPS, KindBMC, KindRadio, KindPrinter, KindNAS} }
+func Kinds() []Kind {
+	return []Kind{KindSwitch, KindUPS, KindBMC, KindRadio, KindCamera, KindPrinter, KindNAS}
+}
 
 // ErrInvalid marks a configuration that does not follow the documented format.
 var ErrInvalid = errors.New("invalid configuration")

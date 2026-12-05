@@ -3,6 +3,8 @@ package web_test
 import (
 	"bytes"
 	"compress/gzip"
+	"crypto/md5" //nolint:gosec // The test server checks HTTP Digest, which is MD5.
+	"encoding/hex"
 	"errors"
 	"io"
 	"net/http"
@@ -158,5 +160,84 @@ func TestMultipartKeepsFieldOrder(t *testing.T) {
 
 	if strings.Join(names, ",") != "Gambit=G|,aa=0|,web_upload=FW|image.bin,restore=CFG|startup.cfg" {
 		t.Fatalf("parts = %v", names)
+	}
+}
+
+// digestServer answers 401 with a Digest challenge until a request answers it for admin and password, which
+// it checks with its own computation; requests counts every request.
+func digestServer(t *testing.T, password string, requests *int) *httptest.Server {
+	t.Helper()
+
+	const realm, nonce = "Login to camera", "207847177"
+
+	md5hex := func(text string) string {
+		sum := md5.Sum([]byte(text)) //nolint:gosec // HTTP Digest is MD5, as the cameras ask.
+
+		return hex.EncodeToString(sum[:])
+	}
+
+	return httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		*requests++
+
+		fields := map[string]string{}
+
+		for field := range strings.SplitSeq(strings.TrimPrefix(request.Header.Get("Authorization"), "Digest "), ", ") {
+			name, value, _ := strings.Cut(field, "=")
+			fields[name] = strings.Trim(value, `"`)
+		}
+
+		want := md5hex(strings.Join([]string{
+			md5hex("admin:" + realm + ":" + password), nonce, fields["nc"], fields["cnonce"], "auth",
+			md5hex(request.Method + ":" + request.URL.RequestURI()),
+		}, ":"))
+		if fields["response"] != want || fields["uri"] != request.URL.RequestURI() || fields["opaque"] != "o1" {
+			writer.Header().Set("WWW-Authenticate",
+				`Digest realm="`+realm+`", qop="auth", nonce="`+nonce+`", opaque="o1", algorithm=MD5`)
+			writer.WriteHeader(http.StatusUnauthorized)
+
+			return
+		}
+
+		_, _ = io.WriteString(writer, "type=IPC-HDW1431S") //nolint:errcheck // Test server.
+	}))
+}
+
+func TestDigestAnswersTheChallengeOnce(t *testing.T) {
+	t.Parallel()
+
+	for password, want := range map[string]int{"right": http.StatusOK, "wrong": http.StatusUnauthorized} {
+		requests := 0
+
+		server := digestServer(t, "right", &requests)
+
+		response, err := web.New(host(server)).Get(t.Context(), "/cgi-bin/magicBox.cgi?action=getDeviceType",
+			web.Digest("admin", password))
+
+		server.Close()
+
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// One request without credentials and one answering the challenge: a wrong password is tried once.
+		if response.Status != want || requests != 2 {
+			t.Fatalf("password %s: status %d after %d requests; want %d after 2", password, response.Status,
+				requests, want)
+		}
+	}
+}
+
+func TestDigestRefusesAnotherScheme(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		writer.Header().Set("WWW-Authenticate", `Basic realm="camera"`)
+		writer.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer server.Close()
+
+	_, err := web.New(host(server)).Get(t.Context(), "/", web.Digest("admin", "secret"))
+	if !errors.Is(err, web.ErrDigest) {
+		t.Fatalf("error = %v; want ErrDigest", err)
 	}
 }
