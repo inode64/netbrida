@@ -10,16 +10,8 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
+	"github.com/inode64/netbrida/internal/transport/snmpclient/snmpfake"
 )
-
-// set changes the value of oid in the agent, as a switch does between two readings.
-func (a *fakeAgent) set(oid, value string) {
-	for index := range a.variables {
-		if "."+a.variables[index].OID == oid {
-			a.variables[index].Value = value
-		}
-	}
-}
 
 func matchOutput(t *testing.T, output string, want []string) {
 	t.Helper()
@@ -48,7 +40,7 @@ func TestErrorsWithIntervalShowsOnlyThePortsThatGrow(t *testing.T) {
 			ifHCOutOctets+"."+index+" 1000", ifHighSpeed+"."+index+" 100")
 	}
 
-	agent := agentOf(append(lines, ifAlias+`.2 "AP hall"`)...)
+	agent := snmpfake.Lines(append(lines, ifAlias+`.2 "AP hall"`)...)
 
 	args := action.NewArgs()
 	args.Set("interval", "10")
@@ -59,9 +51,9 @@ func TestErrorsWithIntervalShowsOnlyThePortsThatGrow(t *testing.T) {
 			t.Errorf("wait %s", wait)
 		}
 
-		agent.set(ifHCInOctets+".1", "112501000")
-		agent.set(fcsErrors+".2", "9")
-		agent.set(ifInErrors+".2", "4")
+		agent.Set(ifHCInOctets+".1", "112501000")
+		agent.Set(fcsErrors+".2", "9")
+		agent.Set(ifInErrors+".2", "4")
 
 		return nil
 	})
@@ -119,7 +111,7 @@ func TestIncreaseWrapsOnlyThirtyTwoBitCounters(t *testing.T) {
 func TestVlansReadQBridgeBitmaps(t *testing.T) {
 	t.Parallel()
 
-	agent := agentOf(
+	agent := snmpfake.Lines(
 		dot1dBasePortIfIndex+".1 1", dot1dBasePortIfIndex+".2 2", dot1dBasePortIfIndex+".3 3",
 		ifName+`.1 "Gi1/0/1"`, ifName+`.2 "Gi1/0/2"`, ifName+`.3 "Gi1/0/3"`,
 		vlanStaticName+`.1 "default"`, vlanStaticName+`.10 "cams"`, vlanStaticName+`.11 ""`,
@@ -130,7 +122,7 @@ func TestVlansReadQBridgeBitmaps(t *testing.T) {
 	}
 	// Bridge ports 1 and 3 in VLAN 1, 1 untagged; 2 and 3 in VLAN 10, 2 untagged as the printable byte @; 3 in
 	// VLAN 11.
-	agent.variables = append(agent.variables,
+	agent.Variables = append(agent.Variables,
 		bitmap(vlanStaticEgress, "1", snmpclient.TagHexString, "a000"),
 		bitmap(vlanStaticUntagged, "1", snmpclient.TagHexString, "8000"),
 		bitmap(vlanStaticEgress, "10", snmpclient.TagHexString, "6000"),
@@ -160,7 +152,7 @@ func TestVlansReadQBridgeBitmaps(t *testing.T) {
 func TestVlansReadTheTPLinkTablesWithoutQBridge(t *testing.T) {
 	t.Parallel()
 
-	agent := agentOf(
+	agent := snmpfake.Lines(
 		tplinkVlanPortNumber+`.49153 "1/0/1"`, tplinkVlanPortNumber+`.49154 "1/0/2"`,
 		tplinkVlanPortPvid+".49153 1", tplinkVlanPortPvid+".49154 20",
 		tplinkVlanName+`.1 "System-VLAN"`, tplinkVlanName+`.20 "voice"`,
@@ -188,7 +180,7 @@ func TestVlansReadTheTPLinkTablesWithoutQBridge(t *testing.T) {
 		t.Fatalf("expandPorts = %q", got)
 	}
 
-	_, err = run(t, agentOf(ifType+".1 6"), testCommunity, "vlans")
+	_, err = run(t, snmpfake.Lines(ifType+".1 6"), testCommunity, "vlans")
 	if err == nil || !strings.Contains(err.Error(), "no VLANs") {
 		t.Fatalf("vlans without VLANs error = %v", err)
 	}

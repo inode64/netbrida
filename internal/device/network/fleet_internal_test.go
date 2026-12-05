@@ -13,6 +13,7 @@ import (
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
+	"github.com/inode64/netbrida/internal/transport/snmpclient/snmpfake"
 )
 
 // Families of the test catalogs.
@@ -53,7 +54,7 @@ func variable(oid, kind, value string) snmpclient.Variable {
 
 // fleetAgents are a switch with a labelled port down, an APC card with alarms in both MIBs, and nothing else:
 // ups-b answers only on its web port and bmc-a not at all.
-func fleetAgents() map[string]*fakeAgent {
+func fleetAgents() map[string]*snmpfake.Agent {
 	port := func(index, kind, admin, oper string) []snmpclient.Variable {
 		return []snmpclient.Variable{
 			variable(ifType+"."+index, snmpclient.TagInteger, kind),
@@ -75,9 +76,9 @@ func fleetAgents() map[string]*fakeAgent {
 		switchVariables = append(switchVariables, ports...)
 	}
 
-	return map[string]*fakeAgent{
-		"192.0.2.20": {variables: switchVariables},
-		"192.0.2.21": {variables: []snmpclient.Variable{
+	return map[string]*snmpfake.Agent{
+		"192.0.2.20": {Variables: switchVariables},
+		"192.0.2.21": {Variables: []snmpclient.Variable{
 			variable(sysUpTime, snmpclient.TagTimeTicks, "30000"),
 			variable(apcBattery, snmpclient.TagInteger, "2"), variable(apcReplace, snmpclient.TagInteger, "2"),
 			variable(apcOutput, snmpclient.TagInteger, "3"), variable(upsAlarmsPresent, snmpclient.TagInteger, "1"),
@@ -93,7 +94,7 @@ func fleetCatalog(t *testing.T) *action.Catalog {
 	functions := &functions{
 		connect: func(host string, options *snmpclient.Options) snmpclient.Agent {
 			if options.Community != testCommunity || agents[host] == nil {
-				return &fakeAgent{variables: nil}
+				return snmpfake.Silent()
 			}
 
 			return agents[host]
@@ -304,7 +305,7 @@ func TestUPSAlarmReadsEitherMIB(t *testing.T) {
 			variable(apcOutput, snmpclient.TagInteger, "2"), variable(upsAlarmsPresent, snmpclient.TagInteger, "0"),
 		}, want: "UPS ok", alarm: false},
 	} {
-		text, alarm := upsAlarm(t.Context(), &fakeAgent{variables: test.variables})
+		text, alarm := upsAlarm(t.Context(), &snmpfake.Agent{Variables: test.variables})
 		if text != test.want || alarm != test.alarm {
 			t.Fatalf("%s: upsAlarm = %q, %t; want %q, %t", test.name, text, alarm, test.want, test.alarm)
 		}

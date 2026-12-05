@@ -12,6 +12,7 @@ import (
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
+	"github.com/inode64/netbrida/internal/transport/snmpclient/snmpfake"
 )
 
 const locateConfig = `global:
@@ -43,11 +44,11 @@ devices:
 // of sw-a speaks LLDP. Behind port 2 of sw-b
 // hang two addresses, and sw-b knows the IP address of one by ARP; sw-c does not answer. sw-d is a
 // JetStream switch, which names no interface of its bridge ports.
-func locateAgents() map[string]*fakeAgent {
+func locateAgents() map[string]*snmpfake.Agent {
 	text := snmpclient.TagString
 
-	return map[string]*fakeAgent{
-		"192.0.2.20": {variables: []snmpclient.Variable{
+	return map[string]*snmpfake.Agent{
+		"192.0.2.20": {Variables: []snmpclient.Variable{
 			variable(dot1dBasePortIfIndex+".1", snmpclient.TagInteger, "1"),
 			variable(dot1dBasePortIfIndex+".24", snmpclient.TagInteger, "24"),
 			variable(ifName+".1", text, "gi1"),
@@ -70,7 +71,7 @@ func locateAgents() map[string]*fakeAgent {
 			variable(lldpRemPortID+".0.1.2", text, "eth0"),
 			variable(lldpRemChassisID+".0.1.2", snmpclient.TagHexString, "00005e005301"),
 		}},
-		"192.0.2.25": {variables: []snmpclient.Variable{
+		"192.0.2.25": {Variables: []snmpclient.Variable{
 			variable(dot1dBasePortIfIndex+".1", snmpclient.TagInteger, "1"),
 			variable(dot1dBasePortIfIndex+".2", snmpclient.TagInteger, "2"),
 			variable(ifName+".1", text, "gi1"),
@@ -88,7 +89,7 @@ func locateAgents() map[string]*fakeAgent {
 			variable(lldpRemPortID+".0.1.4", text, "gi24"),
 			variable(ipNetToPhysicalPhysAddress+".2.1.4.192.0.2.51", snmpclient.TagHexString, "00005e005302"),
 		}},
-		"192.0.2.27": {variables: []snmpclient.Variable{
+		"192.0.2.27": {Variables: []snmpclient.Variable{
 			variable(ifName+".49153", text, "gigabitEthernet 1/0/1"),
 			variable(dot1qTpFdbPort+".1.2.0.94.0.83.7", snmpclient.TagInteger, "1"),
 		}},
@@ -132,7 +133,7 @@ func runLocate(t *testing.T, args map[string]any) (string, error) {
 	functions := &functions{
 		connect: func(host string, options *snmpclient.Options) snmpclient.Agent {
 			if options.Community != testCommunity || agents[host] == nil {
-				return &fakeAgent{variables: nil}
+				return snmpfake.Silent()
 			}
 
 			return agents[host]

@@ -12,66 +12,12 @@ import (
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/secret"
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
+	"github.com/inode64/netbrida/internal/transport/snmpclient/snmpfake"
 )
 
 const testCommunity = "Comm7x9"
 
-// fakeAgent answers from a list of variables and counts the objects each GET asks for.
-type fakeAgent struct {
-	variables []snmpclient.Variable
-	largest   int
-}
-
-func (a *fakeAgent) Get(_ context.Context, oids ...string) ([]snmpclient.Variable, error) {
-	a.largest = max(a.largest, len(oids))
-
-	var found []snmpclient.Variable
-
-	for _, oid := range oids {
-		for _, variable := range a.variables {
-			if "."+variable.OID == oid {
-				found = append(found, variable)
-			}
-		}
-	}
-
-	return found, nil
-}
-
-func (a *fakeAgent) Walk(_ context.Context, root string, _ bool, each func(snmpclient.Variable) error) error {
-	for _, variable := range a.variables {
-		if strings.HasPrefix("."+variable.OID+".", root+".") {
-			err := each(variable)
-			if err != nil {
-				return err
-			}
-		}
-	}
-
-	return nil
-}
-
-// agentOf builds an agent from "OID value" lines; a value in double quotes is a string.
-func agentOf(lines ...string) *fakeAgent {
-	agent := new(fakeAgent)
-
-	for _, line := range lines {
-		oid, value, _ := strings.Cut(line, " ")
-		kind := snmpclient.TagInteger
-
-		if text, quoted := strings.CutPrefix(value, `"`); quoted {
-			kind, value = snmpclient.TagString, strings.TrimSuffix(text, `"`)
-		}
-
-		agent.variables = append(agent.variables, snmpclient.Variable{
-			OID: strings.TrimPrefix(oid, "."), Type: kind, Value: value,
-		})
-	}
-
-	return agent
-}
-
-func run(t *testing.T, fake *fakeAgent, community, name string) (string, error) {
+func run(t *testing.T, fake *snmpfake.Agent, community, name string) (string, error) {
 	t.Helper()
 
 	return runWith(t, fake, community, name, action.NewArgs(), nil)
@@ -79,7 +25,7 @@ func run(t *testing.T, fake *fakeAgent, community, name string) (string, error) 
 
 // runWith runs name with args; wait stands for the pause between two readings.
 func runWith(
-	t *testing.T, fake *fakeAgent, community, name string, args action.Args,
+	t *testing.T, fake *snmpfake.Agent, community, name string, args action.Args,
 	wait func(context.Context, time.Duration) error,
 ) (string, error) {
 	t.Helper()
@@ -130,7 +76,7 @@ func TestErrorsListsEthernetPortsOnly(t *testing.T) {
 		ifInDiscards + ".1 0", ifInDiscards + ".2 0", ifOutErrors + ".1 0", ifOutErrors + ".2 0",
 		ifOutDiscard + ".1 0", ifOutDiscard + ".2 3",
 	}
-	agent := agentOf(lines...)
+	agent := snmpfake.Lines(lines...)
 
 	output, err := run(t, agent, testCommunity, "errors")
 	if err != nil {
@@ -141,8 +87,8 @@ func TestErrorsListsEthernetPortsOnly(t *testing.T) {
 		"PORT     STATUS  CRC  IN-ERRORS  IN-DISCARDS  OUT-ERRORS  OUT-DISCARDS  DESCRIPTION\n" +
 		"Gi1/0/1  up      0    0          0            0           0             \n" +
 		"Gi1/0/2  down    17   17         0            0           3             Uplink\n"
-	if output != want || agent.largest > getSize {
-		t.Fatalf("errors output = %q, largest GET %d", output, agent.largest)
+	if output != want || agent.Largest() > getSize {
+		t.Fatalf("errors output = %q, largest GET %d", output, agent.Largest())
 	}
 }
 
@@ -150,7 +96,7 @@ func TestPoEReadsTPLinkPortsAndBudget(t *testing.T) {
 	t.Parallel()
 
 	// TP-Link numbers ifIndex from 49153 and indexes its PoE table by port number.
-	output, err := run(t, agentOf(
+	output, err := run(t, snmpfake.Lines(
 		ifType+".49153 6", ifType+".49154 6",
 		ifName+`.49153 "gigabitEthernet 1/0/1"`, ifName+`.49154 "gigabitEthernet 1/0/2"`,
 		pethAdmin+".1.1 1", pethAdmin+".1.2 1", pethDetection+".1.1 3", pethDetection+".1.2 2",
@@ -175,7 +121,7 @@ func TestPoEReadsTPLinkPortsAndBudget(t *testing.T) {
 func TestPoEReadsDLinkWatts(t *testing.T) {
 	t.Parallel()
 
-	output, err := run(t, agentOf(
+	output, err := run(t, snmpfake.Lines(
 		ifType+".1 6", ifName+`.1 "1/0/1"`,
 		pethAdmin+".1.1 1", pethDetection+".1.1 3", pethClass+".1.1 3", dlinkPortPower+".1.1 4300",
 		pethPower+".1 370", pethOperStatus+".1 1", pethConsumption+".1 4",
@@ -189,7 +135,7 @@ func TestPoEReadsDLinkWatts(t *testing.T) {
 		t.Fatalf("poe output = %q", output)
 	}
 
-	output, err = run(t, agentOf(ifType+".1 6"), testCommunity, "poe")
+	output, err = run(t, snmpfake.Lines(ifType+".1 6"), testCommunity, "poe")
 	if err != nil || !strings.Contains(output, "no PoE port reported") {
 		t.Fatalf("poe without PoE = %q, %v", output, err)
 	}
@@ -201,7 +147,7 @@ func TestOpticsConvertsEachTable(t *testing.T) {
 	tables := sources()
 	tplinkDDM, dlinkDDM, bdcomDDM := tables[0].columns, tables[1].columns, tables[2].columns
 
-	output, err := run(t, agentOf(
+	output, err := run(t, snmpfake.Lines(
 		ifType+".25 6", ifType+".26 6", ifName+`.25 "Gi0/25"`, ifName+`.26 "Gi0/26"`,
 		// FS (BDCOM): no received power reported.
 		bdcomDDM[0]+".25 10240", bdcomDDM[1]+".25 33000", bdcomDDM[2]+".25 3000", bdcomDDM[3]+".25 -250",
@@ -229,12 +175,12 @@ func TestOpticsConvertsEachTable(t *testing.T) {
 func TestFunctionsNeedACommunity(t *testing.T) {
 	t.Parallel()
 
-	_, err := run(t, agentOf(), "", "errors")
+	_, err := run(t, snmpfake.Lines(), "", "errors")
 	if !errors.Is(err, action.ErrNoCommunity) {
 		t.Fatalf("errors without community error = %v; want action.ErrNoCommunity", err)
 	}
 
-	_, err = run(t, agentOf(ifType+".7 135"), testCommunity, "errors")
+	_, err = run(t, snmpfake.Lines(ifType+".7 135"), testCommunity, "errors")
 	if !errors.Is(err, errNoPorts) {
 		t.Fatalf("errors without Ethernet ports error = %v; want errNoPorts", err)
 	}

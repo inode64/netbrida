@@ -15,6 +15,7 @@ import (
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/device/uniform"
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
+	"github.com/inode64/netbrida/internal/transport/snmpclient/snmpfake"
 )
 
 var errFixture = errors.New("fixture error")
@@ -59,11 +60,11 @@ func runCheck(t *testing.T, args map[string]any) (string, error) {
 	functions := &functions{
 		connect: func(host string, _ *snmpclient.Options) snmpclient.Agent {
 			if agents[host] == nil {
-				return &fakeAgent{variables: nil}
+				return snmpfake.Silent()
 			}
 
-			return &fakeAgent{
-				variables: slices.Concat(agents[host].variables, []snmpclient.Variable{
+			return &snmpfake.Agent{
+				Variables: slices.Concat(agents[host].Variables, []snmpclient.Variable{
 					variable(sysName, snmpclient.TagString, host),
 				}),
 			}

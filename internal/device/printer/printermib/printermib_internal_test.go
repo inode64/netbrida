@@ -2,93 +2,21 @@ package printermib
 
 import (
 	"bytes"
-	"context"
 	"encoding/hex"
 	"errors"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/secret"
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
+	"github.com/inode64/netbrida/internal/transport/snmpclient/snmpfake"
 )
 
 const testCommunity = "fixture-ro"
 
-// fakeAgent answers the objects it holds, in OID order for walks, as an SNMP agent does.
-type fakeAgent struct {
-	variables []snmpclient.Variable
-}
-
-func (a *fakeAgent) Get(_ context.Context, oids ...string) ([]snmpclient.Variable, error) {
-	var found []snmpclient.Variable
-
-	for _, oid := range oids {
-		for _, variable := range a.variables {
-			if variable.OID == strings.TrimPrefix(oid, ".") {
-				found = append(found, variable)
-			}
-		}
-	}
-
-	return found, nil
-}
-
-func (a *fakeAgent) Walk(_ context.Context, root string, _ bool, each func(snmpclient.Variable) error) error {
-	for _, variable := range a.variables {
-		if strings.HasPrefix(variable.OID, strings.TrimPrefix(root, ".")+".") {
-			err := each(variable)
-			if err != nil {
-				return err
-			}
-		}
-	}
-
-	return nil
-}
-
-// agentWith holds values by OID: numbers are integers, 'quoted' values strings and 0x values octets.
-func agentWith(values map[string]string) *fakeAgent {
-	agent := &fakeAgent{variables: nil}
-
-	for oid, value := range values {
-		variable := snmpclient.Variable{OID: strings.TrimPrefix(oid, "."), Type: snmpclient.TagInteger, Value: value}
-
-		switch {
-		case strings.HasPrefix(value, "'"):
-			variable.Type, variable.Value = snmpclient.TagString, strings.Trim(value, "'")
-		case strings.HasPrefix(value, "0x"):
-			variable.Type, variable.Value = snmpclient.TagHexString, strings.TrimPrefix(value, "0x")
-		}
-
-		agent.variables = append(agent.variables, variable)
-	}
-
-	slices.SortFunc(agent.variables, func(a, b snmpclient.Variable) int {
-		return slices.Compare(oidNumbers(a.OID), oidNumbers(b.OID))
-	})
-
-	return agent
-}
-
-func oidNumbers(oid string) []int {
-	var numbers []int
-
-	for part := range strings.SplitSeq(oid, ".") {
-		number := 0
-		for _, digit := range part {
-			number = number*10 + int(digit-'0')
-		}
-
-		numbers = append(numbers, number)
-	}
-
-	return numbers
-}
-
-func runStatus(t *testing.T, community string, fake *fakeAgent) (string, error) {
+func runStatus(t *testing.T, community string, fake *snmpfake.Agent) (string, error) {
 	t.Helper()
 
 	snmp := ""
@@ -122,7 +50,7 @@ func runStatus(t *testing.T, community string, fake *fakeAgent) (string, error) 
 func TestStatusShowsSuppliesErrorsAndAlerts(t *testing.T) {
 	t.Parallel()
 
-	output, err := runStatus(t, testCommunity, agentWith(map[string]string{
+	output, err := runStatus(t, testCommunity, snmpfake.With(map[string]string{
 		hrPrinterEntry + ".1.1": "3", hrPrinterEntry + ".2.1": "' '",
 		hrDeviceDescr + ".1": "'TASKalfa 308ci'", hrDeviceStatus + ".1": "3", prtSerial + ".1": "'XX00000000'",
 		prtDisplay + ".2.1.1": "'En reposo...'", prtMarker + ".3.1.1": "7", prtMarker + ".4.1.1": "32734",
@@ -178,7 +106,7 @@ func TestStatusShowsSuppliesErrorsAndAlerts(t *testing.T) {
 func TestStatusReadsThePrinterDeviceAndLevels(t *testing.T) {
 	t.Parallel()
 
-	output, err := runStatus(t, testCommunity, agentWith(map[string]string{
+	output, err := runStatus(t, testCommunity, snmpfake.With(map[string]string{
 		hrPrinterEntry + ".1.2": "4", hrPrinterEntry + ".2.2": "0x0000",
 		hrDeviceDescr + ".1": "'SCSI disk'", hrDeviceDescr + ".2": "'Designjet T795'", hrDeviceStatus + ".2": "2",
 		prtMarker + ".3.2.1": "3", prtMarker + ".4.2.1": "0", prtMarker + ".3.2.2": "3", prtMarker + ".4.2.2": "0",
@@ -211,12 +139,12 @@ func TestStatusReadsThePrinterDeviceAndLevels(t *testing.T) {
 func TestStatusNeedsCommunityAndPrinterMIB(t *testing.T) {
 	t.Parallel()
 
-	_, err := runStatus(t, "", agentWith(nil))
+	_, err := runStatus(t, "", snmpfake.With(nil))
 	if !errors.Is(err, action.ErrNoCommunity) {
 		t.Fatalf("status without community error = %v", err)
 	}
 
-	_, err = runStatus(t, testCommunity, agentWith(map[string]string{hrDeviceDescr + ".1": "'Linux'"}))
+	_, err = runStatus(t, testCommunity, snmpfake.With(map[string]string{hrDeviceDescr + ".1": "'Linux'"}))
 	if !errors.Is(err, errNoPrinterMIB) {
 		t.Fatalf("status of an agent without Printer-MIB error = %v", err)
 	}

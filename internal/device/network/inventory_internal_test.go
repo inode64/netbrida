@@ -12,42 +12,43 @@ import (
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
+	"github.com/inode64/netbrida/internal/transport/snmpclient/snmpfake"
 )
 
-func inventoryAgents() map[string]*fakeAgent {
+func inventoryAgents() map[string]*snmpfake.Agent {
 	text := snmpclient.TagString
 
-	return map[string]*fakeAgent{
-		"192.0.2.30": {variables: []snmpclient.Variable{
+	return map[string]*snmpfake.Agent{
+		"192.0.2.30": {Variables: []snmpclient.Variable{
 			variable(sysDescr, text, "JetStream 8-Port Gigabit Smart Switch"),
 			variable(tplinkHardware, text, "SG2210MP 4.20"), variable(tplinkSoftware, text, "4.20.25 Build 20260509"),
 			variable(tplinkSerial, text, "SN-TP-1"),
 		}},
-		"192.0.2.31": {variables: []snmpclient.Variable{
+		"192.0.2.31": {Variables: []snmpclient.Variable{
 			variable(sysDescr, text, "WS6-DGS-1210-28P/F1 6.33.004"),
 		}},
-		"192.0.2.32": {variables: []snmpclient.Variable{
+		"192.0.2.32": {Variables: []snmpclient.Variable{
 			variable(sysDescr, text, "APC Web/SNMP Management Card"),
 			variable(apcIdentModel, text, "Smart-UPS 1500"), variable(apcIdentFirmware, text, "UPS 09.3"),
 			variable(apcIdentSerial, text, "SN-APC-1"),
 		}},
-		"192.0.2.33": {variables: []snmpclient.Variable{
+		"192.0.2.33": {Variables: []snmpclient.Variable{
 			variable(sysDescr, text, "FS switch"),
 			variable(entClass+".1", snmpclient.TagInteger, "11"), variable(entClass+".2", snmpclient.TagInteger, "3"),
 			variable(entPhysical+".13.2", text, "S3900-24T4S"), variable(entPhysical+".11.2", text, "SN-FS-1"),
 			variable(entPhysical+".10.2", text, "2.2.0D"),
 		}},
-		"192.0.2.35": {variables: []snmpclient.Variable{
+		"192.0.2.35": {Variables: []snmpclient.Variable{
 			variable(sysDescr, text, "KYOCERA Document Solutions Printing System"),
 			variable(printerModel, text, "TASKalfa 308ci"), variable(printerSerial, text, "SN-PRN-1"),
 		}},
-		"192.0.2.36": {variables: []snmpclient.Variable{
+		"192.0.2.36": {Variables: []snmpclient.Variable{
 			variable(sysDescr, text, "Linux ds 4.4.302+ #72806 SMP x86_64"),
 			variable(synologyModel, text, "DS920+"), variable(synologySerial, text, "SN-NAS-1"),
 			variable(synologyVersion, text, "DSM 7.2.1-69057 Update 5"),
 		}},
 		// A device 1 of HOST-RESOURCES-MIB that is not a printer is not taken as the model.
-		"192.0.2.37": {variables: []snmpclient.Variable{
+		"192.0.2.37": {Variables: []snmpclient.Variable{
 			variable(sysDescr, text, "Linux gw 5.10"), variable(printerModel, text, "GenuineIntel CPU"),
 		}},
 	}
@@ -106,9 +107,9 @@ func runInventory(t *testing.T, args map[string]any) (string, error) {
 }
 
 // orSilent stands for an agent that does not answer when the test has none for the host.
-func orSilent(found *fakeAgent) *fakeAgent {
+func orSilent(found *snmpfake.Agent) *snmpfake.Agent {
 	if found == nil {
-		return &fakeAgent{variables: nil}
+		return snmpfake.Silent()
 	}
 
 	return found

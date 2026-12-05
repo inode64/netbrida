@@ -15,6 +15,7 @@ import (
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/secret"
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
+	"github.com/inode64/netbrida/internal/transport/snmpclient/snmpfake"
 )
 
 // firstHost is a documentation address used across tests.
@@ -254,48 +255,6 @@ func TestProbeAndParseMatch(t *testing.T) {
 	}
 }
 
-// fakeAgent answers from a table of variables per host.
-type fakeAgent struct {
-	variables []snmpclient.Variable
-}
-
-func (a *fakeAgent) Get(_ context.Context, oids ...string) ([]snmpclient.Variable, error) {
-	if len(a.variables) == 0 {
-		return nil, errTimeout
-	}
-
-	var found []snmpclient.Variable
-
-	for _, oid := range oids {
-		for _, variable := range a.variables {
-			if "."+variable.OID == oid {
-				found = append(found, variable)
-			}
-		}
-	}
-
-	return found, nil
-}
-
-func (a *fakeAgent) Walk(_ context.Context, root string, _ bool, each func(snmpclient.Variable) error) error {
-	if len(a.variables) == 0 {
-		return errTimeout
-	}
-
-	for _, variable := range a.variables {
-		if strings.HasPrefix("."+variable.OID+".", root+".") {
-			err := each(variable)
-			if err != nil {
-				return err
-			}
-		}
-	}
-
-	return nil
-}
-
-var errTimeout = errors.New("request timeout")
-
 // Fixture values several tests share.
 const (
 	testBMCFamily  = "supermicro"
@@ -307,13 +266,13 @@ const (
 const testCommunity = "fixture-ro"
 
 func fake() *functions {
-	agents := map[string]*fakeAgent{
-		"192.0.2.10": {variables: []snmpclient.Variable{
+	agents := map[string]*snmpfake.Agent{
+		"192.0.2.10": {Variables: []snmpclient.Variable{
 			{OID: "1.3.6.1.2.1.1.1.0", Type: snmpclient.TagHexString, Value: "53770a31"},
 			{OID: "1.3.6.1.2.1.1.2.0", Type: snmpclient.TagOID, Value: "1.3.6.1.4.1.99999.1"},
 			{OID: "1.3.6.1.2.1.1.5.0", Type: snmpclient.TagString, Value: testSwitchA},
 		}},
-		"192.0.2.12": {variables: []snmpclient.Variable{
+		"192.0.2.12": {Variables: []snmpclient.Variable{
 			{OID: "1.3.6.1.2.1.1.5.0", Type: snmpclient.TagString, Value: "sw-b"},
 			{OID: "1.3.6.1.2.1.2.2.1.10.1", Type: "65", Value: "5"},
 			{OID: "1.3.6.1.2.1.2.2.1.2.1", Type: snmpclient.TagString, Value: "port 1"},
@@ -322,7 +281,7 @@ func fake() *functions {
 
 	return &functions{connect: func(host string, options *snmpclient.Options) snmpclient.Agent {
 		if options.Community != testCommunity || agents[host] == nil {
-			return &fakeAgent{variables: nil}
+			return snmpfake.Silent()
 		}
 
 		return agents[host]
@@ -425,7 +384,7 @@ func TestWalkSavesSnmprecOnce(t *testing.T) {
 	req, out = request(t, map[string]any{"host": "192.0.2.99", "oids": []string{".1.3.6.1.2.1.1"}})
 
 	_, err = run(t, req, out, fake().walk)
-	if !errors.Is(err, errTimeout) {
+	if !errors.Is(err, snmpfake.ErrTimeout) {
 		t.Fatalf("walk of a silent agent error = %v; want the timeout", err)
 	}
 }

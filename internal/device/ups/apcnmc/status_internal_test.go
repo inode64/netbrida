@@ -2,7 +2,6 @@ package apcnmc
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -11,46 +10,10 @@ import (
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/secret"
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
+	"github.com/inode64/netbrida/internal/transport/snmpclient/snmpfake"
 )
 
-// fakeAgent answers the objects it holds and leaves the others out, as an SNMP agent does.
-type fakeAgent struct {
-	values map[string]snmpclient.Variable
-}
-
-func (a *fakeAgent) Get(_ context.Context, oids ...string) ([]snmpclient.Variable, error) {
-	var found []snmpclient.Variable
-
-	for _, oid := range oids {
-		if variable, held := a.values[oid]; held {
-			found = append(found, variable)
-		}
-	}
-
-	return found, nil
-}
-
-// Walk walks nothing: status reads the card with GET only.
-func (*fakeAgent) Walk(context.Context, string, bool, func(snmpclient.Variable) error) error {
-	return nil
-}
-
-func agentWith(values map[string]string) *fakeAgent {
-	agent := &fakeAgent{values: map[string]snmpclient.Variable{}}
-
-	for oid, value := range values {
-		kind := snmpclient.TagInteger
-		if strings.HasPrefix(value, "'") {
-			kind, value = snmpclient.TagString, strings.Trim(value, "'")
-		}
-
-		agent.values[oid] = snmpclient.Variable{OID: strings.TrimPrefix(oid, "."), Type: kind, Value: value}
-	}
-
-	return agent
-}
-
-func runStatus(t *testing.T, fake *fakeAgent) (string, error) {
+func runStatus(t *testing.T, fake *snmpfake.Agent) (string, error) {
 	t.Helper()
 
 	cfg, err := config.Parse([]byte("global:\n  user: apc\n  password: Secret123\n  snmp:\n    community: " +
@@ -78,7 +41,7 @@ func runStatus(t *testing.T, fake *fakeAgent) (string, error) {
 func TestStatusReadsPowerNetFirst(t *testing.T) {
 	t.Parallel()
 
-	output, err := runStatus(t, agentWith(map[string]string{
+	output, err := runStatus(t, snmpfake.With(map[string]string{
 		apcModel: "'Smart-UPS RT 15000 XL'", apcSerial: "'XS0000000000'", apcFirmware: "'UPS 05.0'",
 		apcBatteryStatus: "2", apcCapacity: "100", apcTemperature: "26", apcRuntime: "1620000", apcReplace: "2",
 		apcInputVoltage: "231", apcOutputStatus: "2", apcOutputVoltage: "230", apcOutputLoad: "37",
@@ -103,7 +66,7 @@ func TestStatusReadsPowerNetFirst(t *testing.T) {
 func TestStatusFallsBackToUPSMIB(t *testing.T) {
 	t.Parallel()
 
-	output, err := runStatus(t, agentWith(map[string]string{
+	output, err := runStatus(t, snmpfake.With(map[string]string{
 		upsModel: "'Generic UPS'", upsBatteryStatus: "3", upsMinutes: "12", upsCharge: "40",
 		upsOutputSource: "5", upsOutputLoad: "20", upsInputVoltage: "0", upsTestSummary: "6", upsAlarms: "0",
 	}))
@@ -121,7 +84,7 @@ func TestStatusFallsBackToUPSMIB(t *testing.T) {
 		t.Fatalf("status\n%s\nwant\n%s", output, want)
 	}
 
-	_, err = runStatus(t, agentWith(nil))
+	_, err = runStatus(t, snmpfake.With(nil))
 	if !errors.Is(err, errUnexpected) {
 		t.Fatalf("status of an agent without UPS MIBs error = %v", err)
 	}
