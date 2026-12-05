@@ -1,7 +1,6 @@
 package network
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"regexp"
@@ -55,41 +54,9 @@ func eachSpecs() []*action.Spec {
 func runEachFunction(t *testing.T, function string, limit config.Level, args map[string]any) (string, error) {
 	t.Helper()
 
-	cfg, err := config.Parse([]byte(fleetConfig))
-	if err != nil {
-		t.Fatal(err)
-	}
+	tested := &functions{connect: nil, probe: nil, arp: "", vendorFiles: nil}
 
-	functions := &functions{connect: nil, probe: nil, arp: "", vendorFiles: nil}
-
-	catalog, err := action.NewCatalog([]action.Kind{
-		{Resolve: fixedFamily(famX), Kind: config.KindSwitch, Families: []string{famX}},
-		{Resolve: fixedFamily(apcNMC), Kind: config.KindUPS, Families: []string{apcNMC}},
-		{Resolve: nil, Kind: config.KindBMC, Families: []string{testBMCFamily}},
-	}, append(functions.specs(), eachSpecs()...))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	values := action.NewArgs()
-	for name, value := range args {
-		values.Set(name, value)
-	}
-
-	var out bytes.Buffer
-
-	err = catalog.Run(t.Context(), &action.Invocation{
-		Config: cfg, Out: &out, Args: values, Device: "", Function: function, Limit: limit, Progress: nil,
-		Access: func(device *config.Device) config.Level {
-			if device.Address == testBMCAddress {
-				return config.LevelNone
-			}
-
-			return limit
-		},
-	})
-
-	return out.String(), err
+	return runInFleet(t, tested, eachSpecs(), function, limit, args, nil)
 }
 
 func matchLines(t *testing.T, output string, want []string) {

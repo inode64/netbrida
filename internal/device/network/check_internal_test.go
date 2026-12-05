@@ -1,7 +1,6 @@
 package network
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -51,13 +50,8 @@ func checkSpecs() []*action.Spec {
 func runCheck(t *testing.T, args map[string]any) (string, error) {
 	t.Helper()
 
-	cfg, err := config.Parse([]byte(fleetConfig))
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	agents := fleetAgents()
-	functions := &functions{
+	tested := &functions{
 		connect: func(host string, _ *snmpclient.Options) snmpclient.Agent {
 			if agents[host] == nil {
 				return snmpfake.Silent()
@@ -73,35 +67,7 @@ func runCheck(t *testing.T, args map[string]any) (string, error) {
 		arp:   "", vendorFiles: nil,
 	}
 
-	catalog, err := action.NewCatalog([]action.Kind{
-		{Resolve: fixedFamily(famX), Kind: config.KindSwitch, Families: []string{famX}},
-		{Resolve: fixedFamily(apcNMC), Kind: config.KindUPS, Families: []string{apcNMC}},
-		{Resolve: nil, Kind: config.KindBMC, Families: []string{testBMCFamily}},
-	}, append(functions.specs(), checkSpecs()...))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	var out bytes.Buffer
-
-	values := action.NewArgs()
-	for name, value := range args {
-		values.Set(name, value)
-	}
-
-	err = catalog.Run(t.Context(), &action.Invocation{
-		Config: cfg, Out: &out, Args: values, Device: "", Function: "check", Limit: config.LevelRead,
-		Progress: nil,
-		Access: func(device *config.Device) config.Level {
-			if device.Address == testBMCAddress {
-				return config.LevelNone
-			}
-
-			return config.LevelRead
-		},
-	})
-
-	return out.String(), err
+	return runInFleet(t, tested, checkSpecs(), "check", config.LevelRead, args, nil)
 }
 
 func TestCheckLogsInWhereFamiliesCanAndAsksSNMP(t *testing.T) {
@@ -134,10 +100,6 @@ func TestCheckLogsInWhereFamiliesCanAndAsksSNMP(t *testing.T) {
 			t.Fatalf("line %d = %q; want %s", index, lines[index], pattern)
 		}
 	}
-}
-
-func fixedFamily(name string) action.Resolver {
-	return func(context.Context, *config.Config, string, *config.Device) (string, error) { return name, nil }
 }
 
 func TestCheckReportsJSONAndFailsWhenStrict(t *testing.T) {

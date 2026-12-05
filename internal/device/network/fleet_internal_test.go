@@ -87,39 +87,11 @@ func fleetAgents() map[string]*snmpfake.Agent {
 	}
 }
 
-func fleetCatalog(t *testing.T) *action.Catalog {
-	t.Helper()
-
-	agents := fleetAgents()
-	functions := &functions{
-		connect: func(host string, options *snmpclient.Options) snmpclient.Agent {
-			if options.Community != testCommunity || agents[host] == nil {
-				return snmpfake.Silent()
-			}
-
-			return agents[host]
-		},
-		probe: func(_ context.Context, host, port string) bool { return host == "192.0.2.22" && port == "443" },
-		arp:   "", vendorFiles: nil,
-	}
-
-	family := func(name string) action.Resolver {
-		return func(context.Context, *config.Config, string, *config.Device) (string, error) { return name, nil }
-	}
-
-	catalog, err := action.NewCatalog([]action.Kind{
-		{Resolve: family(famX), Kind: config.KindSwitch, Families: []string{famX}},
-		{Resolve: family(apcNMC), Kind: config.KindUPS, Families: []string{apcNMC}},
-		{Resolve: nil, Kind: config.KindBMC, Families: []string{testBMCFamily}},
-	}, functions.specs())
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	return catalog
-}
-
-func runFleet(t *testing.T, args map[string]any) (string, []string, error) {
+// runInFleet runs function of tested and extra over fleetConfig, with a fixed family for each kind, as a
+// caller with limit on every device but bmc-a, which it may not see. progress, when not nil, gets each status.
+func runInFleet(t *testing.T, tested *functions, extra []*action.Spec, function string, limit config.Level,
+	args map[string]any, progress func(string),
+) (string, error) {
 	t.Helper()
 
 	cfg, err := config.Parse([]byte(fleetConfig))
@@ -127,35 +99,58 @@ func runFleet(t *testing.T, args map[string]any) (string, []string, error) {
 		t.Fatal(err)
 	}
 
-	values := action.NewArgs()
-	for name, value := range args {
-		values.Set(name, value)
+	catalog, err := action.NewCatalog([]action.Kind{
+		{Resolve: fixedFamily(famX), Kind: config.KindSwitch, Families: []string{famX}},
+		{Resolve: fixedFamily(apcNMC), Kind: config.KindUPS, Families: []string{apcNMC}},
+		{Resolve: nil, Kind: config.KindBMC, Families: []string{testBMCFamily}},
+	}, append(tested.specs(), extra...))
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	var (
-		out    bytes.Buffer
-		lock   sync.Mutex
-		status []string
-	)
+	var out bytes.Buffer
 
-	err = fleetCatalog(t).Run(t.Context(), &action.Invocation{
-		Config: cfg, Out: &out, Args: values, Device: "", Function: "fleet", Limit: config.LevelRead,
-		Progress: func(line string) {
-			lock.Lock()
-			defer lock.Unlock()
-
-			status = append(status, line)
-		},
+	err = catalog.Run(t.Context(), &action.Invocation{
+		Config: cfg, Out: &out, Args: testArgs(args), Device: "", Function: function, Limit: limit,
+		Progress: progress,
 		Access: func(device *config.Device) config.Level {
 			if device.Address == testBMCAddress {
 				return config.LevelNone
 			}
 
-			return config.LevelRead
+			return limit
 		},
 	})
 
-	return out.String(), status, err
+	return out.String(), err
+}
+
+func fixedFamily(name string) action.Resolver {
+	return func(context.Context, *config.Config, string, *config.Device) (string, error) { return name, nil }
+}
+
+func runFleet(t *testing.T, args map[string]any) (string, []string, error) {
+	t.Helper()
+
+	tested := &functions{
+		connect: answering(fleetAgents()),
+		probe:   func(_ context.Context, host, port string) bool { return host == "192.0.2.22" && port == "443" },
+		arp:     "", vendorFiles: nil,
+	}
+
+	var (
+		lock   sync.Mutex
+		status []string
+	)
+
+	output, err := runInFleet(t, tested, nil, "fleet", config.LevelRead, args, func(line string) {
+		lock.Lock()
+		defer lock.Unlock()
+
+		status = append(status, line)
+	})
+
+	return output, status, err
 }
 
 func TestFleetSummarizesEachDeviceInOneLine(t *testing.T) {

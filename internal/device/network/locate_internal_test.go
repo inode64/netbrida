@@ -129,15 +129,8 @@ func runLocate(t *testing.T, args map[string]any) (string, error) {
 	}
 
 	oui, arp := locateFiles(t)
-	agents := locateAgents()
 	functions := &functions{
-		connect: func(host string, options *snmpclient.Options) snmpclient.Agent {
-			if options.Community != testCommunity || agents[host] == nil {
-				return snmpfake.Silent()
-			}
-
-			return agents[host]
-		},
+		connect:     answering(locateAgents()),
 		probe:       func(context.Context, string, string) bool { return false },
 		arp:         arp,
 		vendorFiles: []string{filepath.Join(t.TempDir(), "missing"), oui},
@@ -148,15 +141,10 @@ func runLocate(t *testing.T, args map[string]any) (string, error) {
 		t.Fatal(err)
 	}
 
-	values := action.NewArgs()
-	for name, value := range args {
-		values.Set(name, value)
-	}
-
 	var out bytes.Buffer
 
 	err = catalog.Run(t.Context(), &action.Invocation{
-		Config: cfg, Out: &out, Progress: nil, Access: nil, Args: values, Device: "", Function: "locate",
+		Config: cfg, Out: &out, Progress: nil, Access: nil, Args: testArgs(args), Device: "", Function: "locate",
 		Limit: config.LevelRead,
 	})
 

@@ -279,13 +279,32 @@ func fake() *functions {
 		}},
 	}
 
-	return &functions{connect: func(host string, options *snmpclient.Options) snmpclient.Agent {
+	return &functions{
+		connect: answering(agents), probe: func(context.Context, string, string) bool { return false },
+		arp: "", vendorFiles: nil,
+	}
+}
+
+// answering connects to the agent agents hold for a host when asked with the test community, and to a silent
+// agent otherwise.
+func answering(agents map[string]*snmpfake.Agent) func(string, *snmpclient.Options) snmpclient.Agent {
+	return func(host string, options *snmpclient.Options) snmpclient.Agent {
 		if options.Community != testCommunity || agents[host] == nil {
 			return snmpfake.Silent()
 		}
 
 		return agents[host]
-	}, probe: func(context.Context, string, string) bool { return false }, arp: "", vendorFiles: nil}
+	}
+}
+
+// testArgs are the arguments of a run, by name.
+func testArgs(args map[string]any) action.Args {
+	values := action.NewArgs()
+	for name, value := range args {
+		values.Set(name, value)
+	}
+
+	return values
 }
 
 func request(t *testing.T, args map[string]any) (*action.Request, *bytes.Buffer) {
@@ -295,14 +314,9 @@ func request(t *testing.T, args map[string]any) (*action.Request, *bytes.Buffer)
 	cfg.Global.SNMP.Community = testCommunity
 	cfg.Global.Backups = t.TempDir()
 
-	values := action.NewArgs()
-	for name, value := range args {
-		values.Set(name, value)
-	}
-
 	var out bytes.Buffer
 
-	return action.NewRequest(cfg, "", nil, values, secret.NewMasker(&out)), &out
+	return action.NewRequest(cfg, "", nil, testArgs(args), secret.NewMasker(&out)), &out
 }
 
 func run(t *testing.T, req *action.Request, out *bytes.Buffer, function func(context.Context, *action.Request) error) (

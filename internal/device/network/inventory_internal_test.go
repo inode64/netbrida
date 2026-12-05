@@ -91,15 +91,10 @@ func runInventory(t *testing.T, args map[string]any) (string, error) {
 		t.Fatal(err)
 	}
 
-	values := action.NewArgs()
-	for name, value := range args {
-		values.Set(name, value)
-	}
-
 	var out bytes.Buffer
 
 	err = catalog.Run(t.Context(), &action.Invocation{
-		Config: cfg, Out: &out, Progress: nil, Access: nil, Args: values, Device: "", Function: "inventory",
+		Config: cfg, Out: &out, Progress: nil, Access: nil, Args: testArgs(args), Device: "", Function: "inventory",
 		Limit: config.LevelRead,
 	})
 
