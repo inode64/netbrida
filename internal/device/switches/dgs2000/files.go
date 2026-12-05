@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/inode64/netbrida/internal/device/switches"
+	"github.com/inode64/netbrida/internal/sleep"
 	"github.com/inode64/netbrida/internal/transport/web"
 )
 
@@ -142,7 +143,7 @@ func (s *Session) selectConfig(ctx context.Context, configID string) error {
 
 func (s *Session) waitRestore(ctx context.Context) error {
 	for range restoreChecks {
-		err := switches.Pause(ctx, savePoll)
+		err := sleep.For(ctx, savePoll)
 		if err != nil {
 			return err
 		}

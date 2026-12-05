@@ -18,6 +18,7 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/sleep"
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
 )
 
@@ -65,20 +66,7 @@ type functions struct {
 
 // Specs returns the functions, for every switch family.
 func Specs() []*action.Spec {
-	return (&functions{connect: snmpclient.Open, wait: sleep}).specs()
-}
-
-// sleep waits for interval or until ctx ends.
-func sleep(ctx context.Context, interval time.Duration) error {
-	timer := time.NewTimer(interval)
-	defer timer.Stop()
-
-	select {
-	case <-ctx.Done():
-		return fmt.Errorf("wait: %w", ctx.Err())
-	case <-timer.C:
-		return nil
-	}
+	return (&functions{connect: snmpclient.Open, wait: sleep.For}).specs()
 }
 
 func (f *functions) specs() []*action.Spec {

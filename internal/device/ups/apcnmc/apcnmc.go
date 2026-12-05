@@ -164,18 +164,6 @@ func seconds(value int, fallback time.Duration) time.Duration {
 	return time.Duration(value) * time.Second
 }
 
-func pause(ctx context.Context, wait time.Duration) error {
-	timer := time.NewTimer(wait)
-	defer timer.Stop()
-
-	select {
-	case <-timer.C:
-		return nil
-	case <-ctx.Done():
-		return fmt.Errorf("pause: %w", ctx.Err())
-	}
-}
-
 // moduleVersion matches the module lines of the system page, such as "Bootmon: bootmon:v1.0.9".
 var moduleVersion = regexp.MustCompile(`(?m)^\s*(Bootmon|AOS|App):\s+(\S+)`)
 

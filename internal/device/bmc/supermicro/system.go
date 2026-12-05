@@ -17,6 +17,7 @@ import (
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/device/uniform"
+	"github.com/inode64/netbrida/internal/sleep"
 )
 
 // The server side of the BMC: its event log, power, identify light and clock, all by Redfish.
@@ -504,7 +505,7 @@ func (r *redfish) powerCycle(ctx context.Context, req *action.Request, current *
 		if err == nil {
 			req.Printf("%s %s: PowerCycle requested", time.Now().Format(time.TimeOnly), req.Name)
 
-			err = pause(ctx, wait.gap)
+			err = sleep.For(ctx, wait.gap)
 		}
 
 		if err != nil {
@@ -523,7 +524,7 @@ func (r *redfish) powerCycle(ctx context.Context, req *action.Request, current *
 
 	err := r.reset(ctx, req, current, powerOff, wait.force, wait.poll, "ForceOff")
 	if err == nil {
-		err = pause(ctx, wait.gap)
+		err = sleep.For(ctx, wait.gap)
 	}
 
 	if err != nil {
@@ -566,7 +567,7 @@ func (r *redfish) reset(ctx context.Context, req *action.Request, current *syste
 			return fmt.Errorf("%w: still %s %s after %s", errPowerState, after.PowerState, kind, limit)
 		}
 
-		err = pause(ctx, poll)
+		err = sleep.For(ctx, poll)
 		if err != nil {
 			return err
 		}

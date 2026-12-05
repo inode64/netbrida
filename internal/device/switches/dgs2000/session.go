@@ -14,6 +14,7 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/device/switches"
+	"github.com/inode64/netbrida/internal/sleep"
 	"github.com/inode64/netbrida/internal/transport/web"
 )
 
@@ -127,7 +128,7 @@ func (s *Session) Save(ctx context.Context) error {
 	}
 
 	for range saveChecks {
-		err = switches.Pause(ctx, savePoll)
+		err = sleep.For(ctx, savePoll)
 		if err != nil {
 			return err
 		}

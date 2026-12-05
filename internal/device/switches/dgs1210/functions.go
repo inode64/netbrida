@@ -14,6 +14,7 @@ import (
 	"github.com/inode64/netbrida/internal/device/reach"
 	"github.com/inode64/netbrida/internal/device/switches"
 	"github.com/inode64/netbrida/internal/device/uniform"
+	"github.com/inode64/netbrida/internal/sleep"
 	"github.com/inode64/netbrida/internal/transport/web"
 )
 
@@ -300,7 +301,7 @@ func setTime(ctx context.Context, req *action.Request) error {
 
 		err = session.setName(ctx, req, req.Args.String("name"))
 		if err == nil {
-			err = switches.Pause(ctx, settlePause)
+			err = sleep.For(ctx, settlePause)
 		}
 
 		if err == nil {
@@ -459,7 +460,7 @@ func showImagesAfter(ctx context.Context, req *action.Request) error {
 
 	for attempt := range loginAttempts {
 		if attempt > 0 {
-			err = switches.Pause(ctx, loginRetry)
+			err = sleep.For(ctx, loginRetry)
 			if err != nil {
 				return err
 			}
@@ -679,7 +680,7 @@ func (s *Session) follow(ctx context.Context, req *action.Request, gambit string
 			return fmt.Errorf("%w: no upgrade result in %s", switches.ErrUnexpected, uploadTimeout)
 		}
 
-		err = switches.Pause(ctx, statusEvery)
+		err = sleep.For(ctx, statusEvery)
 		if err != nil {
 			return err
 		}

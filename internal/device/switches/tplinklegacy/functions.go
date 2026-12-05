@@ -12,6 +12,7 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/device/switches"
+	"github.com/inode64/netbrida/internal/sleep"
 	"github.com/inode64/netbrida/internal/transport/web"
 )
 
@@ -248,7 +249,7 @@ func (s *Session) setTime(ctx context.Context, req *action.Request, server strin
 	}
 
 	if err == nil {
-		err = switches.Pause(ctx, settlePause)
+		err = sleep.For(ctx, settlePause)
 	}
 
 	if err == nil {
@@ -474,7 +475,7 @@ func waitVersion(ctx context.Context, req *action.Request, before string) error 
 			return fmt.Errorf("%w: the version did not change in %s", switches.ErrUnexpected, uploadTimeout)
 		}
 
-		err := switches.Pause(ctx, versionPoll)
+		err := sleep.For(ctx, versionPoll)
 		if err != nil {
 			return err
 		}

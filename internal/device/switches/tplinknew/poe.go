@@ -9,6 +9,7 @@ import (
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/device/switches"
+	"github.com/inode64/netbrida/internal/sleep"
 )
 
 const (
@@ -117,7 +118,7 @@ func (c *CLI) cycle(ctx context.Context, session *session, port, name string, of
 
 	c.req.Printf("%s: %s: PoE off for %s", c.req.Name, name, off)
 
-	err := pause(ctx, off)
+	err := sleep.For(ctx, off)
 	if err != nil {
 		// The run was cancelled, but the device must not stay without power.
 		var cancel context.CancelFunc
@@ -163,16 +164,4 @@ func poeEnabled(output, name string) error {
 
 	return fmt.Errorf("%w: cannot tell from the console whether PoE is enabled on %s; nothing changed: %s",
 		switches.ErrUnexpected, name, tail(output))
-}
-
-func pause(ctx context.Context, wait time.Duration) error {
-	timer := time.NewTimer(wait)
-	defer timer.Stop()
-
-	select {
-	case <-timer.C:
-		return nil
-	case <-ctx.Done():
-		return fmt.Errorf("pause: %w", ctx.Err())
-	}
 }

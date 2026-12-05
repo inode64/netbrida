@@ -19,6 +19,7 @@ import (
 	"github.com/inode64/netbrida/internal/device/bmc"
 	"github.com/inode64/netbrida/internal/device/passwd"
 	"github.com/inode64/netbrida/internal/device/uniform"
+	"github.com/inode64/netbrida/internal/sleep"
 	"github.com/inode64/netbrida/internal/transport/web"
 )
 
@@ -292,7 +293,7 @@ func name(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	err = pause(ctx, settlePause)
+	err = sleep.For(ctx, settlePause)
 	if err != nil {
 		return err
 	}
@@ -316,7 +317,7 @@ func name(ctx context.Context, req *action.Request) error {
 			return fmt.Errorf("%s does not answer by Redfish after %s: %w", req.Name, renameLimit, readErr)
 		}
 
-		err = pause(ctx, redfishRetry)
+		err = sleep.For(ctx, redfishRetry)
 		if err != nil {
 			return err
 		}
@@ -427,15 +428,3 @@ func brief(text string, limit int) string {
 }
 
 var newlines = regexp.MustCompile(`[\r\n]+`)
-
-func pause(ctx context.Context, wait time.Duration) error {
-	timer := time.NewTimer(wait)
-	defer timer.Stop()
-
-	select {
-	case <-timer.C:
-		return nil
-	case <-ctx.Done():
-		return fmt.Errorf("pause: %w", ctx.Err())
-	}
-}

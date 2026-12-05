@@ -16,6 +16,7 @@ import (
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/device/passwd"
 	"github.com/inode64/netbrida/internal/device/uniform"
+	"github.com/inode64/netbrida/internal/sleep"
 )
 
 const (
@@ -400,7 +401,7 @@ func (h *host) reboot(ctx context.Context) error {
 func (h *host) waitBack(ctx context.Context) error {
 	start := time.Now()
 
-	err := pause(ctx, h.firstPause)
+	err := sleep.For(ctx, h.firstPause)
 
 	for err == nil {
 		probeErr := h.probe(ctx, start)
@@ -418,7 +419,7 @@ func (h *host) waitBack(ctx context.Context) error {
 			return fmt.Errorf("%w: %s has not restarted after %s: %w", errUnexpected, h.req.Name, h.limit, probeErr)
 		}
 
-		err = pause(ctx, h.retry)
+		err = sleep.For(ctx, h.retry)
 	}
 
 	return err
@@ -557,16 +558,4 @@ func passwordScript(user, hash string) string {
 		`sed -i 's|^users\.'"$n"'\.password=.*|users.'"$n"'.password=` + hash + `|' $f || exit 1` + "\n" +
 		`sed -i 's|^` + pattern + `:[^:]*:|` + user + `:` + hash + `:|' $p || exit 1` + "\n" +
 		"echo changed\n"
-}
-
-func pause(ctx context.Context, wait time.Duration) error {
-	timer := time.NewTimer(wait)
-	defer timer.Stop()
-
-	select {
-	case <-timer.C:
-		return nil
-	case <-ctx.Done():
-		return fmt.Errorf("pause: %w", ctx.Err())
-	}
 }

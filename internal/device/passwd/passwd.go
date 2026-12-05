@@ -17,6 +17,7 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/sleep"
 )
 
 const (
@@ -110,7 +111,7 @@ func Change(ctx context.Context, req *action.Request, device Device) error {
 		req.Printf("%s: logout after the change failed: %v", req.Name, logoutErr)
 	}
 
-	err = pause(ctx)
+	err = sleep.For(ctx, retryPause)
 	if err != nil {
 		return err
 	}
@@ -160,7 +161,7 @@ func loginEither(ctx context.Context, req *action.Request, device Device, curren
 	req.Printf("%s: the configured password is refused; trying the new one", req.Name)
 
 	// A pause keeps devices that count failures from locking the account.
-	err = pause(ctx)
+	err = sleep.For(ctx, retryPause)
 	if err != nil {
 		return nil, "", err
 	}
@@ -278,16 +279,4 @@ func pending(file string, req *action.Request, add bool) error {
 	}
 
 	return nil
-}
-
-func pause(ctx context.Context) error {
-	timer := time.NewTimer(retryPause)
-	defer timer.Stop()
-
-	select {
-	case <-timer.C:
-		return nil
-	case <-ctx.Done():
-		return fmt.Errorf("interrupted: %w", ctx.Err())
-	}
 }

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/inode64/netbrida/internal/sleep"
 )
 
 // Telnet commands and options (RFC 854, 857 and 858).
@@ -306,7 +308,7 @@ func Session(ctx context.Context, host string, options *SessionOptions) (string,
 			wait = waits[index]
 		}
 
-		err = sleep(ctx, wait)
+		err = sleep.For(ctx, wait)
 		if err != nil {
 			break
 		}
@@ -322,7 +324,7 @@ func Session(ctx context.Context, host string, options *SessionOptions) (string,
 	}
 
 	if err == nil {
-		err = sleep(ctx, closePause)
+		err = sleep.For(ctx, closePause)
 	}
 
 	transcript := console.Drain()
@@ -339,15 +341,3 @@ const (
 	loginPause = 2 * time.Second
 	closePause = 2 * time.Second
 )
-
-func sleep(ctx context.Context, wait time.Duration) error {
-	timer := time.NewTimer(wait)
-	defer timer.Stop()
-
-	select {
-	case <-timer.C:
-		return nil
-	case <-ctx.Done():
-		return fmt.Errorf("console session: %w", ctx.Err())
-	}
-}

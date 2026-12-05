@@ -11,6 +11,7 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/sleep"
 	"github.com/inode64/netbrida/internal/transport/ftpclient"
 )
 
@@ -175,7 +176,7 @@ func waitFTP(ctx context.Context, req *action.Request) error {
 
 	start := time.Now()
 
-	err = pause(ctx, rebootPause)
+	err = sleep.For(ctx, rebootPause)
 
 	for err == nil {
 		if probeFTP(ctx, req, password) {
@@ -188,7 +189,7 @@ func waitFTP(ctx context.Context, req *action.Request) error {
 			return fmt.Errorf("%w: %s is not back after %s", errUnexpected, req.Name, backLimit)
 		}
 
-		err = pause(ctx, ftpRetry)
+		err = sleep.For(ctx, ftpRetry)
 	}
 
 	return err

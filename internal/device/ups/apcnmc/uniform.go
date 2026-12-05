@@ -13,6 +13,7 @@ import (
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/device/passwd"
 	"github.com/inode64/netbrida/internal/device/uniform"
+	"github.com/inode64/netbrida/internal/sleep"
 )
 
 const (
@@ -304,7 +305,7 @@ func (c *card) reboot(ctx context.Context) error {
 func (c *card) waitBack(ctx context.Context) error {
 	start := time.Now()
 
-	err := pause(ctx, c.firstPause)
+	err := sleep.For(ctx, c.firstPause)
 
 	for err == nil {
 		transcript, loginErr := c.run(ctx, commandSystem)
@@ -326,7 +327,7 @@ func (c *card) waitBack(ctx context.Context) error {
 			return fmt.Errorf("%w: %s has not restarted after %s: %w", errUnexpected, c.req.Name, c.limit, loginErr)
 		}
 
-		err = pause(ctx, c.retry)
+		err = sleep.For(ctx, c.retry)
 	}
 
 	return err

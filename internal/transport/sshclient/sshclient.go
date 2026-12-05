@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"github.com/inode64/netbrida/internal/sleep"
 )
 
 const (
@@ -175,7 +177,7 @@ func (c *Client) Shell(ctx context.Context, commands []string, initial, pause ti
 		return "", fmt.Errorf("ssh shell: %w", err)
 	}
 
-	err = sleep(ctx, initial)
+	err = sleep.For(ctx, initial)
 
 	for _, command := range commands {
 		if err != nil {
@@ -184,12 +186,12 @@ func (c *Client) Shell(ctx context.Context, commands []string, initial, pause ti
 
 		_, err = io.WriteString(stdin, command+"\r\n")
 		if err == nil {
-			err = sleep(ctx, pause)
+			err = sleep.For(ctx, pause)
 		}
 	}
 
 	if err == nil {
-		err = sleep(ctx, closePause)
+		err = sleep.For(ctx, closePause)
 	}
 
 	return strings.ReplaceAll(output.String(), "\r", ""), err
@@ -370,18 +372,6 @@ func quote(text string) string {
 	}
 
 	return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'"
-}
-
-func sleep(ctx context.Context, wait time.Duration) error {
-	timer := time.NewTimer(wait)
-	defer timer.Stop()
-
-	select {
-	case <-timer.C:
-		return nil
-	case <-ctx.Done():
-		return fmt.Errorf("ssh session: %w", ctx.Err())
-	}
 }
 
 // buffer is a bytes.Buffer safe for the concurrent writes of stdout and stderr.

@@ -13,6 +13,7 @@ import (
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/device/reach"
+	"github.com/inode64/netbrida/internal/sleep"
 	"github.com/inode64/netbrida/internal/transport/web"
 )
 
@@ -323,7 +324,7 @@ func report(ctx context.Context, req *action.Request) error {
 
 	for attempt := range redfishTries {
 		if attempt > 0 {
-			err = pause(ctx, redfishWait)
+			err = sleep.For(ctx, redfishWait)
 			if err != nil {
 				return err
 			}

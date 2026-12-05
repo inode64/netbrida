@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/inode64/netbrida/internal/sleep"
 )
 
 // Step is one exchange of a dialog: wait for Pattern, then send Send; NoSend only waits.
@@ -102,7 +104,7 @@ func RunDialog(ctx context.Context, host, eol string, steps []Step, out io.Write
 
 	err = play(ctx, console, steps, out)
 	if err == nil {
-		err = sleep(ctx, time.Second)
+		err = sleep.For(ctx, time.Second)
 	}
 
 	writeErr := emit(out, console.Drain())
@@ -135,7 +137,7 @@ func play(ctx context.Context, console *Conn, steps []Step, out io.Writer) error
 			continue
 		}
 
-		err = sleep(ctx, sendPause)
+		err = sleep.For(ctx, sendPause)
 		if err != nil {
 			return err
 		}

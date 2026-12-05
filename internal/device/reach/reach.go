@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/sleep"
 )
 
 const (
@@ -87,14 +88,9 @@ func wait(ctx context.Context, host, port string, limit time.Duration, up bool) 
 			return elapsed, fmt.Errorf("%w: %s after %s", ErrTimeout, host, elapsed.Round(time.Second))
 		}
 
-		timer := time.NewTimer(probeEvery)
-
-		select {
-		case <-timer.C:
-		case <-ctx.Done():
-			timer.Stop()
-
-			return time.Since(start), fmt.Errorf("wait for %s: %w", host, ctx.Err())
+		err := sleep.For(ctx, probeEvery)
+		if err != nil {
+			return time.Since(start), fmt.Errorf("wait for %s: %w", host, err)
 		}
 	}
 
