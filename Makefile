@@ -35,12 +35,13 @@ endef
 .PHONY: check tools lint-config lint nilaway vuln retracted modules build test test-stress fmt yaml markdown fuzz
 .PHONY: check-static check-security tools-go tools-python tools-node
 .PHONY: fmt-check deadcode lint-shell lint-workflows secrets secrets-staged secrets-history vuln-binaries publication-check
+.PHONY: privacy-check
 
 check: check-static check-security build test
 
 check-static: lint-config modules fmt-check lint nilaway deadcode lint-shell lint-workflows yaml markdown
 
-check-security: publication-check vuln retracted vuln-binaries secrets secrets-staged secrets-history
+check-security: publication-check privacy-check vuln retracted vuln-binaries secrets secrets-staged secrets-history
 
 tools: tools-go tools-python tools-node
 
@@ -128,6 +129,14 @@ publication-check:
 			printf '%s\n' 'Private files or generated artifacts are staged or tracked:' "$$paths" >&2; \
 			exit 1; \
 		fi
+
+# The repository is public: no file may name a host, client or address of the operator's fleet. The scan has to
+# know the fleet, so it lives in the operator's private repository next to this checkout, which also installs it as a
+# pre-push hook; without it, as in CI, the scan is skipped.
+PRIVACY_CHECK ?= ../herramientas-proyectos/comprobar-privacidad.py
+privacy-check:
+	@if [ -f "$(PRIVACY_CHECK)" ]; then $(PYTHON) "$(PRIVACY_CHECK)" .; \
+		else echo "privacy-check: no $(PRIVACY_CHECK); fleet-name scan skipped"; fi
 
 build:
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags '$(LDFLAGS)' -o "$(BUILD_DIR)/netbrida" ./cmd/netbrida
