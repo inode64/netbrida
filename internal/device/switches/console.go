@@ -11,7 +11,7 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
-	"github.com/inode64/netbrida/internal/transport/sshclient"
+	"github.com/inode64/netbrida/internal/device/uniform"
 	"github.com/inode64/netbrida/internal/transport/telnet"
 )
 
@@ -20,16 +20,11 @@ const (
 	loginWait      = 3 * time.Second
 	consoleTimeout = 180 * time.Second
 	dialogMaxSize  = 64 << 10
-	viaTelnet      = "telnet"
-	viaSSH         = "ssh"
 )
 
 // hiddenArgument hides what follows password, secret or passwd in a console transcript, such as the
 // passwords of a configuration listing.
 var hiddenArgument = regexp.MustCompile(`(?i)((?:password|secret|passwd)\s+(?:\d\s+)?)\S+`)
-
-// terminalControl matches the escape sequences consoles send to clear and move around the screen.
-var terminalControl = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
 
 func consoleSpec() *action.Spec {
 	return &action.Spec{
@@ -37,26 +32,13 @@ func consoleSpec() *action.Spec {
 		Summary: "Log in to the console by telnet or SSH and send each command with a pause; shows the " +
 			"transcript with passwords hidden. A command @PASSWORD@ sends the password, for consoles that " +
 			"ask for it again. Some consoles end without an exit status: judge the result by the transcript.",
-		Params: []action.Param{
-			{Name: "commands", Description: "Commands, one per line.", Type: action.Lines, Required: true},
-			{Name: "via", Description: "telnet (default) or ssh.", Type: action.String, Required: false},
-			{
-				Name:        "pause",
-				Description: "Seconds after each command (default 2).",
-				Type:        action.Integer,
-				Required:    false,
-			},
-			{
-				Name: "timeout", Description: "Seconds for the whole session (default 180).",
-				Type: action.Integer, Required: false,
-			},
-		},
+		Params: uniform.ConsoleParams(defaultPause, consoleTimeout),
 	}
 }
 
 func console(ctx context.Context, req *action.Request) error {
-	transcript, err := run(ctx, req, req.Args.Lines("commands"), req.Args.String("via"),
-		seconds(req.Args.Int("pause"), defaultPause), seconds(req.Args.Int("timeout"), consoleTimeout))
+	transcript, err := run(ctx, req, req.Args.Lines("commands"), req.Args.String(uniform.ParamVia),
+		uniform.Seconds(req.Args.Int("pause"), defaultPause), uniform.Seconds(req.Args.Int("timeout"), consoleTimeout))
 
 	_, writeErr := req.Write([]byte(hiddenArgument.ReplaceAllString(transcript, "$1<HIDDEN>")))
 
@@ -79,56 +61,9 @@ func Transcript(ctx context.Context, req *action.Request, commands []string, via
 func run(ctx context.Context, req *action.Request, commands []string, via string, pause, timeout time.Duration) (
 	string, error,
 ) {
-	password, err := req.Password()
-	if err != nil {
-		return "", err
-	}
-
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-
-	defer cancel()
-
-	var transcript string
-
-	switch via {
-	case "", viaTelnet:
-		transcript, err = telnet.Session(ctx, req.Address(), &telnet.SessionOptions{
-			User: req.User(), Password: password, EOL: EOL(req), Commands: commands,
-			LoginWait: loginWait, Pause: pause, Timeout: timeout,
-		})
-	case viaSSH:
-		transcript, err = shell(ctx, req, password, commands, pause)
-	default:
-		return "", fmt.Errorf("%w: via must be telnet or ssh, not %q", action.ErrArguments, via)
-	}
-
-	return terminalControl.ReplaceAllString(transcript, ""), err
-}
-
-func shell(ctx context.Context, req *action.Request, password string, commands []string, pause time.Duration) (
-	string, error,
-) {
-	client, err := sshclient.Dial(ctx, req.Address(), SSHOptions(req, req.User(), password))
-	if err != nil {
-		return "", err
-	}
-
-	transcript, err := client.Shell(ctx, commands, loginWait, pause)
-
-	closeErr := client.Close()
-	if err == nil {
-		err = closeErr
-	}
-
-	return transcript, err
-}
-
-// SSHOptions are the SSH credentials and algorithm overrides of the device.
-func SSHOptions(req *action.Request, user, password string) *sshclient.Options {
-	return &sshclient.Options{
-		User: user, Password: password, HostKeyAlgorithms: req.Device.SSH.HostKeyAlgorithms,
-		KeyExchanges: req.Device.SSH.KeyExchanges, Ciphers: req.Device.SSH.Ciphers,
-	}
+	return uniform.Console(ctx, req, commands, &uniform.ConsoleOptions{
+		Via: via, EOL: EOL(req), LoginWait: loginWait, Pause: pause, Timeout: timeout,
+	})
 }
 
 // EOL is the telnet line ending of the device: its configuration, else its family's, else LF.
@@ -143,14 +78,6 @@ func familyEOL(family string) string {
 	default:
 		return "\n"
 	}
-}
-
-func seconds(value int, fallback time.Duration) time.Duration {
-	if value <= 0 {
-		return fallback
-	}
-
-	return time.Duration(value) * time.Second
 }
 
 func dialogSpec() *action.Spec {

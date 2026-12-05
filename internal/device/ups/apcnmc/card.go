@@ -14,6 +14,7 @@ import (
 	"github.com/inode64/netbrida/internal/transport/sshclient"
 
 	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/device/uniform"
 	"github.com/inode64/netbrida/internal/transport/telnet"
 )
 
@@ -101,7 +102,8 @@ func (c *card) realConsole(ctx context.Context, password string, commands []stri
 }
 
 func (c *card) sshConsole(ctx context.Context, password string, commands []string) (string, error) {
-	transcript, err := shell(ctx, c.req, password, slices.Concat(commands, []string{commandExit}), defaultPause)
+	transcript, err := uniform.Shell(ctx, c.req, password, slices.Concat(commands, []string{commandExit}), loginWait,
+		defaultPause)
 	if errors.Is(err, sshclient.ErrAuth) {
 		return "", fmt.Errorf("%w: %w", errRefused, err)
 	}
@@ -185,7 +187,7 @@ func promptSession(ctx context.Context, conn line, user, password string, comman
 }
 
 func clean(text string) string {
-	return terminalControl.ReplaceAllString(strings.ReplaceAll(text, "\r", ""), "")
+	return uniform.WithoutTerminalControl(strings.ReplaceAll(text, "\r", ""))
 }
 
 // reachable reports whether the card accepts a TCP connection on port.

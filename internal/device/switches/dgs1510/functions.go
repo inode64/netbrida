@@ -10,7 +10,7 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/device/switches"
-	"github.com/inode64/netbrida/internal/transport/telnet"
+	"github.com/inode64/netbrida/internal/device/uniform"
 )
 
 const (
@@ -23,10 +23,9 @@ const (
 )
 
 var (
-	terminalControl = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
-	address         = regexp.MustCompile(`^\d+(\.\d+){3}$`)
-	consoleWord     = regexp.MustCompile(`^[\x21-\x7e]+$`)
-	shownLines      = regexp.MustCompile(
+	address     = regexp.MustCompile(`^\d+(\.\d+){3}$`)
+	consoleWord = regexp.MustCompile(`^[\x21-\x7e]+$`)
+	shownLines  = regexp.MustCompile(
 		`ERROR|Invalid|Incomplete|Done|^\d+(\.\d+){3} |Current Time|Time Zone|Daylight|Recurring`,
 	)
 	failedLines = regexp.MustCompile(`ERROR|Invalid|Incomplete`)
@@ -119,16 +118,8 @@ func Commands(current []string, server, name string) []string {
 
 // console sends commands with pause after each and returns the transcript without terminal control codes.
 func console(ctx context.Context, req *action.Request, commands []string, pause time.Duration) (string, error) {
-	password, err := req.Password()
-	if err != nil {
-		return "", err
-	}
-
-	transcript, err := telnet.Session(ctx, req.Address(), &telnet.SessionOptions{
-		User: req.User(), Password: password, EOL: switches.EOL(req), Commands: commands,
-		LoginWait: loginWait, Pause: pause,
+	return uniform.Console(ctx, req, commands, &uniform.ConsoleOptions{
+		Via: uniform.ViaTelnet, EOL: switches.EOL(req), LoginWait: loginWait, Pause: pause,
 		Timeout: sessionMargin + time.Duration(len(commands))*pause,
 	})
-
-	return terminalControl.ReplaceAllString(transcript, ""), err
 }

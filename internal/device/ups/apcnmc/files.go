@@ -13,6 +13,7 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/device/uniform"
 	"github.com/inode64/netbrida/internal/transport/ftpclient"
 	"github.com/inode64/netbrida/internal/transport/sshclient"
 )
@@ -202,7 +203,7 @@ func dialSSH(ctx context.Context, req *action.Request) (*sshclient.Client, error
 		return nil, err
 	}
 
-	client, err := sshclient.Dial(ctx, req.Address(), sshOptions(req, password))
+	client, err := sshclient.Dial(ctx, req.Address(), uniform.SSHOptions(req, req.User(), password))
 	if err != nil {
 		return nil, err
 	}

@@ -12,22 +12,17 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/device/uniform"
 	"github.com/inode64/netbrida/internal/device/ups"
-	"github.com/inode64/netbrida/internal/transport/sshclient"
 	"github.com/inode64/netbrida/internal/transport/telnet"
 )
 
 const (
-	paramVia       = "via"
-	viaTelnet      = "telnet"
-	viaSSH         = "ssh"
+	paramVia       = uniform.ParamVia
 	defaultPause   = 2 * time.Second
 	loginWait      = 4 * time.Second
 	consoleTimeout = 120 * time.Second
 )
-
-// terminalControl matches the escape sequences consoles send to clear and move around the screen.
-var terminalControl = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
 
 // Specs returns the APC network management card functions.
 func Specs() []*action.Spec {
@@ -41,18 +36,7 @@ func Specs() []*action.Spec {
 			Level:    config.LevelAdmin,
 			Summary: "Log in to the card console by telnet or SSH and send each command with a pause; shows " +
 				"the transcript with the password hidden.",
-			Params: []action.Param{
-				{Name: "commands", Description: "Commands, one per line.", Type: action.Lines, Required: true},
-				viaConsole(),
-				{
-					Name: "pause", Description: "Seconds after each command (default 2).",
-					Type: action.Integer, Required: false,
-				},
-				{
-					Name: "timeout", Description: "Seconds for the whole session (default 120).",
-					Type: action.Integer, Required: false,
-				},
-			},
+			Params: uniform.ConsoleParams(defaultPause, consoleTimeout),
 		},
 		{
 			Run: info, Kind: config.KindUPS, Name: "info", Families: families(), Change: nil, Level: config.LevelRead,
@@ -75,7 +59,7 @@ func viaConsole() action.Param {
 
 func consoleRun(ctx context.Context, req *action.Request) error {
 	transcript, err := session(ctx, req, req.Args.Lines("commands"),
-		seconds(req.Args.Int("pause"), defaultPause), seconds(req.Args.Int("timeout"), consoleTimeout))
+		uniform.Seconds(req.Args.Int("pause"), defaultPause), uniform.Seconds(req.Args.Int("timeout"), consoleTimeout))
 
 	_, writeErr := req.Write([]byte(transcript))
 
@@ -103,65 +87,12 @@ func info(ctx context.Context, req *action.Request) error {
 func session(ctx context.Context, req *action.Request, commands []string, pause, timeout time.Duration) (
 	string, error,
 ) {
-	password, err := req.Password()
-	if err != nil {
-		return "", err
-	}
-
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
-	var transcript string
-
-	switch via := req.Args.String(paramVia); via {
-	case "", viaTelnet:
-		// The telnet console wants CR alone: with CR LF, the LF becomes part of the next field, such as a
-		// four-character password "apc\n".
-		transcript, err = telnet.Session(ctx, req.Address(), &telnet.SessionOptions{
-			User: req.User(), Password: password, EOL: telnet.EOL(req.Device.Telnet.EOL, "\r"),
-			Commands: commands, LoginWait: loginWait, Pause: pause, Timeout: timeout,
-		})
-	case viaSSH:
-		transcript, err = shell(ctx, req, password, commands, pause)
-	default:
-		return "", fmt.Errorf("%w: via must be telnet or ssh, not %q", action.ErrArguments, via)
-	}
-
-	return terminalControl.ReplaceAllString(transcript, ""), err
-}
-
-func shell(ctx context.Context, req *action.Request, password string, commands []string, pause time.Duration) (
-	string, error,
-) {
-	client, err := sshclient.Dial(ctx, req.Address(), sshOptions(req, password))
-	if err != nil {
-		return "", err
-	}
-
-	transcript, err := client.Shell(ctx, commands, loginWait, pause)
-
-	closeErr := client.Close()
-	if err == nil {
-		err = closeErr
-	}
-
-	return transcript, err
-}
-
-// sshOptions are the credentials of the card and the algorithm overrides of its configuration.
-func sshOptions(req *action.Request, password string) *sshclient.Options {
-	return &sshclient.Options{
-		User: req.User(), Password: password, HostKeyAlgorithms: req.Device.SSH.HostKeyAlgorithms,
-		KeyExchanges: req.Device.SSH.KeyExchanges, Ciphers: req.Device.SSH.Ciphers,
-	}
-}
-
-func seconds(value int, fallback time.Duration) time.Duration {
-	if value <= 0 {
-		return fallback
-	}
-
-	return time.Duration(value) * time.Second
+	// The telnet console wants CR alone: with CR LF, the LF becomes part of the next field, such as a
+	// four-character password "apc\n".
+	return uniform.Console(ctx, req, commands, &uniform.ConsoleOptions{
+		Via: req.Args.String(paramVia), EOL: telnet.EOL(req.Device.Telnet.EOL, "\r"),
+		LoginWait: loginWait, Pause: pause, Timeout: timeout,
+	})
 }
 
 // moduleVersion matches the module lines of the system page, such as "Bootmon: bootmon:v1.0.9".

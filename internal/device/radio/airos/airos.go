@@ -16,6 +16,7 @@ import (
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/device/radio"
+	"github.com/inode64/netbrida/internal/device/uniform"
 	"github.com/inode64/netbrida/internal/transport/sshclient"
 )
 
@@ -168,10 +169,7 @@ type sshSession struct {
 }
 
 func dialSSH(ctx context.Context, req *action.Request, password string) (*sshSession, error) {
-	client, err := sshclient.Dial(ctx, req.Address(), &sshclient.Options{
-		User: req.User(), Password: password, HostKeyAlgorithms: req.Device.SSH.HostKeyAlgorithms,
-		KeyExchanges: req.Device.SSH.KeyExchanges, Ciphers: req.Device.SSH.Ciphers,
-	})
+	client, err := sshclient.Dial(ctx, req.Address(), uniform.SSHOptions(req, req.User(), password))
 	if errors.Is(err, sshclient.ErrAuth) {
 		return nil, fmt.Errorf("%w: %w", errRefused, err)
 	}

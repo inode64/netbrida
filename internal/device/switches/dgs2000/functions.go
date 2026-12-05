@@ -11,7 +11,7 @@ import (
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/device/switches"
-	"github.com/inode64/netbrida/internal/transport/telnet"
+	"github.com/inode64/netbrida/internal/device/uniform"
 )
 
 const (
@@ -27,10 +27,9 @@ const (
 )
 
 var (
-	terminalControl = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
-	consoleWord     = regexp.MustCompile(`^[\x21-\x7e]+$`)
-	shownLines      = regexp.MustCompile(`(?:^Command:)|Success|Fail|rror`)
-	failedLines     = regexp.MustCompile(`Fail|rror`)
+	consoleWord = regexp.MustCompile(`^[\x21-\x7e]+$`)
+	shownLines  = regexp.MustCompile(`(?:^Command:)|Success|Fail|rror`)
+	failedLines = regexp.MustCompile(`Fail|rror`)
 )
 
 // Specs returns the DGS-2000 functions.
@@ -154,18 +153,10 @@ func Commands(server, name string) []string {
 
 // console sends commands with a pause after each and returns the transcript without terminal control codes.
 func console(ctx context.Context, req *action.Request, commands []string) (string, error) {
-	password, err := req.Password()
-	if err != nil {
-		return "", err
-	}
-
-	transcript, err := telnet.Session(ctx, req.Address(), &telnet.SessionOptions{
-		User: req.User(), Password: password, EOL: switches.EOL(req), Commands: commands,
-		LoginWait: loginWait, Pause: consolePause,
+	return uniform.Console(ctx, req, commands, &uniform.ConsoleOptions{
+		Via: uniform.ViaTelnet, EOL: switches.EOL(req), LoginWait: loginWait, Pause: consolePause,
 		Timeout: sessionMargin + time.Duration(len(commands))*consolePause,
 	})
-
-	return terminalControl.ReplaceAllString(transcript, ""), err
 }
 
 // rpcGet reads each template with CommonGet.
