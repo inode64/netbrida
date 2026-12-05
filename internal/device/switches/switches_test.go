@@ -16,6 +16,11 @@ func TestDetectRecognizesEachLoginPage(t *testing.T) {
 	for _, test := range []struct {
 		page, server, want string
 	}{
+		// A TP-Link router or access point, such as the one that passed for a switch on a real network.
+		{
+			page:   `<script src="js/su/su.js"></script><form id="form-login" method="post" action="/cgi-bin/luci">`,
+			server: "TP-LINK HTTPD/1.0", want: switches.Unknown,
+		},
 		{page: `<frame src="/logon/LogonRpm.htm">`, server: "", want: switches.TPLinkLegacy},
 		{page: `<frame src="frames/Menu.htm">`, server: "", want: switches.TPLinkLegacy},
 		{page: `<script src="js/su/su.js"></script>`, server: "", want: switches.TPLinkNew},
@@ -26,7 +31,7 @@ func TestDetectRecognizesEachLoginPage(t *testing.T) {
 		{page: `<html>login</html>`, server: "Management Switch Web Server 0.01", want: switches.DGS1510},
 		{page: `<html>printer</html>`, server: "", want: switches.Unknown},
 	} {
-		t.Run(test.want, func(t *testing.T) {
+		t.Run(test.want+" "+test.server, func(t *testing.T) {
 			t.Parallel()
 
 			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {

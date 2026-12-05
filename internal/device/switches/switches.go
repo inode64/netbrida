@@ -181,7 +181,9 @@ func classify(ctx context.Context, session *web.Session, page string) string {
 	// With a session already open from this address the root serves the frameset, not the login.
 	case containsAny(page, "/logon/LogonRpm.htm", "/userRpm/Menu.htm", `"frames/Menu.htm"`):
 		return TPLinkLegacy
-	case strings.Contains(page, "js/su/su.js"):
+	// TP-Link routers and access points share the su.js web of the new switches, but log in through LuCI,
+	// which no switch uses.
+	case strings.Contains(page, "js/su/su.js") && !strings.Contains(page, "/cgi-bin/luci"):
 		// Over HTTP, firmware 3.20.26 answers the login with "sessions full"; HTTPS works.
 		if !session.HTTPS() {
 			secure := web.New(session.Host())
