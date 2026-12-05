@@ -217,7 +217,7 @@ func (s *Session) Save(ctx context.Context) error {
 		return err
 	}
 
-	if !saveValue.MatchString(oneLine(response.Text())) {
+	if !saveValue.MatchString(switches.OneLine(response.Text())) {
 		return fmt.Errorf("%w: saving answers %s", switches.ErrUnexpected, switches.Brief(response.Text(), briefLength))
 	}
 
@@ -239,11 +239,7 @@ func (s *Session) Get(ctx context.Context, path string, fields web.Form) (string
 		return "", err
 	}
 
-	return oneLine(response.Text()), nil
-}
-
-func oneLine(text string) string {
-	return strings.NewReplacer("\r", "", "\n", "").Replace(text)
+	return switches.OneLine(response.Text()), nil
 }
 
 // with opens a session, runs work and logs out.

@@ -527,7 +527,7 @@ func (s *Session) restore(ctx context.Context, req *action.Request, name string,
 		return err
 	}
 
-	answered := oneLine(response.Text())
+	answered := switches.OneLine(response.Text())
 	req.Printf("%s: answer: %s", req.Name, strings.Join(answer.FindAllString(answered, answerParts), " "))
 
 	next := restoreNext

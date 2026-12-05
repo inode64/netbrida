@@ -300,7 +300,7 @@ func TestUserLevelRefusesMissingUsers(t *testing.T) {
 		"var userManageList = new Array(\r\n\"guest\", 0, 1);",
 		"var userManageList = new Array([1, \"admin\", \"Guest\", 1]);",
 	} {
-		_, _, err := userLevel(oneLine(page), "admin")
+		_, _, err := userLevel(switches.OneLine(page), "admin")
 		if !errors.Is(err, switches.ErrUnexpected) {
 			t.Fatalf("userLevel(%q) error = %v; want ErrUnexpected", page, err)
 		}

@@ -10,9 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"regexp"
-	"strings"
 	"time"
 
 	"github.com/inode64/netbrida/internal/action"
@@ -113,17 +111,9 @@ func (s *Session) Token() string { return s.tid }
 
 // Post sends body as the web does: JSON to path with the token of the session in the URL.
 func (s *Session) Post(ctx context.Context, path string, body []byte, options ...web.Option) (*web.Response, error) {
-	query := "_tid_=" + url.QueryEscape(s.tid) + "&usrLvl=" + url.QueryEscape(s.level)
+	token := web.Query(web.Values("_tid_", s.tid, "usrLvl", s.level))
 
-	return s.web.PostJSON(ctx, path+separator(path)+query, body, options...)
-}
-
-func separator(path string) string {
-	if strings.Contains(path, "?") {
-		return "&"
-	}
-
-	return "?"
+	return s.web.PostJSON(ctx, path, body, append([]web.Option{token}, options...)...)
 }
 
 // ChangePassword reads the users with load and sends the row of user with update. The switch returns the

@@ -183,7 +183,7 @@ var longHex = regexp.MustCompile(`[0-9A-F]{32,}`)
 
 // Brief returns the start of a device answer on one line, with session tokens hidden.
 func Brief(text string, limit int) string {
-	text = longHex.ReplaceAllString(oneLine(text), "<G>")
+	text = longHex.ReplaceAllString(OneLine(text), "<G>")
 	if len(text) > limit {
 		return text[:limit]
 	}
@@ -193,4 +193,5 @@ func Brief(text string, limit int) string {
 
 var newlines = regexp.MustCompile(`[\r\n]+`)
 
-func oneLine(text string) string { return newlines.ReplaceAllString(text, "") }
+// OneLine joins the lines of text, dropping every line break.
+func OneLine(text string) string { return newlines.ReplaceAllString(text, "") }

@@ -157,7 +157,7 @@ func TestUptimeReadsBothSystemPages(t *testing.T) {
 		}
 	}
 
-	system, err := systemOf(oneLine(testPage("system-info-t2600g.htm")))
+	system, err := systemOf(switches.OneLine(testPage("system-info-t2600g.htm")))
 	if err != nil || system != (uniform.System{
 		Name: "SW-ROWS", Model: "T2600G-28TS 2.0", Firmware: "2.0.0 Build 20170928 Rel.34921(s)",
 		Uptime: "43 day - 13 hour - 55 min - 58 sec",
@@ -381,7 +381,9 @@ func TestRestoreUploadsTheFormAndLoadsTheNextPage(t *testing.T) {
 func TestRestorePartsSendTheUnitOfTheT2600G(t *testing.T) {
 	t.Parallel()
 
-	page := oneLine("var unit = [\r\n1];\r\n<select id=\"unit_select\" name=\"unit\">" + testPage("restore.htm"))
+	page := switches.OneLine(
+		"var unit = [\r\n1];\r\n<select id=\"unit_select\" name=\"unit\">" + testPage("restore.htm"),
+	)
 	page = strings.ReplaceAll(page, `name="Upgrade"`, "")
 
 	parts := restoreParts(page, "sw1.cfg", []byte("config"), testTID)

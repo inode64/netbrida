@@ -130,19 +130,10 @@ func sendJSON(ctx context.Context, req *action.Request) error {
 			}
 
 			for line := range strings.SplitSeq(strings.ReplaceAll(response.Text(), "\r", ""), "\n") {
-				req.Printf("%s", cut(line, answerWidth))
+				req.Printf("%s", switches.Cut(line, answerWidth))
 			}
 		}
 
 		return nil
 	})
-}
-
-func cut(line string, width int) string {
-	runes := []rune(line)
-	if len(runes) <= width {
-		return line
-	}
-
-	return string(runes[:width])
 }

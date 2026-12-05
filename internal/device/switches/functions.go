@@ -198,7 +198,7 @@ func (s *Set) webGet(ctx context.Context, req *action.Request) error {
 
 			for line := range strings.SplitSeq(page, "\n") {
 				if strings.TrimSpace(line) != "" {
-					req.Printf("%s", cut(line, width))
+					req.Printf("%s", Cut(line, width))
 				}
 			}
 		}
@@ -207,7 +207,8 @@ func (s *Set) webGet(ctx context.Context, req *action.Request) error {
 	})
 }
 
-func cut(line string, width int) string {
+// Cut returns at most the first width characters of line.
+func Cut(line string, width int) string {
 	runes := []rune(line)
 	if len(runes) <= width {
 		return line

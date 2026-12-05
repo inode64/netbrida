@@ -427,7 +427,7 @@ func (s *Session) upload(ctx context.Context, req *action.Request, image string)
 		return err
 	}
 
-	page := oneLine(response.Text())
+	page := switches.OneLine(response.Text())
 	parts := answer.FindAllString(page, answerParts)
 	req.Printf("%s: answer (%s): %s", req.Name, time.Now().Format(time.TimeOnly), strings.Join(parts, " "))
 
