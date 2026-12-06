@@ -606,6 +606,32 @@ func TestFirmwarePhasesKeepTheSession(t *testing.T) {
 	}
 }
 
+// An Upgrade the BMC answers with an error status flashes nothing: the phase fails at once, without waiting for a
+// reboot that will not come, and keeps the session for another try.
+func TestFirmwareFlashFailsOnAnErrorStatus(t *testing.T) {
+	t.Parallel()
+
+	_, address := newFake(t)
+
+	req, out := request(t, address, map[string]any{phase: "prepare"})
+	backups := req.Backups()
+	finish(t, req, out, firmware(t.Context(), req))
+
+	// The fake has no oem_firmware_update.cgi and answers it 404.
+	flash, flashOut := request(t, address, map[string]any{phase: "flash", "old_style": true})
+	flash.Config.Global.Backups = backups
+
+	err := firmware(t.Context(), flash)
+	if !errors.Is(err, errUnexpected) || !strings.Contains(flashOut.String(), "HTTP 404") {
+		t.Fatalf("flash answered 404 = %v; output %q", err, flashOut.String())
+	}
+
+	_, err = os.Stat(filepath.Join(backups, "bmc-firmware-bmc1", "session.json"))
+	if err != nil {
+		t.Fatalf("session after a refused flash: %v", err)
+	}
+}
+
 func TestFirmwareValidatesPhases(t *testing.T) {
 	t.Parallel()
 

@@ -276,6 +276,11 @@ func (c *cgi) flash(ctx context.Context, req *action.Request) error {
 	req.Printf("%s %s: flashing: HTTP %d %s", time.Now().Format(time.TimeOnly), req.Name, response.Status,
 		brief(response.Text(), flashBrief))
 
+	// A refused Upgrade flashes nothing and the BMC will not reboot; the session stays for another try.
+	if !response.Success() {
+		return fmt.Errorf("%w: Upgrade answered HTTP %d", errUnexpected, response.Status)
+	}
+
 	// The session dies with the reboot.
 	err = os.Remove(filepath.Join(stateDir(req), "session.json"))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
