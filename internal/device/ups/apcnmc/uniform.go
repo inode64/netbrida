@@ -402,7 +402,10 @@ func (c *card) restore(ctx context.Context) error {
 	}
 
 	err = files.Put(ctx, configINI, data)
-	if err != nil {
+	if errors.Is(err, errLogout) {
+		// The card confirmed the copy and applies it at once, which may drop the connection.
+		c.req.Printf("%s: %v", c.req.Name, err)
+	} else if err != nil {
 		return err
 	}
 

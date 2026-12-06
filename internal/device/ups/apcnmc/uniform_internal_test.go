@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -180,8 +181,10 @@ func (f *fakeNMC) answer(command string) string {
 }
 
 type fakeTransfer struct {
-	nmc  *fakeNMC
-	name string
+	nmc *fakeNMC
+	// putErr, when set, is what Put returns after storing the file.
+	putErr error
+	name   string
 }
 
 func (t *fakeTransfer) Name() string { return t.name }
@@ -199,7 +202,7 @@ func (t *fakeTransfer) Put(_ context.Context, remote string, data []byte) error 
 
 	t.nmc.files[remote] = bytes.Clone(data)
 
-	return nil
+	return t.putErr
 }
 
 // testCard returns a card on the fake, the request with its output and the configuration path.
@@ -230,7 +233,9 @@ func testCard(t *testing.T, fake *fakeNMC, args map[string]any) (*card, *action.
 
 	return &card{
 		req: req, console: fake.console,
-		files:      func(context.Context) (transfer, error) { return &fakeTransfer{nmc: fake, name: viaFTP}, nil },
+		files: func(context.Context) (transfer, error) {
+			return &fakeTransfer{nmc: fake, putErr: nil, name: viaFTP}, nil
+		},
 		firstPause: time.Millisecond, retry: time.Millisecond, limit: time.Minute,
 	}, req, &out
 }
@@ -454,6 +459,34 @@ func TestBackupAndRestoreCopyConfigINI(t *testing.T) {
 	err = nmc.restore(t.Context())
 	if !errors.Is(err, action.ErrArguments) {
 		t.Fatalf("restore of a file without sections: %v", err)
+	}
+}
+
+// The card applies a restored config.ini at once and may drop the connection meanwhile: once it confirmed the
+// copy, a failed logout is only reported, as for upload.
+func TestRestoreReportsALostLogoutAfterTheCopy(t *testing.T) {
+	t.Parallel()
+
+	fake := newFakeNMC()
+	ini := []byte("[NetworkTCP/IP]\nSystemIP=192.0.2.10\n")
+	nmc, req, out := testCard(t, fake, map[string]any{uniform.ParamFile: "restore.ini"})
+
+	lost := fmt.Errorf("%w: %w", errLogout, io.ErrUnexpectedEOF)
+	nmc.files = func(context.Context) (transfer, error) {
+		return &fakeTransfer{nmc: fake, putErr: lost, name: viaFTP}, nil
+	}
+
+	err := os.MkdirAll(req.Backups(), 0o700)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	writePrivate(t, filepath.Join(req.Backups(), "restore.ini"), string(ini))
+
+	err = nmc.restore(t.Context())
+	if err != nil || !bytes.Equal(fake.files[configINI], ini) ||
+		!strings.Contains(output(t, req, out), "closing FTP: unexpected EOF") {
+		t.Fatalf("restore with a lost logout: %v, card has %q", err, fake.files[configINI])
 	}
 }
 
