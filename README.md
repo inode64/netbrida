@@ -151,11 +151,12 @@ Within one `netbrida mcp` process, a call on a device reuses the session the pre
 instead of logging in again. This covers the web of every switch family, the TP-Link console, the
 Supermicro web that `backup` uses and the airOS SSH connection. A session waits two minutes for the next
 call and lives ten minutes at most; it is logged out when it expires and when the server ends, and at
-most one session per device is kept. Functions at admin level and `check` log in on their own and keep
-nothing, as they end sessions or must test the password. A read that fails with a kept session is tried
-once more with a new login; a change is not. The APC console, which allows a single session that an
-operator may need, and the DGS-1510 and IES3110 consoles still log in and out on every call. The command
-line always logs out.
+most one session per device is kept. Functions at admin level log in on their own and keep nothing, as
+they end sessions; `check` logs out the kept session and logs in again, as it must test the password,
+and keeps the new one as a read does. A read that fails with a kept session is tried once more with a
+new login; a change is not. The APC console, which allows a single session that an operator may need,
+and the DGS-1510 and IES3110 consoles still log in and out on every call. The command line always logs
+out.
 
 The server also offers resources and prompts. `device://NAME` is the `list_devices` entry of a device,
 with `backup` access also the name of its latest backup, and `backup://NAME/latest` is that backup: the
@@ -202,13 +203,14 @@ Every device type shares these functions, on the families that support them:
 | `restore` | admin | Load a file of the backups directory; not on `fs-ies3110`. |
 | `reboot` | admin | Restart without saving and wait for the device to come back. |
 | `clock` | read | Read the device clock and its drift from this host's, with the margin of the request. |
-| `check` | read | Log in with the configured credentials and out, through `--via web` or `--via console`. |
+| `check` | read | Log in afresh with the configured credentials, through `--via web` or `--via console`. |
 
-`check` tests the credentials without keeping a session. The web is the default on switches and
-Supermicro BMCs (a Redfish request, which takes none of the BMC's few web sessions), and the console on
-APC cards (SSH when offered, else telnet) and airOS radios (SSH). Cameras are checked through the HTTP
-API of their maker, with a single attempt. On switches only TP-Link new consoles are checked, as the
-other consoles do not tell a refused login apart; a channel a family cannot check fails as unsupported.
+`check` tests the credentials with a new login, never a session an earlier call left. The web is the
+default on switches and Supermicro BMCs (a Redfish request, which takes none of the BMC's few web
+sessions), and the console on APC cards (SSH when offered, else telnet) and airOS radios (SSH). Cameras
+are checked through the HTTP API of their maker, with a single attempt. On switches only TP-Link new
+consoles are checked, as the other consoles do not tell a refused login apart; a channel a family cannot
+check fails as unsupported.
 
 `clock` is for correlating logs: it shows the device time, the line it was read from, this host's
 time and the difference, and the difference between the UTC offsets when the device gives one. A

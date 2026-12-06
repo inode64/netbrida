@@ -153,11 +153,12 @@ Dentro de un mismo proceso `netbrida mcp`, una llamada a un equipo reutiliza la 
 anterior en vez de volver a entrar. Vale para la web de todas las familias de switch, la consola
 TP-Link, la web de Supermicro que usa `backup` y la conexión SSH de airOS. Una sesión espera dos minutos
 la siguiente llamada y vive diez como mucho; se cierra al caducar y al terminar el servidor, y se guarda
-como mucho una por equipo. Las funciones de nivel admin y `check` entran por su cuenta y no guardan
-nada, porque cierran sesiones o deben probar la contraseña. Una lectura que falla con una sesión
-guardada se repite una vez con un login nuevo; un cambio no. La consola de APC, que admite una sola
-sesión que puede necesitar un operador, y las consolas de DGS-1510 e IES3110 siguen entrando y saliendo
-en cada llamada. La línea de órdenes siempre cierra la sesión.
+como mucho una por equipo. Las funciones de nivel admin entran por su cuenta y no guardan nada, porque
+cierran sesiones; `check` cierra la sesión guardada y entra de nuevo, porque debe probar la contraseña,
+y guarda la nueva como una lectura. Una lectura que falla con una sesión guardada se repite una vez con
+un login nuevo; un cambio no. La consola de APC, que admite una sola sesión que puede necesitar un
+operador, y las consolas de DGS-1510 e IES3110 siguen entrando y saliendo en cada llamada. La línea de
+órdenes siempre cierra la sesión.
 
 El servidor ofrece también resources y prompts. `device://NOMBRE` es la entrada de `list_devices` de un
 equipo, con acceso `backup` también el nombre de su última copia, y `backup://NOMBRE/latest` es esa
@@ -208,14 +209,14 @@ Todos los tipos de equipo comparten estas funciones, en las familias que las adm
 | `restore` | admin | Carga un fichero del directorio de copias; no en `fs-ies3110`. |
 | `reboot` | admin | Reinicia sin guardar y espera a que el equipo vuelva. |
 | `clock` | read | Lee el reloj del equipo y su deriva respecto a este servidor, con el margen de la petición. |
-| `check` | read | Entra con las credenciales configuradas y sale, por `--via web` o `--via console`. |
+| `check` | read | Entra de nuevo con las credenciales configuradas, por `--via web` o `--via console`. |
 
-`check` prueba las credenciales sin guardar sesión. La web es lo predeterminado en switches y BMC
-Supermicro (una petición Redfish, que no gasta ninguna de las pocas sesiones web del BMC), y la consola
-en tarjetas APC (SSH si lo ofrecen, si no telnet) y radios airOS (SSH). Las cámaras se comprueban por la
-API HTTP de su fabricante, con un solo intento. En switches solo se comprueba la consola de TP-Link
-nuevo, porque las demás no distinguen un login rechazado; un canal que una familia no puede comprobar
-falla como no soportado.
+`check` prueba las credenciales con un login nuevo, nunca con la sesión que dejó una llamada anterior.
+La web es lo predeterminado en switches y BMC Supermicro (una petición Redfish, que no gasta ninguna de
+las pocas sesiones web del BMC), y la consola en tarjetas APC (SSH si lo ofrecen, si no telnet) y radios
+airOS (SSH). Las cámaras se comprueban por la API HTTP de su fabricante, con un solo intento. En
+switches solo se comprueba la consola de TP-Link nuevo, porque las demás no distinguen un login
+rechazado; un canal que una familia no puede comprobar falla como no soportado.
 
 `clock` sirve para correlacionar logs: muestra la hora del equipo, la línea de la que se leyó, la de
 este servidor y la diferencia, y la diferencia entre los desfases UTC cuando el equipo da el suyo. Un

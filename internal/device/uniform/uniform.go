@@ -43,10 +43,10 @@ const (
 // Check is the name of the login check.
 const Check = "check"
 
-// CheckSpec logs in through the web or the console with the configured credentials and logs out. Every
+// CheckSpec logs in afresh through the web or the console with the configured credentials. Every
 // device type shares its name and parameter, so a check of many devices asks each one the same way.
 func CheckSpec(kind config.Kind, families []string, note string, run Run) *action.Spec {
-	return spec(kind, Check, "Log in with the configured credentials and log out, read only, through the web "+
+	return spec(kind, Check, "Log in afresh with the configured credentials, read only, through the web "+
 		"or the console; a channel the family cannot check this way fails as unsupported."+note,
 		config.LevelRead, []action.Param{{
 			Name: ParamVia, Type: action.String, Required: false,
