@@ -555,9 +555,10 @@ separadas por `--interval` (10s por defecto, de 1s a 5m), y avisa de:
   defecto), que es como se ve un bucle detrás de un puerto de acceso; una MAC en dos puertos durante el
   intervalo (`mac-flap`); una MAC de este servidor aprendida en un puerto que no es el camino hacia él
   (`own-mac`); un cambio del spanning tree durante el intervalo; y un puerto STP roto;
-- avisos: STP apagado en los puertos levantados (un puerto sin enlace se lee desactivado de todos modos),
-  un cambio del spanning tree dentro de `--recent`, y un bridge de este servidor con STP apagado y dos
-  puertos o más;
+- avisos: STP apagado en los puertos levantados (un puerto sin enlace se lee desactivado de todos modos,
+  y a un miembro de un agregado con STP lo cubre el agregado, según `ifStackTable` o la columna LAG de
+  TP-Link; un TP-Link SG3428 da el STP apagado en sus miembros), un cambio del spanning tree dentro de
+  `--recent`, y un bridge de este servidor con STP apagado y dos puertos o más;
 - información: los puertos que bloquea el STP, donde estaría un bucle.
 
 El camino hacia este servidor es un puerto con vecino LLDP, un puerto de `global.lan.uplinks` o, si no, el

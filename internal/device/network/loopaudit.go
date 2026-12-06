@@ -34,6 +34,16 @@ const (
 	ifHCOutBroadcastPkts = ".1.3.6.1.2.1.31.1.1.1.13"
 )
 
+// OIDs that tell the members of a link aggregation: ifStackStatus of IF-MIB, by higher and lower layer, and
+// for agents without it, such as a TP-Link SG3428, the column of TP-Link's private port table that names
+// the LAG of each port by ifIndex, "LAG1" or "---".
+const (
+	ifStackStatus  = ".1.3.6.1.2.1.31.1.2.1.3"
+	tplinkPortLAG  = ".1.3.6.1.4.1.11863.6.8.1.1.2.7"
+	stackActive    = "1"
+	tplinkLAGLabel = "LAG"
+)
+
 // Values of dot1dStpPortState and dot1dStpPortEnable.
 const (
 	stpDisabled      = "1"
@@ -151,8 +161,11 @@ type loopSample struct {
 type loopSwitch struct {
 	found bridge
 	// stp holds dot1dStpPortEnable and dot1dStpPortState by bridge port, and up the interfaces that are up.
-	stp           map[int][2]string
-	up            map[int]bool
+	stp map[int][2]string
+	up  map[int]bool
+	// members maps the bridge ports that belong to a link aggregation to the bridge port of the aggregation,
+	// read only when a port that is up has STP off.
+	members       map[int]int
 	name          string
 	first, second loopSample
 	later         []sighting
@@ -290,8 +303,8 @@ func (f *functions) readLoops(ctx context.Context, req *action.Request, interval
 func (f *functions) firstReading(ctx context.Context, client snmpclient.Agent, name string) loopSwitch {
 	item := loopSwitch{
 		first: loopSample{at: time.Time{}, values: nil}, second: loopSample{at: time.Time{}, values: nil},
-		found: readBridge(ctx, client, netip.Addr{}), stp: map[int][2]string{}, up: map[int]bool{}, later: nil,
-		name: name,
+		found: readBridge(ctx, client, netip.Addr{}), stp: map[int][2]string{}, up: map[int]bool{}, members: nil,
+		later: nil, name: name,
 	}
 	if item.found.err != nil {
 		return item
@@ -313,6 +326,14 @@ func (f *functions) firstReading(ctx context.Context, client snmpclient.Agent, n
 		ifIndex, err := strconv.Atoi(index)
 		if err == nil {
 			item.up[ifIndex] = value == statusUp
+		}
+	}
+
+	for port := range item.stp {
+		if item.up[item.found.interfaces[port]] && item.stpOff(port) {
+			item.members = aggregated(ctx, client, &item.found)
+
+			break
 		}
 	}
 
@@ -497,7 +518,7 @@ func (s *loopSwitch) stpFindings(notes *noter, now time.Time) []finding {
 	var off, upPorts []string
 
 	for _, number := range slices.Sorted(maps.Keys(s.stp)) {
-		enable, state := s.stp[number][0], s.stp[number][1]
+		state := s.stp[number][1]
 		name := portName(s.found.ports, number)
 		item := finding{
 			At: now, Severity: severityAlert, Kind: kindSTPBroken, IP: "", MAC: "", Previous: "", Interface: "",
@@ -516,7 +537,7 @@ func (s *loopSwitch) stpFindings(notes *noter, now time.Time) []finding {
 		if s.up[s.found.interfaces[number]] {
 			upPorts = append(upPorts, name)
 
-			if enable == stpPortDisabled || state == stpDisabled {
+			if s.stpOff(number) && !s.aggregateRuns(number) {
 				off = append(off, name)
 			}
 		}
@@ -531,6 +552,85 @@ func (s *loopSwitch) stpFindings(notes *noter, now time.Time) []finding {
 	}
 
 	return found
+}
+
+// stpOff tells whether STP is off on a bridge port.
+func (s *loopSwitch) stpOff(port int) bool {
+	return s.stp[port][0] == stpPortDisabled || s.stp[port][1] == stpDisabled
+}
+
+// aggregateRuns tells whether a bridge port belongs to a link aggregation on which STP runs: there STP
+// covers the members, which agents such as a TP-Link SG3428 read as off.
+func (s *loopSwitch) aggregateRuns(port int) bool {
+	aggregate, member := s.members[port]
+	_, known := s.stp[aggregate]
+
+	return member && known && !s.stpOff(aggregate)
+}
+
+// aggregated maps the bridge ports that belong to a link aggregation to the bridge port of the aggregation,
+// by ifStackTable, else by the LAG column of TP-Link. Without either it is empty.
+func aggregated(ctx context.Context, client snmpclient.Agent, found *bridge) map[int]int {
+	byIndex := map[int]int{}
+	for port, ifIndex := range found.interfaces {
+		byIndex[ifIndex] = port
+	}
+
+	stack, _ := column(ctx, client, ifStackStatus) //nolint:errcheck // Without it the LAG column is tried.
+	if members := stacked(stack, byIndex); len(members) > 0 {
+		return members
+	}
+
+	lags, _ := column(ctx, client, tplinkPortLAG) //nolint:errcheck // Without it no member is known.
+
+	return labelled(lags, found.ports, byIndex)
+}
+
+// stacked reads the members of each aggregation from ifStackStatus, by higher and lower ifIndex, where both
+// are bridge ports.
+func stacked(stack map[string]string, byIndex map[int]int) map[int]int {
+	members := map[int]int{}
+
+	for index, status := range stack {
+		higher, lower, _ := strings.Cut(index, ".")
+		upper, errUpper := strconv.Atoi(higher)
+		under, errUnder := strconv.Atoi(lower)
+		aggregate, isPort := byIndex[upper]
+		member, isMember := byIndex[under]
+
+		if status == stackActive && errUpper == nil && errUnder == nil && isPort && isMember {
+			members[member] = aggregate
+		}
+	}
+
+	return members
+}
+
+// labelled reads the members of each aggregation from the LAG column of TP-Link, by ifIndex, which names
+// "LAG1" the aggregation of the port named "port-channel 1".
+func labelled(lags map[string]string, ports map[int]string, byIndex map[int]int) map[int]int {
+	channels := map[string]int{}
+
+	for port, name := range ports {
+		if number, channel := strings.CutPrefix(strings.ToLower(name), "port-channel"); channel {
+			channels[strings.TrimSpace(number)] = port
+		}
+	}
+
+	members := map[int]int{}
+
+	for index, lag := range lags {
+		number, isLAG := strings.CutPrefix(lag, tplinkLAGLabel)
+		ifIndex, err := strconv.Atoi(index)
+		member, isPort := byIndex[ifIndex]
+		aggregate, known := channels[number]
+
+		if isLAG && err == nil && isPort && known {
+			members[member] = aggregate
+		}
+	}
+
+	return members
 }
 
 // topology tells a change of the spanning tree during the interval, and a recent one.

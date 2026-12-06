@@ -2,6 +2,7 @@ package network
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -169,6 +170,73 @@ func TestLoopAuditReadsTheSpanningTree(t *testing.T) {
 	if !errors.Is(err, action.ErrFindings) || !strings.Contains(err.Error(), "1 alerts") {
 		t.Errorf("strict error = %v; want the broken port only", err)
 	}
+}
+
+// sw-a has gi27 and gi28 up in port-channel 1, on which STP runs, and reads STP off on them, as a TP-Link
+// SG3428 does. Where ifStackTable or the LAG column of TP-Link tells the members, they are covered; with
+// neither, or with STP off on the port-channel too, they count as STP off.
+func TestLoopAuditTakesTheMembersOfAnAggregationWithSTP(t *testing.T) {
+	t.Parallel()
+
+	stack := map[string]string{
+		ifStackStatus + ".0.32769": "1", ifStackStatus + ".32769.27": "1",
+		ifStackStatus + ".32769.28": "1",
+	}
+	tplink := map[string]string{
+		tplinkPortLAG + ".1": `"---"`, tplinkPortLAG + ".27": `"LAG1"`,
+		tplinkPortLAG + ".28": `"LAG1"`, tplinkPortLAG + ".32769": `"---"`,
+	}
+
+	for _, test := range []struct {
+		members    map[string]string
+		name, want string
+		channelOff bool
+	}{
+		{members: stack, name: "ifStackTable", want: "", channelOff: false},
+		{members: tplink, name: "TP-Link", want: "", channelOff: false},
+		{members: nil, name: "no members", want: "STP off on 2 of 7 ports that are up", channelOff: false},
+		{members: tplink, name: "port-channel off", want: "STP off on 3 of 7 ports that are up", channelOff: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			audit := newAudit(t, loopConfig)
+			audit.agents = map[string]*snmpfake.Agent{
+				testSwitchAddress: snmpfake.With(aggregationValues(test.members, test.channelOff)),
+			}
+
+			output, err := audit.loops(map[string]any{})
+			if err != nil || (test.want == "") == strings.Contains(output, "stp-off") ||
+				!strings.Contains(output, test.want) {
+				t.Fatalf("members of port-channel 1 = %v; want %q in\n%s", err, test.want, output)
+			}
+		})
+	}
+}
+
+// aggregationValues are the objects of loopSwitchA with gi27 and gi28 up in port-channel 1, all three
+// reading STP off unless channelOff is false, which turns it on in the port-channel, and the given members.
+func aggregationValues(members map[string]string, channelOff bool) map[string]string {
+	values := loopValuesA()
+
+	for port, name := range map[string]string{"27": "gi27", "28": "gi28", "32769": "port-channel 1"} {
+		values[dot1dBasePortIfIndex+"."+port] = port
+		values[ifName+"."+port] = `"` + name + `"`
+		values[ifOperStatus+"."+port] = statusUp
+		values[stpPortEnable+"."+port], values[stpPortState+"."+port] = stpPortDisabled, stpDisabled
+
+		for _, counter := range loopCounters() {
+			values[counter+"."+port] = "1000"
+		}
+	}
+
+	if !channelOff {
+		values[stpPortEnable+".32769"], values[stpPortState+".32769"] = "1", "5"
+	}
+
+	maps.Copy(values, members)
+
+	return values
 }
 
 // This host's MAC address is first learned on gi3, its way to this host; on gi2 later it is a loop or

@@ -539,8 +539,10 @@ twice, `--interval` apart (10s by default, 1s to 5m), and reports:
   by default), which is what a loop behind an access port looks like; a MAC address on two ports in the
   interval (`mac-flap`); a MAC address of this host learned on a port that is not the way toward it
   (`own-mac`); a change of the spanning tree during the interval; and a broken STP port;
-- warnings: STP off on the ports that are up (a port whose link is down reads disabled anyway), a change
-  of the spanning tree within `--recent`, and a bridge of this host with STP off and two ports or more;
+- warnings: STP off on the ports that are up (a port whose link is down reads disabled anyway, and a
+  member of a link aggregation on which STP runs is covered by it, as `ifStackTable` or the LAG column of
+  TP-Link tells; a TP-Link SG3428 reads STP off on its members), a change of the spanning tree within
+  `--recent`, and a bridge of this host with STP off and two ports or more;
 - info: the ports STP blocks, where a loop would be.
 
 The way toward this host is a port with an LLDP neighbor, a port of `global.lan.uplinks`, or else the port
