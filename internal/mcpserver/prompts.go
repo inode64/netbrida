@@ -23,7 +23,7 @@ func argument(name, description string, required bool) *mcp.PromptArgument {
 }
 
 func prompts() []prompt {
-	return []prompt{portDown(), maintenanceWindow(), upsReview(), serverDown(), radioLinkCheck()}
+	return []prompt{portDown(), maintenanceWindow(), upsReview(), serverDown(), radioLinkCheck(), lanProblem()}
 }
 
 func portDown() prompt {
@@ -158,6 +158,41 @@ func radioLinkCheck() prompt {
 				"its class and watts, and the budget left.\n"+
 				"End with the state of the link, which end or cable is at fault and what to check on site.",
 				arguments["near"], arguments["far"])
+		},
+	}
+}
+
+func lanProblem() prompt {
+	return prompt{
+		name: "lan_problem", title: "LAN problem",
+		description: "Find out, read only, why a LAN is cut or slow: loops and broadcast storms, ARP spoofing and " +
+			"addresses or MAC addresses used twice.",
+		arguments: []*mcp.PromptArgument{
+			argument("interface", "Interface of this host on that LAN (default every one).", false),
+		},
+		text: func(arguments map[string]string) string {
+			asked := ""
+			if name := strings.TrimSpace(arguments["interface"]); name != "" {
+				asked = ", interface " + name
+			}
+
+			return "The LAN is cut or slow, or a host loses its gateway. Find out why, read only, changing " +
+				"nothing:\n" +
+				"1. network_loop_audit with ports true: broadcast storms, ports that send back what they " +
+				"receive, MAC addresses that move between ports, this host's MAC address on a port that is " +
+				"not the way toward it, and the spanning tree. A storm or a reflection names the port that " +
+				"closes the loop.\n" +
+				"2. network_arp_audit with stations true" + asked + ": an address of this host claimed by " +
+				"another MAC address, addresses whose MAC address changed or flips, the events of the last " +
+				"hour and the switch port of each MAC address.\n" +
+				"3. If step 2 found a claimed or changing address, network_arp_watch with duration 2m" + asked +
+				", to see it happen: who sends the frames, gratuitous ARP, this host's frames coming back. " +
+				"It needs root or CAP_NET_RAW; if it fails for that, say so and go on.\n" +
+				"4. For each port the findings name, switch_diagnose_port with interval 30s; and " +
+				"network_locate with each MAC address involved.\n" +
+				"End with what is happening, the port or device at fault and what to do on site, such as " +
+				"unplugging the cable that closes a loop, turning on STP or loop detection, or finding the " +
+				"device that claims the address: netbrida changes none of that."
 		},
 	}
 }

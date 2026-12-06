@@ -202,9 +202,11 @@ the configured passwords and community hidden, and with the value after any key 
 password, secret, key, PSK or community; binary files, such as a Supermicro `.bin`, are only named.
 `device://` needs `read` access to the device and `backup://` needs `backup`. The prompts `port_down`
 (device and port), `maintenance_window` (optional devices), `ups_review` (device), `server_down` (BMC,
-and optionally the MAC address of the server and its UPS: power, events, sensors, switch port and UPS)
-and `radio_link_check` (the radios at both ends: the link of each, and the errors and PoE of the switch
-ports that feed them) are short read-only procedures that name the tools to call in order.
+and optionally the MAC address of the server and its UPS: power, events, sensors, switch port and UPS),
+`radio_link_check` (the radios at both ends: the link of each, and the errors and PoE of the switch
+ports that feed them) and `lan_problem` (optionally the interface of this host: loops, ARP spoofing and
+addresses used twice, with `loop-audit`, `arp-audit`, `arp-watch` and the ports they name) are short
+read-only procedures that name the tools to call in order.
 
 With `global.mcp.log` set to an absolute path, the server appends one JSON line per call to that file,
 on the host it runs on: time, tool, device, arguments, result or error, the first 4 KiB of the output,

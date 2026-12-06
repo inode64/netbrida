@@ -206,7 +206,7 @@ func TestPromptsNameTheToolsToCall(t *testing.T) {
 	session := connect(t)
 
 	listed, err := session.ListPrompts(t.Context(), nil)
-	if err != nil || len(listed.Prompts) != 5 {
+	if err != nil || len(listed.Prompts) != 6 {
 		t.Fatalf("prompts = %v, %v", listed, err)
 	}
 
@@ -245,6 +245,24 @@ func TestPromptsNameTheToolsToCall(t *testing.T) {
 		!strings.Contains(text.Text, "network_locate with mac 00:00:5e:00:53:01") ||
 		!strings.Contains(text.Text, "ups_status on ups1") {
 		t.Fatalf("server_down = %#v", result.Messages[0].Content)
+	}
+}
+
+func TestLANProblemNamesTheAudits(t *testing.T) {
+	t.Parallel()
+
+	params := new(mcp.GetPromptParams)
+	params.Name, params.Arguments = "lan_problem", map[string]string{"interface": "br0"}
+
+	result, err := connect(t).GetPrompt(t.Context(), params)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	text, isText := result.Messages[0].Content.(*mcp.TextContent)
+	if !isText || !strings.Contains(text.Text, "network_loop_audit with ports true") ||
+		!strings.Contains(text.Text, "network_arp_watch with duration 2m, interface br0") {
+		t.Fatalf("lan_problem = %#v", result.Messages[0].Content)
 	}
 }
 

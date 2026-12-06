@@ -205,10 +205,11 @@ ocultas, y con el valor que sigue a cualquier clave o palabra que nombre una con
 PSK o comunidad; los binarios, como el `.bin` de Supermicro, solo se nombran. `device://` necesita
 acceso `read` al equipo y `backup://`, acceso `backup`. Los prompts `port_down` (equipo y puerto),
 `maintenance_window` (equipos, opcional), `ups_review` (equipo), `server_down` (BMC y, opcionales, la
-MAC del servidor y su SAI: alimentación, eventos, sensores, puerto de switch y SAI) y `radio_link_check`
+MAC del servidor y su SAI: alimentación, eventos, sensores, puerto de switch y SAI), `radio_link_check`
 (las radios de los dos extremos: el enlace de cada una, y los errores y el PoE de los puertos de switch
-que las alimentan) son procedimientos cortos de solo lectura que nombran las herramientas a llamar en
-orden.
+que las alimentan) y `lan_problem` (opcional, la interfaz de este servidor: bucles, ARP spoofing y
+direcciones usadas dos veces, con `loop-audit`, `arp-audit`, `arp-watch` y los puertos que señalan) son
+procedimientos cortos de solo lectura que nombran las herramientas a llamar en orden.
 
 Con `global.mcp.log` apuntando a una ruta absoluta, el servidor añade a ese fichero una línea JSON por
 llamada, en el host donde corre: hora, herramienta, equipo, argumentos, resultado o error, los primeros

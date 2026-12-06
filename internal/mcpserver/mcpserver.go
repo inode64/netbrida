@@ -45,7 +45,8 @@ const instructions = "netbrida manages network devices (switches, UPS network ca
 	"through their web, console or SNMP. list_devices shows the devices you may use and the access granted on " +
 	"each; every other tool is one function, which takes the device by name. The resources device://NAME and " +
 	"backup://NAME/latest (with backup access) give the entry of a device and its latest backup without a " +
-	"call, and the prompts port_down, maintenance_window, ups_review, server_down and radio_link_check are " +
+	"call, and the prompts port_down, maintenance_window, ups_review, server_down, radio_link_check and " +
+	"lan_problem are " +
 	"read-only procedures. Passwords, tokens and SNMP " +
 	"communities are hidden in the output. Functions with admin access can lock out management or reboot a " +
 	"device: confirm with the user before running them."
