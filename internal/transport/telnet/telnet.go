@@ -291,10 +291,14 @@ type SessionOptions struct {
 // transcript without carriage returns. A command @PASSWORD@ sends the password, for consoles that ask for
 // it again. Consoles close the connection at logout, so a close at the end is not an error.
 func Session(ctx context.Context, host string, options *SessionOptions) (string, error) {
+	return session(ctx, net.JoinHostPort(host, port), options)
+}
+
+func session(ctx context.Context, address string, options *SessionOptions) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, options.Timeout)
 	defer cancel()
 
-	console, err := Dial(ctx, host, options.EOL)
+	console, err := dial(ctx, address, options.EOL)
 	if err != nil {
 		return "", err
 	}
@@ -321,6 +325,11 @@ func Session(ctx context.Context, host string, options *SessionOptions) (string,
 		if err != nil {
 			break
 		}
+	}
+
+	// The loop waits Pause before each command after the first, so the last one still needs its own.
+	if err == nil && len(options.Commands) > 0 {
+		err = sleep.For(ctx, options.Pause)
 	}
 
 	if err == nil {

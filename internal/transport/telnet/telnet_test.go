@@ -114,3 +114,67 @@ func TestParseDialogRejectsUnknownVariables(t *testing.T) {
 		t.Fatal("EOL() does not map the configured names")
 	}
 }
+
+// slowConsole accepts one connection, takes the user, the password and one command, and answers the command
+// after delay, as show running-config does on a slow switch.
+func slowConsole(t *testing.T, delay time.Duration) string {
+	t.Helper()
+
+	var config net.ListenConfig
+
+	listener, err := config.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { listener.Close() }) //nolint:errcheck,gosec // Test cleanup.
+
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+
+		defer conn.Close() //nolint:errcheck // Test server.
+
+		_, _ = conn.Write([]byte("User:")) //nolint:errcheck // Test server.
+
+		reader := bufio.NewReader(conn)
+
+		for _, answer := range []string{"Password:", "switch>", ""} {
+			_, err = reader.ReadString('\n')
+			if err != nil {
+				return
+			}
+
+			if answer == "" {
+				time.Sleep(delay)
+
+				answer = "slow output\r\nswitch>"
+			}
+
+			_, _ = conn.Write([]byte(answer)) //nolint:errcheck // Test server.
+		}
+
+		_, _ = reader.ReadString('\n') //nolint:errcheck // Wait for the client to leave.
+	}()
+
+	return listener.Addr().String()
+}
+
+// The pause follows the last command too: its output may take longer than the closing pause.
+func TestSessionPausesAfterTheLastCommand(t *testing.T) {
+	t.Parallel()
+
+	const pause = 3 * time.Second
+
+	address := slowConsole(t, pause-500*time.Millisecond)
+
+	transcript, err := telnet.SessionAddress(t.Context(), address, &telnet.SessionOptions{
+		User: "admin", Password: "Secret1", EOL: "\r\n", Commands: []string{"show running-config"},
+		LoginWait: 10 * time.Millisecond, Pause: pause, Timeout: 30 * time.Second,
+	})
+	if err != nil || !strings.Contains(transcript, "slow output") {
+		t.Fatalf("Session() = %q, %v; want the output of the last command", transcript, err)
+	}
+}
