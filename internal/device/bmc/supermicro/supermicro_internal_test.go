@@ -39,16 +39,18 @@ const (
 
 // fakeBMC answers like the web and Redfish of a Supermicro X11 BMC.
 type fakeBMC struct {
-	address        string
-	password       string
-	savePage       string
-	resetTypes     string
-	powerState     string
-	systemTypes    string
-	led            string
-	dateTime       string
-	bootTarget     string
-	bootEnabled    string
+	address     string
+	password    string
+	savePage    string
+	resetTypes  string
+	powerState  string
+	systemTypes string
+	led         string
+	dateTime    string
+	bootTarget  string
+	bootEnabled string
+	// intrusion is the chassis intrusion sensor, none when empty; stillOpen keeps it asserted after a reset.
+	intrusion      string
 	systemResets   []string
 	ipmi           []string
 	patches        []string
@@ -64,6 +66,7 @@ type fakeBMC struct {
 	noProtocolSNMP bool
 	prepared       bool
 	plainReset     bool
+	stillOpen      bool
 	mu             sync.Mutex
 }
 
@@ -251,11 +254,31 @@ func (f *fakeBMC) redfish(writer http.ResponseWriter, request *http.Request) {
 		write(writer, fmt.Sprintf(`{"SnmpEnabled": %t}`, f.snmp))
 	case interfacePath:
 		f.ethernet(writer, request)
-	case systemPath:
-		f.system(writer)
+	case systemPath, chassisPath:
+		f.server(writer, request.URL.Path)
 	default:
 		writer.WriteHeader(http.StatusNotFound)
 	}
+}
+
+// server answers the system or the chassis.
+func (f *fakeBMC) server(writer http.ResponseWriter, path string) {
+	if path == systemPath {
+		f.system(writer)
+
+		return
+	}
+
+	// The chassis, with its intrusion sensor when it has one, as an X11 does.
+	security := ""
+	if f.intrusion != "" {
+		security = `, "PhysicalSecurity": {"IntrusionSensorNumber": 170, "IntrusionSensor": "` + f.intrusion +
+			`", "IntrusionSensorReArm": "Manual"}`
+	}
+
+	writer.Header().Set("ETag", `"ch1"`)
+	write(writer, `{"Id": "1", "ChassisType": "RackMount", "Status": {"State": "Enabled", "Health": "OK"}`+
+		security+`}`)
 }
 
 // system describes the server: power, ComputerSystem.Reset with its types when set, and the identify light.
@@ -367,10 +390,16 @@ func (f *fakeBMC) manager(writer http.ResponseWriter) {
 		`Oem/ManagerConfig.Reset"}}}`+oem+`}`)
 }
 
-// changeSystem applies a PATCH of the system: its indicator LED and its boot override.
+// changeSystem applies a PATCH of the system or the chassis: the indicator LED, the boot override and the
+// intrusion sensor, which a chassis still open keeps asserted.
 func (f *fakeBMC) changeSystem(fields map[string]any) {
 	if led, found := fields["IndicatorLED"].(string); found {
 		f.led = led
+	}
+
+	security, _ := fields["PhysicalSecurity"].(map[string]any) //nolint:errcheck // See the recorded body.
+	if sensor, found := security["IntrusionSensor"].(string); found && !f.stillOpen {
+		f.intrusion = sensor
 	}
 
 	boot, _ := fields["Boot"].(map[string]any) //nolint:errcheck // Checked through the recorded body.
@@ -414,7 +443,7 @@ func (f *fakeBMC) change(writer http.ResponseWriter, request *http.Request) {
 		}
 
 		writer.WriteHeader(http.StatusNoContent)
-	case systemPath:
+	case systemPath, chassisPath:
 		f.changeSystem(fields)
 	case resetPath:
 		// Some firmware refuses any ResetType when it lists none.

@@ -317,7 +317,7 @@ The other functions depend on the family:
 | switch | `fs-s3900` | |
 | switch | `fs-ies3110` | |
 | ups | `apc-nmc` | console, info, files, download, upload, firmware, status, self-test |
-| bmc | `supermicro` | info, name, web, firmware, events, power, uid, sensors, boot |
+| bmc | `supermicro` | info, name, web, firmware, events, power, uid, sensors, boot, intrusion |
 | radio | `airos` | exec, configure, link |
 | camera | `dahua` | time |
 | camera | `hikvision` | |
@@ -333,10 +333,16 @@ On Supermicro BMCs, `events` lists the system event log (SEL) through Redfish, o
 power instead. `uid` shows the identify light with read access, and `blink`, `on` and `off` need
 write access. `reboot` restarts only the BMC; the server stays on. `sensors` shows the temperatures and
 their thresholds, the fans, the power supplies with their redundancy and the power the server draws
-(Redfish Thermal and Power), and lists again at the end any reading whose health is not OK. `boot` shows
-the boot override with read access; `--target pxe`, `bios`, `cd`, `hdd`, `usb` or `none` sets it for the
-next boot (every boot with `--persistent`) and needs admin access. Nothing restarts: the server takes it
-at its next boot.
+(Redfish Thermal and Power) and the chassis intrusion sensor, and lists again at the end any reading whose
+health is not OK and an intrusion. `boot` shows the boot override with read access; `--target pxe`,
+`bios`, `cd`, `hdd`, `usb` or `none` sets it for the next boot (every boot with `--persistent`) and needs
+admin access. Nothing restarts: the server takes it at its next boot.
+
+`intrusion` shows the chassis intrusion sensor of a Supermicro BMC (Redfish Chassis `PhysicalSecurity`)
+with read access: `Normal`, or `HardwareIntrusion` once the chassis was opened. The sensor stays asserted
+until someone re-arms it, and the health of the chassis stays OK meanwhile: only `intrusion` and `sensors`
+tell. `events` lists each opening. `--state reset` re-arms it to `Normal` and needs admin access; a chassis that is still
+open asserts it again at once, and netbrida then fails saying so. The entries of `events` stay.
 
 On TP-Link switches, `community` adds the read-only SNMP community of `global.snmp` when the switch lacks
 it, with the default view, keeps the communities it has and saves the startup configuration; it needs
@@ -479,7 +485,7 @@ tested against simulated devices, including every function that changes a device
 | `dlink-dgs2000` | detect, check, rpc-get, interfaces, uptime, snmp show, backup |
 | `fs-s3900` | detect, check, interfaces, uptime, snmp show, backup |
 | `apc-nmc` | info (telnet and SSH), files (FTP), download (SCP), uptime, snmp show, backup |
-| `supermicro` | info, interfaces, uptime, snmp show, backup, sensors, boot (show) |
+| `supermicro` | info, interfaces, uptime, snmp show, backup, sensors, boot (show), intrusion (show) |
 | `airos` | exec, interfaces, uptime, snmp show, backup |
 
 `backup` fails on a Supermicro BMC with firmware 3.78.04. The BMC writes the file, but its download

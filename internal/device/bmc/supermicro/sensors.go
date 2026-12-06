@@ -52,10 +52,12 @@ func sensorSpecs() []*action.Spec {
 			Run: sensors, Kind: config.KindBMC, Name: "sensors", Families: families(), Change: nil,
 			Level: config.LevelRead, Params: nil,
 			Summary: "Show the physical health of the server by Redfish, read only: the temperatures with their " +
-				"thresholds, the fans and their speed, the power supplies, their redundancy and the power the " +
-				"server draws (Chassis Thermal and Power). Sensors that are absent are left out; any reading " +
-				"whose health is not OK is listed again at the end.",
+				"thresholds, the fans and their speed, the power supplies, their redundancy, the power the " +
+				"server draws (Chassis Thermal and Power) and the chassis intrusion sensor. Sensors that are " +
+				"absent are left out; any reading whose health is not OK, and an intrusion, is listed again at " +
+				"the end.",
 		},
+		intrusionSpec(),
 		{
 			Run: boot, Kind: config.KindBMC, Name: "boot", Families: families(), Level: config.LevelRead,
 			Change: &action.Change{Level: config.LevelAdmin, Asked: func(args action.Args) bool {
@@ -151,6 +153,12 @@ func sensors(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
+	// The chassis Health stays OK while the intrusion sensor is asserted, so it is read on its own.
+	sensor, _, err := client.readIntrusion(ctx)
+	if err != nil {
+		return err
+	}
+
 	var alarms []string
 
 	rows := [][]string{{"SENSOR", "READING", "THRESHOLDS", "HEALTH"}}
@@ -164,6 +172,22 @@ func sensors(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
+	alarms = printTrailer(req, &power, &sensor, alarms)
+
+	if len(alarms) == 0 {
+		req.Printf("%s: every sensor reads OK", req.Name)
+
+		return nil
+	}
+
+	req.Printf("%s: %d not OK: %s", req.Name, len(alarms), strings.Join(alarms, "; "))
+
+	return nil
+}
+
+// printTrailer writes what follows the table: the power drawn, the redundancy of the supplies and the
+// intrusion sensor, adding their alarms to alarms.
+func printTrailer(req *action.Request, power *powerReadings, sensor *physicalSecurity, alarms []string) []string {
 	for _, control := range power.PowerControl {
 		req.Printf("%s", consumption(&control))
 	}
@@ -182,15 +206,15 @@ func sensors(ctx context.Context, req *action.Request) error {
 		}
 	}
 
-	if len(alarms) == 0 {
-		req.Printf("%s: every sensor reads OK", req.Name)
+	if sensor.IntrusionSensor != "" {
+		req.Printf("%s", describeIntrusion(sensor))
 
-		return nil
+		if sensor.IntrusionSensor != intrusionNormal {
+			alarms = append(alarms, "chassis intrusion "+sensor.IntrusionSensor)
+		}
 	}
 
-	req.Printf("%s: %d not OK: %s", req.Name, len(alarms), strings.Join(alarms, "; "))
-
-	return nil
+	return alarms
 }
 
 func temperatureRows(rows [][]string, alarms []string, readings []reading) ([][]string, []string) {

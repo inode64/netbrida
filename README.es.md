@@ -328,7 +328,7 @@ Las demás funciones dependen de la familia:
 | switch | `fs-s3900` | |
 | switch | `fs-ies3110` | |
 | ups | `apc-nmc` | console, info, files, download, upload, firmware, status, self-test |
-| bmc | `supermicro` | info, name, web, firmware, events, power, uid, sensors, boot |
+| bmc | `supermicro` | info, name, web, firmware, events, power, uid, sensors, boot, intrusion |
 | radio | `airos` | exec, configure, link |
 | camera | `dahua` | time |
 | camera | `hikvision` | |
@@ -344,10 +344,17 @@ antiguo al más reciente. `power` muestra el estado de alimentación del servido
 minutos, y `--force` corta la alimentación. `uid` muestra la luz de identificación con acceso read, y
 `blink`, `on` y `off` necesitan write. `reboot` reinicia solo el BMC; el servidor sigue encendido.
 `sensors` muestra las temperaturas y sus umbrales, los ventiladores, las fuentes con su redundancia y la
-potencia que consume el servidor (Thermal y Power de Redfish), y repite al final las lecturas cuya salud
-no es OK. `boot` muestra el arranque forzado con acceso read; `--target pxe`, `bios`, `cd`, `hdd`, `usb`
-o `none` lo fija para el siguiente arranque (para todos con `--persistent`) y necesita admin. No reinicia
-nada: el servidor lo toma en su siguiente arranque.
+potencia que consume el servidor (Thermal y Power de Redfish) y el sensor de intrusión del chasis, y repite
+al final las lecturas cuya salud no es OK y una intrusión. `boot` muestra el arranque forzado con acceso
+read; `--target pxe`, `bios`, `cd`, `hdd`, `usb` o `none` lo fija para el siguiente arranque (para todos
+con `--persistent`) y necesita admin. No reinicia nada: el servidor lo toma en su siguiente arranque.
+
+`intrusion` muestra el sensor de intrusión del chasis de un BMC Supermicro (`PhysicalSecurity` del Chassis
+de Redfish) con acceso read: `Normal`, o `HardwareIntrusion` desde que se abrió el chasis. El sensor sigue
+activado hasta que alguien lo rearma, y mientras tanto la salud del chasis sigue OK: solo lo delatan
+`intrusion` y `sensors`. `events` muestra cada apertura. `--state reset` lo rearma a `Normal` y necesita admin; un chasis
+que sigue abierto lo vuelve a activar enseguida, y netbrida falla diciéndolo. Las entradas de `events` se
+quedan.
 
 En los switches TP-Link, `community` añade la comunidad SNMP de solo lectura de `global.snmp` si el switch
 no la tiene, con la vista por defecto, conserva las comunidades que tenga y guarda la configuración de
@@ -494,7 +501,7 @@ equipos simulados, incluidas todas las que cambian un equipo:
 | `dlink-dgs2000` | detect, check, rpc-get, interfaces, uptime, snmp show, backup |
 | `fs-s3900` | detect, check, interfaces, uptime, snmp show, backup |
 | `apc-nmc` | info (telnet y SSH), files (FTP), download (SCP), uptime, snmp show, backup |
-| `supermicro` | info, interfaces, uptime, snmp show, backup, sensors, boot (show) |
+| `supermicro` | info, interfaces, uptime, snmp show, backup, sensors, boot (show), intrusion (show) |
 | `airos` | exec, interfaces, uptime, snmp show, backup |
 
 `backup` falla en un BMC Supermicro con firmware 3.78.04. El BMC escribe el fichero, pero su descarga

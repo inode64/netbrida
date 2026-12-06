@@ -127,7 +127,7 @@ func serverDown() prompt {
 				"3. bmc_events on %[1]s with limit 30: the last power, temperature, fan, memory or power "+
 				"supply events, and when.\n"+
 				"4. bmc_sensors on %[1]s: temperatures beyond their warning, stopped fans, a power supply "+
-				"or redundancy not OK.\n"+
+				"or redundancy not OK, or a chassis intrusion.\n"+
 				port+power+
 				"End with the likely cause and the next step; do not turn the server on or restart it "+
 				"without asking.", arguments["bmc"])
