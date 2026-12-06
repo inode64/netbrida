@@ -247,10 +247,16 @@ func (r *Request) Server(ctx context.Context) (string, error) {
 		return r.Config.Global.Server, nil
 	}
 
+	// An address may name a port, as for a device behind a port forward; the route goes to its host.
+	host, _, err := net.SplitHostPort(r.Address())
+	if err != nil {
+		host = r.Address()
+	}
+
 	// Connecting a UDP socket only selects the route; nothing is sent.
 	var dialer net.Dialer
 
-	conn, err := dialer.DialContext(ctx, "udp4", net.JoinHostPort(r.Address(), "9"))
+	conn, err := dialer.DialContext(ctx, "udp4", net.JoinHostPort(host, "9"))
 	if err != nil {
 		return "", fmt.Errorf("route to %s: %w", r.Address(), err)
 	}
