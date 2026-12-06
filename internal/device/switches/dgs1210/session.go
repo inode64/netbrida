@@ -99,14 +99,9 @@ func (s *Session) ChangePassword(ctx context.Context, _, current, next string) e
 
 // Save saves into the configuration the switch boots with: it keeps two and not always the first.
 func (s *Session) Save(ctx context.Context) error {
-	images, err := s.Images(ctx)
+	configID, err := s.bootConfig(ctx)
 	if err != nil {
 		return err
-	}
-
-	configID := images.BootConfig
-	if configID == "" {
-		return fmt.Errorf("%w: no Boot_Up_Config in Multi_Image.js", switches.ErrUnexpected)
 	}
 
 	response, err := s.post(ctx, "Save_Config.htm", "SaveConfig.js", web.Values("SaveConfigID", configID),
@@ -183,6 +178,21 @@ func (s *Session) Images(ctx context.Context) (*Images, error) {
 	}
 
 	return images, nil
+}
+
+// bootConfig is the configuration the switch boots with, which saving, backup and restore need. A page without
+// Boot_Up_Config, such as the login page of a session the switch dropped, names none.
+func (s *Session) bootConfig(ctx context.Context) (string, error) {
+	images, err := s.Images(ctx)
+	if err != nil {
+		return "", err
+	}
+
+	if images.BootConfig == "" {
+		return "", fmt.Errorf("%w: no Boot_Up_Config in Multi_Image.js", switches.ErrUnexpected)
+	}
+
+	return images.BootConfig, nil
 }
 
 // formGambit loads page and returns the Gambit of its form.

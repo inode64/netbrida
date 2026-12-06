@@ -363,14 +363,9 @@ func restore(ctx context.Context, req *action.Request) error {
 // restore sends formRestore with the browser's fields, after FWstatus.js shows no transfer running, as
 // warning() checks; HttpUpgradeID repeats the chosen HttpconfigID.
 func (s *Session) restore(ctx context.Context, req *action.Request, data []byte) error {
-	images, err := s.Images(ctx)
+	configID, err := s.bootConfig(ctx)
 	if err != nil {
 		return err
-	}
-
-	configID := images.BootConfig
-	if configID == "" {
-		return fmt.Errorf("%w: no Boot_Up_Config in Multi_Image.js", switches.ErrUnexpected)
 	}
 
 	gambit, err := s.formGambit(ctx, "Backup.htm")

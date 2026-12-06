@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/device/switches"
 )
 
 // Data scripts as a DGS-1210-20 (F2, 6.33.004) serves them, shortened to four ports, with the name, addresses
@@ -232,5 +233,20 @@ func TestRestoreLoadsTheBootConfigurationAndWaitsForTheReboot(t *testing.T) {
 	_, err = run(t, cfg, catalog, "restore", args)
 	if !errors.Is(err, action.ErrArguments) {
 		t.Fatalf("restore of a web page error = %v; want ErrArguments", err)
+	}
+}
+
+// A switch whose image table names no boot configuration, as the page of a session it dropped does, is not
+// backed up: neither configuration is known to be the one it boots with, so the failure of both must show.
+func TestBackupNeedsTheBootConfiguration(t *testing.T) {
+	t.Parallel()
+
+	fake, server := newFakeSwitch(t, "Current1")
+	fake.bootConfig = ""
+	cfg, catalog := setup(t, hostOf(server))
+
+	output, err := run(t, cfg, catalog, "backup", action.NewArgs())
+	if !errors.Is(err, switches.ErrUnexpected) || !strings.Contains(err.Error(), "Boot_Up_Config") {
+		t.Fatalf("backup without Boot_Up_Config error = %v; want ErrUnexpected\n%s", err, output)
 	}
 }

@@ -58,18 +58,18 @@ func Specs() []*action.Spec {
 }
 
 // backup downloads both configurations as the Backup button does: FWstatus.js, then config.bin with CFGID.
-// Only the one the switch boots with must succeed: a DGS-1210-28P answers for the other a bare HTML page
-// without HTTP headers.
+// Only the one the switch boots with must succeed, so it must be known: a DGS-1210-28P answers for the other a
+// bare HTML page without HTTP headers.
 func backup(ctx context.Context, req *action.Request) error {
 	return with(ctx, req, func(session *Session) error {
-		images, err := session.Images(ctx)
+		boot, err := session.bootConfig(ctx)
 		if err != nil {
 			return err
 		}
 
 		for _, configID := range []string{"1", "2"} {
 			err = session.backup(ctx, req, configID)
-			if err != nil && configID == images.BootConfig {
+			if err != nil && configID == boot {
 				return err
 			}
 
