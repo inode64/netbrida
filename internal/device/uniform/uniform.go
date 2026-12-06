@@ -5,6 +5,7 @@ package uniform
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -179,9 +180,16 @@ func ReadRestore(req *action.Request) ([]byte, error) {
 	return data, nil
 }
 
+// ErrEmptyBackup reports a device that sent an empty configuration, which restore would refuse.
+var ErrEmptyBackup = errors.New("the device sent an empty configuration")
+
 // SaveBackup stores data in a new owner-only file of the backups directory named after the device and the
-// time, ending in suffix, and returns its path.
+// time, ending in suffix, and returns its path. Empty data is no configuration and is not stored.
 func SaveBackup(req *action.Request, suffix string, data []byte) (string, error) {
+	if len(data) == 0 {
+		return "", fmt.Errorf("backup of %s: %w", req.Name, ErrEmptyBackup)
+	}
+
 	files, err := backups.Open(req)
 	if err != nil {
 		return "", err

@@ -97,6 +97,23 @@ func TestBackupThenRestoreReadsTheSameFile(t *testing.T) {
 	}
 }
 
+// An empty download is no configuration: saving it would report a backup that restore then refuses.
+func TestSaveBackupRefusesAnEmptyConfiguration(t *testing.T) {
+	t.Parallel()
+
+	req, _ := request(t, nil)
+
+	path, err := uniform.SaveBackup(req, ".cfg", nil)
+	if !errors.Is(err, uniform.ErrEmptyBackup) || path != "" {
+		t.Fatalf("SaveBackup(nil) = %q, %v; want ErrEmptyBackup", path, err)
+	}
+
+	entries, err := os.ReadDir(req.Backups())
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("backups directory holds %v, %v; want nothing", entries, err)
+	}
+}
+
 func TestPrintersAlignAndSkipEmptyFields(t *testing.T) {
 	t.Parallel()
 
