@@ -322,9 +322,10 @@ and RAID MIBs; QNAP NAS through the system tables of NAS-MIB, whose volume and S
 the NAS words them. Neither family can be told apart by its web or `sysDescr`, so a `nas` needs `family`.
 
 On airOS radios, `link` shows the wireless link from `mca-status` over SSH with read access: mode,
-ESSID, frequency, channel width, signal, noise and their difference, CCQ, rates, the airMAX capacity and
-the signal of each chain. Firmware versions name some values differently: one that is missing shows as
-`-`, and `--raw` adds every line of `mca-status`.
+ESSID, frequency, channel width, signal, noise and their difference, CCQ, rates, airMAX and the signal of
+each chain. On airOS 6 (firmware XM and XW) airMAX shows as off, or on with its quality and capacity in
+percent; other firmware shows its airMAX values as they come. Firmware versions name some values
+differently: one that is missing shows as `-`, and `--raw` adds every line of `mca-status`.
 
 Cameras are read with the credentials of the device, through the HTTP API of their maker: `check`,
 `uptime` (name, model and firmware; netbrida reads no uptime from these APIs) and `clock`. Dahua and

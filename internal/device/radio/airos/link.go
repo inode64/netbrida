@@ -3,6 +3,7 @@ package airos
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -60,8 +61,8 @@ func linkSpec() *action.Spec {
 		Run:  func(ctx context.Context, req *action.Request) error { return newHost(req).link(ctx) },
 		Kind: config.KindRadio, Name: "link", Families: families(), Change: nil, Level: config.LevelRead,
 		Summary: "Show the wireless link from mca-status by SSH, read only: mode, ESSID, frequency, channel " +
-			"width, signal, noise and their difference, CCQ, rates, airMAX capacity and the signal of each " +
-			"chain. A value this firmware does not report shows as -.",
+			"width, signal, noise and their difference, CCQ, rates, airMAX (off, or on with its quality and " +
+			"capacity on airOS 6) and the signal of each chain. A value this firmware does not report shows as -.",
 		Params: []action.Param{{
 			Name: "raw", Description: "Also show every line mca-status prints.", Type: action.Boolean,
 			Required: false,
@@ -100,8 +101,8 @@ func (h *host) link(ctx context.Context) error {
 
 	rows = append(
 		rows,
-		[]string{"capacity", matching(values, "capacity")},
-		[]string{"chains", matching(values, "chain")},
+		[]string{"airMAX", airMAX(values)},
+		[]string{"chains", chains(values)},
 	)
 
 	err = uniform.PrintTable(h.req, rows)
@@ -188,6 +189,48 @@ func margin(values map[string]string) string {
 	}
 
 	return strconv.Itoa(signal-noise) + " dB"
+}
+
+// airMAX describes the airMAX polling of airOS 6 (firmware XM and XW), which mca-status gives as wlanPolling, 1
+// or 0, with its quality and capacity in percent, as its web shows them. Other firmware may give the capacity
+// in another unit, so its pairs show as they come.
+func airMAX(values map[string]string) string {
+	version := values["firmwareVersion"]
+	if !strings.HasPrefix(version, "XM.") && !strings.HasPrefix(version, "XW.") {
+		return matching(values, "capacity")
+	}
+
+	switch values["wlanPolling"] {
+	case "0":
+		return "off"
+	case "1":
+		return "on, quality " + withUnit(values["wlanPollingQuality"], "%") + ", capacity " +
+			withUnit(values["wlanPollingCapacity"], "%")
+	default:
+		return matching(values, "polling")
+	}
+}
+
+// chainSignal is the key of the signal of one chain, numbered from 0.
+var chainSignal = regexp.MustCompile(`^chain(\d+)Signal$`)
+
+// chains lists the signal of each chain by its number; firmware that names them otherwise shows its pairs.
+func chains(values map[string]string) string {
+	var signals []string
+
+	for key, value := range values {
+		if match := chainSignal.FindStringSubmatch(key); match != nil && value != "" {
+			signals = append(signals, match[1]+": "+withUnit(value, "dBm"))
+		}
+	}
+
+	if len(signals) == 0 {
+		return matching(values, "chain")
+	}
+
+	slices.Sort(signals)
+
+	return strings.Join(signals, ", ")
 }
 
 // matching lists the pairs whose key holds part, in key order: firmware versions name the airMAX capacity

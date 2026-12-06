@@ -335,9 +335,11 @@ estados de volumen y SMART se muestran con las palabras del NAS. Ninguna de las 
 por su web ni por `sysDescr`, así que un `nas` necesita `family`.
 
 En radios airOS, `link` muestra el enlace inalámbrico a partir de `mca-status` por SSH con acceso read:
-modo, ESSID, frecuencia, ancho de canal, señal, ruido y su diferencia, CCQ, velocidades, la capacidad
-airMAX y la señal de cada cadena. Las versiones de firmware nombran algunos valores de otra forma: el que
-falta sale como `-`, y `--raw` añade todas las líneas de `mca-status`.
+modo, ESSID, frecuencia, ancho de canal, señal, ruido y su diferencia, CCQ, velocidades, airMAX y la
+señal de cada cadena. En airOS 6 (firmware XM y XW) airMAX sale apagado, o encendido con su calidad y su
+capacidad en porcentaje; otro firmware muestra sus valores de airMAX tal como vienen. Las versiones de
+firmware nombran algunos valores de otra forma: el que falta sale como `-`, y `--raw` añade todas las
+líneas de `mca-status`.
 
 Las cámaras se leen con las credenciales del equipo, por la API HTTP de su fabricante: `check`,
 `uptime` (nombre, modelo y firmware; netbrida no lee el tiempo encendido de estas API) y `clock`. Las
