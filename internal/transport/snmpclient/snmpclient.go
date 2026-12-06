@@ -177,6 +177,20 @@ func (c *Client) Walk(ctx context.Context, root string, bulk bool, each func(Var
 // A faulty unordered agent must not grow the visited set without bound.
 const mostUnorderedObjects = 1 << 16
 
+var errRepeated = errors.New("unordered walk repeated an OID")
+
+// walkUnordered walks root taking indexes out of order. A table that changes during such a walk can make the
+// agent go back to an index it gave, as a TP-Link SG3428 does now and then with its forwarding table: one more
+// walk usually goes through, and each may then see an instance twice.
+func (c *Client) walkUnordered(ctx context.Context, root string, each func(Variable) error) error {
+	err := c.walk(ctx, root, false, true, each)
+	if errors.Is(err, errRepeated) {
+		err = c.walk(ctx, root, false, true, each)
+	}
+
+	return err
+}
+
 func (c *Client) walk(ctx context.Context, root string, bulk, unordered bool, each func(Variable) error) error {
 	var snmp gosnmp.GoSNMP
 
@@ -198,15 +212,13 @@ func (c *Client) walk(ctx context.Context, root string, bulk, unordered bool, ea
 	defer snmp.Conn.Close() //nolint:errcheck // UDP; nothing is lost on close.
 
 	visit := func(pdu gosnmp.SnmpPDU) error {
-		if unordered {
-			if seen[pdu.Name] || len(seen) >= mostUnorderedObjects {
-				return fmt.Errorf(
-					"%w: unordered walk repeated an OID or exceeded %d objects",
-					ErrAgent,
-					mostUnorderedObjects,
-				)
-			}
-
+		switch {
+		case !unordered:
+		case seen[pdu.Name]:
+			return fmt.Errorf("%w: %w %s", ErrAgent, errRepeated, pdu.Name)
+		case len(seen) >= mostUnorderedObjects:
+			return fmt.Errorf("%w: unordered walk exceeded %d objects", ErrAgent, mostUnorderedObjects)
+		default:
 			seen[pdu.Name] = true
 		}
 

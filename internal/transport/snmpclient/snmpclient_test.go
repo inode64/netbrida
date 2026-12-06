@@ -6,6 +6,7 @@ import (
 	"net"
 	"slices"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -330,6 +331,50 @@ func TestUnorderedAgentTakesAForwardingTableOutOfOrder(t *testing.T) {
 		})
 	if err != nil || !slices.Equal(seen, []string{"9", "5"}) {
 		t.Fatalf("unordered walk = %v, %v", seen, err)
+	}
+}
+
+// The forwarding table changes during the first walk, whose agent goes back to the index it just gave; the
+// second walk takes it whole.
+func TestUnorderedWalkTakesAgainATableThatChanged(t *testing.T) {
+	t.Parallel()
+
+	const root = ".1.3.6.1.2.1.17.7.1.2.2.1.2"
+
+	values := []gosnmp.SnmpPDU{
+		{Name: root + ".1.64.141.92.214.14.4", Type: gosnmp.Integer, Value: 9},
+		{Name: root + ".1.12.196.122.157.24.129", Type: gosnmp.Integer, Value: 5},
+	}
+
+	var walks atomic.Int32
+
+	port := agentWith(t, func(request *gosnmp.SnmpPacket) []gosnmp.SnmpPDU {
+		switch request.Variables[0].Name {
+		case root:
+			walks.Add(1)
+
+			return values[:1]
+		case values[0].Name:
+			if walks.Load() == 1 {
+				return values[:1]
+			}
+
+			return values[1:]
+		default:
+			return []gosnmp.SnmpPDU{{Name: request.Variables[0].Name, Type: gosnmp.EndOfMibView, Value: nil}}
+		}
+	})
+
+	seen := map[string]bool{}
+
+	err := snmpclient.Unordered(dial(port, community)).Walk(t.Context(), root, false,
+		func(variable snmpclient.Variable) error {
+			seen[variable.Value] = true
+
+			return nil
+		})
+	if err != nil || len(seen) != len(values) || walks.Load() != 2 {
+		t.Fatalf("walk of a table that changed = %v, %v after %d walks", seen, err, walks.Load())
 	}
 }
 

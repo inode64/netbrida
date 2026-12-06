@@ -117,11 +117,11 @@ func Unordered(agent Agent) Agent {
 type unorderedAgent struct{ *Client }
 
 func (u unorderedAgent) Walk(ctx context.Context, root string, _ bool, each func(Variable) error) error {
-	return u.walk(ctx, root, false, true, each)
+	return u.walkUnordered(ctx, root, each)
 }
 
 func (w unorderedWalker) Walk(ctx context.Context, root string, _ bool, each func(Variable) error) error {
-	return w.client.walk(ctx, root, false, true, each)
+	return w.client.walkUnordered(ctx, root, each)
 }
 
 // Refreshed is agent with walks that first ask for one object of the subtree. Some agents fill a table, such as
