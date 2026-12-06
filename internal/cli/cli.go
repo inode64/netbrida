@@ -118,6 +118,11 @@ type command struct {
 }
 
 func (c *command) run(ctx context.Context, flags *flag.FlagSet) error {
+	// As --version does, and so that netbrida help TOPIC does not pass for help on it.
+	if (c.args[0] == commandVersion || c.args[0] == commandHelp) && len(c.args) > 1 {
+		return fmt.Errorf("%w: %s takes no arguments", ErrUsage, c.args[0])
+	}
+
 	switch c.args[0] {
 	case commandVersion:
 		return printVersion(c.streams.Stdout)

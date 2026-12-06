@@ -70,6 +70,8 @@ func TestRejectsInvalidUsage(t *testing.T) {
 		nil,
 		{"--unknown"},
 		{"--version", "extra"},
+		{"version", "short"},
+		{"help", "switch"},
 		// A type no device has, such as net, the command of the network functions, would list nothing.
 		{functionsCommand, "bogus"},
 		{functionsCommand, "net"},
