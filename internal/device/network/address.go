@@ -146,12 +146,18 @@ func localMAC(path string, addr netip.Addr) string {
 		return ""
 	}
 
-	// IP address, HW type, flags (0x2 is complete), HW address, mask and device.
-	const columns, complete = 6, "0x2"
+	// IP address, HW type, flags, HW address, mask and device. The flags are a hexadecimal mask where 0x2,
+	// ATF_COM, marks a complete entry; a permanent one also carries ATF_PERM, 0x4.
+	const columns, complete = 6, 0x2
 
 	for line := range strings.Lines(string(data)) {
 		fields := strings.Fields(line)
-		if len(fields) == columns && fields[0] == addr.String() && fields[2] == complete {
+		if len(fields) != columns || fields[0] != addr.String() {
+			continue
+		}
+
+		flags, err := strconv.ParseUint(fields[2], 0, 32)
+		if err == nil && flags&complete != 0 {
 			return strings.ToLower(fields[3])
 		}
 	}
