@@ -184,17 +184,11 @@ func upsReading(values map[string]snmpclient.Variable) *upsState {
 
 // withAlarms lists what needs attention: the output off line, the battery, and the UPS-MIB alarm table.
 func withAlarms(state *upsState, text func(oids ...string) string) *upsState {
-	switch output, source := text(apcOutputStatus), text(upsOutputSource); {
-	case output != "" && output != apcOutputOnLine:
-		state.alarms = append(state.alarms, "output "+state.output)
-	case output == "" && source != "" && source != upsOutputNormal:
+	if abnormal(text(apcOutputStatus), apcOutputOnLine, text(upsOutputSource), upsOutputNormal) {
 		state.alarms = append(state.alarms, "output "+state.output)
 	}
 
-	switch battery, generic := text(apcBatteryStatus), text(upsBatteryStatus); {
-	case battery != "" && battery != apcBatteryNormal:
-		state.alarms = append(state.alarms, "battery "+state.battery)
-	case battery == "" && generic != "" && generic != upsBatteryNormal:
+	if abnormal(text(apcBatteryStatus), apcBatteryNormal, text(upsBatteryStatus), upsBatteryNormal) {
 		state.alarms = append(state.alarms, "battery "+state.battery)
 	}
 
@@ -207,6 +201,16 @@ func withAlarms(state *upsState, text func(oids ...string) string) *upsState {
 	}
 
 	return state
+}
+
+// abnormal tells whether the PowerNet-MIB value differs from its normal one or, when the card gives none, the
+// UPS-MIB value does.
+func abnormal(apc, apcNormal, generic, genericNormal string) bool {
+	if apc != "" {
+		return apc != apcNormal
+	}
+
+	return generic != "" && generic != genericNormal
 }
 
 func outputState(apc, generic string) string {
