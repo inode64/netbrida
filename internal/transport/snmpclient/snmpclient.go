@@ -171,10 +171,24 @@ func (c *Client) Get(ctx context.Context, oids ...string) ([]Variable, error) {
 // Walk reads the subtree under root, calling each for every instance. GETNEXT is the default because some
 // agents, such as several TP-Link switches, do not answer GETBULK.
 func (c *Client) Walk(ctx context.Context, root string, bulk bool, each func(Variable) error) error {
+	return c.walk(ctx, root, bulk, false, each)
+}
+
+// A faulty unordered agent must not grow the visited set without bound.
+const mostUnorderedObjects = 1 << 16
+
+func (c *Client) walk(ctx context.Context, root string, bulk, unordered bool, each func(Variable) error) error {
 	var snmp gosnmp.GoSNMP
 
 	c.configure(&snmp)
 	snmp.Context = ctx
+
+	var seen map[string]bool
+
+	if unordered {
+		snmp.AppOpts = map[string]any{"c": true}
+		seen = map[string]bool{}
+	}
 
 	err := snmp.Connect()
 	if err != nil {
@@ -184,6 +198,18 @@ func (c *Client) Walk(ctx context.Context, root string, bulk bool, each func(Var
 	defer snmp.Conn.Close() //nolint:errcheck // UDP; nothing is lost on close.
 
 	visit := func(pdu gosnmp.SnmpPDU) error {
+		if unordered {
+			if seen[pdu.Name] || len(seen) >= mostUnorderedObjects {
+				return fmt.Errorf(
+					"%w: unordered walk repeated an OID or exceeded %d objects",
+					ErrAgent,
+					mostUnorderedObjects,
+				)
+			}
+
+			seen[pdu.Name] = true
+		}
+
 		variable, found, convertErr := convert(pdu)
 		if convertErr != nil || !found {
 			return convertErr

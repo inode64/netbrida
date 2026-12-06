@@ -78,6 +78,12 @@ func answer(request *gosnmp.SnmpPacket) []gosnmp.SnmpPDU {
 func agent(t *testing.T) uint16 {
 	t.Helper()
 
+	return agentWith(t, answer)
+}
+
+func agentWith(t *testing.T, respond func(*gosnmp.SnmpPacket) []gosnmp.SnmpPDU) uint16 {
+	t.Helper()
+
 	var config net.ListenConfig
 
 	conn, err := config.ListenPacket(t.Context(), "udp4", "127.0.0.1:0")
@@ -106,7 +112,7 @@ func agent(t *testing.T) uint16 {
 			response := new(gosnmp.SnmpPacket)
 			response.Version, response.Community = gosnmp.Version2c, request.Community
 			response.PDUType, response.RequestID = gosnmp.GetResponse, request.RequestID
-			response.Variables = answer(request)
+			response.Variables = respond(request)
 
 			data, marshalErr := response.MarshalMsg()
 			if marshalErr == nil {
@@ -257,5 +263,66 @@ func TestCompareOIDsOrdersArcsAsNumbers(t *testing.T) {
 		if got := snmpclient.CompareOIDs(test.left, test.right); got != test.want {
 			t.Errorf("CompareOIDs(%q, %q) = %d, want %d", test.left, test.right, got, test.want)
 		}
+	}
+}
+
+func TestOutOfOrderLLDPTable(t *testing.T) {
+	t.Parallel()
+
+	const root = ".1.0.8802.1.1.2.1.4.1.1"
+
+	values := []gosnmp.SnmpPDU{
+		{Name: root + ".9.200.1.1", Type: gosnmp.OctetString, Value: []byte("camera-a")},
+		{Name: root + ".9.100.2.1", Type: gosnmp.OctetString, Value: []byte("camera-b")},
+	}
+	port := agentWith(t, func(request *gosnmp.SnmpPacket) []gosnmp.SnmpPDU {
+		asked := request.Variables[0].Name
+		if asked == root {
+			return values[:1]
+		}
+
+		if asked == values[0].Name {
+			return values[1:]
+		}
+
+		return []gosnmp.SnmpPDU{{Name: asked, Type: gosnmp.EndOfMibView, Value: nil}}
+	})
+
+	table, err := snmpclient.ReadUnorderedTable(t.Context(), dial(port, community), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if table.Text("200.1.1", "9") != "camera-a" || table.Text("100.2.1", "9") != "camera-b" {
+		t.Fatalf("lost LLDP rows: %v", table)
+	}
+}
+
+func TestUnorderedWalkRefusesCyclesAndPreservesOrderedChecks(t *testing.T) {
+	t.Parallel()
+
+	const root = ".1.0.8802.1.1.2.1.4.1.1"
+
+	values := []gosnmp.SnmpPDU{
+		{Name: root + ".9.200.1.1", Type: gosnmp.OctetString, Value: []byte("camera-a")},
+		{Name: root + ".9.100.2.1", Type: gosnmp.OctetString, Value: []byte("camera-b")},
+	}
+	port := agentWith(t, func(request *gosnmp.SnmpPacket) []gosnmp.SnmpPDU {
+		if request.Variables[0].Name == values[0].Name {
+			return values[1:]
+		}
+
+		return values[:1]
+	})
+	client := dial(port, community)
+
+	_, err := snmpclient.ReadUnorderedTable(t.Context(), client, root)
+	if !errors.Is(err, snmpclient.ErrAgent) {
+		t.Fatalf("cycle error = %v", err)
+	}
+
+	_, err = snmpclient.ReadTable(t.Context(), client, root)
+	if err == nil {
+		t.Fatal("ordinary walks must still reject non-increasing OIDs")
 	}
 }

@@ -18,7 +18,8 @@ const (
 	dot1qFdbPort      = ".1.3.6.1.2.1.17.7.1.2.2.1.2"
 	dot1dFdbPort      = ".1.3.6.1.2.1.17.4.3.1.2"
 	lldpLocalID       = ".1.0.8802.1.1.2.1.3.7.1.3"
-	lldpRemotePort    = ".1.0.8802.1.1.2.1.4.1.1.7"
+	lldpRemoteEntry   = ".1.0.8802.1.1.2.1.4.1.1"
+	lldpRemotePort    = lldpRemoteEntry + ".7"
 	lldpRemoteName    = ".1.0.8802.1.1.2.1.4.1.1.9"
 	lldpRemoteChassis = ".1.0.8802.1.1.2.1.4.1.1.5"
 )
@@ -111,7 +112,12 @@ func diagnosticMAC(index string) (string, string) {
 }
 
 func diagnoseLLDP(ctx context.Context, req *action.Request, client snmpclient.Agent, selected port, list []port) error {
-	values, err := walk(ctx, client, lldpLocalID, lldpRemoteName, lldpRemotePort, lldpRemoteChassis)
+	values, err := walk(ctx, client, lldpLocalID)
+	if err != nil {
+		return err
+	}
+
+	remote, err := snmpclient.ReadUnorderedTable(ctx, client, lldpRemoteEntry)
 	if err != nil {
 		return err
 	}
@@ -134,17 +140,9 @@ func diagnoseLLDP(ctx context.Context, req *action.Request, client snmpclient.Ag
 		return errNotReported
 	}
 
-	keys := map[string]bool{}
-
-	for _, column := range values[1:] {
-		for key := range column {
-			keys[key] = true
-		}
-	}
-
 	count := 0
 
-	for _, index := range slices.Sorted(maps.Keys(keys)) {
+	for _, index := range remote.Indexes("") {
 		parts := strings.Split(index, ".")
 
 		const indexParts = 3
@@ -154,9 +152,9 @@ func diagnoseLLDP(ctx context.Context, req *action.Request, client snmpclient.Ag
 
 		req.Printf(
 			"LLDP: system=%s port=%s chassis=%s",
-			valueOr(values[1][index].Display()),
-			valueOr(values[2][index].Display()),
-			valueOr(values[3][index].Display()),
+			valueOr(remote[index]["9"].Display()),
+			valueOr(remote[index]["7"].Display()),
+			valueOr(remote[index]["5"].Display()),
 		)
 
 		count++

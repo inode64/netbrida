@@ -88,3 +88,19 @@ func compareArc(left, right string) int {
 
 	return strings.Compare(left, right)
 }
+
+// ReadUnorderedTable is ReadTable for agents whose table indexes are not lexicographically ordered,
+// such as LLDP time marks on some switches. Repeated OIDs and excessive walks still fail.
+func ReadUnorderedTable(ctx context.Context, walker Walker, entry string) (Table, error) {
+	if client, ok := walker.(*Client); ok {
+		return ReadTable(ctx, unorderedWalker{client: client}, entry)
+	}
+
+	return ReadTable(ctx, walker, entry)
+}
+
+type unorderedWalker struct{ client *Client }
+
+func (w unorderedWalker) Walk(ctx context.Context, root string, _ bool, each func(Variable) error) error {
+	return w.client.walk(ctx, root, false, true, each)
+}
