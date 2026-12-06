@@ -1,9 +1,7 @@
 package dgs1510_test
 
 import (
-	"bytes"
 	"errors"
-	"fmt"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -11,11 +9,10 @@ import (
 	"testing"
 
 	"github.com/inode64/netbrida/internal/action"
-	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/device/switches"
 	"github.com/inode64/netbrida/internal/device/switches/dgs1510"
+	"github.com/inode64/netbrida/internal/device/switches/switchtest"
 	"github.com/inode64/netbrida/internal/device/uniform"
-	"github.com/inode64/netbrida/internal/secret"
 	"github.com/inode64/netbrida/internal/transport/web"
 )
 
@@ -205,44 +202,6 @@ func TestSavedNeedsDoneWithoutFailures(t *testing.T) {
 	}
 }
 
-func testRequest(t *testing.T, address, backups string, args action.Args) (*action.Request, *bytes.Buffer) {
-	t.Helper()
-
-	cfg, err := config.Parse(fmt.Appendf(nil, "global:\n  user: admin\n  password: Secret123\n  backups: %s\n"+
-		"devices:\n  sw1:\n    address: %q\n    type: switch\n", backups, address))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	var out bytes.Buffer
-
-	req := action.NewRequest(cfg, "sw1", cfg.Devices["sw1"], args, secret.NewMasker(&out))
-	req.Family = switches.DGS1510
-
-	return req, &out
-}
-
-func runSpec(t *testing.T, req *action.Request, name string) error {
-	t.Helper()
-
-	for _, spec := range dgs1510.Specs() {
-		if spec.Name == name {
-			err := spec.Run(t.Context(), req)
-
-			flushErr := req.Masker.Flush()
-			if err == nil {
-				err = flushErr
-			}
-
-			return err
-		}
-	}
-
-	t.Fatalf("no function %s", name)
-
-	return nil
-}
-
 var savedPath = regexp.MustCompile(`-> (\S+)`)
 
 func TestBackupAndRestoreTheStartupConfiguration(t *testing.T) {
@@ -252,9 +211,9 @@ func TestBackupAndRestoreTheStartupConfiguration(t *testing.T) {
 	host := device.start(t)
 	backups := t.TempDir()
 
-	req, out := testRequest(t, host, backups, action.NewArgs())
+	req, out := switchtest.Request(t, switches.DGS1510, host, backups, action.NewArgs())
 
-	err := runSpec(t, req, uniform.Backup)
+	err := switchtest.Run(t, dgs1510.Specs(), req, uniform.Backup)
 	if err != nil {
 		t.Fatalf("backup error = %v; output %s", err, out)
 	}
@@ -272,9 +231,9 @@ func TestBackupAndRestoreTheStartupConfiguration(t *testing.T) {
 
 	args := action.NewArgs()
 	args.Set(uniform.ParamFile, filepath.Base(found[1]))
-	req, out = testRequest(t, host, backups, args)
+	req, out = switchtest.Request(t, switches.DGS1510, host, backups, args)
 
-	err = runSpec(t, req, uniform.Restore)
+	err = switchtest.Run(t, dgs1510.Specs(), req, uniform.Restore)
 	if err != nil {
 		t.Fatalf("restore error = %v; output %s", err, out)
 	}

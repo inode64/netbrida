@@ -1,7 +1,6 @@
 package tplinklegacy
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"net/http"
@@ -14,15 +13,14 @@ import (
 	"testing"
 
 	"github.com/inode64/netbrida/internal/action"
-	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/device/switches"
-	"github.com/inode64/netbrida/internal/secret"
+	"github.com/inode64/netbrida/internal/device/switches/switchtest"
 	"github.com/inode64/netbrida/internal/transport/web"
 )
 
 const (
 	testTID      = "0123abcd89ef4567"
-	testPassword = "Secret123"
+	testPassword = switchtest.Password
 )
 
 // fakeSwitch answers like the web of an older TP-Link: the session belongs to the client, not to a cookie.
@@ -123,44 +121,6 @@ func (f *fakeSwitch) query(path string) []string {
 const flatUsers = "var userManageList = new Array(\r\n\"admin\", 1, 1,\r\n\"guest\", 0, 1,\r\n0,0 );" +
 	"\r\nlocation.href = \"UserManageRpm.htm?type=modify&userstatus=\" + s;"
 
-func testRequest(t *testing.T, address string, args action.Args) (*action.Request, *bytes.Buffer) {
-	t.Helper()
-
-	cfg, err := config.Parse(fmt.Appendf(nil, "global:\n  user: admin\n  password: %s\n  server: 192.0.2.10\n"+
-		"  backups: %s\ndevices:\n  sw1:\n    address: %q\n    type: switch\n", testPassword, t.TempDir(), address))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	var out bytes.Buffer
-
-	req := action.NewRequest(cfg, "sw1", cfg.Devices["sw1"], args, secret.NewMasker(&out))
-	req.Family = switches.TPLinkLegacy
-
-	return req, &out
-}
-
-func runSpec(t *testing.T, req *action.Request, name string) error {
-	t.Helper()
-
-	for _, spec := range Specs() {
-		if spec.Name == name {
-			err := spec.Run(t.Context(), req)
-
-			flushErr := req.Masker.Flush()
-			if err == nil {
-				err = flushErr
-			}
-
-			return err
-		}
-	}
-
-	t.Fatalf("no function %s", name)
-
-	return nil
-}
-
 func TestLoginReadsTheTokenFromTheFrameset(t *testing.T) {
 	t.Parallel()
 
@@ -186,7 +146,7 @@ func TestStaleSessionIsClosedBeforeLogin(t *testing.T) {
 	fake, address := newFakeSwitch(t, flatUsers)
 	fake.setLoggedIn(true)
 
-	req, _ := testRequest(t, address, action.NewArgs())
+	req, _ := switchtest.Request(t, switches.TPLinkLegacy, address, t.TempDir(), action.NewArgs())
 
 	_, err := switches.OpenAs(t.Context(), req, Family(), "admin", "wrong")
 	if !errors.Is(err, switches.ErrLogin) {
@@ -205,9 +165,9 @@ func TestConfigureSetsNameAndSyslogAndSaves(t *testing.T) {
 
 	args := action.NewArgs()
 	args.Set("name", "SW NEW")
-	req, out := testRequest(t, address, args)
+	req, out := switchtest.Request(t, switches.TPLinkLegacy, address, t.TempDir(), args)
 
-	err := runSpec(t, req, "configure")
+	err := switchtest.Run(t, Specs(), req, "configure")
 	if err != nil {
 		t.Fatalf("configure error = %v; output %s", err, out)
 	}
@@ -233,9 +193,9 @@ func TestBackupWritesAnOwnerOnlyFile(t *testing.T) {
 	t.Parallel()
 
 	_, address := newFakeSwitch(t, flatUsers)
-	req, out := testRequest(t, address, action.NewArgs())
+	req, out := switchtest.Request(t, switches.TPLinkLegacy, address, t.TempDir(), action.NewArgs())
 
-	err := runSpec(t, req, "backup")
+	err := switchtest.Run(t, Specs(), req, "backup")
 	if err != nil {
 		t.Fatal(err)
 	}

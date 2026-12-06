@@ -10,6 +10,7 @@ import (
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/device/switches"
+	"github.com/inode64/netbrida/internal/device/switches/switchtest"
 )
 
 // keptConsoles returns a catalog that keeps sessions and runs interfaces on consoles it records.
@@ -115,7 +116,7 @@ func TestCheckLogsInToTheConsoleAndOut(t *testing.T) {
 			console.afterPassword = "\r\nUser:"
 		}
 
-		req, _ := backupRequest(t, "192.0.2.1", action.NewArgs())
+		req, _ := switchtest.Request(t, switches.TPLinkNew, "192.0.2.1", t.TempDir(), action.NewArgs())
 
 		err := (&CLI{req: req, dial: func(context.Context) (line, error) { return console, nil }}).check(t.Context())
 		if refused != (err != nil) || !console.closed {

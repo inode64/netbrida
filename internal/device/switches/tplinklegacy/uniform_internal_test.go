@@ -16,6 +16,7 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/device/switches"
+	"github.com/inode64/netbrida/internal/device/switches/switchtest"
 	"github.com/inode64/netbrida/internal/device/uniform"
 )
 
@@ -141,9 +142,9 @@ func TestUptimeReadsBothSystemPages(t *testing.T) {
 	t.Parallel()
 
 	_, address := newFakeSwitch(t, flatUsers)
-	req, out := testRequest(t, address, action.NewArgs())
+	req, out := switchtest.Request(t, switches.TPLinkLegacy, address, t.TempDir(), action.NewArgs())
 
-	err := runSpec(t, req, uniform.Uptime)
+	err := switchtest.Run(t, Specs(), req, uniform.Uptime)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,9 +176,9 @@ func TestInterfacesJoinLinkAndPortSettings(t *testing.T) {
 	t.Parallel()
 
 	fake, address := newFakeSwitch(t, flatUsers)
-	req, out := testRequest(t, address, action.NewArgs())
+	req, out := switchtest.Request(t, switches.TPLinkLegacy, address, t.TempDir(), action.NewArgs())
 
-	err := runSpec(t, req, uniform.Interfaces)
+	err := switchtest.Run(t, Specs(), req, uniform.Interfaces)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,9 +220,9 @@ func TestPortsSetDescriptionsLikeThePageAndSave(t *testing.T) {
 
 	args := action.NewArgs()
 	args.Set("descriptions", []string{"2|Printer room", "1|"})
-	req, out := testRequest(t, address, args)
+	req, out := switchtest.Request(t, switches.TPLinkLegacy, address, t.TempDir(), args)
 
-	err := runSpec(t, req, "ports")
+	err := switchtest.Run(t, Specs(), req, "ports")
 	if err != nil {
 		t.Fatalf("ports error = %v; output %s", err, out)
 	}
@@ -256,9 +257,9 @@ func TestPortsRefuseBadLinesBeforeTouching(t *testing.T) {
 
 		args := action.NewArgs()
 		args.Set("descriptions", []string{entry})
-		req, _ := testRequest(t, address, args)
+		req, _ := switchtest.Request(t, switches.TPLinkLegacy, address, t.TempDir(), args)
 
-		err := runSpec(t, req, "ports")
+		err := switchtest.Run(t, Specs(), req, "ports")
 		if !errors.Is(err, action.ErrArguments) {
 			t.Fatalf("ports %q error = %v; want ErrArguments", entry, err)
 		}
@@ -290,9 +291,9 @@ func TestSNMPChangesTheAgentOnlyWhenNeededAndSaves(t *testing.T) {
 
 		args := action.NewArgs()
 		args.Set(uniform.ParamState, test.state)
-		req, out := testRequest(t, address, args)
+		req, out := switchtest.Request(t, switches.TPLinkLegacy, address, t.TempDir(), args)
 
-		err := runSpec(t, req, uniform.SNMP)
+		err := switchtest.Run(t, Specs(), req, uniform.SNMP)
 		if err != nil {
 			t.Fatalf("snmp %q error = %v", test.state, err)
 		}
@@ -307,9 +308,9 @@ func TestSNMPChangesTheAgentOnlyWhenNeededAndSaves(t *testing.T) {
 	_, address := newFakeSwitch(t, flatUsers)
 	args := action.NewArgs()
 	args.Set(uniform.ParamState, "off")
-	req, _ := testRequest(t, address, args)
+	req, _ := switchtest.Request(t, switches.TPLinkLegacy, address, t.TempDir(), args)
 
-	err := runSpec(t, req, uniform.SNMP)
+	err := switchtest.Run(t, Specs(), req, uniform.SNMP)
 	if !errors.Is(err, action.ErrArguments) {
 		t.Fatalf("snmp state=off error = %v; want ErrArguments", err)
 	}
@@ -323,9 +324,9 @@ func TestT2600GGoesToTheConsole(t *testing.T) {
 	fake.rows = true
 	fake.mu.Unlock()
 
-	req, _ := testRequest(t, address, action.NewArgs())
+	req, _ := switchtest.Request(t, switches.TPLinkLegacy, address, t.TempDir(), action.NewArgs())
 
-	err := runSpec(t, req, uniform.Interfaces)
+	err := switchtest.Run(t, Specs(), req, uniform.Interfaces)
 	if err == nil || !strings.Contains(err.Error(), "telnet") {
 		t.Fatalf("interfaces of a T2600G error = %v; want the telnet connection to fail", err)
 	}
@@ -339,7 +340,7 @@ func TestRestoreUploadsTheFormAndLoadsTheNextPage(t *testing.T) {
 	t.Parallel()
 
 	fake, address := newFakeSwitch(t, flatUsers)
-	req, out := testRequest(t, address, action.NewArgs())
+	req, out := switchtest.Request(t, switches.TPLinkLegacy, address, t.TempDir(), action.NewArgs())
 
 	path, err := uniform.SaveBackup(req, ".cfg", []byte("#TP-LINK config\nhostname SW-OLD\n"))
 	if err != nil {
@@ -372,7 +373,7 @@ func TestRestoreUploadsTheFormAndLoadsTheNextPage(t *testing.T) {
 
 	req.Args.Set(uniform.ParamFile, "sw1.txt")
 
-	err = runSpec(t, req, uniform.Restore)
+	err = switchtest.Run(t, Specs(), req, uniform.Restore)
 	if !errors.Is(err, action.ErrArguments) {
 		t.Fatalf("restore of a .txt error = %v; want ErrArguments", err)
 	}

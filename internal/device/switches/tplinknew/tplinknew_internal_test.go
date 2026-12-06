@@ -1,10 +1,8 @@
 package tplinknew
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,16 +11,15 @@ import (
 	"testing"
 
 	"github.com/inode64/netbrida/internal/action"
-	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/device/switches"
-	"github.com/inode64/netbrida/internal/secret"
+	"github.com/inode64/netbrida/internal/device/switches/switchtest"
 	"github.com/inode64/netbrida/internal/transport/telnet"
 	"github.com/inode64/netbrida/internal/transport/web"
 )
 
 const (
 	testTID      = "a1b2c3d4e5f60718"
-	testPassword = "Secret123"
+	testPassword = switchtest.Password
 )
 
 // fakeSwitch answers like the JSON web of a newer TP-Link.
@@ -166,44 +163,6 @@ func TestChangePasswordUpdatesTheUserRow(t *testing.T) {
 	}
 }
 
-func testRequest(t *testing.T, address string, args action.Args) (*action.Request, *bytes.Buffer) {
-	t.Helper()
-
-	cfg, err := config.Parse(fmt.Appendf(nil, "global:\n  user: admin\n  password: %s\n  server: 192.0.2.10\n"+
-		"devices:\n  sw1:\n    address: %q\n    type: switch\n", testPassword, address))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	var out bytes.Buffer
-
-	req := action.NewRequest(cfg, "sw1", cfg.Devices["sw1"], args, secret.NewMasker(&out))
-	req.Family = switches.TPLinkNew
-
-	return req, &out
-}
-
-func runSpec(t *testing.T, req *action.Request, name string) error {
-	t.Helper()
-
-	for _, spec := range Specs() {
-		if spec.Name == name {
-			err := spec.Run(t.Context(), req)
-
-			flushErr := req.Masker.Flush()
-			if err == nil {
-				err = flushErr
-			}
-
-			return err
-		}
-	}
-
-	t.Fatalf("no function %s", name)
-
-	return nil
-}
-
 func TestJSONSendsEachBodyAndHidesTheToken(t *testing.T) {
 	t.Parallel()
 
@@ -211,9 +170,9 @@ func TestJSONSendsEachBodyAndHidesTheToken(t *testing.T) {
 
 	args := action.NewArgs()
 	args.Set("requests", []string{`/data/systemTimeConfig.json {"operation":"load"}`})
-	req, out := testRequest(t, address, args)
+	req, out := switchtest.Request(t, switches.TPLinkNew, address, t.TempDir(), args)
 
-	err := runSpec(t, req, "json")
+	err := switchtest.Run(t, Specs(), req, "json")
 	if err != nil {
 		t.Fatalf("json error = %v; output %s", err, out)
 	}
@@ -230,9 +189,9 @@ func TestJSONSendsEachBodyAndHidesTheToken(t *testing.T) {
 
 	args = action.NewArgs()
 	args.Set("requests", []string{"/data/systemTimeConfig.json not-json"})
-	req, _ = testRequest(t, address, args)
+	req, _ = switchtest.Request(t, switches.TPLinkNew, address, t.TempDir(), args)
 
-	err = runSpec(t, req, "json")
+	err = switchtest.Run(t, Specs(), req, "json")
 	if !errors.Is(err, action.ErrArguments) {
 		t.Fatalf("json with a bad body error = %v; want ErrArguments", err)
 	}
@@ -275,9 +234,9 @@ func TestDialogFunctionsCheckTheirArguments(t *testing.T) {
 	} {
 		args := action.NewArgs()
 		args.Set(test.param, test.value)
-		req, _ := testRequest(t, "192.0.2.1", args)
+		req, _ := switchtest.Request(t, switches.TPLinkNew, "192.0.2.1", t.TempDir(), args)
 
-		err := runSpec(t, req, test.function)
+		err := switchtest.Run(t, Specs(), req, test.function)
 		if !errors.Is(err, action.ErrArguments) {
 			t.Fatalf("%s %s=%q error = %v; want ErrArguments", test.function, test.param, test.value, err)
 		}

@@ -19,10 +19,9 @@ import (
 	"time"
 
 	"github.com/inode64/netbrida/internal/action"
-	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/device/switches"
+	"github.com/inode64/netbrida/internal/device/switches/switchtest"
 	"github.com/inode64/netbrida/internal/device/uniform"
-	"github.com/inode64/netbrida/internal/secret"
 	"github.com/inode64/netbrida/internal/transport/telnet"
 )
 
@@ -240,7 +239,7 @@ func (f *fakeConsole) commands() []string {
 func consoleRequest(t *testing.T, args action.Args, console *fakeConsole) (*CLI, *bytes.Buffer, *int) {
 	t.Helper()
 
-	req, out := testRequest(t, "192.0.2.1", args)
+	req, out := switchtest.Request(t, switches.TPLinkNew, "192.0.2.1", t.TempDir(), args)
 	dials := 0
 
 	cli := &CLI{req: req, dial: func(context.Context) (line, error) {
@@ -772,23 +771,6 @@ func maintenanceSwitch(fake *fakeSwitch) http.Handler {
 	})
 }
 
-func backupRequest(t *testing.T, address string, args action.Args) (*action.Request, *bytes.Buffer) {
-	t.Helper()
-
-	cfg, err := config.Parse(fmt.Appendf(nil, "global:\n  user: admin\n  password: %s\n  backups: %s\n"+
-		"devices:\n  sw1:\n    address: %q\n    type: switch\n", testPassword, t.TempDir(), address))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	var out bytes.Buffer
-
-	req := action.NewRequest(cfg, "sw1", cfg.Devices["sw1"], args, secret.NewMasker(&out))
-	req.Family = switches.TPLinkNew
-
-	return req, &out
-}
-
 func TestBackupDownloadsTheStartupConfiguration(t *testing.T) {
 	t.Parallel()
 
@@ -796,9 +778,10 @@ func TestBackupDownloadsTheStartupConfiguration(t *testing.T) {
 	server := httptest.NewServer(maintenanceSwitch(fake))
 	t.Cleanup(server.Close)
 
-	req, out := backupRequest(t, strings.TrimPrefix(server.URL, "http://"), action.NewArgs())
+	req, out := switchtest.Request(t, switches.TPLinkNew, strings.TrimPrefix(server.URL, "http://"), t.TempDir(),
+		action.NewArgs())
 
-	err := runSpec(t, req, uniform.Backup)
+	err := switchtest.Run(t, Specs(), req, uniform.Backup)
 	if err != nil {
 		t.Fatalf("backup error = %v; output %s", err, out)
 	}
@@ -833,9 +816,9 @@ func TestRebootSubmitsTheLoadedFormUntickedAndWaits(t *testing.T) {
 		}
 	}))
 
-	req, out := backupRequest(t, server.address, action.NewArgs())
+	req, out := switchtest.Request(t, switches.TPLinkNew, server.address, t.TempDir(), action.NewArgs())
 
-	err := runSpec(t, req, uniform.Reboot)
+	err := switchtest.Run(t, Specs(), req, uniform.Reboot)
 	if err != nil {
 		t.Fatalf("reboot error = %v; output %s", err, out)
 	}
@@ -875,7 +858,7 @@ func TestRestoreUploadsTheFileAndWaitsForTheReboot(t *testing.T) {
 		}
 	}))
 
-	req, out := backupRequest(t, server.address, action.NewArgs())
+	req, out := switchtest.Request(t, switches.TPLinkNew, server.address, t.TempDir(), action.NewArgs())
 
 	path, err := uniform.SaveBackup(req, configSuffix, []byte("!SG3210\nhostname \"SW1\"\n"))
 	if err != nil {
@@ -884,7 +867,7 @@ func TestRestoreUploadsTheFileAndWaitsForTheReboot(t *testing.T) {
 
 	req.Args.Set(uniform.ParamFile, filepath.Base(path))
 
-	err = runSpec(t, req, uniform.Restore)
+	err = switchtest.Run(t, Specs(), req, uniform.Restore)
 	if err != nil {
 		t.Fatalf("restore error = %v; output %s", err, out)
 	}
@@ -901,7 +884,7 @@ func TestRestoreUploadsTheFileAndWaitsForTheReboot(t *testing.T) {
 
 	req.Args.Set(uniform.ParamFile, "sw1.txt")
 
-	err = runSpec(t, req, uniform.Restore)
+	err = switchtest.Run(t, Specs(), req, uniform.Restore)
 	if !errors.Is(err, action.ErrArguments) {
 		t.Fatalf("restore of a .txt error = %v; want ErrArguments", err)
 	}
