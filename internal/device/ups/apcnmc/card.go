@@ -116,12 +116,13 @@ func (c *card) sshConsole(ctx context.Context, password string, commands []strin
 }
 
 // realFiles uses FTP when the card offers it, else SCP, as NMC3 cards often only do.
-func (c *card) realFiles(ctx context.Context) (transfer, error) { //nolint:ireturn // FTP or SCP.
+func (c *card) realFiles(ctx context.Context) (transfer, error) { //nolint:ireturn // The tests replace it.
+	via := viaSCP
 	if reachable(ctx, c.req.Address(), ftpPort) {
-		return &ftpTransfer{req: c.req}, nil
+		via = viaFTP
 	}
 
-	return &scpTransfer{req: c.req}, nil
+	return &fileTransfer{req: c.req, via: via}, nil
 }
 
 // line is the part of a telnet connection a console session uses.
@@ -234,71 +235,28 @@ func firstWord(command string) string {
 	return word
 }
 
-type ftpTransfer struct{ req *action.Request }
+// fileTransfer copies files of the card over via, FTP or SCP.
+type fileTransfer struct {
+	req *action.Request
+	via string
+}
 
-func (*ftpTransfer) Name() string { return viaFTP }
+func (t *fileTransfer) Name() string { return t.via }
 
-func (t *ftpTransfer) Get(ctx context.Context, remote string) ([]byte, error) {
+func (t *fileTransfer) Get(ctx context.Context, remote string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, copyTimeout)
 	defer cancel()
 
 	var data bytes.Buffer
 
-	_, err := fetch(ctx, t.req, viaFTP, remote, &data)
+	_, err := fetch(ctx, t.req, t.via, remote, &data)
 
 	return data.Bytes(), err
 }
 
-func (t *ftpTransfer) Put(ctx context.Context, remote string, data []byte) error {
+func (t *fileTransfer) Put(ctx context.Context, remote string, data []byte) error {
 	ctx, cancel := context.WithTimeout(ctx, copyTimeout)
 	defer cancel()
 
-	client, err := dialFTP(ctx, t.req)
-	if err != nil {
-		return err
-	}
-
-	err = client.Store(remote, bytes.NewReader(data))
-	closeErr := client.Close()
-
-	if err != nil {
-		return err
-	}
-
-	return closeErr
-}
-
-type scpTransfer struct{ req *action.Request }
-
-func (*scpTransfer) Name() string { return viaSCP }
-
-func (t *scpTransfer) Get(ctx context.Context, remote string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, copyTimeout)
-	defer cancel()
-
-	var data bytes.Buffer
-
-	_, err := fetch(ctx, t.req, viaSCP, remote, &data)
-
-	return data.Bytes(), err
-}
-
-func (t *scpTransfer) Put(ctx context.Context, remote string, data []byte) error {
-	ctx, cancel := context.WithTimeout(ctx, copyTimeout)
-	defer cancel()
-
-	client, err := dialSSH(ctx, t.req)
-	if err != nil {
-		return err
-	}
-
-	err = client.Put(remote, bytes.NewReader(data), int64(len(data)))
-	closeErr := client.Close()
-
-	if err != nil {
-		return fmt.Errorf("%w (an NMC3 ends every SCP copy with a failure status: check the event log of the "+
-			"card)", err)
-	}
-
-	return closeErr
+	return send(ctx, t.req, t.via, remote, bytes.NewReader(data), int64(len(data)))
 }

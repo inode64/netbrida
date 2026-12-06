@@ -25,7 +25,11 @@ const (
 	uploadTimout = 15 * time.Minute
 )
 
-var errUnexpected = errors.New("unexpected answer from the card")
+var (
+	errUnexpected = errors.New("unexpected answer from the card")
+	// errLogout is a failure to log out of FTP after the card confirmed a copy.
+	errLogout = errors.New("closing FTP")
+)
 
 func viaFiles() action.Param {
 	return action.Param{
@@ -253,12 +257,7 @@ func upload(ctx context.Context, req *action.Request) error {
 	ctx, cancel := context.WithTimeout(ctx, uploadTimout)
 	defer cancel()
 
-	if via == viaSCP {
-		err = putSCP(ctx, req, local, remote)
-	} else {
-		err = putFTP(ctx, req, local, remote)
-	}
-
+	err = putFile(ctx, req, via, local, remote)
 	if err != nil {
 		return err
 	}
@@ -284,37 +283,9 @@ func openLocal(local string) (*os.File, int64, error) {
 	return file, info.Size(), nil
 }
 
-// putFTP stores local as remote. The card may reboot to install a firmware right after confirming it,
-// so a failure to log out afterwards is only reported.
-func putFTP(ctx context.Context, req *action.Request, local, remote string) error {
-	file, _, err := openLocal(local)
-	if err != nil {
-		return err
-	}
-
-	defer file.Close() //nolint:errcheck // Read-only.
-
-	client, err := dialFTP(ctx, req)
-	if err != nil {
-		return err
-	}
-
-	err = client.Store(remote, file)
-	closeErr := client.Close()
-
-	if err != nil {
-		return err
-	}
-
-	if closeErr != nil {
-		req.Printf("%s: closing FTP: %v", req.Name, closeErr)
-	}
-
-	return nil
-}
-
-// putSCP copies local as remote with the legacy SCP protocol.
-func putSCP(ctx context.Context, req *action.Request, local, remote string) error {
+// putFile stores local as remote over via. The card may reboot to install a firmware right after confirming
+// it, so a failure to log out afterwards is only reported.
+func putFile(ctx context.Context, req *action.Request, via, local, remote string) error {
 	file, size, err := openLocal(local)
 	if err != nil {
 		return err
@@ -322,17 +293,50 @@ func putSCP(ctx context.Context, req *action.Request, local, remote string) erro
 
 	defer file.Close() //nolint:errcheck // Read-only.
 
-	client, err := dialSSH(ctx, req)
+	err = send(ctx, req, via, remote, file, size)
+	if errors.Is(err, errLogout) {
+		req.Printf("%s: %v", req.Name, err)
+
+		return nil
+	}
+
+	return err
+}
+
+// send stores source, of size bytes, as remote over via.
+func send(ctx context.Context, req *action.Request, via, remote string, source io.Reader, size int64) error {
+	if via == viaSCP {
+		client, err := dialSSH(ctx, req)
+		if err != nil {
+			return err
+		}
+
+		err = client.Put(remote, source, size)
+		closeErr := client.Close()
+
+		if err != nil {
+			return fmt.Errorf("%w (an NMC3 ends every SCP copy with a failure status: check the event log of "+
+				"the card)", err)
+		}
+
+		return closeErr
+	}
+
+	client, err := dialFTP(ctx, req)
 	if err != nil {
 		return err
 	}
 
-	err = client.Put(remote, file, size)
+	err = client.Store(remote, source)
 	closeErr := client.Close()
 
 	if err != nil {
-		return fmt.Errorf("%w (an NMC3 ends every SCP copy with a failure status: check the card)", err)
+		return err
 	}
 
-	return closeErr
+	if closeErr != nil {
+		return fmt.Errorf("%w: %w", errLogout, closeErr)
+	}
+
+	return nil
 }
