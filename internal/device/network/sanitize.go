@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/inode64/netbrida/internal/backups"
@@ -105,9 +107,12 @@ func (r *rules) replace(text string, isHex bool) string {
 }
 
 // sanitize applies the rules to the snmprec lines and refuses a result that still matches a forbidden
-// expression.
+// expression, in the text or in what a hexadecimal value decodes to.
 func sanitize(lines []string, rules *rules) (string, int, error) {
 	output := map[string]string{}
+	// decoded holds the text of the hexadecimal values by OID, where a forbidden expression is not visible as
+	// such.
+	decoded := map[string]string{}
 
 	for number, line := range lines {
 		fields := strings.SplitN(line, "|", 3) //nolint:mnd // OID, type and value.
@@ -128,34 +133,53 @@ func sanitize(lines []string, rules *rules) (string, int, error) {
 		}
 
 		output[oid] = oid + "|" + tag + "|" + fixed
+		delete(decoded, oid)
+
+		raw, err := hex.DecodeString(fixed)
+		if tag == "4x" && err == nil {
+			decoded[oid] = string(raw)
+		}
 	}
 
 	text := sortedLines(output)
 
-	var matched []string
-
-	for _, expression := range rules.Forbid {
-		pattern, err := regexp.Compile("(?i)" + expression)
-		if err != nil {
-			return "", 0, fmt.Errorf("%w: forbid %q: %w", action.ErrArguments, expression, err)
-		}
-
-		if pattern.MatchString(text) {
-			matched = append(matched, expression)
-		}
-	}
-
-	if len(matched) > 0 {
-		return "", 0, fmt.Errorf("%w: %q still match; nothing written", ErrPrivate, matched)
+	err := rules.check(append([]string{text}, slices.Sorted(maps.Values(decoded))...))
+	if err != nil {
+		return "", 0, err
 	}
 
 	return text, len(output), nil
 }
 
+// check refuses texts that still match a forbidden expression.
+func (r *rules) check(texts []string) error {
+	checked := strings.Join(texts, "\n")
+
+	var matched []string
+
+	for _, expression := range r.Forbid {
+		pattern, err := regexp.Compile("(?i)" + expression)
+		if err != nil {
+			return fmt.Errorf("%w: forbid %q: %w", action.ErrArguments, expression, err)
+		}
+
+		if pattern.MatchString(checked) {
+			matched = append(matched, expression)
+		}
+	}
+
+	if len(matched) > 0 {
+		return fmt.Errorf("%w: %q still match; nothing written", ErrPrivate, matched)
+	}
+
+	return nil
+}
+
 func (f *functions) sanitizeSpec() *action.Spec {
 	return spec("sanitize", "Make a public fixture from a private snmprec of the backups directory: keep and "+
 		"drop OID prefixes, replace text in OIDs and values (also hex-encoded in hexadecimal values), fix "+
-		"values by OID, and refuse to write when a forbidden expression still matches.", f.sanitize,
+		"values by OID, and refuse to write when a forbidden expression still matches, also in what a hexadecimal "+
+		"value decodes to.", f.sanitize,
 		param("input", action.String, true, "snmprec file in the backups directory."),
 		param("output", action.String, true, "Fixture file to create there."),
 		param("rules", action.String, true, `JSON rules, or the name of a .json file in the backups directory: `+

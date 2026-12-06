@@ -3,6 +3,7 @@ package network
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -99,6 +100,24 @@ func TestFromNetSNMPBuildsSortedSnmprec(t *testing.T) {
 	got := fromNetSNMP(walk)
 	if got != want {
 		t.Fatalf("fromNetSNMP() =\n%s\nwant\n%s", got, want)
+	}
+}
+
+// A private name only in a hexadecimal value, as an alias with an accent or a line break is stored, and in
+// another case than the replace pair, still counts.
+func TestSanitizeRefusesPrivateDataInHexadecimalValues(t *testing.T) {
+	t.Parallel()
+
+	hidden, err := parseRules([]byte(`{"replace": [["Customer", "Example"]], "forbid": ["customer"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, _, err = sanitize([]string{
+		"1.3.6.1.2.1.2.2.1.2.1|4x|" + hex.EncodeToString([]byte("uplink to customer\n")),
+	}, hidden)
+	if !errors.Is(err, ErrPrivate) {
+		t.Fatalf("sanitize() with the name left in a hexadecimal value error = %v; want ErrPrivate", err)
 	}
 }
 
