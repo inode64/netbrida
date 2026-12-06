@@ -82,10 +82,16 @@ func Up(ctx context.Context, host, port string, limit time.Duration) (time.Durat
 	return wait(ctx, host, port, limit, true)
 }
 
+// wait probes until host answers on port as up says. Once ctx ends every probe fails, so that ends the wait
+// with its error instead of passing for a device that left.
 func wait(ctx context.Context, host, port string, limit time.Duration, up bool) (time.Duration, error) {
 	start := time.Now()
 
-	for Probe(ctx, host, port) != up {
+	for Probe(ctx, host, port) != up || ctx.Err() != nil {
+		if ctx.Err() != nil {
+			return time.Since(start), fmt.Errorf("wait for %s: %w", host, ctx.Err())
+		}
+
 		elapsed := time.Since(start)
 		if elapsed > limit {
 			return elapsed, fmt.Errorf("%w: %s after %s", ErrTimeout, host, elapsed.Round(time.Second))

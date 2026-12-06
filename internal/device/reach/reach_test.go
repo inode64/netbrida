@@ -1,11 +1,13 @@
 package reach_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"testing"
+	"time"
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
@@ -59,5 +61,32 @@ func TestBounceTellsNotRebootedFromNotBack(t *testing.T) {
 	err = reach.Bounce(t.Context(), request(t, address), "", 0, 0)
 	if !errors.Is(err, reach.ErrNotBack) || errors.Is(err, reach.ErrNotDown) {
 		t.Errorf("Bounce() on a device that stays away = %v; want ErrNotBack only", err)
+	}
+}
+
+// Once the run ends every probe fails at once, which must not read as the device leaving the network.
+func TestDownFailsWhenTheRunEnds(t *testing.T) {
+	t.Parallel()
+
+	var listen net.ListenConfig
+
+	stays, err := listen.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = stays.Close() }) //nolint:errcheck // Test cleanup.
+
+	host, port, err := net.SplitHostPort(stays.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	_, err = reach.Down(ctx, host, port, time.Minute)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Down() after the run ended = %v; want context.Canceled", err)
 	}
 }
