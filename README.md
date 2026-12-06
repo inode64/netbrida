@@ -77,7 +77,8 @@ devices:
   `qnap`),
   `description`, `tags` (words in lowercase, such as a rack, site or role, that `--tag` selects on the
   functions acting on several devices), its own `user` and `password`/`password_file`, its own
-  `mcp.access`, `ssh.known_hosts`, `tls.ca_file`, and `telnet.eol` or `ssh` algorithm overrides for consoles
+  `mcp.access`, `ssh.known_hosts`, `tls.ca_file` or `tls.skip_verify`, and `telnet.eol` or `ssh` algorithm
+  overrides for consoles
   that need them. Printers and NAS are read only by SNMP: they need the community, not a user.
 - **Access levels** are `none`, `read`, `backup`, `write` and `admin`, in that order, each including
   the ones before it. `backup` adds the functions that copy configurations and files of the device
@@ -110,6 +111,12 @@ using it. Missing or unusable CA files fail the session; untrusted, expired or w
 certificates fail before HTTPS sends credentials. Renew expired certificates or install certificates
 with the correct subjectAltName on the device. Existing installations using self-signed certificates
 need to configure this trust before HTTPS will work.
+
+Many old devices keep a self-signed certificate that has expired or does not name their address, such
+as the factory certificate of a BMC, and `tls.ca_file` cannot make it valid. For those, and only those,
+`tls.skip_verify: true` on the device accepts any certificate: the connection stays encrypted, but
+nothing proves that it reaches the device and not someone in between, so it suits only a management
+network you trust. It excludes `tls.ca_file`. Prefer renewing the certificate where the device allows it.
 
 ## Command line
 
@@ -479,7 +486,9 @@ answer without credentials (the Digest challenge) comes from a real one.
 - Passwords never appear on a command line: netbrida reads them from the configuration or from
   owner-only files.
 - SSH host keys are verified against `known_hosts` before authentication, including SCP transfers.
-- HTTPS verifies certificates against the system trust store or the device's `tls.ca_file`.
+- HTTPS verifies certificates against the system trust store or the device's `tls.ca_file`, except on
+  devices whose configuration sets `tls.skip_verify`. The CodeQL finding on that setting carries a
+  `codeql[...]` comment recording that review.
   Legacy TLS versions and cipher suites remain enabled for older firmware. Use netbrida only on
   management networks you trust.
 - airOS password changes retain the device's legacy MD5-crypt format (`$1$`), which is weak password

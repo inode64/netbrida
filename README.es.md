@@ -77,8 +77,9 @@ devices:
   `qnap`), `description`, `tags`
   (palabras en minúscula, como un rack, una sede o una función, que `--tag` selecciona en las funciones
   que actúan sobre varios equipos), su propio `user` y `password`/`password_file`, su propio
-  `mcp.access`, `ssh.known_hosts`, `tls.ca_file` y los ajustes `telnet.eol` o de algoritmos `ssh` para las
-  consolas que los necesitan. Las impresoras y los NAS solo se leen por SNMP: necesitan la comunidad, no un usuario.
+  `mcp.access`, `ssh.known_hosts`, `tls.ca_file` o `tls.skip_verify` y los ajustes `telnet.eol` o de
+  algoritmos `ssh` para las consolas que los necesitan. Las impresoras y los NAS solo se leen por SNMP:
+  necesitan la comunidad, no un usuario.
 - **Niveles de acceso**: `none`, `read`, `backup`, `write` y `admin`, en ese orden, y cada uno incluye
   los anteriores. `backup` añade las funciones que copian configuraciones y ficheros del equipo al
   directorio de copias (`backup` y el `download` de las tarjetas de SAI) y el resource `backup://`:
@@ -111,6 +112,12 @@ antes de utilizarlo. Un fichero ausente o sin certificados utilizables impide cr
 certificado no confiable, caducado o con otro nombre se rechaza antes de enviar credenciales por HTTPS.
 Los certificados caducados o sin el subjectAltName adecuado deben renovarse en el equipo. Las
 instalaciones existentes con certificados autofirmados necesitan configurar esta confianza para usar HTTPS.
+
+Muchos equipos antiguos guardan un certificado autofirmado caducado o que no nombra su dirección, como el
+de fábrica de un BMC, y `tls.ca_file` no puede hacerlo válido. Para ellos, y solo para ellos,
+`tls.skip_verify: true` en el equipo acepta cualquier certificado: la conexión sigue cifrada, pero nada
+prueba que llegue al equipo y no a alguien en medio, así que solo vale en una red de gestión de confianza.
+Excluye `tls.ca_file`. Si el equipo lo permite, es preferible renovar su certificado.
 
 ## Línea de órdenes
 
@@ -494,7 +501,9 @@ probado con cámaras simuladas; su respuesta sin credenciales (el desafío Diges
 - Las contraseñas nunca van en la línea de órdenes: netbrida las lee de la configuración o de
   ficheros accesibles solo por su dueño.
 - Las claves SSH se verifican con `known_hosts` antes de autenticarse, también en las copias SCP.
-- HTTPS verifica los certificados con el almacén del sistema o el `tls.ca_file` del equipo.
+- HTTPS verifica los certificados con el almacén del sistema o el `tls.ca_file` del equipo, salvo en los
+  equipos cuya configuración pone `tls.skip_verify`. El hallazgo de CodeQL de ese ajuste lleva un
+  comentario `codeql[...]` que deja constancia de esa revisión.
   Se mantienen las versiones y los cifrados TLS antiguos que requieren algunos firmware. Usa netbrida
   solo en redes de gestión de confianza.
 - Los cambios de contraseña en airOS conservan su formato MD5-crypt (`$1$`), que es débil para almacenar

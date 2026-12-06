@@ -102,7 +102,7 @@ func Open(ctx context.Context, req *action.Request, family *Family) (*Conn, erro
 
 // OpenAs is Open with other credentials.
 func OpenAs(ctx context.Context, req *action.Request, family *Family, user, password string) (*Conn, error) {
-	session, err := web.NewWithCA(req.Address(), req.Device.TLS.CAFile)
+	session, err := web.NewWithTLS(req.Address(), req.Device.TLS.CAFile, req.Device.TLS.SkipVerify)
 	if err != nil {
 		return nil, err
 	}

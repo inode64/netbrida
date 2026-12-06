@@ -40,7 +40,7 @@ type cgi struct {
 }
 
 func newCGI(req *action.Request) (*cgi, error) {
-	session, err := web.NewWithCA(req.Address(), req.Device.TLS.CAFile)
+	session, err := web.NewWithTLS(req.Address(), req.Device.TLS.CAFile, req.Device.TLS.SkipVerify)
 	if err != nil {
 		return nil, err
 	}

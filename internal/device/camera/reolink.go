@@ -141,7 +141,7 @@ func (r *reolink) login(ctx context.Context) error {
 		return err
 	}
 
-	r.session, err = web.NewWithCA(r.req.Address(), r.req.Device.TLS.CAFile)
+	r.session, err = web.NewWithTLS(r.req.Address(), r.req.Device.TLS.CAFile, r.req.Device.TLS.SkipVerify)
 	if err != nil {
 		return err
 	}

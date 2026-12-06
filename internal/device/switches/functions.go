@@ -84,7 +84,7 @@ func (s *Set) Specs() []*action.Spec {
 // Unknown rather than failing, so detect can say so and the console still works; functions that need a
 // family then refuse it.
 func resolve(ctx context.Context, _ *config.Config, _ string, device *config.Device) (string, error) {
-	session, err := web.NewWithCA(device.Address, device.TLS.CAFile)
+	session, err := web.NewWithTLS(device.Address, device.TLS.CAFile, device.TLS.SkipVerify)
 	if err != nil {
 		return "", err
 	}
@@ -104,7 +104,7 @@ func (s *Set) implemented() []string {
 }
 
 func detect(ctx context.Context, req *action.Request) error {
-	session, err := web.NewWithCA(req.Address(), req.Device.TLS.CAFile)
+	session, err := web.NewWithTLS(req.Address(), req.Device.TLS.CAFile, req.Device.TLS.SkipVerify)
 	if err != nil {
 		return err
 	}

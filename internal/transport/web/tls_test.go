@@ -74,7 +74,7 @@ func TestTLSChecksTrustedCertificateNameAndValidity(t *testing.T) {
 			certificate.IPAddresses = []net.IP{net.ParseIP(test.address)}
 			server, requests := certificateServer(t, certificate)
 
-			session, err := web.NewWithCA(host(server), caFile(t, server.Certificate()))
+			session, err := web.NewWithTLS(host(server), caFile(t, server.Certificate()), false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -101,7 +101,7 @@ func TestTLSRejectsInvalidCAFiles(t *testing.T) {
 
 	file := filepath.Join(t.TempDir(), "ca.pem")
 
-	_, err := web.NewWithCA("device.example", file)
+	_, err := web.NewWithTLS("device.example", file, false)
 	if !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("missing CA file: %v", err)
 	}
@@ -111,7 +111,7 @@ func TestTLSRejectsInvalidCAFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = web.NewWithCA("device.example", file)
+	_, err = web.NewWithTLS("device.example", file, false)
 	if !errors.Is(err, web.ErrCA) {
 		t.Fatalf("invalid CA file: %v", err)
 	}
@@ -130,7 +130,7 @@ func TestTLSRejectsCertificateOutsideConfiguredTrustStore(t *testing.T) {
 	certificate.IPAddresses = []net.IP{net.ParseIP(loopbackIP)}
 	server, requests := certificateServer(t, certificate)
 
-	session, err := web.NewWithCA(host(server), caFile(t, trusted.Certificate()))
+	session, err := web.NewWithTLS(host(server), caFile(t, trusted.Certificate()), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,5 +142,61 @@ func TestTLSRejectsCertificateOutsideConfiguredTrustStore(t *testing.T) {
 
 	if !errors.As(err, &authorityError) || requests.Load() != 0 {
 		t.Fatalf("substituted certificate: error %v, requests %d; want rejection before HTTP", err, requests.Load())
+	}
+}
+
+func TestTLSSkipVerifyAcceptsOldSelfSignedCertificates(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name, address string
+		before, after time.Duration
+	}{
+		{"expired", loopbackIP, -time.Hour, -time.Minute},
+		{"without the address", "192.0.2.1", -time.Hour, time.Hour},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			certificate := new(x509.Certificate)
+			certificate.SerialNumber = big.NewInt(1)
+			certificate.NotBefore = time.Now().Add(test.before)
+			certificate.NotAfter = time.Now().Add(test.after)
+			certificate.IPAddresses = []net.IP{net.ParseIP(test.address)}
+			server, requests := certificateServer(t, certificate)
+
+			strict, err := web.NewWithTLS(host(server), "", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			strict.UseHTTPS()
+
+			_, err = strict.Get(t.Context(), "/")
+			if err == nil || requests.Load() != 0 {
+				t.Fatalf("verified session: error %v, requests %d; want rejection", err, requests.Load())
+			}
+
+			lenient, err := web.NewWithTLS(host(server), "", true)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			lenient.UseHTTPS()
+
+			_, err = lenient.Get(t.Context(), "/")
+			if err != nil || requests.Load() != 1 {
+				t.Fatalf("session without verification: error %v, requests %d; want 1", err, requests.Load())
+			}
+		})
+	}
+}
+
+func TestTLSRefusesCAFileWithSkipVerify(t *testing.T) {
+	t.Parallel()
+
+	_, err := web.NewWithTLS("device.example", "/etc/netbrida/certs/device.pem", true)
+	if !errors.Is(err, web.ErrTrust) {
+		t.Fatalf("CA file and skip verify: %v; want ErrTrust", err)
 	}
 }

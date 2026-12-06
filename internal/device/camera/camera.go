@@ -207,7 +207,7 @@ func digestGet(ctx context.Context, req *action.Request, path string) (string, e
 		return "", err
 	}
 
-	session, err := web.NewWithCA(req.Address(), req.Device.TLS.CAFile)
+	session, err := web.NewWithTLS(req.Address(), req.Device.TLS.CAFile, req.Device.TLS.SkipVerify)
 	if err != nil {
 		return "", err
 	}

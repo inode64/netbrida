@@ -41,7 +41,7 @@ func probeSession(t *testing.T, trusted bool) (*web.Session, *atomic.Int32) {
 		}
 	}
 
-	session, err := web.NewWithCA(strings.TrimPrefix(server.URL, "https://"), file)
+	session, err := web.NewWithTLS(strings.TrimPrefix(server.URL, "https://"), file, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,5 +81,24 @@ func TestHTTPSProbeUsesConfiguredCAAndRejectsUntrustedCertificates(t *testing.T)
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestHTTPSProbeSkipsVerificationOnlyWhenConfigured(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(writer, probePage) //nolint:errcheck // Test server.
+	}))
+	t.Cleanup(server.Close)
+
+	session, err := web.NewWithTLS(strings.TrimPrefix(server.URL, "https://"), "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	family, err := classify(t.Context(), session, probePage)
+	if err != nil || family != TPLinkNew || !session.HTTPS() {
+		t.Fatalf("probe without verification: family %q, HTTPS %t, error %v", family, session.HTTPS(), err)
 	}
 }

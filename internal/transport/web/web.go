@@ -43,6 +43,9 @@ var ErrRedirects = errors.New("too many redirects")
 // ErrCA reports a CA file that contains no usable PEM certificates.
 var ErrCA = errors.New("no CA certificates in PEM file")
 
+// ErrTrust reports a session asked both to trust a CA file and to skip certificate verification.
+var ErrTrust = errors.New("a CA file and skipping certificate verification exclude each other")
+
 // Field is one form field.
 type Field struct {
 	Name, Value string
@@ -128,12 +131,22 @@ type Session struct {
 
 // New starts a session with host over HTTP.
 func New(host string) *Session {
-	return newSession(host, nil)
+	return newSession(host, nil, false)
 }
 
-// NewWithCA starts a session whose HTTPS connections trust only the PEM certificates in caFile.
-// Empty uses the system trust store. Certificate validity and host names are always checked.
-func NewWithCA(host, caFile string) (*Session, error) {
+// NewWithTLS starts a session whose HTTPS connections trust only the PEM certificates in caFile; empty uses the
+// system trust store. Certificate validity and host names are checked unless skipVerify, which accepts any
+// certificate, for old devices whose self-signed one has expired or does not name their address: the connection
+// stays encrypted, but nothing proves it reaches the device.
+func NewWithTLS(host, caFile string, skipVerify bool) (*Session, error) {
+	if skipVerify {
+		if caFile != "" {
+			return nil, ErrTrust
+		}
+
+		return newSession(host, nil, true), nil
+	}
+
 	if caFile == "" {
 		return New(host), nil
 	}
@@ -148,10 +161,10 @@ func NewWithCA(host, caFile string) (*Session, error) {
 		return nil, fmt.Errorf("TLS CA file %s: %w", caFile, ErrCA)
 	}
 
-	return newSession(host, roots), nil
+	return newSession(host, roots, false), nil
 }
 
-func newSession(host string, roots *x509.CertPool) *Session {
+func newSession(host string, roots *x509.CertPool, skipVerify bool) *Session {
 	session := &Session{client: nil, jar: nil, host: host, scheme: httpScheme}
 
 	dialer := new(net.Dialer)
@@ -161,9 +174,12 @@ func newSession(host string, roots *x509.CertPool) *Session {
 	transport := new(http.Transport)
 	transport.DialContext = dialer.DialContext
 	transport.TLSHandshakeTimeout = connectTimeout
-	// Some firmware supports only old TLS versions and suites; certificate verification still applies.
+	// Some firmware supports only old TLS versions and suites; certificate verification still applies, unless
+	// the device skips it.
 	transport.TLSClientConfig = legacyTLS()
 	transport.TLSClientConfig.RootCAs = roots
+	// codeql[go/disabled-certificate-check] Only for a device whose configuration sets tls.skip_verify.
+	transport.TLSClientConfig.InsecureSkipVerify = skipVerify
 	// Embedded servers mishandle kept-alive connections; one connection per request, as curl does.
 	transport.DisableKeepAlives = true
 

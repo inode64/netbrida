@@ -89,6 +89,18 @@ devices:
       ca_file: /etc/netbrida/certs/bmc.pem
     description: Main server BMC
 
+  old-bmc:
+    address: 192.0.2.51
+    type: bmc
+    family: supermicro
+    user: ADMIN
+    password_file: /etc/netbrida/secrets/bmc.pass
+    # Only for an old device whose self-signed certificate has expired or does not name its address:
+    # HTTPS then accepts any certificate. It excludes ca_file; renew the certificate where possible.
+    tls:
+      skip_verify: true
+    description: Old server BMC with its factory certificate
+
   link-a:
     address: 198.51.100.10
     type: radio

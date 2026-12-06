@@ -104,7 +104,7 @@ func newRedfish(req *action.Request) (*redfish, error) {
 
 // newRedfishAs is a Redfish client with the given credentials, such as a password being checked.
 func newRedfishAs(req *action.Request, user, password string) (*redfish, error) {
-	session, err := web.NewWithCA(req.Address(), req.Device.TLS.CAFile)
+	session, err := web.NewWithTLS(req.Address(), req.Device.TLS.CAFile, req.Device.TLS.SkipVerify)
 	if err != nil {
 		return nil, err
 	}

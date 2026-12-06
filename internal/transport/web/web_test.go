@@ -144,7 +144,7 @@ func TestUndeclaredGzipAndLegacyTLS(t *testing.T) {
 	}))
 	defer server.Close()
 
-	session, err := web.NewWithCA(host(server), caFile(t, server.Certificate()))
+	session, err := web.NewWithTLS(host(server), caFile(t, server.Certificate()), false)
 	if err != nil {
 		t.Fatal(err)
 	}

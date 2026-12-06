@@ -95,6 +95,9 @@ type SSH struct {
 type TLS struct {
 	// CAFile is an absolute path to PEM certificates; empty uses the system trust store.
 	CAFile string `yaml:"ca_file"`
+	// SkipVerify accepts any certificate, for old devices whose self-signed one has expired or does not name
+	// their address.
+	SkipVerify bool `yaml:"skip_verify"`
 }
 
 // Telnet overrides the line ending one device expects: lf, crlf or cr.
@@ -346,6 +349,23 @@ func (c *Credentials) validate() error {
 	return nil
 }
 
+// validateTrust checks how the device's SSH host keys and HTTPS certificates are trusted.
+func validateTrust(device *Device) error {
+	if device.SSH.KnownHosts != "" && !filepath.IsAbs(device.SSH.KnownHosts) {
+		return fmt.Errorf("%w: ssh known_hosts %q is not an absolute path", ErrInvalid, device.SSH.KnownHosts)
+	}
+
+	if device.TLS.CAFile != "" && !filepath.IsAbs(device.TLS.CAFile) {
+		return fmt.Errorf("%w: tls ca_file %q is not an absolute path", ErrInvalid, device.TLS.CAFile)
+	}
+
+	if device.TLS.CAFile != "" && device.TLS.SkipVerify {
+		return fmt.Errorf("%w: tls ca_file and skip_verify exclude each other", ErrInvalid)
+	}
+
+	return nil
+}
+
 func validateDevice(name string, device *Device) error {
 	if !deviceName.MatchString(name) || slices.Contains(reservedNames(), name) {
 		return fmt.Errorf("%w: names use lowercase letters, digits, dots, dashes and underscores, "+
@@ -356,12 +376,9 @@ func validateDevice(name string, device *Device) error {
 		return fmt.Errorf("%w: address must be an IP address or host name", ErrInvalid)
 	}
 
-	if device.SSH.KnownHosts != "" && !filepath.IsAbs(device.SSH.KnownHosts) {
-		return fmt.Errorf("%w: ssh known_hosts %q is not an absolute path", ErrInvalid, device.SSH.KnownHosts)
-	}
-
-	if device.TLS.CAFile != "" && !filepath.IsAbs(device.TLS.CAFile) {
-		return fmt.Errorf("%w: tls ca_file %q is not an absolute path", ErrInvalid, device.TLS.CAFile)
+	err := validateTrust(device)
+	if err != nil {
+		return err
 	}
 
 	if !slices.Contains(Kinds(), device.Type) {
