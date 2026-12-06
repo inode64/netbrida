@@ -35,6 +35,7 @@ endef
 .PHONY: check tools lint-config lint nilaway vuln retracted modules build test test-stress fmt yaml markdown fuzz
 .PHONY: check-static check-security tools-go tools-python tools-node
 .PHONY: fmt-check deadcode lint-shell lint-workflows secrets secrets-staged secrets-history vuln-binaries publication-check
+.PHONY: fuzz-smoke
 .PHONY: privacy-check
 
 check: check-static check-security build test
@@ -167,6 +168,16 @@ FUZZ_TIME ?= 30s
 fuzz:
 	@test -n "$(FUZZ_PACKAGE)" -a -n "$(FUZZ_TARGET)" || { echo 'Set FUZZ_PACKAGE and FUZZ_TARGET.'; exit 2; }
 	$(GO) test -race -run='^$$' -fuzz='^$(FUZZ_TARGET)$$' -fuzztime=$(FUZZ_TIME) $(FUZZ_PACKAGE)
+
+# Each target needs its own fuzz process. Fail if discovery or any target fails.
+fuzz-smoke:
+	@set -eu; packages=$$($(GO) list ./...); \
+	for package in $$packages; do \
+		listed=$$($(GO) test -list '^Fuzz' "$$package"); \
+		for target in $$(printf '%s\n' "$$listed" | sed -n '/^Fuzz/p'); do \
+			$(GO) test -race -run='^$$' -fuzz="^$$target$$" -fuzztime=$(FUZZ_TIME) -parallel=2 "$$package"; \
+		done; \
+	done
 
 # DESTDIR stages packaging without embedding the staging directory in installed paths.
 install: build

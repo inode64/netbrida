@@ -452,6 +452,12 @@ Digest de Dahua y Hikvision, el «please login first» de Reolink) vienen de cá
 | `make test` | Ejecuta las pruebas con el detector de carreras y deja la cobertura en `bin/coverage.out`. |
 | `make fuzz FUZZ_PACKAGE=./internal/x FUZZ_TARGET=FuzzX` | Fuzzing de un objetivo. |
 
+Los objetivos nativos de [fuzzing de Go](https://go.dev/doc/security/fuzz/) cubren transcripciones de
+consola, fechas, octetos SNMP, conversión de walks, saneado y ocultamiento de secretos entre escrituras.
+Las semillas se ejecutan con `make test`; `make fuzz-smoke FUZZ_TIME=5s` descubre y ejecuta todos los
+objetivos por separado. Para prolongarlo:
+`make fuzz FUZZ_PACKAGE=./internal/secret FUZZ_TARGET=FuzzMaskerWrites FUZZ_TIME=5m`.
+
 El código se organiza por tipo de equipo y familia: `internal/device/<tipo>/<familia>/` contiene las
 funciones de una familia, `internal/transport/` los protocolos e `internal/action` el catálogo de
 funciones que comparten `internal/cli` e `internal/mcpserver`.

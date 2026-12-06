@@ -438,6 +438,11 @@ challenges of Dahua and Hikvision, Reolink's "please login first") come from rea
 | `make test` | Run the tests with the race detector and write coverage to `bin/coverage.out`. |
 | `make fuzz FUZZ_PACKAGE=./internal/x FUZZ_TARGET=FuzzX` | Fuzz one target. |
 
+The native [Go fuzz targets](https://go.dev/doc/security/fuzz/) cover console transcripts, device
+clocks, SNMP octets/walk conversion, sanitizing and secret masking across writes. Seed cases run
+with `make test`; `make fuzz-smoke FUZZ_TIME=5s` discovers and fuzzes every target separately.
+For a longer run: `make fuzz FUZZ_PACKAGE=./internal/secret FUZZ_TARGET=FuzzMaskerWrites FUZZ_TIME=5m`.
+
 The code is organized by device type and family: `internal/device/<type>/<family>/` holds the
 functions of one family, `internal/transport/` the protocols, `internal/action` the function
 catalog shared by `internal/cli` and `internal/mcpserver`.
