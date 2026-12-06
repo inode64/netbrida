@@ -32,10 +32,12 @@ type fakeSwitch struct {
 	zone         string
 	summer       string
 	descriptions []string
-	uploads      []map[string]string
-	loggedIn     bool
-	rows         bool
-	mu           sync.Mutex
+	// communities are the entries of bcListInfo: name, access and view.
+	communities []string
+	uploads     []map[string]string
+	loggedIn    bool
+	rows        bool
+	mu          sync.Mutex
 }
 
 func newFakeSwitch(t *testing.T, users string) (*fakeSwitch, string) {
@@ -43,7 +45,8 @@ func newFakeSwitch(t *testing.T, users string) (*fakeSwitch, string) {
 
 	fake := &fakeSwitch{
 		queries: map[string][]string{}, name: "SW-OLD", users: users, snmp: "1", zone: "800", summer: "0,0,0",
-		descriptions: []string{"Uplink", "", "", "Old trunk"}, uploads: nil, loggedIn: false, rows: false,
+		descriptions: []string{"Uplink", "", "", "Old trunk"}, communities: []string{`"public", 2, "viewDefault"`},
+		uploads: nil, loggedIn: false, rows: false,
 		mu: sync.Mutex{},
 	}
 	server := httptest.NewServer(fake)

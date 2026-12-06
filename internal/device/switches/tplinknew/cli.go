@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -31,6 +32,10 @@ const (
 	// descriptionLength is the longest port description the web and the console take.
 	descriptionLength = 16
 
+	// communityLength is the longest community the console takes.
+	communityLength = 255
+
+	showCommunity    = "show snmp-server community"
 	commandSave      = "copy running-config startup-config"
 	commandConfigure = "configure"
 	commandEnd       = "end"
@@ -188,6 +193,71 @@ func (c *CLI) SNMP(ctx context.Context) error {
 	return nil
 }
 
+// Community adds the read-only community of the configuration when the switch lacks it, and saves.
+func (c *CLI) Community(ctx context.Context) error {
+	community, err := switches.Community(c.req, communityLength)
+	if err != nil {
+		return err
+	}
+
+	return action.Keep(ctx, c.req, consoleSession, c.open, func(session *session) error {
+		output, err := session.run(ctx, showCommunity, promptTimeout)
+		if err != nil {
+			return err
+		}
+
+		switch access := consoleCommunity(output, community); access {
+		case switches.ReadOnly:
+			c.req.Printf("%s: the community is already there, read-only", c.req.Name)
+
+			return nil
+		case "":
+		default:
+			return fmt.Errorf("%w: the community is there with access %s; nothing touched", switches.ErrUnexpected,
+				access)
+		}
+
+		err = c.apply(ctx, session, []string{
+			commandConfigure, "snmp-server community " + community + " " + switches.ReadOnly, commandEnd,
+		})
+		if err == nil {
+			output, err = session.run(ctx, showCommunity, promptTimeout)
+		}
+
+		if err == nil && consoleCommunity(output, community) != switches.ReadOnly {
+			err = fmt.Errorf("%w: %s does not list the community read-only after adding it",
+				switches.ErrUnexpected, showCommunity)
+		}
+
+		if err == nil {
+			c.req.Printf("%s: community added, read-only", c.req.Name)
+		}
+
+		return err
+	})
+}
+
+// consoleCommunity is the access show snmp-server community gives community, empty when it lists none of
+// that name, and "unknown" when the line names no access.
+func consoleCommunity(output, community string) string {
+	for line := range strings.Lines(output) {
+		fields := strings.Fields(line)
+		if !slices.Contains(fields, community) {
+			continue
+		}
+
+		for _, field := range fields {
+			if field == switches.ReadOnly || field == "read-write" {
+				return field
+			}
+		}
+
+		return "unknown"
+	}
+
+	return ""
+}
+
 // Ports sets the descriptions, saves and shows the ports changed.
 func (c *CLI) Ports(ctx context.Context) error {
 	change := []string{commandConfigure}
@@ -331,23 +401,10 @@ func (c *CLI) change(ctx context.Context, commands []string, show string) (strin
 	var output string
 
 	err := action.Keep(ctx, c.req, consoleSession, c.open, func(session *session) error {
-		for _, command := range commands {
-			_, err := session.run(ctx, command, promptTimeout)
-			if err != nil {
-				return err
-			}
+		err := c.apply(ctx, session, commands)
+		if err != nil {
+			return err
 		}
-
-		if len(commands) > 0 {
-			_, err := session.run(ctx, commandSave, copyTimeout)
-			if err != nil {
-				return fmt.Errorf("save: %w", err)
-			}
-
-			c.req.Printf("%s: configuration saved", c.req.Name)
-		}
-
-		var err error
 
 		output, err = session.run(ctx, show, promptTimeout)
 
@@ -355,6 +412,29 @@ func (c *CLI) change(ctx context.Context, commands []string, show string) (strin
 	})
 
 	return output, err
+}
+
+// apply sends commands and, when there are any, saves the startup configuration.
+func (c *CLI) apply(ctx context.Context, session *session, commands []string) error {
+	for _, command := range commands {
+		_, err := session.run(ctx, command, promptTimeout)
+		if err != nil {
+			return err
+		}
+	}
+
+	if len(commands) == 0 {
+		return nil
+	}
+
+	_, err := session.run(ctx, commandSave, copyTimeout)
+	if err != nil {
+		return fmt.Errorf("save: %w", err)
+	}
+
+	c.req.Printf("%s: configuration saved", c.req.Name)
+
+	return nil
 }
 
 // session is a console logged in; prompt matches its prompt in every mode, such as name# or

@@ -23,6 +23,11 @@ import (
 const (
 	portPage      = "/userRpm/PortStatusSetRpm.htm"
 	snmpPage      = "/userRpm/SNMPv3GlobalConfigRpm.htm"
+	communityPage = "/userRpm/SNMPv3CommunityConfigRpm.htm"
+	// communityLength is the longest community the web takes.
+	communityLength = 16
+	// webReadOnly is how the community page names read-only access.
+	webReadOnly   = "1"
 	restorePage   = "/userRpm/ConfFileDownloadRpm.htm"
 	restoreAction = "/userRpm/ConfFileDownLoadAdRpm"
 	// restoreNext is the page that applies an uploaded configuration, loaded in the same session.
@@ -124,6 +129,100 @@ func snmp(ctx context.Context, req *action.Request) error {
 	return byDialect(ctx, req, func(session *Session, _ string) error {
 		return session.snmp(ctx, req, state)
 	}, func(cli *tplinknew.CLI) error { return cli.SNMP(ctx) })
+}
+
+// community adds the read-only community of the configuration when the switch lacks it, through the web of
+// 2015 or the console of the T2600G.
+func community(ctx context.Context, req *action.Request) error {
+	name, err := switches.Community(req, communityLength)
+	if err != nil {
+		return err
+	}
+
+	return byDialect(ctx, req, func(session *Session, _ string) error {
+		return session.addCommunity(ctx, req, name)
+	}, func(cli *tplinknew.CLI) error { return cli.Community(ctx) })
+}
+
+var (
+	communityList = regexp.MustCompile(`bcListInfo = new Array\(([^)]*)`)
+	communityInfo = regexp.MustCompile(`bcInfo = new Array\(([^)]*)`)
+)
+
+// addCommunity adds name read-only with the default view, as the Create button of the community page does,
+// and saves.
+func (s *Session) addCommunity(ctx context.Context, req *action.Request, name string) error {
+	page, err := s.Get(ctx, communityPage, nil)
+	if err != nil {
+		return err
+	}
+
+	if !strings.Contains(page, `name="txt_comName"`) || !strings.Contains(page, `"t_slt_read_only">read-only<`) {
+		return fmt.Errorf("%w: the community page is not the expected one; nothing touched", switches.ErrUnexpected)
+	}
+
+	access, err := communityAccess(page, name)
+
+	switch {
+	case err != nil:
+		return err
+	case access == webReadOnly:
+		req.Printf("%s: the community is already there, read-only", req.Name)
+
+		return nil
+	case access != "":
+		return fmt.Errorf("%w: the community is there with access %s; nothing touched", switches.ErrUnexpected,
+			access)
+	}
+
+	_, err = s.Get(ctx, communityPage, web.Values("txt_comname", name, "comRight", webReadOnly, "comView", "0",
+		"button", "Add"))
+	if err == nil {
+		page, err = s.Get(ctx, communityPage, nil)
+	}
+
+	if err == nil {
+		access, err = communityAccess(page, name)
+	}
+
+	if err == nil && access != webReadOnly {
+		err = fmt.Errorf("%w: the community page does not list the community read-only after adding it",
+			switches.ErrUnexpected)
+	}
+
+	if err != nil {
+		return err
+	}
+
+	req.Printf("%s: community added, read-only", req.Name)
+
+	return s.save(ctx, req)
+}
+
+// communityAccess is the access bcListInfo of the community page gives name, "1" read-only or "2"
+// read-write, empty when it is not there. bcInfo starts with the values of each community, name and access
+// first, and how many communities there are.
+func communityAccess(page, name string) (string, error) {
+	info, list := arrayValues(communityInfo, page), arrayValues(communityList, page)
+	if len(info) < 2 { //nolint:mnd // Values of each community and how many.
+		return "", fmt.Errorf("%w: no bcInfo in the community page", switches.ErrUnexpected)
+	}
+
+	size, sizeErr := strconv.Atoi(info[0])
+	count, countErr := strconv.Atoi(info[1])
+
+	if sizeErr != nil || countErr != nil || size < 2 || count < 0 || len(list) < size*count {
+		return "", fmt.Errorf("%w: bcInfo %s does not fit bcListInfo", switches.ErrUnexpected,
+			strings.Join(info, ","))
+	}
+
+	for index := range count {
+		if list[index*size] == name {
+			return list[index*size+1], nil
+		}
+	}
+
+	return "", nil
 }
 
 // ports sets descriptions as the port configuration page does, one port at a time, and saves.

@@ -47,6 +47,9 @@ func Specs() []*action.Spec {
 		switches.PortsSpec(family, func(ctx context.Context, req *action.Request) error {
 			return NewCLI(req).Ports(ctx)
 		}),
+		switches.CommunitySpec(family, func(ctx context.Context, req *action.Request) error {
+			return NewCLI(req).Community(ctx)
+		}),
 		switches.BackupSpec(family, backup),
 		switches.RestoreSpec(family, restore),
 		switches.RebootSpec(family, reboot),

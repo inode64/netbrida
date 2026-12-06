@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -52,9 +53,11 @@ func (f *fakeSwitch) applyClock(query url.Values) {
 	}
 }
 
-// timePages are the time and summer time pages as the switch holds them; the caller holds the lock.
-func (f *fakeSwitch) timePages() map[string]string {
+// settingPages are the time, summer time and community pages as the switch holds them; the caller holds the
+// lock.
+func (f *fakeSwitch) settingPages() map[string]string {
 	return map[string]string{
+		communityPage: f.communityPage(),
 		timePage: `<input name="txt_ntp_1"><select name="slct_time_zone"></select><script>var sIndex=1;` +
 			"var dateTimeInfo = new Array(\r\n12,\r\n6,\r\n2026,\r\n18,\r\n10,\r\n37,\r\n" + f.zone +
 			",\r\n\"192.0.2.1\",\r\n\"192.0.2.1\",\r\n12,\r\n0,0,0 );</script>",
@@ -63,6 +66,25 @@ func (f *fakeSwitch) timePages() map[string]string {
 			`<input name="dst_pre_mode" type="checkbox" id="check3" value="3">` +
 			`<span class="NORMAL" id="t_dst_pre_mode3">Europe</span>`,
 	}
+}
+
+// applyCommunity adds testCommunity as the Create button of the community page asks; the caller holds the
+// lock.
+func (f *fakeSwitch) applyCommunity(query url.Values) {
+	if query.Get("button") == "Add" && query.Get("txt_comname") == testCommunity && query.Get("comView") == "0" {
+		f.communities = append(f.communities, map[bool]string{
+			true: `"` + testCommunity + `", 1, "viewDefault"`, false: `"` + testCommunity + `", 2, "viewDefault"`,
+		}[query.Get("comRight") == "1"])
+	}
+}
+
+// communityPage is the community page with f.communities; the caller holds the lock.
+func (f *fakeSwitch) communityPage() string {
+	return "<script>var bcListInfo = new Array(\r\n" + strings.Join(f.communities, ",\r\n") + ",\r\n0,0 );" +
+		"\r\nvar bcInfo = new Array(\r\n3," + strconv.Itoa(len(f.communities)) + ",\r\n0,0);</script>" +
+		`<INPUT id="txt_comName" class="TEXT_ENABLE" name="txt_comName" type="text" value="">` +
+		`<select name="slt_right" id="slt_right"><option value="1" id = "t_slt_read_only">read-only</option>` +
+		`<option value="2" id = "t_slt_read_write">read-write</option></select>`
 }
 
 // uniformPage answers the pages of the uniform functions; the caller holds the lock.
@@ -95,10 +117,11 @@ func (f *fakeSwitch) uniformPage(request *http.Request) string {
 
 		return "var gSNMPv3GloConfInfo = new Array(\r\n\"800000000300005e005301\",\"800000000300005e005301\",\"\"," +
 			f.snmp + ",\r\n0,0 );"
-	case timePage, summerPage:
+	case timePage, summerPage, communityPage:
 		f.applyClock(query)
+		f.applyCommunity(query)
 
-		return f.timePages()[request.URL.Path]
+		return f.settingPages()[request.URL.Path]
 	case restorePage:
 		return testPage("restore.htm")
 	case restoreAction:

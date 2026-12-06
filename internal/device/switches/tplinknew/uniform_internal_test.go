@@ -58,6 +58,8 @@ func fixture(t *testing.T, name string) string {
 // the mode the line leads to, the outputs of show commands and the questions of reboot.
 type fakeConsole struct {
 	outputs map[string]string
+	// changes holds, for a command, the show command whose output it changes and that new output.
+	changes map[string][2]string
 	refused map[string]bool
 	buffer  string
 	mode    string
@@ -85,7 +87,7 @@ const (
 
 func newFakeConsole(outputs map[string]string) *fakeConsole {
 	return &fakeConsole{
-		outputs: outputs, refused: map[string]bool{}, sent: nil,
+		outputs: outputs, changes: map[string][2]string{}, refused: map[string]bool{}, sent: nil,
 		buffer: "\r\n***** User Access Login *****\r\n\r\nUser:", mode: "",
 		questions: []string{saveQuestion, rebootQuestion}, afterPassword: "",
 		stage: stageUser, enabled: false, closed: false, lfcr: false, logLine: "", commandLog: "",
@@ -175,6 +177,10 @@ func (f *fakeConsole) answer(text string) {
 }
 
 func (f *fakeConsole) command(text string) {
+	if change, found := f.changes[text]; found {
+		f.outputs[change[0]] = change[1]
+	}
+
 	output := f.outputs[text]
 
 	switch {

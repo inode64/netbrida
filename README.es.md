@@ -320,8 +320,8 @@ Las demás funciones dependen de la familia:
 
 | Tipo | Familia | Funciones propias |
 | --- | --- | --- |
-| switch | `tplink-legacy` | configure, time, firmware |
-| switch | `tplink-new` | time, json, firmware-tftp, poe-cycle |
+| switch | `tplink-legacy` | configure, time, firmware, community |
+| switch | `tplink-new` | time, json, firmware-tftp, poe-cycle, community |
 | switch | `dlink-dgs1510` | time |
 | switch | `dlink-dgs1210` | configure, time, security, firmware |
 | switch | `dlink-dgs2000` | time, rpc-get |
@@ -348,6 +348,14 @@ potencia que consume el servidor (Thermal y Power de Redfish), y repite al final
 no es OK. `boot` muestra el arranque forzado con acceso read; `--target pxe`, `bios`, `cd`, `hdd`, `usb`
 o `none` lo fija para el siguiente arranque (para todos con `--persistent`) y necesita admin. No reinicia
 nada: el servidor lo toma en su siguiente arranque.
+
+En los switches TP-Link, `community` añade la comunidad SNMP de solo lectura de `global.snmp` si el switch
+no la tiene, con la vista por defecto, conserva las comunidades que tenga y guarda la configuración de
+arranque; necesita acceso admin. Los TP-Link legacy la toman por la página de comunidades de la web (16
+caracteres como mucho), y los TP-Link nuevos y el T2600G por la consola (`snmp-server community`). Una
+comunidad de ese nombre con otro acceso se deja como está, y la comunidad nunca aparece en la salida. Sin
+ella los switches no responden por SNMP: la necesitan `fleet`, `poe`, `errors`, `vlans`, `locate` e
+`inventory`.
 
 En los switches TP-Link nuevos, `poe-cycle --port Gi1/0/5` apaga y vuelve a encender el PoE de un puerto
 por la consola (5 segundos por defecto, `--off` hasta 60), para reiniciar la cámara o el punto de acceso
@@ -499,6 +507,8 @@ probado con switches reales. `clock` se ha leído en un TP-Link SG2210MP 4.20 y 
 DGS-1210 F1 (firmware 6.33, cuya consola no tiene `show time`). `time-sync` ha puesto en hora un TP-Link
 TL-SG5428 (`tplink-legacy`) que iba siete horas adelantado y un TP-Link SG3428 (`tplink-new`) en 2007, y
 `time` el horario de verano europeo del TL-SG5428, tras lo que `clock` leyó los dos con su `rule` seguida.
+`community` ha añadido la comunidad de solo lectura a los dos, que no tenían ninguna, y la encontró en una
+segunda pasada.
 
 `clock` en las demás familias, `optics`, `events`, `power`, `uid`, `fleet`, `status`, `self-test`,
 `poe-cycle`, fijar `boot`, la reutilización de sesiones y las notificaciones de progreso

@@ -309,8 +309,8 @@ The other functions depend on the family:
 
 | Type | Family | Own functions |
 | --- | --- | --- |
-| switch | `tplink-legacy` | configure, time, firmware |
-| switch | `tplink-new` | time, json, firmware-tftp, poe-cycle |
+| switch | `tplink-legacy` | configure, time, firmware, community |
+| switch | `tplink-new` | time, json, firmware-tftp, poe-cycle, community |
 | switch | `dlink-dgs1510` | time |
 | switch | `dlink-dgs1210` | configure, time, security, firmware |
 | switch | `dlink-dgs2000` | time, rpc-get |
@@ -337,6 +337,14 @@ their thresholds, the fans, the power supplies with their redundancy and the pow
 the boot override with read access; `--target pxe`, `bios`, `cd`, `hdd`, `usb` or `none` sets it for the
 next boot (every boot with `--persistent`) and needs admin access. Nothing restarts: the server takes it
 at its next boot.
+
+On TP-Link switches, `community` adds the read-only SNMP community of `global.snmp` when the switch lacks
+it, with the default view, keeps the communities it has and saves the startup configuration; it needs
+admin access. TP-Link legacy switches take it through the community page of the web (at most 16
+characters), and TP-Link new switches and the T2600G through the console (`snmp-server community`). A
+community of that name with other access is left as it is, and the community never shows in the output.
+Without one the switches answer no SNMP: `fleet`, `poe`, `errors`, `vlans`, `locate` and `inventory` need
+it.
 
 On TP-Link new switches, `poe-cycle --port Gi1/0/5` turns the PoE of a port off and on again through the
 console (5 seconds by default, `--off` up to 60), to restart the camera or access point it feeds, and
@@ -484,6 +492,7 @@ tested against real switches. `clock` has been read on a TP-Link SG2210MP 4.20 a
 switches (firmware 6.33, whose console has no `show time`). `time-sync` has set a TP-Link TL-SG5428
 (`tplink-legacy`) seven hours ahead and a TP-Link SG3428 (`tplink-new`) in 2007 on time, and `time` the
 European summer time of the TL-SG5428, after which `clock` read both with their `rule` followed.
+`community` has added the read-only community to both, which had none, and found it there on a second run.
 
 `clock` on the other families, `optics`, `events`, `power`, `uid`, `fleet`, `status`, `self-test`,
 `poe-cycle`, setting `boot`, the reuse of sessions and the progress notifications have

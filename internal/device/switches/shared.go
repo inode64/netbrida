@@ -93,6 +93,37 @@ func TimeSpec(family string, run Run) *action.Spec {
 		family, run)
 }
 
+// CommunitySpec adds the read-only SNMP community of the configuration.
+func CommunitySpec(family string, run Run) *action.Spec {
+	return shared("community", "Add the read-only SNMP community of the configuration (global.snmp) when the "+
+		"switch lacks it, keeping the communities it has, and save the startup configuration. A community of that "+
+		"name with other access is left as it is. The community is hidden in the output.", config.LevelAdmin, nil,
+		family, run)
+}
+
+// ReadOnly is the access the community function gives, as the consoles name it.
+const ReadOnly = "read-only"
+
+// communityWord is what a community may hold here: consoles split commands at spaces, and webs refuse most
+// symbols.
+var communityWord = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+
+// Community is the community of the configuration for the community function, refused before connecting
+// when it is longer than limit or is not a plain word.
+func Community(req *action.Request, limit int) (string, error) {
+	community, err := req.SNMPCommunity()
+	if err != nil {
+		return "", err
+	}
+
+	if len(community) > limit || !communityWord.MatchString(community) {
+		return "", fmt.Errorf("%w: this switch takes a community of up to %d letters, digits, dots, dashes or "+
+			"underscores", action.ErrArguments, limit)
+	}
+
+	return community, nil
+}
+
 // SecuritySpec hardens the switch.
 func SecuritySpec(family string, run Run) *action.Spec {
 	return shared("security", "Harden the switch: keep only the read-only SNMP community of the "+
