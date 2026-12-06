@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"net"
 	"net/netip"
 	"os"
 	"regexp"
@@ -137,32 +138,67 @@ func macValue(variable snmpclient.Variable) (string, bool) {
 // localMAC finds addr among the complete entries of this host's ARP table, a file such as /proc/net/arp;
 // empty when it is not there or the file cannot be read.
 func localMAC(path string, addr netip.Addr) string {
-	if path == "" || !addr.Is4() {
-		return ""
-	}
-
-	data, err := os.ReadFile(path) //nolint:gosec // The ARP table of the kernel, or a test file.
+	entries, err := neighbours(path)
 	if err != nil {
 		return ""
 	}
 
-	// IP address, HW type, flags, HW address, mask and device. The flags are a hexadecimal mask where 0x2,
-	// ATF_COM, marks a complete entry; a permanent one also carries ATF_PERM, 0x4.
-	const columns, complete = 6, 0x2
-
-	for line := range strings.Lines(string(data)) {
-		fields := strings.Fields(line)
-		if len(fields) != columns || fields[0] != addr.String() {
-			continue
-		}
-
-		flags, err := strconv.ParseUint(fields[2], 0, 32)
-		if err == nil && flags&complete != 0 {
-			return strings.ToLower(fields[3])
+	for _, entry := range entries {
+		if entry.ip == addr {
+			return entry.mac
 		}
 	}
 
 	return ""
+}
+
+// neighbour is one complete entry of this host's ARP table.
+type neighbour struct {
+	ip  netip.Addr
+	mac string
+}
+
+// The flags of /proc/net/arp are a hexadecimal mask: ATF_COM marks a complete entry, and ATF_PUBL an address
+// this host answers for itself (proxy ARP), which is no neighbour.
+const (
+	arpComplete  = 0x2
+	arpPublished = 0x8
+)
+
+// neighbours reads the complete IPv4 entries of this host's ARP table, a file such as /proc/net/arp.
+func neighbours(path string) ([]neighbour, error) {
+	entries := []neighbour{}
+	if path == "" {
+		return entries, nil
+	}
+
+	data, err := os.ReadFile(path) //nolint:gosec // The ARP table of the kernel, or a test file.
+	if err != nil {
+		return entries, fmt.Errorf("read the ARP table of this host: %w", err)
+	}
+
+	// IP address, HW type, flags, HW address, mask and device.
+	const columns = 6
+
+	for line := range strings.Lines(string(data)) {
+		fields := strings.Fields(line)
+		if len(fields) != columns {
+			continue
+		}
+
+		addr, addrErr := netip.ParseAddr(fields[0])
+		flags, flagsErr := strconv.ParseUint(fields[2], 0, 32)
+
+		hardware, macErr := net.ParseMAC(fields[3])
+		if addrErr != nil || flagsErr != nil || macErr != nil || !addr.Is4() || len(hardware) != macOctets ||
+			flags&arpComplete == 0 || flags&arpPublished != 0 {
+			continue
+		}
+
+		entries = append(entries, neighbour{ip: addr, mac: hardware.String()})
+	}
+
+	return entries, nil
 }
 
 // vendors names the makers of the OUI prefixes (six hex digits, lower case) from the first of files that

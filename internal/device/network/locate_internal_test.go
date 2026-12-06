@@ -246,7 +246,8 @@ func TestLocateNamesTheBridgePortsOfJetStream(t *testing.T) {
 }
 
 // The kernel writes the flags of a permanent entry, such as one arp -s added, as ATF_PERM|ATF_COM: it is
-// complete too. An incomplete one has no address yet.
+// complete too. An incomplete one has no address yet, and a published one (arp -s ... pub) is this host
+// answering for another address.
 func TestLocalMACTakesEveryCompleteEntry(t *testing.T) {
 	t.Parallel()
 
@@ -255,13 +256,17 @@ func TestLocalMACTakesEveryCompleteEntry(t *testing.T) {
 	err := os.WriteFile(arp, []byte("IP address       HW type     Flags       HW address            Mask     Device\n"+
 		"192.0.2.60       0x1         0x2         00:00:5E:00:53:01     *        eth0\n"+
 		"192.0.2.61       0x1         0x6         00:00:5E:00:53:02     *        eth0\n"+
-		"192.0.2.62       0x1         0x0         00:00:00:00:00:00     *        eth0\n"), 0o600)
+		"192.0.2.62       0x1         0x0         00:00:00:00:00:00     *        eth0\n"+
+		"192.0.2.63       0x1         0xc         00:00:5E:00:53:03     *        eth0\n"+
+		"192.0.2.64       0x1         0x2         not-a-mac             *        eth0\n"+
+		"192.0.2.65 0x1 0x2\n"), 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	for address, want := range map[string]string{
 		"192.0.2.60": "00:00:5e:00:53:01", "192.0.2.61": "00:00:5e:00:53:02", "192.0.2.62": "",
+		"192.0.2.63": "", "192.0.2.64": "", "192.0.2.65": "",
 	} {
 		if got := localMAC(arp, netip.MustParseAddr(address)); got != want {
 			t.Errorf("localMAC(%s) = %q; want %q", address, got, want)
