@@ -498,7 +498,8 @@ probado con cámaras simuladas; su respuesta sin credenciales (el desafío Diges
   Se mantienen las versiones y los cifrados TLS antiguos que requieren algunos firmware. Usa netbrida
   solo en redes de gestión de confianza.
 - Los cambios de contraseña en airOS conservan su formato MD5-crypt (`$1$`), que es débil para almacenar
-  contraseñas. Las dos alertas de hash de CodeQL corresponden a esa misma compatibilidad.
+  contraseñas. Las dos alertas de hash de CodeQL corresponden a esa misma compatibilidad; un comentario
+  `codeql[...]` en cada línea deja constancia de esa revisión.
   La [guía de automatización de airOS](https://forum.unimus.net/viewtopic.php?t=1372) advierte de que otros
   formatos pueden impedir el acceso. Un algoritmo más fuerte requiere comprobar el soporte del firmware;
   netbrida rechaza sustituir por MD5-crypt un hash de otro formato en `system.cfg`. Protege las copias que

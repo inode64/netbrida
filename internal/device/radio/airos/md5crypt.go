@@ -51,6 +51,7 @@ func md5CryptStart(plain, salt []byte) [md5.Size]byte {
 		}
 	}
 
+	// codeql[go/weak-sensitive-data-hashing] airOS only keeps MD5-crypt hashes; see md5Crypt.
 	return md5.Sum(input)
 }
 
@@ -83,6 +84,7 @@ func md5CryptRounds(sum [md5.Size]byte, plain, salt []byte) [md5.Size]byte {
 			block = append(block, plain...)
 		}
 
+		// codeql[go/weak-sensitive-data-hashing] airOS only keeps MD5-crypt hashes; see md5Crypt.
 		sum = md5.Sum(block)
 	}
 

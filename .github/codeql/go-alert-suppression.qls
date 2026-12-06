@@ -1,0 +1,4 @@
+# Reads the // codeql[query-id] comments that mark a finding as reviewed on the next line. Without this
+# query CodeQL ignores them, and the gate in codeql.yml only accepts findings CodeQL marks as suppressed.
+- query: AlertSuppression.ql
+  from: codeql/go-queries

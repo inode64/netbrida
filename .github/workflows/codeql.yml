@@ -29,8 +29,10 @@ jobs:
         include:
           - language: go
             build-mode: manual
+            queries: security-extended,./.github/codeql/go-alert-suppression.qls
           - language: actions
             build-mode: none
+            queries: security-extended
     env:
       VERSION: ${{ github.sha }}
     steps:
@@ -47,7 +49,7 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
-          queries: security-extended
+          queries: ${{ matrix.queries }}
       - name: Build Go executables for analysis
         if: matrix.language == 'go'
         run: make build
@@ -68,7 +70,7 @@ jobs:
           reports = sorted(Path("bin/codeql-results").glob("*.sarif"))
           if not reports:
               raise SystemExit("CodeQL did not produce a SARIF report")
-          blocking = 0
+          blocking = suppressed = 0
           for report in reports:
               runs = json.loads(report.read_text())["runs"]
               if not runs:
@@ -89,7 +91,23 @@ jobs:
                       score = float(severity)
                       if not 0 <= score <= 10:
                           raise SystemExit("CodeQL produced an invalid security severity")
-                      blocking += level == "error" or score >= 7.0
-          print(f"CodeQL: {blocking} blocking finding(s)")
+                      if level != "error" and score < 7.0:
+                          continue
+                      # Only a reviewed // codeql[query-id] comment in the code releases a finding; dismissals
+                      # made elsewhere (external suppressions) still block.
+                      marks = result.get("suppressions", [])
+                      if marks and all(
+                          mark.get("kind") == "inSource" and mark.get("status", "accepted") == "accepted"
+                          for mark in marks
+                      ):
+                          place = result["locations"][0]["physicalLocation"]
+                          print(
+                              f"Suppressed in source: {rule['id']} at "
+                              f"{place['artifactLocation']['uri']}:{place['region']['startLine']}"
+                          )
+                          suppressed += 1
+                      else:
+                          blocking += 1
+          print(f"CodeQL: {blocking} blocking finding(s), {suppressed} suppressed in source")
           if blocking:
               raise SystemExit(1)

@@ -484,7 +484,8 @@ answer without credentials (the Digest challenge) comes from a real one.
   management networks you trust.
 - airOS password changes retain the device's legacy MD5-crypt format (`$1$`), which is weak password
   storage. The two CodeQL hashing findings refer to this same compatibility requirement, not two
-  independent algorithms. [airOS automation guidance](https://forum.unimus.net/viewtopic.php?t=1372)
+  independent algorithms; a `codeql[...]` comment on each line records that review.
+  [airOS automation guidance](https://forum.unimus.net/viewtopic.php?t=1372)
   warns that other hash formats can prevent login. A stronger scheme needs verified firmware support;
   netbrida refuses to replace a non-MD5-crypt hash in `system.cfg` with MD5-crypt. Protect backups
   containing hashes and use long, unique random passwords; these measures do not make MD5-crypt modern.
