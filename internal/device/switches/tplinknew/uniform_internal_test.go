@@ -64,13 +64,15 @@ type fakeConsole struct {
 	mode    string
 	// afterPassword, when set, is the answer to any password, as a console that is locked out.
 	afterPassword string
-	// logLine, when set, follows the password prompt, as a log line the console prints at any moment.
-	logLine   string
-	sent      []string
-	questions []string
-	stage     int
-	enabled   bool
-	closed    bool
+	// logLine, when set, follows the password prompt, as a log line the console prints at any moment;
+	// commandLog, when set, comes before the output of every command and after the prompt that ends it.
+	logLine    string
+	commandLog string
+	sent       []string
+	questions  []string
+	stage      int
+	enabled    bool
+	closed     bool
 	// lfcr ends lines with LF CR, as the T2600G-28TS 2.0 console does.
 	lfcr bool
 }
@@ -87,7 +89,7 @@ func newFakeConsole(outputs map[string]string) *fakeConsole {
 		outputs: outputs, refused: map[string]bool{}, sent: nil,
 		buffer: "\r\n***** User Access Login *****\r\n\r\nUser:", mode: "",
 		questions: []string{saveQuestion, rebootQuestion}, afterPassword: "",
-		stage: stageUser, enabled: false, closed: false, lfcr: false, logLine: "",
+		stage: stageUser, enabled: false, closed: false, lfcr: false, logLine: "", commandLog: "",
 	}
 }
 
@@ -200,7 +202,7 @@ func (f *fakeConsole) command(text string) {
 	}
 
 	if !f.closed {
-		f.add(text + "\r\n" + output + f.prompt())
+		f.add(text + "\r\n" + f.commandLog + output + f.prompt() + f.commandLog)
 	}
 }
 
@@ -358,6 +360,45 @@ func TestConsoleLoginToleratesLogLinesAfterThePrompts(t *testing.T) {
 				t.Fatalf("log %q, LF CR %v: sent %q; want the user and then the password", line, lfcr,
 					console.sent)
 			}
+		}
+	}
+}
+
+// A log line may also come in the output of a command and right after the prompt that ends it: the command
+// still ends there, and its output leaves the log line out.
+func TestConsoleCommandsTolerateLogLines(t *testing.T) {
+	t.Parallel()
+
+	for _, lfcr := range []bool{false, true} {
+		console := newFakeConsole(map[string]string{showSystem: fixture(t, "system-info.txt")})
+		console.lfcr = lfcr
+		console.commandLog = "#2026-12-06 08:00:00,[Port]/5/Gi1/0/3 changed state to up.\r\n"
+		cli, out, _ := consoleRequest(t, action.NewArgs(), console)
+
+		err := cli.Uptime(t.Context())
+		if err != nil {
+			t.Fatalf("LF CR %v: uptime with log lines around the commands: %v", lfcr, err)
+		}
+
+		text := flushed(t, cli, out)
+		if !strings.Contains(text, "name: SW1\n") || strings.Contains(text, "changed state") {
+			t.Fatalf("LF CR %v: uptime output %q; want the name and no log line", lfcr, text)
+		}
+
+		console = newFakeConsole(map[string]string{showSystem: fixture(t, "system-info.txt")})
+		console.lfcr = lfcr
+		console.commandLog = "#2026-12-06 08:00:00,[Port]/5/Gi1/0/3 changed state to up.\r\n"
+		cli, _, _ = consoleRequest(t, action.NewArgs(), console)
+
+		logged, err := cli.open(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		output, err := logged.run(t.Context(), showSystem, promptTimeout)
+		if err != nil || strings.Contains(output, "changed state") || !logged.Alive(t.Context()) {
+			t.Fatalf("LF CR %v: run = %q, %v; want the output without the log line and the session alive", lfcr,
+				output, err)
 		}
 	}
 }

@@ -45,11 +45,17 @@ const (
 	columnDesc       = "Description"
 )
 
-// promptEnd follows a login prompt: the end of its line, or the start of a log line the console printed right
-// after it without a line break, as an SG2210MP 4.20 does with "#2026-12-06 07:50:00,[User]/5/Logout the
-// CLI." of the session that left before. Waiting for the prompt alone then times out, which the switch counts
-// as a failed login and answers by locking the console for some minutes.
-const promptEnd = `[ \t\r]*(?:$|#\d{4}-\d\d-\d\d )`
+// The console prints its log lines at any moment and without a line break before them, as an SG2210MP 4.20
+// does with "#2026-12-06 07:50:00,[User]/5/Logout the CLI." of the session that left before, so one may
+// follow a prompt on its line. Waiting for the prompt alone then times out: at login, the switch counts that
+// as a failed login and answers by locking the console for some minutes. promptEnd follows a login prompt:
+// the end of its line or the start of a log line; afterCommand follows the prompt after a command: the end of its
+// line, after a whole log line if there is one.
+const (
+	logStart     = `#\d{4}-\d\d-\d\d `
+	promptEnd    = `[ \t\r]*(?:$|` + logStart + `)`
+	afterCommand = `[ \t\r]*(?:` + logStart + `[^\n]*)?$`
+)
 
 // ErrNoConsole reports a console that refuses every login: telnet without a password set closes at once.
 var ErrNoConsole = errors.New("the console does not log in")
@@ -60,6 +66,8 @@ var (
 	// afterLogin is the first prompt, name> or name#, or the user prompt again after a refused password.
 	// Lines may start with a carriage return: some firmware (T2600G-28TS 2.0) ends them with LF CR.
 	afterLogin = regexp.MustCompile(`(?m)^\r*([A-Za-z0-9._-]+)[>#]` + promptEnd + `|(?i:user(?:name)?:)` + promptEnd)
+	// logLine is a log line of the console, which run leaves out of the output it returns.
+	logLine = regexp.MustCompile(logStart + `\d\d:\d\d:\d\d,\[[^\]\n]*\]/\d+/[^\r\n]*`)
 	// lockedOut is the answer while the console refuses logins after several failures; connections that
 	// leave without logging in count as failures too.
 	lockedOut = regexp.MustCompile(`(?i)too many login failures`)
@@ -431,7 +439,7 @@ func consoleLogin(ctx context.Context, conn line, user, password string) (*sessi
 		return nil, fmt.Errorf("console: %w", switches.ErrLogin)
 	}
 
-	prompt := regexp.MustCompile(`(?m)^\r*` + regexp.QuoteMeta(match[1]) + `(?:\([a-z-]+\))?[>#] ?$`)
+	prompt := regexp.MustCompile(`(?m)^\r*` + regexp.QuoteMeta(match[1]) + `(?:\([a-z-]+\))?[>#]` + afterCommand)
 
 	return &session{line: conn, prompt: prompt}, nil
 }
@@ -465,7 +473,7 @@ func (s *session) run(ctx context.Context, command string, timeout time.Duration
 	}
 
 	output, err := s.line.Expect(ctx, s.prompt, timeout)
-	output = strings.ReplaceAll(output, "\r", "")
+	output = logLine.ReplaceAllString(strings.ReplaceAll(output, "\r", ""), "")
 
 	if err != nil {
 		return output, fmt.Errorf("console %q: %w", command, err)
