@@ -15,6 +15,8 @@ import (
 	"github.com/inode64/netbrida/internal/cli"
 )
 
+const functionsCommand = "functions"
+
 func run(t *testing.T, stdin string, args ...string) (string, string, error) {
 	t.Helper()
 
@@ -68,6 +70,10 @@ func TestRejectsInvalidUsage(t *testing.T) {
 		nil,
 		{"--unknown"},
 		{"--version", "extra"},
+		// A type no device has, such as net, the command of the network functions, would list nothing.
+		{functionsCommand, "bogus"},
+		{functionsCommand, "net"},
+		{functionsCommand, "switch", "ups"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			t.Parallel()
@@ -87,7 +93,7 @@ func TestRejectsInvalidUsage(t *testing.T) {
 func TestFunctionsDescribesParameters(t *testing.T) {
 	t.Parallel()
 
-	output, _, err := run(t, "", "functions", "switch")
+	output, _, err := run(t, "", functionsCommand, "switch")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +108,7 @@ func TestFunctionsDescribesParameters(t *testing.T) {
 	}
 
 	// Functions that read unless their arguments change the device name both levels.
-	output, _, err = run(t, "", "functions", "bmc")
+	output, _, err = run(t, "", functionsCommand, "bmc")
 	if err != nil {
 		t.Fatal(err)
 	}

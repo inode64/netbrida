@@ -391,8 +391,15 @@ func devices(cfg *config.Config, words []string, streams IO) error {
 func (c *command) functions() error {
 	kinds := append(config.Kinds(), config.KindNetwork)
 
-	if len(c.args) > 1 {
-		kinds = []config.Kind{config.Kind(c.args[1])}
+	types := c.args[1:]
+
+	switch {
+	case len(types) > 1:
+		return fmt.Errorf("%w: functions takes at most one type", ErrUsage)
+	case len(types) == 1 && !slices.Contains(kinds, config.Kind(types[0])):
+		return fmt.Errorf("%w: type %q is not one of %v", ErrUsage, types[0], kinds)
+	case len(types) == 1:
+		kinds = []config.Kind{config.Kind(types[0])}
 	}
 
 	for _, kind := range kinds {
