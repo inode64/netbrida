@@ -5,6 +5,7 @@ package sshclient
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -83,7 +84,6 @@ func dial(ctx context.Context, address string, options *Options) (*Client, error
 	config.ClientVersion = ClientVersion
 	config.HostKeyCallback = ssh.InsecureIgnoreHostKey() //nolint:gosec // See the function comment.
 	config.HostKeyAlgorithms = options.HostKeyAlgorithms
-	config.Timeout = connectTimeout
 
 	if len(config.HostKeyAlgorithms) == 0 {
 		config.HostKeyAlgorithms = slices.Concat(ssh.SupportedAlgorithms().HostKeys, []string{ssh.KeyAlgoRSA})
@@ -100,7 +100,15 @@ func dial(ctx context.Context, address string, options *Options) (*Client, error
 		return nil, fmt.Errorf("ssh %s: %w", address, err)
 	}
 
+	// The handshake watches no context, and ClientConfig.Timeout is read only by ssh.Dial: closing the
+	// connection when ctx ends is what stops a server that takes it and never answers.
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() }) //nolint:errcheck // ctx's error is reported.
+
 	clientConn, channels, requests, err := ssh.NewClientConn(conn, address, config)
+	if !stop() {
+		err = ctx.Err()
+	}
+
 	if err != nil {
 		_ = conn.Close() //nolint:errcheck // The handshake error is the one to report.
 
@@ -157,6 +165,11 @@ func (c *Client) Shell(ctx context.Context, commands []string, initial, pause ti
 
 	defer session.Close() //nolint:errcheck // Closed on purpose; the transcript is the result.
 
+	// Asking for the terminal and the shell waits for the server without a context: closing the session ends
+	// the wait.
+	stop := context.AfterFunc(ctx, func() { _ = session.Close() }) //nolint:errcheck // ctx's error is reported.
+	defer stop()
+
 	var output buffer
 
 	session.Stdout = &output
@@ -169,12 +182,12 @@ func (c *Client) Shell(ctx context.Context, commands []string, initial, pause ti
 
 	err = session.RequestPty("vt100", terminalHeight, terminalWidth, ssh.TerminalModes{})
 	if err != nil {
-		return "", fmt.Errorf("ssh terminal: %w", err)
+		return "", fmt.Errorf("ssh terminal: %w", cmp.Or(ctx.Err(), err))
 	}
 
 	err = session.Shell()
 	if err != nil {
-		return "", fmt.Errorf("ssh shell: %w", err)
+		return "", fmt.Errorf("ssh shell: %w", cmp.Or(ctx.Err(), err))
 	}
 
 	err = sleep.For(ctx, initial)

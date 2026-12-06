@@ -358,3 +358,41 @@ func TestAliveTellsWhetherTheServerAnswers(t *testing.T) {
 		t.Fatal("a connection that never answers is alive")
 	}
 }
+
+// A server that takes the connection and never answers, as a card whose only session is taken, must not hold
+// the dial past the end of the run: the handshake watches no context of its own.
+func TestDialEndsWithTheRunOnASilentServer(t *testing.T) {
+	t.Parallel()
+
+	var listenConfig net.ListenConfig
+
+	listener, err := listenConfig.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = listener.Close() }) //nolint:errcheck // Test cleanup.
+
+	go func() {
+		for {
+			conn, acceptErr := listener.Accept()
+			if acceptErr != nil {
+				return
+			}
+
+			t.Cleanup(func() { _ = conn.Close() }) //nolint:errcheck // Test cleanup.
+		}
+	}()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+
+	_, err = sshclient.DialAddress(ctx, listener.Addr().String(), &sshclient.Options{
+		User: testUser, Password: testPassword, HostKeyAlgorithms: nil, KeyExchanges: nil, Ciphers: nil,
+	})
+	if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 2*time.Second {
+		t.Fatalf("Dial() to a silent server = %v after %s; want the end of the run", err, time.Since(start))
+	}
+}
