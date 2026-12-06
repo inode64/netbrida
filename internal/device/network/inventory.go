@@ -173,7 +173,7 @@ func identifyByLogin(ctx context.Context, req *action.Request, members []member,
 		case outcome.err != nil:
 		case item.Error == "":
 			item.Serial = fields["serial"]
-		case fields["model"] != "" || fields["firmware"] != "":
+		case fields["model"] != "" || fields["serial"] != "" || fields["firmware"] != "":
 			item.Model, item.Serial, item.Firmware, item.Error = fields["model"], fields["serial"], fields["firmware"], ""
 		}
 	}

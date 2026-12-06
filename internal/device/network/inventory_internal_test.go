@@ -76,7 +76,8 @@ func runInventory(t *testing.T, args map[string]any) (string, error) {
 		"  nas-s:\n    address: 192.0.2.36\n    type: nas\n    family: synology\n" +
 		"  sw-gw:\n    address: 192.0.2.37\n    type: switch\n" +
 		"  cam:\n    address: 192.0.2.38\n    type: camera\n    family: dahua\n" +
-		"  cam-off:\n    address: 192.0.2.39\n    type: camera\n    family: dahua\n"))
+		"  cam-off:\n    address: 192.0.2.39\n    type: camera\n    family: dahua\n" +
+		"  cam-sn:\n    address: 192.0.2.40\n    type: camera\n    family: dahua\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,11 +106,18 @@ func runInventory(t *testing.T, args map[string]any) (string, error) {
 }
 
 // inventoryUptimes stand for the uptime functions inventory logs in with. The cameras have no SNMP: the uptime
-// of their family logs in to the one that answers. The agent of the DGS-1210 publishes no serial, which its
-// uptime shows, with a model the SNMP one wins over.
+// of their family logs in to the two that answer, and one of them shows only its serial. The agent of the
+// DGS-1210 publishes no serial, which its uptime shows, with a model the SNMP one wins over.
 func inventoryUptimes() []*action.Spec {
 	cameraUptime := uniform.UptimeSpec(config.KindCamera, []string{"dahua"}, "",
 		func(_ context.Context, req *action.Request) error {
+			if req.Name == "cam-sn" {
+				only := uniform.System{Name: "", Model: "", Serial: "SN-CAM-2", Firmware: "", Uptime: ""}
+				uniform.PrintSystem(req, only)
+
+				return nil
+			}
+
 			if req.Name != "cam" {
 				return errFixture
 			}
@@ -152,6 +160,7 @@ func TestInventoryReadsTheBestSourceOfEachDevice(t *testing.T) {
 	want := "DEVICE   TYPE     MODEL                       SERIAL    FIRMWARE                  BACKUP\n" +
 		"cam      camera   IPC-HDBW2431E               SN-CAM-1  2.820.0                   none\n" +
 		"cam-off  camera   no answer: request timeout  -         -                         none\n" +
+		"cam-sn   camera   -                           SN-CAM-2  -                         none\n" +
 		"imp      printer  TASKalfa 308ci              SN-PRN-1  -                         none\n" +
 		"nas-s    nas      DS920+                      SN-NAS-1  DSM 7.2.1-69057 Update 5  none\n" +
 		"sw-dl    switch   WS6-DGS-1210-28P/F1         SN-DL-1   6.33.004                  none\n" +
