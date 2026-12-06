@@ -113,8 +113,8 @@ func (c *CLI) Uptime(ctx context.Context) error {
 	}
 
 	uniform.PrintSystem(c.req, uniform.System{
-		Name: fields["System Name"], Model: fields["Hardware Version"], Firmware: fields["Software Version"],
-		Uptime: fields["Running Time"],
+		Name: fields["System Name"], Model: fields["Hardware Version"], Serial: "",
+		Firmware: fields["Software Version"], Uptime: fields["Running Time"],
 	})
 
 	return nil

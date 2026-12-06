@@ -69,7 +69,7 @@ func (r *reolink) check(ctx context.Context) error {
 func (r *reolink) system(ctx context.Context) (uniform.System, error) {
 	var answer struct {
 		DevInfo struct {
-			Name, Model, FirmVer string
+			Name, Model, Serial, FirmVer string
 		}
 	}
 
@@ -80,7 +80,9 @@ func (r *reolink) system(ctx context.Context) (uniform.System, error) {
 
 	info := answer.DevInfo
 
-	return uniform.System{Name: info.Name, Model: info.Model, Firmware: info.FirmVer, Uptime: ""}, nil
+	return uniform.System{
+		Name: info.Name, Model: info.Model, Serial: info.Serial, Firmware: info.FirmVer, Uptime: "",
+	}, nil
 }
 
 // clock reads the wall clock of the camera, which GetTime gives in fields; its timeZone field is left out,

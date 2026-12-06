@@ -37,6 +37,8 @@ var (
 	// Switch_Status of Device.js: model, firmware, ..., [uptime as value and unit pairs], hardware version.
 	switchStatus = regexp.MustCompile(`Switch_Status\s*=\s*\[\s*'([^']*)'\s*,\s*'([^']*)'`)
 	switchUptime = regexp.MustCompile(`Switch_Status\s*=.*?\[\s*('\d+'\s*,\s*'days'[^\]]*)\]`)
+	// Serial_Number of Device.js, which the SNMP agent of these switches does not publish.
+	serialNumber = regexp.MustCompile(`Serial_Number\s*=\s*\[\s*\d+\s*,\s*'([^']*)'`)
 	snmpState    = regexp.MustCompile(`SNMP_GlobalState\s*=\s*'?(\d)`)
 	trapSetting  = regexp.MustCompile(`SNMP_Trap_Setting\s*=\s*\[([^\]]*)\]`)
 	poeEnable    = regexp.MustCompile(`PoE_Enable\s*=\s*'?(\d+)`)
@@ -147,7 +149,9 @@ func uptime(ctx context.Context, req *action.Request) error {
 			return fmt.Errorf("%w: no Switch_Status in Device.js", switches.ErrUnexpected)
 		}
 
-		info := uniform.System{Name: "", Model: status[1], Firmware: status[2], Uptime: ""}
+		info := uniform.System{
+			Name: "", Model: status[1], Serial: serialOf(device), Firmware: status[2], Uptime: uptimeOf(device),
+		}
 
 		var values []string
 		for _, match := range sysInfoValue.FindAllStringSubmatch(sysInfo.FindString(system), -1) {
@@ -158,21 +162,36 @@ func uptime(ctx context.Context, req *action.Request) error {
 			info.Name = values[2]
 		}
 
-		if match := switchUptime.FindStringSubmatch(device); match != nil {
-			var parts []string
-
-			pairs := quoted.FindAllStringSubmatch(match[1], -1)
-			for index := 0; index+1 < len(pairs); index += 2 {
-				parts = append(parts, pairs[index][1]+" "+pairs[index+1][1])
-			}
-
-			info.Uptime = strings.Join(parts, ", ")
-		}
-
 		uniform.PrintSystem(req, info)
 
 		return nil
 	})
+}
+
+// serialOf is the serial number of Device.js, or empty.
+func serialOf(device string) string {
+	if serial := serialNumber.FindStringSubmatch(device); serial != nil {
+		return serial[1]
+	}
+
+	return ""
+}
+
+// uptimeOf is the running time of Switch_Status in Device.js, as its value and unit pairs say it, or empty.
+func uptimeOf(device string) string {
+	match := switchUptime.FindStringSubmatch(device)
+	if match == nil {
+		return ""
+	}
+
+	var parts []string
+
+	pairs := quoted.FindAllStringSubmatch(match[1], -1)
+	for index := 0; index+1 < len(pairs); index += 2 {
+		parts = append(parts, pairs[index][1]+" "+pairs[index+1][1])
+	}
+
+	return strings.Join(parts, ", ")
 }
 
 // snmp uses SNMP Global Settings (Snmp_Global_State_Settings.htm), which turns the agent on and off and

@@ -342,7 +342,8 @@ firmware nombran algunos valores de otra forma: el que falta sale como `-`, y `-
 líneas de `mca-status`.
 
 Las cámaras se leen con las credenciales del equipo, por la API HTTP de su fabricante: `check`,
-`uptime` (nombre, modelo y firmware; netbrida no lee el tiempo encendido de estas API) y `clock`. Las
+`uptime` (nombre, modelo, número de serie y firmware; netbrida no lee el tiempo encendido de estas API) y
+`clock`. Las
 Dahua y Reolink tienen además `time`, que necesita acceso write: apunta su NTP a la dirección por la que
 la cámara llega a este servidor, pone la hora de Europa central (UTC+01:00) con horario de verano del
 último domingo de marzo al último domingo de octubre, como la toman los switches, pone ya el reloj a la
@@ -392,7 +393,9 @@ hora a mano. `backup` hace la copia de cada equipo pedido, con acceso backup, y 
 familias sin copia. `inventory` lista modelo, número de serie y firmware por SNMP (la información de
 sistema de TP-Link, PowerNet-MIB, ENTITY-MIB y si no `sysDescr`) y, con acceso backup, la fecha de la
 última copia; admite `--json`. Un equipo cuyo agente no responde, como una cámara o una radio airOS sin
-SNMP, toma el modelo y el firmware de su `uptime`, que entra en él, unos pocos equipos a la vez.
+SNMP, toma el modelo, el número de serie y el firmware de su `uptime`, que entra en él, unos pocos equipos a
+la vez; uno cuyo agente no publica el número de serie, como un switch D-Link DGS-1210, toma el de su
+`uptime` (en el DGS-1210, de la información del equipo de su web).
 
 `locate` responde dónde está una MAC y qué switches son vecinos, por SNMP y sin entrar en ninguno. Lee
 la tabla de reenvío de cada switch configurado (Q-BRIDGE-MIB con la VLAN, si no BRIDGE-MIB) y sus vecinos

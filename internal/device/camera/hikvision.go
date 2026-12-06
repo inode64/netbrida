@@ -25,6 +25,7 @@ type hikvision struct {
 type deviceInfo struct {
 	DeviceName      string `xml:"deviceName"`
 	Model           string `xml:"model"`
+	SerialNumber    string `xml:"serialNumber"`
 	FirmwareVersion string `xml:"firmwareVersion"`
 }
 
@@ -47,7 +48,9 @@ func (h *hikvision) system(ctx context.Context) (uniform.System, error) {
 		return uniform.System{}, fmt.Errorf("%w: %s: %w", errUnexpected, hikvisionInfo, err)
 	}
 
-	return uniform.System{Name: info.DeviceName, Model: info.Model, Firmware: info.FirmwareVersion, Uptime: ""}, nil
+	return uniform.System{
+		Name: info.DeviceName, Model: info.Model, Serial: info.SerialNumber, Firmware: info.FirmwareVersion, Uptime: "",
+	}, nil
 }
 
 // clock reads the date and time wherever the Time answer gives it, so it does not depend on its element

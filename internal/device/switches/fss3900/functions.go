@@ -162,7 +162,7 @@ func uptime(ctx context.Context, req *action.Request) error {
 		}
 
 		info := uniform.System{
-			Name: "", Model: values["devicetype"], Firmware: values["bootStrapVersion"],
+			Name: "", Model: values["devicetype"], Serial: "", Firmware: values["bootStrapVersion"],
 			Uptime: fmt.Sprintf("%s days, %s hours, %s minutes, %s seconds", values["runDays"], values["runHrs"],
 				values["runMins"], values["runSecs"]),
 		}

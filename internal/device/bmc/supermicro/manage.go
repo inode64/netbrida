@@ -170,7 +170,7 @@ func showUptime(ctx context.Context, req *action.Request,
 	}
 
 	uniform.PrintSystem(req, uniform.System{
-		Name: current.HostName, Model: model, Firmware: manager.FirmwareVersion, Uptime: running,
+		Name: current.HostName, Model: model, Serial: "", Firmware: manager.FirmwareVersion, Uptime: running,
 	})
 
 	return nil

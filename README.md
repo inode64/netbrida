@@ -328,7 +328,8 @@ percent; other firmware shows its airMAX values as they come. Firmware versions 
 differently: one that is missing shows as `-`, and `--raw` adds every line of `mca-status`.
 
 Cameras are read with the credentials of the device, through the HTTP API of their maker: `check`,
-`uptime` (name, model and firmware; netbrida reads no uptime from these APIs) and `clock`. Dahua and
+`uptime` (name, model, serial number and firmware; netbrida reads no uptime from these APIs) and `clock`.
+Dahua and
 Reolink cameras also have `time`, which needs write access: it points their NTP at the address the camera
 reaches this host by, sets Central European time (UTC+01:00) with summer time from the last Sunday of
 March to the last Sunday of October, as the switches take it, sets the clock to this host's local time at
@@ -377,8 +378,10 @@ Devices whose family has no `time` are listed to set by hand. `backup` takes the
 asked for, with backup access, and lists the failures and the families without one. `inventory` lists
 model, serial and firmware by SNMP (the TP-Link system information, PowerNet-MIB, ENTITY-MIB, else
 `sysDescr`) and, with backup access, the date of the latest backup; it takes `--json`.
-A device whose agent does not answer, such as a camera or an airOS radio without SNMP, gets the model and
-firmware of its `uptime`, which logs in to it, a few devices at a time.
+A device whose agent does not answer, such as a camera or an airOS radio without SNMP, gets the model,
+serial and firmware of its `uptime`, which logs in to it, a few devices at a time; one whose agent
+publishes no serial, such as a D-Link DGS-1210 switch, gets the serial of its `uptime` (on the DGS-1210,
+from the device information of its web).
 
 `locate` answers where a MAC address is and which switches are neighbors, by SNMP and without logging
 in. It reads the forwarding table of each configured switch (Q-BRIDGE-MIB with the VLAN, else

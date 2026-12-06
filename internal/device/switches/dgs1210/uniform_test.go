@@ -93,7 +93,7 @@ func TestInterfacesAndUptimeReadTheDataScripts(t *testing.T) {
 		t.Fatalf("uptime: %v\n%s", err, output)
 	}
 
-	contains(t, output, "name: sw-test", "model: DGS-1210-20", "firmware: 6.33.004",
+	contains(t, output, "name: sw-test", "model: DGS-1210-20", "serial: SN0000000000", "firmware: 6.33.004",
 		"uptime: 5 days, 12 hours, 57 mins, 59 seconds")
 }
 

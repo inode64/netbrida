@@ -98,7 +98,9 @@ func TestPortListJoinsStatusAndDescriptions(t *testing.T) {
 func TestSystemTakesTheActiveImage(t *testing.T) {
 	t.Parallel()
 
-	want := uniform.System{Name: "sw-test", Model: "IES3110-8TF", Firmware: "IES3110 v1.0", Uptime: "3d 22:56:08"}
+	want := uniform.System{
+		Name: "sw-test", Model: "IES3110-8TF", Serial: "", Firmware: "IES3110 v1.0", Uptime: "3d 22:56:08",
+	}
 
 	got := fsies3110.System(versionTranscript)
 	if got != want {

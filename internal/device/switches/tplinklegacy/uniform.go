@@ -82,7 +82,9 @@ func uptime(ctx context.Context, req *action.Request) error {
 
 func systemOf(page string) (uniform.System, error) {
 	if values := quotedValues(systemFields, page); len(values) == 7 { //nolint:mnd // The fields matched.
-		return uniform.System{Name: values[3], Model: values[0], Firmware: values[1], Uptime: values[6]}, nil
+		return uniform.System{
+			Name: values[3], Model: values[0], Serial: "", Firmware: values[1], Uptime: values[6],
+		}, nil
 	}
 
 	rows := map[string]string{}
@@ -95,7 +97,8 @@ func systemOf(page string) (uniform.System, error) {
 	}
 
 	return uniform.System{
-		Name: rows["DEVICE_NAME"], Model: rows["HW_VERSION"], Firmware: rows["SW_VERSION"], Uptime: rows["RUN_TIME"],
+		Name: rows["DEVICE_NAME"], Model: rows["HW_VERSION"], Serial: "", Firmware: rows["SW_VERSION"],
+		Uptime: rows["RUN_TIME"],
 	}, nil
 }
 

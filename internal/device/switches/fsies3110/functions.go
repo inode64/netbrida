@@ -185,7 +185,7 @@ func system(transcript string) uniform.System {
 	}
 
 	return uniform.System{
-		Name: fields["System Name"], Model: fields["Product"], Firmware: fields["Version"],
+		Name: fields["System Name"], Model: fields["Product"], Serial: "", Firmware: fields["Version"],
 		Uptime: fields["System Uptime"],
 	}
 }

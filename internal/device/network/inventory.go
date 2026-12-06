@@ -56,10 +56,10 @@ func (f *functions) inventorySpec() *action.Spec {
 	return spec("inventory", "List model, serial number and firmware of the devices by SNMP, read only, and the "+
 		"date of the latest backup in the backups directory (with backup access). Reads the TP-Link system "+
 		"information, PowerNet-MIB of APC cards, the DSM information of Synology NAS, the model of QNAP NAS, "+
-		"the Printer-MIB of printers and the chassis of ENTITY-MIB, else sysDescr; a dash is "+
-		"what the agent does not publish, such as the serial of D-Link DGS-1210 switches. A device whose agent "+
-		"does not answer, such as a camera or a radio without SNMP, gets the model and firmware its uptime "+
-		"function shows, which logs in to it.",
+		"the Printer-MIB of printers and the chassis of ENTITY-MIB, else sysDescr. A device whose agent "+
+		"does not answer, such as a camera or a radio without SNMP, gets the model, serial and firmware its "+
+		"uptime function shows, which logs in to it; one whose agent publishes no serial, such as a D-Link "+
+		"DGS-1210 switch, gets the serial of its uptime. A dash is what neither gives.",
 		f.inventory,
 		slices.Concat(selection("device", true), []action.Param{
 			fleetParallel().param("Devices asked"),
@@ -138,25 +138,26 @@ func (f *functions) inventory(ctx context.Context, req *action.Request) error {
 	return printReport(req, map[string]any{paramDevices: found}, rows)
 }
 
-// identifyByLogin takes the model and firmware of the devices whose agent did not answer from what the uptime
-// function of their family shows, a few at a time as it logs in. A device without one, or whose uptime fails,
-// keeps the SNMP error.
+// identifyByLogin completes from what the uptime function of their family shows, a few at a time as it logs in,
+// the devices whose agent did not answer, which take model, serial and firmware, and those whose agent gave no
+// serial, which take only that. A device without uptime, or whose uptime fails or shows none of them, keeps
+// what SNMP gave.
 func identifyByLogin(ctx context.Context, req *action.Request, members []member, found []identity, workers int) {
-	silent := make([]member, 0, len(found))
+	incomplete := make([]member, 0, len(found))
 	places := make([]int, 0, len(found))
 
 	for index, item := range found {
-		if item.Error != "" {
-			silent = append(silent, members[index])
+		if item.Error != "" || item.Serial == "" {
+			incomplete = append(incomplete, members[index])
 			places = append(places, index)
 		}
 	}
 
-	if len(silent) == 0 {
+	if len(incomplete) == 0 {
 		return
 	}
 
-	for position, outcome := range runEach(ctx, req, silent, workers, uniform.Uptime, action.NewArgs()) {
+	for position, outcome := range runEach(ctx, req, incomplete, workers, uniform.Uptime, action.NewArgs()) {
 		fields := map[string]string{}
 
 		for line := range strings.Lines(outcome.output) {
@@ -166,12 +167,15 @@ func identifyByLogin(ctx context.Context, req *action.Request, members []member,
 			}
 		}
 
-		if outcome.err != nil || fields["model"] == "" && fields["firmware"] == "" {
-			continue
-		}
-
 		item := &found[places[position]]
-		item.Model, item.Firmware, item.Error = fields["model"], fields["firmware"], ""
+
+		switch {
+		case outcome.err != nil:
+		case item.Error == "":
+			item.Serial = fields["serial"]
+		case fields["model"] != "" || fields["firmware"] != "":
+			item.Model, item.Serial, item.Firmware, item.Error = fields["model"], fields["serial"], fields["firmware"], ""
+		}
 	}
 }
 

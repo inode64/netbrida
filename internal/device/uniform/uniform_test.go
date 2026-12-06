@@ -110,7 +110,7 @@ func TestPrintersAlignAndSkipEmptyFields(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	uniform.PrintSystem(req, uniform.System{Name: "edge", Model: "", Firmware: "1.0", Uptime: "3 days"})
+	uniform.PrintSystem(req, uniform.System{Name: "edge", Model: "", Serial: "", Firmware: "1.0", Uptime: "3 days"})
 
 	err = req.Masker.Flush()
 	if err != nil {

@@ -2,6 +2,7 @@ package camera
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -18,6 +19,7 @@ const (
 	dahuaType    = "/cgi-bin/magicBox.cgi?action=getDeviceType"
 	dahuaName    = "/cgi-bin/magicBox.cgi?action=getMachineName"
 	dahuaVersion = "/cgi-bin/magicBox.cgi?action=getSoftwareVersion"
+	dahuaSerial  = "/cgi-bin/magicBox.cgi?action=getSerialNo"
 	// dahuaTime answers "result=2011-7-3 21:02:32", the local time of the camera.
 	dahuaTime = "/cgi-bin/global.cgi?action=getCurrentTime"
 	// dahuaConfig reads (getConfig&name=NTP) and sets (setConfig&NTP.Enable=true) the configuration tables of
@@ -50,9 +52,14 @@ func (d *dahua) check(ctx context.Context) error {
 func (d *dahua) system(ctx context.Context) (uniform.System, error) {
 	values := map[string]string{}
 
-	// The device type comes first: a refused password stops there, after a single attempt.
-	for _, path := range []string{dahuaType, dahuaName, dahuaVersion} {
+	// The device type comes first: a refused password stops there, after a single attempt. The serial number
+	// only helps: a firmware without getSerialNo still shows the rest.
+	for _, path := range []string{dahuaType, dahuaName, dahuaSerial, dahuaVersion} {
 		text, err := digestGet(ctx, d.req, path)
+		if path == dahuaSerial && errors.Is(err, errUnexpected) {
+			continue
+		}
+
 		if err != nil {
 			return uniform.System{}, err
 		}
@@ -65,7 +72,9 @@ func (d *dahua) system(ctx context.Context) (uniform.System, error) {
 		}
 	}
 
-	return uniform.System{Name: values["name"], Model: values["type"], Firmware: values["version"], Uptime: ""}, nil
+	return uniform.System{
+		Name: values["name"], Model: values["type"], Serial: values["sn"], Firmware: values["version"], Uptime: "",
+	}, nil
 }
 
 func (d *dahua) clock(ctx context.Context) (uniform.Answer, error) {

@@ -91,8 +91,8 @@ func Specs() []*action.Spec {
 		uniform.CheckSpec(config.KindCamera, families(), " Cameras: the web (default), through the HTTP API of "+
 			"the maker; a single attempt, since cameras lock the account or the address after a few refused "+
 			"logins.", with(check)),
-		uniform.UptimeSpec(config.KindCamera, families(), " Cameras show only their name, model and firmware: "+
-			"netbrida reads no uptime from their HTTP API.", with(uptime)),
+		uniform.UptimeSpec(config.KindCamera, families(), " Cameras show only their name, model, serial number "+
+			"and firmware: netbrida reads no uptime from their HTTP API.", with(uptime)),
 		uniform.ClockSpec(config.KindCamera, families(), " Dahua (global.cgi getCurrentTime) and Reolink "+
 			"(GetTime) give no UTC offset; Hikvision reads /ISAPI/System/time.", with(clock)),
 		{

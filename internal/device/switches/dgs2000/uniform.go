@@ -232,7 +232,7 @@ func System(device, clock string) (uniform.System, error) {
 
 	return uniform.System{
 		Name: string(deviceReply.Result["sysSwitchName"]), Model: string(deviceReply.Result["sysDeviceType"]),
-		Firmware: string(deviceReply.Result["sysFirmwareVersion"]),
+		Serial: "", Firmware: string(deviceReply.Result["sysFirmwareVersion"]),
 		Uptime: fmt.Sprintf("%dd %dh %dm %ds", seconds/secondsPerDay, seconds/secondsPerHour%hoursPerDay,
 			seconds/secondsPerMinute%minutesPerHour, seconds%secondsPerMinute),
 	}, nil

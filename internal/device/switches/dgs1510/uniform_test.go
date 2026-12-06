@@ -111,7 +111,9 @@ func TestPortsJoinBothTables(t *testing.T) {
 func TestSystemReadsVersionUnitAndName(t *testing.T) {
 	t.Parallel()
 
-	want := uniform.System{Name: "core-1", Model: "DGS-1510-20", Firmware: "1.81.004", Uptime: "3d 14h 39m 13s"}
+	want := uniform.System{
+		Name: "core-1", Model: "DGS-1510-20", Serial: "", Firmware: "1.81.004", Uptime: "3d 14h 39m 13s",
+	}
 	if got := dgs1510.System(uptimeTranscript); got != want {
 		t.Fatalf("System() = %+v; want %+v", got, want)
 	}

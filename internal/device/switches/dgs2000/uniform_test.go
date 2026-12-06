@@ -97,7 +97,9 @@ func TestSystemCountsHundredths(t *testing.T) {
 	}
 
 	// 4093868 s are 47 days, 9 h, 11 min and 8 s.
-	want := uniform.System{Name: "core-2", Model: "DGS-2000-28", Firmware: "1.02.004", Uptime: "47d 9h 11m 8s"}
+	want := uniform.System{
+		Name: "core-2", Model: "DGS-2000-28", Serial: "", Firmware: "1.02.004", Uptime: "47d 9h 11m 8s",
+	}
 	if got != want {
 		t.Fatalf("System() = %+v; want %+v", got, want)
 	}

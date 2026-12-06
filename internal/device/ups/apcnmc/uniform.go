@@ -198,7 +198,7 @@ func (c *card) uptime(ctx context.Context) error {
 	}
 
 	uniform.PrintSystem(c.req, uniform.System{
-		Name: pages["Name"], Model: model, Uptime: pages["Up Time"],
+		Name: pages["Name"], Model: model, Serial: "", Uptime: pages["Up Time"],
 		Firmware: strings.TrimSpace(pages["AOS"] + " " + pages["App"]),
 	})
 

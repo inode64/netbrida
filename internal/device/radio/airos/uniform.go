@@ -213,7 +213,7 @@ func (h *host) uptime(ctx context.Context) error {
 	}
 
 	uniform.PrintSystem(h.req, uniform.System{
-		Name: values["hostname"], Model: values["board.name"], Firmware: values["version"],
+		Name: values["hostname"], Model: values["board.name"], Serial: "", Firmware: values["version"],
 		Uptime: days(time.Duration(seconds * float64(time.Second))),
 	})
 

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -166,12 +167,14 @@ func TestDahuaUptimeAndClock(t *testing.T) {
 	t.Parallel()
 
 	// Answers as DAHUA HTTP API FOR IPC 1.40 gives them; the clock is that of a camera left in 2000.
-	address := serve(t, &fakeDigest{pages: map[string]string{
+	pages := map[string]string{
 		dahuaType:    "type=IPC-HDW1431S\r\n",
 		dahuaName:    "name=Entrada\r\n",
+		dahuaSerial:  "sn=YZC0GZ05100020\r\n",
 		dahuaVersion: "version=2.800.0000016.0.R,build:2022-07-28\r\n",
 		dahuaTime:    "result=2000-1-6 8:48:38\r\n",
-	}, sets: nil, requests: 0, lock: sync.Mutex{}}, false)
+	}
+	address := serve(t, &fakeDigest{pages: pages, sets: nil, requests: 0, lock: sync.Mutex{}}, false)
 
 	req, out := request(t, address, Dahua, rightPassword, nil)
 
@@ -180,8 +183,20 @@ func TestDahuaUptimeAndClock(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if output != "name: Entrada\nmodel: IPC-HDW1431S\nfirmware: 2.800.0000016.0.R,build:2022-07-28\n" {
+	const system = "name: Entrada\nmodel: IPC-HDW1431S\n%sfirmware: 2.800.0000016.0.R,build:2022-07-28\n"
+	if output != fmt.Sprintf(system, "serial: YZC0GZ05100020\n") {
 		t.Fatalf("uptime output = %q", output)
+	}
+
+	// A firmware without getSerialNo answers 404 to it; the rest still shows.
+	delete(pages, dahuaSerial)
+
+	withoutSerial := serve(t, &fakeDigest{pages: pages, sets: nil, requests: 0, lock: sync.Mutex{}}, false)
+	req, out = request(t, withoutSerial, Dahua, rightPassword, nil)
+
+	output, err = run(t, req, out, uniform.Uptime)
+	if err != nil || output != fmt.Sprintf(system, "") {
+		t.Fatalf("uptime without getSerialNo = %q, %v", output, err)
 	}
 
 	req, out = request(t, address, Dahua, rightPassword, nil)
@@ -209,6 +224,7 @@ func TestHikvisionUptimeAndClock(t *testing.T) {
 <DeviceInfo version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
 <deviceName>Muelle 3</deviceName>
 <model>DS-2CD2143G2-I</model>
+<serialNumber>DS-2CD2143G2-I20230101AAWRJ00000000</serialNumber>
 <firmwareVersion>V5.7.12</firmwareVersion>
 </DeviceInfo>`,
 		hikvisionTime: `<?xml version="1.0" encoding="UTF-8"?>
@@ -226,7 +242,9 @@ func TestHikvisionUptimeAndClock(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if output != "name: Muelle 3\nmodel: DS-2CD2143G2-I\nfirmware: V5.7.12\n" {
+	const system = "name: Muelle 3\nmodel: DS-2CD2143G2-I\nserial: DS-2CD2143G2-I20230101AAWRJ00000000\n" +
+		"firmware: V5.7.12\n"
+	if output != system {
 		t.Fatalf("uptime output = %q", output)
 	}
 
@@ -395,7 +413,8 @@ func TestReolinkLogsInReadsAndLogsOut(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if output != "name: Patio\nmodel: RLC-510A\nfirmware: v3.0.0.4867_2505072124\n" || camera.count() != 1 {
+	if output != "name: Patio\nmodel: RLC-510A\nserial: 00000000000000\nfirmware: v3.0.0.4867_2505072124\n" ||
+		camera.count() != 1 {
 		t.Fatalf("uptime output = %q after %d logouts", output, camera.count())
 	}
 

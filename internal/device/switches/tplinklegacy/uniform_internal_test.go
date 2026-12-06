@@ -159,7 +159,7 @@ func TestUptimeReadsBothSystemPages(t *testing.T) {
 
 	system, err := systemOf(switches.OneLine(testPage("system-info-t2600g.htm")))
 	if err != nil || system != (uniform.System{
-		Name: "SW-ROWS", Model: "T2600G-28TS 2.0", Firmware: "2.0.0 Build 20170928 Rel.34921(s)",
+		Name: "SW-ROWS", Model: "T2600G-28TS 2.0", Serial: "", Firmware: "2.0.0 Build 20170928 Rel.34921(s)",
 		Uptime: "43 day - 13 hour - 55 min - 58 sec",
 	}) {
 		t.Fatalf("T2600G system = %+v, %v", system, err)

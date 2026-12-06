@@ -95,7 +95,7 @@ type Port struct {
 
 // System is what the uptime function shows; empty fields are left out.
 type System struct {
-	Name, Model, Firmware, Uptime string
+	Name, Model, Serial, Firmware, Uptime string
 }
 
 // InterfacesSpec lists the interfaces.
@@ -106,8 +106,8 @@ func InterfacesSpec(kind config.Kind, families []string, note string, run Run) *
 
 // UptimeSpec shows how long the device has been running.
 func UptimeSpec(kind config.Kind, families []string, note string, run Run) *action.Spec {
-	return spec(kind, Uptime, "Show how long the device has been running, with its name, model and firmware "+
-		"version where it reports them, read only."+note, config.LevelRead, nil, families, run)
+	return spec(kind, Uptime, "Show how long the device has been running, with its name, model, serial number "+
+		"and firmware version where it reports them, read only."+note, config.LevelRead, nil, families, run)
 }
 
 // SNMPSpec shows, enables or disables the SNMP agent.
@@ -242,7 +242,11 @@ func PrintTable(req *action.Request, rows [][]string) error {
 // PrintSystem writes the fields of system that the device reported.
 func PrintSystem(req *action.Request, system System) {
 	for _, field := range [...]struct{ label, value string }{
-		{"name", system.Name}, {"model", system.Model}, {"firmware", system.Firmware}, {"uptime", system.Uptime},
+		{"name", system.Name},
+		{"model", system.Model},
+		{"serial", system.Serial},
+		{"firmware", system.Firmware},
+		{"uptime", system.Uptime},
 	} {
 		if field.value != "" {
 			req.Printf("%s: %s", field.label, field.value)

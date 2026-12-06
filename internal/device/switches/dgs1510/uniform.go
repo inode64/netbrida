@@ -151,7 +151,7 @@ func uptime(ctx context.Context, req *action.Request) error {
 // System reads the module name and Runtime version of show version, the Up Time of show unit (3DT14H39M13S)
 // and the Name of show snmp-server.
 func System(transcript string) uniform.System {
-	system := uniform.System{Name: "", Model: "", Firmware: "", Uptime: ""}
+	system := uniform.System{Name: "", Model: "", Serial: "", Firmware: "", Uptime: ""}
 
 	if found := moduleRow.FindStringSubmatch(transcript); found != nil {
 		system.Model = found[1]
