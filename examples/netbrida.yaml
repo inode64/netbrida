@@ -115,6 +115,16 @@ devices:
     type: printer
     description: Office multifunction printer
 
+  sharp-printer:
+    address: 192.0.2.61
+    type: printer
+    family: sharp
+    # A password of its own: check, uptime and status log in to its web instead of using SNMP.
+    password_file: /etc/netbrida/secrets/printer.pass
+    tls:
+      skip_verify: true
+    description: Sharp multifunction printer
+
   storage:
     address: 192.0.2.70
     type: nas

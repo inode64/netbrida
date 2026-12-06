@@ -74,13 +74,13 @@ devices:
 - **`devices`** has one entry per device: `address`, `type` (`switch`, `ups`, `bmc`, `radio`,
   `camera`, `printer` or `nas`), optional `family` (switches are recognized from their login page when it
   is missing; a `camera` needs it, `dahua`, `hikvision` or `reolink`, and so does a `nas`, `synology` or
-  `qnap`),
+  `qnap`; a `printer` without it is `printer-mib`, and `sharp` reads a Sharp through its web),
   `description`, `tags` (words in lowercase, such as a rack, site or role, that `--tag` selects on the
   functions acting on several devices), its own `user` and `password`/`password_file`, its own
   `mcp.access`, `ssh.known_hosts`, `tls.ca_file` or `tls.skip_verify`, and `telnet.eol` or `ssh` algorithm
-  overrides for consoles
-  that need them. Printers and NAS are read by SNMP with the community; a QNAP NAS whose entry has a
-  `password` or `password_file` of its own is read through its web instead. The global password, meant for
+  overrides for consoles that need them. Printers and NAS are read by SNMP with the community; a Sharp
+  printer or a QNAP NAS whose entry has a `password` or `password_file` of its own is read through its web
+  instead. The global password, meant for
   the other types, is never tried on their web.
 - **Access levels** are `none`, `read`, `backup`, `write` and `admin`, in that order, each including
   the ones before it. `backup` adds the functions that copy configurations and files of the device
@@ -321,6 +321,7 @@ The other functions depend on the family:
 | camera | `hikvision` | |
 | camera | `reolink` | time |
 | printer | `printer-mib` | status |
+| printer | `sharp` | status, check, uptime |
 | nas | `synology` | status |
 | nas | `qnap` | status, check, uptime |
 
@@ -353,6 +354,15 @@ text of its display, its page counter, the level of each toner, ink or waste con
 detects (such as low toner or a paper jam) and its active alerts with the tray or supply they concern.
 Alerts that only inform, such as a power up or the fuser warming up, are left out. The family is
 `printer-mib`, the default.
+
+A printer of the `sharp` family whose entry has a password of its own is read instead through the web of
+the printer, over HTTPS only, since its login form carries the password: `status` reads the
+identification page (`main.html`: name, location, current state and memo, toner and paper trays), the
+firmware page (serial number and firmware bundle) and the first table of the counters page (the total
+counts), and prints them as the printer words them, in the language of its web, so it raises no alarms of
+its own. `check` logs in and out once and `uptime` shows the model, serial number and firmware. The login
+form names its fields with generated identifiers, so netbrida reads them from the page. A Sharp without a
+password of its own is read by SNMP, as `printer-mib`, and offers neither `check` nor `uptime`.
 
 On NAS, `status` reads by SNMP with read access the model, serial and firmware, the general state
 (status, temperature, power supplies and fans), each volume with its state and free space, and each disk
@@ -478,7 +488,8 @@ only been tested against simulated devices. The console answers of `show system-
 come from real switches, so
 `clock` shows the line it read for checking.
 
-Printer `status` has been run on ten real printers, nine Kyocera and an HP Designjet. The NAS
+Printer `status` has been run on ten real printers, nine Kyocera and an HP Designjet; the `sharp` family
+(`check`, `uptime` and `status` through the web) on a real Sharp BP-50C26 with firmware 03.01. The NAS
 families have only been tested by SNMP against simulated agents built from their MIBs; the QTS web API
 (`check`, `uptime` and `status`), on a real QNAP TS-431XeU with QTS 4.5.4. `check`, `uptime` and
 `clock` have been run on real Dahua cameras (firmware 2.820 and 2.622) and Reolink cameras (RLC-820A 3.1

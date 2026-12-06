@@ -74,13 +74,13 @@ devices:
 - **`devices`** tiene una entrada por equipo: `address`, `type` (`switch`, `ups`, `bmc`, `radio`,
   `camera`, `printer` o `nas`), `family` opcional (los switches se reconocen por su página de login si
   falta; una `camera` la necesita, `dahua`, `hikvision` o `reolink`, y también un `nas`, `synology` o
-  `qnap`), `description`, `tags`
+  `qnap`; una `printer` sin ella es `printer-mib`, y `sharp` lee una Sharp por su web), `description`, `tags`
   (palabras en minúscula, como un rack, una sede o una función, que `--tag` selecciona en las funciones
   que actúan sobre varios equipos), su propio `user` y `password`/`password_file`, su propio
   `mcp.access`, `ssh.known_hosts`, `tls.ca_file` o `tls.skip_verify` y los ajustes `telnet.eol` o de
   algoritmos `ssh` para las consolas que los necesitan. Las impresoras y los NAS se leen por SNMP con la
-  comunidad; un NAS QNAP cuya entrada tiene `password` o `password_file` propios se lee en su lugar por su
-  web. La contraseña global, pensada para los demás tipos, nunca se prueba en su web.
+  comunidad; una impresora Sharp o un NAS QNAP cuya entrada tiene `password` o `password_file` propios se
+  lee en su lugar por su web. La contraseña global, pensada para los demás tipos, nunca se prueba en su web.
 - **Niveles de acceso**: `none`, `read`, `backup`, `write` y `admin`, en ese orden, y cada uno incluye
   los anteriores. `backup` añade las funciones que copian configuraciones y ficheros del equipo al
   directorio de copias (`backup` y el `download` de las tarjetas de SAI) y el resource `backup://`:
@@ -332,6 +332,7 @@ Las demás funciones dependen de la familia:
 | camera | `hikvision` | |
 | camera | `reolink` | time |
 | printer | `printer-mib` | status |
+| printer | `sharp` | status, check, uptime |
 | nas | `synology` | status |
 | nas | `qnap` | status, check, uptime |
 
@@ -365,6 +366,15 @@ imprimiendo, el texto de su pantalla, su contador de páginas, el nivel de cada 
 de residuos, los errores que detecta (como poco tóner o un atasco) y sus alertas activas con la bandeja o
 el consumible al que se refieren. Las alertas que solo informan, como el encendido o el calentamiento
 del fusor, se omiten. La familia es `printer-mib`, la predeterminada.
+
+Una impresora de la familia `sharp` cuya entrada tiene contraseña propia se lee en su lugar por la web de
+la impresora, solo por HTTPS, porque su formulario de login lleva la contraseña: `status` lee la página de
+identificación (`main.html`: nombre, ubicación, estado actual y memo, tóner y bandejas de papel), la de
+firmware (número de serie y paquete de firmware) y la primera tabla de la de contadores (los totales), y
+los muestra con las palabras de la impresora, en el idioma de su web, así que no levanta alarmas propias.
+`check` entra y sale una vez y `uptime` muestra el modelo, el número de serie y el firmware. El formulario
+de login nombra sus campos con identificadores generados, así que netbrida los lee de la página. Una
+Sharp sin contraseña propia se lee por SNMP, como `printer-mib`, y no ofrece `check` ni `uptime`.
 
 En NAS, `status` lee por SNMP con acceso read el modelo, el número de serie y el firmware, el estado
 general (estado, temperatura, fuentes de alimentación y ventiladores), cada volumen con su estado y su
@@ -492,7 +502,8 @@ solo se han probado con equipos simulados. Las respuestas de consola de `show sy
 y `show time` las lee un lector genérico de fechas; solo los formatos del FS IES3110, el TP-Link SG2210MP
 y el DGS-1210 vienen de switches reales, así que `clock` muestra la línea que leyó para poder comprobarla.
 
-`status` de impresoras se ha ejecutado en diez impresoras reales, nueve Kyocera y un HP Designjet. Las
+`status` de impresoras se ha ejecutado en diez impresoras reales, nueve Kyocera y un HP Designjet; la
+familia `sharp` (`check`, `uptime` y `status` por la web), en una Sharp BP-50C26 real con firmware 03.01. Las
 familias de NAS por SNMP solo se han probado con agentes simulados construidos a partir de sus MIB; la
 API web de QTS (`check`, `uptime` y `status`), en un QNAP TS-431XeU real con QTS 4.5.4. `check`,
 `uptime` y `clock` se han ejecutado en cámaras Dahua (firmware 2.820 y 2.622) y Reolink (RLC-820A 3.1 y

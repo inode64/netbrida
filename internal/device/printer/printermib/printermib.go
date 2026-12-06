@@ -96,8 +96,15 @@ func Specs() []*action.Spec {
 			"printing, the text of its display, its page counter, the level of each toner, ink or waste " +
 			"container, the errors it detects and its active alerts (those that only inform, such as a power " +
 			"up or the fuser warming up, are left out), from the Printer-MIB and HOST-RESOURCES-MIB that " +
-			"printers of every brand publish.",
+			"printers of every brand publish. A Sharp printer whose entry has a password of its own is read " +
+			"instead through its web over HTTPS: model, serial number, firmware, its identification and " +
+			"current state, toner and paper trays, and the total counters, as the printer words them.",
 	}}
+}
+
+// Status reads the state of the printer by SNMP, as the status function of the printer-mib family does.
+func Status(ctx context.Context, req *action.Request) error {
+	return (&monitor{connect: snmpclient.Open}).status(ctx, req)
 }
 
 func (m *monitor) status(ctx context.Context, req *action.Request) error {

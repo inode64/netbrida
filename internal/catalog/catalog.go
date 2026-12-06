@@ -15,6 +15,7 @@ import (
 	"github.com/inode64/netbrida/internal/device/network"
 	"github.com/inode64/netbrida/internal/device/printer"
 	"github.com/inode64/netbrida/internal/device/printer/printermib"
+	"github.com/inode64/netbrida/internal/device/printer/sharp"
 	"github.com/inode64/netbrida/internal/device/radio"
 	"github.com/inode64/netbrida/internal/device/radio/airos"
 	"github.com/inode64/netbrida/internal/device/switches"
@@ -42,7 +43,7 @@ func New() (*action.Catalog, error) {
 		slices.Concat(
 			set.Specs(), snmpports.Specs(), tplinklegacy.Specs(), tplinknew.Specs(), dgs1510.Specs(), dgs1210.Specs(),
 			dgs2000.Specs(), fss3900.Specs(), fsies3110.Specs(), apcnmc.Specs(), supermicro.Specs(), airos.Specs(),
-			camera.Specs(), printermib.Specs(), synology.Specs(), qnap.Specs(), network.Specs(),
+			camera.Specs(), printermib.Specs(), sharp.Specs(), synology.Specs(), qnap.Specs(), network.Specs(),
 		),
 	)
 }
