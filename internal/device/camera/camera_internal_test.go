@@ -365,7 +365,9 @@ type fakeReolink struct {
 	sets    map[string]string
 	detail  string
 	logouts int
-	lock    sync.Mutex
+	// tokenLogins counts the Login requests that carried a token, which a logged-out session no longer has.
+	tokenLogins int
+	lock        sync.Mutex
 }
 
 func (f *fakeReolink) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
@@ -396,7 +398,7 @@ func (f *fakeReolink) ServeHTTP(writer http.ResponseWriter, request *http.Reques
 
 	switch {
 	case command.Cmd == reolinkLogin:
-		answer = f.login(command.Param)
+		answer = f.login(command.Param, request.URL.Query().Has("token"))
 	case request.URL.Query().Get("token") != testToken:
 		answer = refuse("please login first", -6)
 	case command.Cmd == "Logout":
@@ -449,8 +451,15 @@ func (f *fakeReolink) keep(command string, param json.RawMessage) string {
 	return `[{"cmd":"` + command + `","code":0,"value":{"rspCode":200}}]`
 }
 
-// login answers Login: a refusal with detail when set, else a token for admin and rightPassword only.
-func (f *fakeReolink) login(param json.RawMessage) string {
+// login answers Login: a refusal with detail when set, else a token for admin and rightPassword only. It counts
+// the logins that carry a token.
+func (f *fakeReolink) login(param json.RawMessage, withToken bool) string {
+	if withToken {
+		f.lock.Lock()
+		f.tokenLogins++
+		f.lock.Unlock()
+	}
+
 	refuse := func(detail string) string {
 		return `[{"cmd":"Login","code":1,"error":{"detail":"` + detail + `","rspCode":-7}}]`
 	}
@@ -484,7 +493,7 @@ func (f *fakeReolink) count() int {
 func TestReolinkLogsInReadsAndLogsOut(t *testing.T) {
 	t.Parallel()
 
-	camera := &fakeReolink{sets: map[string]string{}, detail: "", logouts: 0, lock: sync.Mutex{}}
+	camera := &fakeReolink{sets: map[string]string{}, detail: "", logouts: 0, tokenLogins: 0, lock: sync.Mutex{}}
 	address := serve(t, camera, true)
 
 	req, out := request(t, address, Reolink, rightPassword, nil)
@@ -521,7 +530,13 @@ func TestReolinkTellsARefusedPasswordFromALockout(t *testing.T) {
 	t.Parallel()
 
 	for detail, want := range map[string]error{"": errLogin, "Login has been locked": errBlocked} {
-		camera := &fakeReolink{sets: map[string]string{}, detail: detail, logouts: 0, lock: sync.Mutex{}}
+		camera := &fakeReolink{
+			sets:        map[string]string{},
+			detail:      detail,
+			logouts:     0,
+			tokenLogins: 0,
+			lock:        sync.Mutex{},
+		}
 		address := serve(t, camera, true)
 
 		req, out := request(t, address, Reolink, "Wrong-Passw0rd", nil)
@@ -659,7 +674,7 @@ func checkReolinkSetTime(t *testing.T, param string) {
 func TestReolinkTimeTakesNTPAndSummerTimeAndSetsTheClock(t *testing.T) {
 	t.Parallel()
 
-	camera := &fakeReolink{sets: map[string]string{}, detail: "", logouts: 0, lock: sync.Mutex{}}
+	camera := &fakeReolink{sets: map[string]string{}, detail: "", logouts: 0, tokenLogins: 0, lock: sync.Mutex{}}
 	address := serve(t, camera, true)
 
 	req, out := request(t, address, Reolink, rightPassword, nil)
@@ -687,8 +702,10 @@ func TestReolinkTimeTakesNTPAndSummerTimeAndSetsTheClock(t *testing.T) {
 		}
 	}
 
-	// One session to set the time and one to read the clock back, each logged out.
-	if camera.count() != 2 {
-		t.Errorf("time logged out %d times; want 2", camera.count())
+	// One session to set the time and one to read the clock back, each logged out; the second logs in afresh,
+	// without the token of the first.
+	if camera.count() != 2 || camera.tokenLogins != 0 {
+		t.Errorf("time logged out %d times, %d logins with a token; want 2 and 0", camera.count(),
+			camera.tokenLogins)
 	}
 }

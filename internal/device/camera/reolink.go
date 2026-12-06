@@ -174,9 +174,11 @@ func (r *reolink) login(ctx context.Context) error {
 	return nil
 }
 
-// logout ends the session; its answer is not JSON on every firmware, so only the request has to succeed.
+// logout ends the session; its answer is not JSON on every firmware, so only the request has to succeed. The
+// token ends with it, so a later login asks without it, as reolink_aio does.
 func (r *reolink) logout(ctx context.Context) error {
 	_, err := r.post(ctx, "Logout", map[string]any{})
+	r.token = ""
 
 	return err
 }
