@@ -26,7 +26,8 @@ type Checker interface {
 }
 
 const (
-	// closeTimeout bounds the logout of a session nobody waits for, such as one that expired.
+	// closeTimeout bounds a logout, which may come after the run ended, and that of a session nobody waits for,
+	// such as one that expired.
 	closeTimeout = 10 * time.Second
 	// aliveTimeout bounds the check of a kept session: a device that rebooted may leave the connection
 	// half open, and a new login is faster than waiting for it.
@@ -141,8 +142,12 @@ func Keep[S Session](
 	return logout(ctx, session, reused, err)
 }
 
-// logout ends a session that is not kept, reporting the work error first.
+// logout ends a session that is not kept, reporting the work error first. It logs out also when ctx has
+// ended, as in a cancelled run, for the device to free the slot sooner than at its timeout.
 func logout(ctx context.Context, session Session, reused bool, err error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
+	defer cancel()
+
 	closeErr := session.Close(ctx)
 
 	switch {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"sync"
 	"testing"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/secret"
 )
 
 var errWork = errors.New("work failed")
@@ -393,5 +395,41 @@ func TestRunsReportProgressAndAccess(t *testing.T) {
 	if out.String() != "sw1 fam-b true\nsw2 fam-b false\n" ||
 		strings.Join(lines, "|") != "sw1 fam-b true|sw2 fam-b false|status of <PASSWORD>" {
 		t.Fatalf("output %q, progress %q", out.String(), lines)
+	}
+}
+
+// endedSession records whether the context of its logout had already ended.
+type endedSession struct {
+	ended error
+}
+
+func (s *endedSession) Close(ctx context.Context) error {
+	s.ended = ctx.Err()
+
+	return nil
+}
+
+// A run cancelled during its work, by Ctrl-C or by the MCP client, still logs out: a logout sent with the
+// ended context never leaves this host, and the device keeps the session until its own timeout.
+func TestCancelledRunStillLogsOut(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := config.Parse([]byte("devices: {}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	session := &endedSession{ended: nil}
+	req := action.NewRequest(cfg, "sw1", nil, action.NewArgs(), secret.NewMasker(io.Discard))
+
+	err = action.Keep(ctx, req, webKind, func(context.Context) (*endedSession, error) { return session, nil },
+		func(*endedSession) error {
+			cancel()
+
+			return ctx.Err()
+		})
+	if !errors.Is(err, context.Canceled) || session.ended != nil {
+		t.Fatalf("Keep() = %v, logout context ended: %v; want the cancel and a live logout", err, session.ended)
 	}
 }
