@@ -294,6 +294,8 @@ func (v *switchView) add(name string, found *bridge, table map[netip.Addr]string
 		notes.notef("no answer from %s: %v", name, found.err)
 
 		return
+	case found.aggregate != "":
+		notes.notef("%s", aggregateNote(name, found))
 	case len(found.macs) == 0:
 		notes.notef("%s: no forwarding table by SNMP", name)
 	}

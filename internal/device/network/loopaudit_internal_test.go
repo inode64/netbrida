@@ -37,7 +37,10 @@ const (
 // loopSwitchA is a switch with ports gi1, gi2, gi3 and gi24, all up and forwarding, sw-b behind gi24 by
 // LLDP, a printer on gi1, a laptop on gi2 and this host's MAC address learned through gi24; every counter
 // reads 1000.
-func loopSwitchA() *snmpfake.Agent {
+func loopSwitchA() *snmpfake.Agent { return snmpfake.With(loopValuesA()) }
+
+// loopValuesA are the objects of loopSwitchA.
+func loopValuesA() map[string]string {
 	values := map[string]string{sysUpTime: "1000", stpTopChanges: "3", stpSinceChange: "8640000"}
 
 	for _, port := range []string{"1", "2", "3", "24"} {
@@ -56,7 +59,7 @@ func loopSwitchA() *snmpfake.Agent {
 	values[lldpRemPortDesc+".0.24.1"] = `"gi1"`
 	values[fdbPrinter], values[fdbLaptop], values[fdbOwn] = "1", "2", "24"
 
-	return snmpfake.With(values)
+	return values
 }
 
 func newLoopAudit(t *testing.T) (*audit, *snmpfake.Agent) {
@@ -219,6 +222,43 @@ func TestLoopAuditTakesNoWayFromAFirstRunOnSeveralPorts(t *testing.T) {
 		!strings.Contains(output, "00:00:5e:00:53:fe  -         -          sw-a gi2") ||
 		!strings.Contains(output, "global.lan.uplinks names the way toward this host") {
 		t.Fatalf("later run = %v\n%s", err, output)
+	}
+}
+
+// sw-a has a port-channel up that its forwarding table never names, as a TP-Link SG3428: the table puts
+// the addresses learned there on access ports, where the laptop and this host's address seem to move. With
+// the port-channel down the table is taken again.
+func TestLoopAuditTakesNoTableThatNeverNamesItsPortChannel(t *testing.T) {
+	t.Parallel()
+
+	values := loopValuesA()
+	values[dot1dBasePortIfIndex+".32769"] = "32769"
+	values[ifName+".32769"] = `"port-channel 1"`
+	values[ifOperStatus+".32769"] = statusUp
+	values[fdbOwn] = "3"
+
+	audit, agent := newAudit(t, loopConfig), snmpfake.With(values)
+	audit.agents = map[string]*snmpfake.Agent{testSwitchAddress: agent}
+
+	audit.between = func() {
+		agent.Set(fdbLaptop, "3")
+		agent.Set(fdbOwn, "2")
+	}
+
+	output, err := audit.loops(map[string]any{paramStrict: true})
+	if err != nil || strings.Contains(output, "mac-flap") || strings.Contains(output, "own-mac") ||
+		!strings.Contains(output, "sw-a: the forwarding table never names port-channel 1, a link aggregation, "+
+			"and puts the addresses learned there on other ports: not used: MAC flapping not checked") {
+		t.Fatalf("table without its port-channel = %v\n%s", err, output)
+	}
+
+	agent.Set(ifOperStatus+".32769", "2")
+	agent.Set(fdbLaptop, "2")
+
+	output, err = audit.loops(map[string]any{paramStrict: true})
+	if !errors.Is(err, action.ErrFindings) ||
+		!strings.Contains(output, "alert     mac-flap  -   00:00:5e:00:53:02  -         -          sw-a gi3") {
+		t.Fatalf("port-channel down = %v\n%s", err, output)
 	}
 }
 

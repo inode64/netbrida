@@ -266,6 +266,10 @@ func (f *functions) readLoops(ctx context.Context, req *action.Request, interval
 	forEach(ctx, len(switches), workers, func(index int) {
 		if read[index].found.err == nil {
 			read[index].second = f.sample(ctx, clients[index], read[index].found.interfaces)
+		}
+
+		// A table the first reading did not take, missing or wrong, would only bring wrong ports.
+		if read[index].found.err == nil && len(read[index].found.macs) > 0 {
 			//nolint:errcheck // A note tells it is missing.
 			read[index].later, _ = forwarding(ctx, clients[index], read[index].found.interfaces)
 		}
@@ -450,7 +454,12 @@ func rateFindings(port *loopPort, settings *loopSettings, now time.Time) []findi
 func (s *loopSwitch) flaps(notes *noter, now time.Time) []finding {
 	found := []finding{}
 
-	if len(s.found.macs) == 0 || len(s.later) == 0 {
+	switch {
+	case s.found.aggregate != "":
+		notes.notef("%s: MAC flapping not checked", aggregateNote(s.name, &s.found))
+
+		return found
+	case len(s.found.macs) == 0 || len(s.later) == 0:
 		notes.notef("%s: no forwarding table by SNMP: MAC flapping not checked", s.name)
 
 		return found

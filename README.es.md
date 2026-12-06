@@ -565,9 +565,11 @@ puerto donde la primera pasada encontró su MAC, que guarda el estado. Una prime
 en varios puertos, como haría un bucle, no guarda ninguno: cada uno es entonces una alerta hasta que
 `global.lan.uplinks` diga cuál es. `--ports` lista cada puerto del bridge con su estado, su STP y los
 broadcasts y multicasts por segundo de entrada y de salida. Un switch que no da su tabla de reenvío por
-SNMP, como el TP-Link TL-SG5428, se queda sin la comprobación de MAC que saltan, como dicen las notas. Las
-tasas son una muestra de unos segundos: un bucle que va y viene puede caer entre dos pasadas. No se leen las
-instancias de MSTP ni las MIB de detección de bucles de cada fabricante.
+SNMP, como el TP-Link TL-SG5428, se queda sin la comprobación de MAC que saltan, como dicen las notas.
+Tampoco la tiene uno cuya tabla nunca nombra un port-channel levantado, como el TP-Link SG3428: pone las
+direcciones que aprende por él en puertos de acceso, así que `arp-audit` y `locate` dejan también fuera su
+tabla, con una nota. Las tasas son una muestra de unos segundos: un bucle que va y viene puede caer entre
+dos pasadas. No se leen las instancias de MSTP ni las MIB de detección de bucles de cada fabricante.
 
 Estas funciones se han probado con equipos reales, de lectura salvo que la tabla diga otra cosa (las de
 switch que cambiaron un equipo real van después). El resto solo se ha probado con equipos simulados,
@@ -601,11 +603,13 @@ segunda pasada.
 Las auditorías de la LAN se han lanzado en un servidor cuya LAN tiene esos dos switches, ambos con STP
 apagado. `arp-audit` registró una línea base de doce estaciones en un bridge de Linux y una interfaz
 normal, con el puerto de switch de cada una, y después no encontró cambios. `loop-audit` avisó del STP
-apagado en los dos switches, leyó las tasas de broadcast y multicast de cada puerto y cazó la MAC del
-bridge del servidor saltando entre dos puertos del SG3428 (`mac-flap` y `own-mac`). El TL-SG5428 no da su
-tabla de reenvío por SNMP. El SG3428 la recorre a veces desordenada y numera ahí sus puertos sin el 49152
-de sus puertos de bridge; netbrida acepta ambas cosas. `arp-watch` escuchó en las dos interfaces durante
-dos minutos.
+apagado en los dos switches y leyó las tasas de broadcast y multicast de cada puerto. El TL-SG5428 no da
+su tabla de reenvío por SNMP. El SG3428 la recorre a veces desordenada, numera ahí sus puertos sin el
+49152 de sus puertos de bridge y pone las direcciones que aprende por su port-channel en puertos de
+acceso, y no siempre en los mismos: al principio pareció que el bridge del servidor saltaba entre dos
+puertos (`mac-flap` y `own-mac`). netbrida acepta lo primero y deja fuera, con una nota, la tabla de un
+switch que nunca nombra un port-channel levantado. `arp-watch` escuchó en las dos interfaces durante dos
+minutos.
 
 `clock` en las demás familias, `optics`, `events`, `power`, `uid`, `fleet`, `status`, `self-test`,
 `poe-cycle`, fijar `boot`, la reutilización de sesiones y las notificaciones de progreso

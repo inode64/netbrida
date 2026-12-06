@@ -286,7 +286,12 @@ func TestLocateCountsAddressesNotEntries(t *testing.T) {
 	t.Parallel()
 
 	found := &bridge{
-		err: nil, ports: map[int]string{3: "gi3"}, interfaces: map[int]int{3: 3}, arp: "", neighbors: nil,
+		err:        nil,
+		ports:      map[int]string{3: "gi3"},
+		interfaces: map[int]int{3: 3},
+		arp:        "",
+		aggregate:  "",
+		neighbors:  nil,
 		macs: []sighting{
 			{mac: "00:00:5e:00:53:10", vlan: "10", port: 3}, {mac: "00:00:5e:00:53:10", vlan: "20", port: 3},
 		},

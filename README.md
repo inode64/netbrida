@@ -548,7 +548,9 @@ where the first run found its MAC address, which the state keeps. A first run th
 ports, as a loop would, keeps none: each of them is then an alert until `global.lan.uplinks` names the
 right one. `--ports` lists every bridge port with its state, STP and broadcasts and multicasts a
 second in and out. A switch that gives no forwarding table by SNMP, such as the TP-Link TL-SG5428, gets
-no MAC flapping check, which the notes tell. The rates are a sample of a few seconds: a loop that comes and
+no MAC flapping check, which the notes tell. Nor does one whose table never names a port-channel that is
+up, such as the TP-Link SG3428: it puts the addresses learned there on access ports, so `arp-audit` and
+`locate` leave its table out too, with a note. The rates are a sample of a few seconds: a loop that comes and
 goes may fall between two runs. MSTP instances and the loop detection MIBs of each maker are not read.
 
 These functions have been tested against real devices, read-only unless the table says otherwise (the
@@ -582,10 +584,12 @@ European summer time of the TL-SG5428, after which `clock` read both with their 
 The LAN audits have been run on a host whose LAN has those two switches, both with STP off. `arp-audit`
 recorded a baseline of twelve stations on a Linux bridge and a plain interface, with the switch port of
 each, and then found no change. `loop-audit` warned of STP off on both switches, read the broadcast and
-multicast rates of every port, and caught the MAC address of the host's bridge moving between two ports
-of the SG3428 (`mac-flap` and `own-mac`). The TL-SG5428 gives no forwarding table by SNMP. The SG3428
-walks its table out of order now and then and numbers its ports there without the 49152 of its bridge
-ports; netbrida takes both. `arp-watch` listened on both interfaces for two minutes.
+multicast rates of every port. The TL-SG5428 gives no forwarding table by SNMP. The SG3428 walks its table
+out of order now and then, numbers its ports there without the 49152 of its bridge ports, and puts the
+addresses it learns on its port-channel on access ports, not the same ones from one reading to the next:
+at first that read as the host's bridge moving between two ports (`mac-flap` and `own-mac`). netbrida takes
+the first two and leaves out the table of a switch that never names a port-channel that is up, with a
+note. `arp-watch` listened on both interfaces for two minutes.
 
 `clock` on the other families, `optics`, `events`, `power`, `uid`, `fleet`, `status`, `self-test`,
 `poe-cycle`, setting `boot`, the reuse of sessions and the progress notifications have

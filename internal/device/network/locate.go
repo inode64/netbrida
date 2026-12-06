@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"net/netip"
 	"regexp"
 	"slices"
@@ -98,7 +99,10 @@ type bridge struct {
 	ports      map[int]string
 	interfaces map[int]int
 	// arp is the MAC address the ARP table of the switch gives for the IP address asked for.
-	arp       string
+	arp string
+	// aggregate is a link aggregation the forwarding table never names; macs is then empty, since the table
+	// puts the addresses learned there on other ports.
+	aggregate string
 	macs      []sighting
 	neighbors []neighbor
 }
@@ -228,7 +232,9 @@ func switchMembers(req *action.Request) ([]member, error) {
 }
 
 func readBridge(ctx context.Context, client snmpclient.Agent, addr netip.Addr) bridge {
-	result := bridge{err: nil, ports: map[int]string{}, interfaces: map[int]int{}, arp: "", macs: nil, neighbors: nil}
+	result := bridge{
+		err: nil, ports: map[int]string{}, interfaces: map[int]int{}, arp: "", aggregate: "", macs: nil, neighbors: nil,
+	}
 
 	bases, err := column(ctx, client, dot1dBasePortIfIndex)
 	if err != nil {
@@ -248,6 +254,11 @@ func readBridge(ctx context.Context, client snmpclient.Agent, addr netip.Addr) b
 
 	result.macs, result.err = forwarding(ctx, client, result.interfaces)
 	if result.err == nil {
+		result.aggregate = unnamedAggregate(ctx, client, &result)
+		if result.aggregate != "" {
+			result.macs = nil
+		}
+
 		result.neighbors = neighbors(ctx, client)
 	}
 
@@ -323,6 +334,36 @@ func forwarding(ctx context.Context, client snmpclient.Agent, interfaces map[int
 	}
 
 	return macs, nil
+}
+
+// unnamedAggregate is a port-channel of the bridge that is up and that the forwarding table never names. A
+// TP-Link SG3428 puts the addresses it learns on its port-channel on access ports instead, and not the same
+// ones from one reading to the next: such a table tells no port right.
+func unnamedAggregate(ctx context.Context, client snmpclient.Agent, found *bridge) string {
+	named := map[int]bool{}
+	for _, seen := range found.macs {
+		named[seen.port] = true
+	}
+
+	for _, port := range slices.Sorted(maps.Keys(found.ports)) {
+		name := found.ports[port]
+		if len(found.macs) == 0 || named[port] || !strings.HasPrefix(strings.ToLower(name), "port-channel") {
+			continue
+		}
+
+		status, err := client.Get(ctx, ifOperStatus+"."+strconv.Itoa(found.interfaces[port]))
+		if err == nil && len(status) == 1 && status[0].Value == statusUp {
+			return name
+		}
+	}
+
+	return ""
+}
+
+// aggregateNote tells why a switch gives no forwarding table: it never names its link aggregation there.
+func aggregateNote(name string, found *bridge) string {
+	return fmt.Sprintf("%s: the forwarding table never names %s, a link aggregation, and puts the addresses "+
+		"learned there on other ports: not used", name, found.aggregate)
 }
 
 // bridgePort is the bridge port a forwarding table names. A TP-Link SG3428 numbers its bridge ports by their
@@ -414,6 +455,10 @@ func (f *functions) printSightings(
 	rows := make([]row, 0, len(switches))
 
 	for index := range switches {
+		if bridges[index].aggregate != "" {
+			req.Printf("%s", aggregateNote(switches[index].name, &bridges[index]))
+		}
+
 		rows = append(rows, sightingRows(query, index, switches[index].name, &bridges[index])...)
 	}
 
