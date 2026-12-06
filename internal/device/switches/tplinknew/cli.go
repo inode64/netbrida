@@ -49,8 +49,11 @@ const (
 var ErrNoConsole = errors.New("the console does not log in")
 
 var (
-	userPrompt     = regexp.MustCompile(`(?i)user(?:name)?:\s*$`)
-	passwordPrompt = regexp.MustCompile(`(?i)password:\s*$`)
+	// The login prompts end a line, not the answer: the console may print a log line right after them, such
+	// as "#2026-12-06 07:50:00,[User]/5/Logout the CLI." of the session that left before, and waiting for
+	// the prompt at the end then times out, which the switch counts as a failed login.
+	userPrompt     = regexp.MustCompile(`(?im)user(?:name)?:[ \t\r]*$`)
+	passwordPrompt = regexp.MustCompile(`(?im)password:[ \t\r]*$`)
 	// afterLogin is the first prompt, name> or name#, or the user prompt again after a refused password.
 	// Lines may start with a carriage return: some firmware (T2600G-28TS 2.0) ends them with LF CR.
 	afterLogin = regexp.MustCompile(`(?m)^\r*([A-Za-z0-9._-]+)[>#] ?$|(?i:user(?:name)?:)\s*$`)

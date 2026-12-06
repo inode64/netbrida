@@ -64,11 +64,13 @@ type fakeConsole struct {
 	mode    string
 	// afterPassword, when set, is the answer to any password, as a console that is locked out.
 	afterPassword string
-	sent          []string
-	questions     []string
-	stage         int
-	enabled       bool
-	closed        bool
+	// logLine, when set, follows the password prompt, as a log line the console prints at any moment.
+	logLine   string
+	sent      []string
+	questions []string
+	stage     int
+	enabled   bool
+	closed    bool
 	// lfcr ends lines with LF CR, as the T2600G-28TS 2.0 console does.
 	lfcr bool
 }
@@ -85,7 +87,7 @@ func newFakeConsole(outputs map[string]string) *fakeConsole {
 		outputs: outputs, refused: map[string]bool{}, sent: nil,
 		buffer: "\r\n***** User Access Login *****\r\n\r\nUser:", mode: "",
 		questions: []string{saveQuestion, rebootQuestion}, afterPassword: "",
-		stage: stageUser, enabled: false, closed: false, lfcr: false,
+		stage: stageUser, enabled: false, closed: false, lfcr: false, logLine: "",
 	}
 }
 
@@ -98,7 +100,7 @@ func (f *fakeConsole) Send(text string) error {
 
 	switch f.stage {
 	case stageUser:
-		f.add(text + "\r\nPassword:")
+		f.add(text + "\r\nPassword:" + f.logLine)
 		f.stage = stagePassword
 	case stagePassword:
 		f.stage = stageUser
@@ -323,6 +325,35 @@ func TestConsoleUptimeReadsSystemInfo(t *testing.T) {
 			if !strings.Contains(text, want) {
 				t.Fatalf("LF CR %v: uptime output %q lacks %q", lfcr, text, want)
 			}
+		}
+	}
+}
+
+// The console prints a log line, such as the logout of the session before, at any moment: right after the
+// login prompts too. An SG2210MP 4.20 answered "User:" followed by one; the login must still go on.
+func TestConsoleLoginToleratesLogLinesAfterThePrompts(t *testing.T) {
+	t.Parallel()
+
+	const logLine = "\r\n#2026-12-06 07:50:00,[User]/5/Logout the CLI.\r\n"
+
+	for _, lfcr := range []bool{false, true} {
+		console := newFakeConsole(map[string]string{showSystem: fixture(t, "system-info.txt")})
+		console.lfcr = lfcr
+		console.add(logLine)
+		console.logLine = logLine
+		cli, out, _ := consoleRequest(t, action.NewArgs(), console)
+
+		err := cli.Uptime(t.Context())
+		if err != nil {
+			t.Fatalf("LF CR %v: uptime with log lines after the prompts: %v", lfcr, err)
+		}
+
+		if text := flushed(t, cli, out); !strings.Contains(text, "name: SW1\n") {
+			t.Fatalf("LF CR %v: uptime output %q lacks the name", lfcr, text)
+		}
+
+		if len(console.sent) < 2 || console.sent[0] != cli.req.User() || console.sent[1] != testPassword {
+			t.Fatalf("LF CR %v: sent %q; want the user and then the password", lfcr, console.sent)
 		}
 	}
 }
