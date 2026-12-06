@@ -579,6 +579,14 @@ switches (firmware 6.33, whose console has no `show time`). `time-sync` has set 
 European summer time of the TL-SG5428, after which `clock` read both with their `rule` followed.
 `community` has added the read-only community to both, which had none, and found it there on a second run.
 
+The LAN audits have been run on a host whose LAN has those two switches, both with STP off. `arp-audit`
+recorded a baseline of twelve stations on a Linux bridge and a plain interface, with the switch port of
+each, and then found no change. `loop-audit` warned of STP off on both switches, read the broadcast and
+multicast rates of every port, and caught the MAC address of the host's bridge moving between two ports
+of the SG3428 (`mac-flap` and `own-mac`). The TL-SG5428 gives no forwarding table by SNMP. The SG3428
+walks its table out of order now and then and numbers its ports there without the 49152 of its bridge
+ports; netbrida takes both. `arp-watch` listened on both interfaces for two minutes.
+
 `clock` on the other families, `optics`, `events`, `power`, `uid`, `fleet`, `status`, `self-test`,
 `poe-cycle`, setting `boot`, the reuse of sessions and the progress notifications have
 only been tested against simulated devices. The console answers of `show system-time`, `show clock` and

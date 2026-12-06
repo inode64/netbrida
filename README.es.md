@@ -598,6 +598,15 @@ TL-SG5428 (`tplink-legacy`) que iba siete horas adelantado y un TP-Link SG3428 (
 `community` ha añadido la comunidad de solo lectura a los dos, que no tenían ninguna, y la encontró en una
 segunda pasada.
 
+Las auditorías de la LAN se han lanzado en un servidor cuya LAN tiene esos dos switches, ambos con STP
+apagado. `arp-audit` registró una línea base de doce estaciones en un bridge de Linux y una interfaz
+normal, con el puerto de switch de cada una, y después no encontró cambios. `loop-audit` avisó del STP
+apagado en los dos switches, leyó las tasas de broadcast y multicast de cada puerto y cazó la MAC del
+bridge del servidor saltando entre dos puertos del SG3428 (`mac-flap` y `own-mac`). El TL-SG5428 no da su
+tabla de reenvío por SNMP. El SG3428 la recorre a veces desordenada y numera ahí sus puertos sin el 49152
+de sus puertos de bridge; netbrida acepta ambas cosas. `arp-watch` escuchó en las dos interfaces durante
+dos minutos.
+
 `clock` en las demás familias, `optics`, `events`, `power`, `uid`, `fleet`, `status`, `self-test`,
 `poe-cycle`, fijar `boot`, la reutilización de sesiones y las notificaciones de progreso
 solo se han probado con equipos simulados. Las respuestas de consola de `show system-time`, `show clock`
