@@ -11,17 +11,12 @@ import (
 	"time"
 
 	"github.com/inode64/netbrida/internal/action"
-	"github.com/inode64/netbrida/internal/device/reach"
 	"github.com/inode64/netbrida/internal/device/switches"
 	"github.com/inode64/netbrida/internal/device/uniform"
 	"github.com/inode64/netbrida/internal/transport/web"
 )
 
 const (
-	// downLimit bounds the wait for a switch to leave the network after a reboot request.
-	downLimit = 3 * time.Minute
-	// upLimit bounds the wait for it to answer again.
-	upLimit       = 10 * time.Minute
 	rebootTimeout = 30 * time.Second
 	uploadTimeout = 120 * time.Second
 	httpPort      = "80"
@@ -112,7 +107,7 @@ func restore(ctx context.Context, req *action.Request) error {
 	}
 
 	// The session ends with the reboot.
-	return reach.Bounce(ctx, req, session.webPort(), downLimit, upLimit)
+	return switches.WaitBack(ctx, req, session.webPort())
 }
 
 func (s *Session) upload(ctx context.Context, req *action.Request, name string, data []byte) error {
@@ -159,7 +154,7 @@ func reboot(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	return reach.Bounce(ctx, req, session.webPort(), downLimit, upLimit)
+	return switches.WaitBack(ctx, req, session.webPort())
 }
 
 func (s *Session) reboot(ctx context.Context, req *action.Request) error {

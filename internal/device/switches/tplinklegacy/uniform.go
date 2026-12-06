@@ -31,7 +31,6 @@ const (
 	// restoreDown bounds the wait for a reboot after a restore: a switch that keeps answering applied the
 	// file without one.
 	restoreDown = 90 * time.Second
-	upLimit     = 10 * time.Minute
 	// statusFields is the number of values per port of gPortInfo: kind, link, state, speed, duplex and
 	// flow control.
 	statusFields = 6
@@ -502,7 +501,7 @@ func restoreWaiting(ctx context.Context, req *action.Request, down time.Duration
 
 	req.Printf("%s: rebooting to apply the file: off the network after %s", req.Name, gone.Round(time.Second))
 
-	back, err := reach.Up(ctx, host, port, upLimit)
+	back, err := reach.Up(ctx, host, port, switches.RebootUp)
 	if err != nil {
 		return fmt.Errorf("%s did not come back: %w", req.Name, err)
 	}

@@ -7,11 +7,23 @@ import (
 	"strings"
 	"time"
 
-	"github.com/inode64/netbrida/internal/device/uniform"
-
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/device/reach"
+	"github.com/inode64/netbrida/internal/device/uniform"
 )
+
+// Every family waits the same for a reboot: up to RebootDown for the switch to leave the network and up to
+// RebootUp for it to answer again, which a firmware install or a stack makes long.
+const (
+	RebootDown = 3 * time.Minute
+	RebootUp   = 10 * time.Minute
+)
+
+// WaitBack waits for the switch of req to leave the network after a reboot and answer again on port.
+func WaitBack(ctx context.Context, req *action.Request, port string) error {
+	return reach.Bounce(ctx, req, port, RebootDown, RebootUp)
+}
 
 // The functions below are implemented by several families. Each family builds its spec with these
 // constructors so the MCP server can publish one tool per function with one parameter list.

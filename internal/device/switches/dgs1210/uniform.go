@@ -357,7 +357,7 @@ func restore(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	return waitBack(ctx, req, downLimit)
+	return waitBack(ctx, req, switches.RebootDown)
 }
 
 // restore sends formRestore with the browser's fields, after FWstatus.js shows no transfer running, as

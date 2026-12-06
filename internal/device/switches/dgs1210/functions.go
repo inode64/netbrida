@@ -25,8 +25,6 @@ const (
 	showSwitch    = "show switch"
 	clockPause    = 3 * time.Second
 	webPort       = "80"
-	downLimit     = 180 * time.Second
-	upLimit       = 600 * time.Second
 	loginAttempts = 20
 	loginRetry    = 10 * time.Second
 	glimpse       = 120
@@ -480,7 +478,7 @@ func reboot(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	return waitBack(ctx, req, downLimit)
+	return waitBack(ctx, req, switches.RebootDown)
 }
 
 func (s *Session) reboot(ctx context.Context, req *action.Request) error {
@@ -502,7 +500,7 @@ func (s *Session) reboot(ctx context.Context, req *action.Request) error {
 }
 
 func waitBack(ctx context.Context, req *action.Request, down time.Duration) error {
-	err := reach.Bounce(ctx, req, webPort, down, upLimit)
+	err := reach.Bounce(ctx, req, webPort, down, switches.RebootUp)
 	if errors.Is(err, reach.ErrNotBack) {
 		return fmt.Errorf("%w; if what hangs from it still answers, it is stuck switching: power cycle it", err)
 	}

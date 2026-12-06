@@ -8,8 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/inode64/netbrida/internal/device/reach"
-
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/device/switches"
 	"github.com/inode64/netbrida/internal/device/uniform"
@@ -252,7 +250,7 @@ func (c *CLI) Reboot(ctx context.Context, webPort string) error {
 		return err
 	}
 
-	return reach.Bounce(ctx, c.req, webPort, downLimit, upLimit)
+	return switches.WaitBack(ctx, c.req, webPort)
 }
 
 // PortDescription parses a PORT|text line of the ports function, with a text the switches take.

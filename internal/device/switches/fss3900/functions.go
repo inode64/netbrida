@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/inode64/netbrida/internal/action"
-	"github.com/inode64/netbrida/internal/device/reach"
 	"github.com/inode64/netbrida/internal/device/switches"
 	"github.com/inode64/netbrida/internal/device/uniform"
 	"github.com/inode64/netbrida/internal/transport/web"
@@ -19,8 +18,6 @@ import (
 
 const (
 	webPort       = "80"
-	downLimit     = 180 * time.Second
-	upLimit       = 600 * time.Second
 	rebootTimeout = 30 * time.Second
 	fileTimeout   = 180 * time.Second
 	consolePause  = 3 * time.Second
@@ -434,11 +431,7 @@ func reboot(ctx context.Context, req *action.Request) error {
 		req.Printf("%s: reboot (%s): HTTP %d", req.Name, time.Now().Format(time.TimeOnly), response.Status)
 	}
 
-	return waitBack(ctx, req)
-}
-
-func waitBack(ctx context.Context, req *action.Request) error {
-	return reach.Bounce(ctx, req, webPort, downLimit, upLimit)
+	return switches.WaitBack(ctx, req, webPort)
 }
 
 // with opens a session, runs work and logs out.

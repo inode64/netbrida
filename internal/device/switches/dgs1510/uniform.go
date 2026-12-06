@@ -10,15 +10,12 @@ import (
 	"time"
 
 	"github.com/inode64/netbrida/internal/action"
-	"github.com/inode64/netbrida/internal/device/reach"
 	"github.com/inode64/netbrida/internal/device/switches"
 	"github.com/inode64/netbrida/internal/device/uniform"
 )
 
 const (
-	webPort   = "80"
-	downLimit = 180 * time.Second
-	upLimit   = 600 * time.Second
+	webPort = "80"
 	// saveCommand saves; it asks for a y and takes about 10 s, which two empty lines after it wait for.
 	saveCommand = "copy running-config startup-config"
 	logout      = "logout"
@@ -390,7 +387,7 @@ func reboot(ctx context.Context, req *action.Request) error {
 
 	req.Printf("%s: reboot without saving (%s): %s", req.Name, time.Now().Format(time.TimeOnly), answer)
 
-	return reach.Bounce(ctx, req, webPort, downLimit, upLimit)
+	return switches.WaitBack(ctx, req, webPort)
 }
 
 // with opens a web session, runs work and logs out.
