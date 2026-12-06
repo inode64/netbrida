@@ -237,7 +237,7 @@ switch's SNMP agent must be enabled:
   port, also available as MCP `switch_diagnose_port`. Reports administrative/link state, speed,
   before/after error counters and their growth, VLANs, LLDP, learned MACs, PoE and optics. Use the
   exact SNMP `ifName` or numeric `ifIndex` (not a front-panel number). The interval defaults to one
-  second and accepts up to five minutes. A reset/discontinuity invalidates the growth; missing
+  second, the least it accepts, and goes up to five minutes. A reset/discontinuity invalidates the growth; missing
   markers are noted. Optional sections that fail or are unsupported remain explicitly unavailable.
   An empty LLDP table does not prove that no device is connected. MAC entries show the filtering
   database ID (`FDB`), which need not equal a VLAN ID. This is current evidence, not a historical

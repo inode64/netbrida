@@ -245,11 +245,12 @@ configuración, así que el agente SNMP del switch debe estar activo:
   Ethernet, también disponible como MCP `switch_diagnose_port`. Reúne estado administrativo y de
   enlace, velocidad, contadores antes/después y crecimiento, VLAN, LLDP, MAC aprendidas, PoE y
   óptica. Usa el `ifName` SNMP exacto o el `ifIndex` numérico, que puede diferir del número del panel.
-  El intervalo predeterminado es un segundo, con un máximo de cinco minutos. Un reinicio o una
-  discontinuidad invalida el crecimiento; se avisa si faltan los marcadores. Los apartados opcionales
-  que fallen o no se soporten aparecen como no disponibles. LLDP vacío no demuestra que no haya un
-  equipo conectado. Las MAC muestran el identificador de base de filtrado (`FDB`), que no tiene por
-  qué ser una VLAN. Son evidencias actuales, no la explicación histórica de una caída.
+  El intervalo predeterminado es un segundo, que es el mínimo, y el máximo es cinco minutos. Un
+  reinicio o una discontinuidad invalida el crecimiento; se avisa si faltan los marcadores. Los
+  apartados opcionales que fallen o no se soporten aparecen como no disponibles. LLDP vacío no
+  demuestra que no haya un equipo conectado. Las MAC muestran el identificador de base de filtrado
+  (`FDB`), que no tiene por qué ser una VLAN. Son evidencias actuales, no la explicación histórica
+  de una caída.
   Ejemplo: `netbrida sw1 diagnose-port --port 7 --interval 10s`.
 - `errors`: por puerto Ethernet, errores CRC (FCS) y errores y descartes de entrada y salida. Son
   contadores desde que arrancó el switch o se pusieron a cero. `--interval 10s` los lee dos veces con

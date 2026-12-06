@@ -43,7 +43,7 @@ func errorsSpec(run func(context.Context, *action.Request) error) *action.Spec {
 	counters.Params = []action.Param{
 		{
 			Name: "interval", Type: action.String, Required: false,
-			Description: "Time between the two readings, such as 10s or 1m; a bare number is seconds (at most 5m).",
+			Description: "Time between the two readings, such as 10s or 1m, from 1s to 5m; a bare number is seconds.",
 		},
 		{
 			Name: "saturation", Type: action.Integer, Required: false,
@@ -71,14 +71,15 @@ func errorColumns() []string {
 	return []string{fcsErrors, ifInErrors, ifInDiscards, ifOutErrors, ifOutDiscard}
 }
 
-// interval reads the interval parameter: a duration, or a bare number of seconds.
+// interval reads the interval parameter: a duration, or a bare number of seconds. Below a second the time the
+// readings themselves take would weigh on the rates, which divide by the interval alone.
 func interval(value string) (time.Duration, error) {
 	wait, err := time.ParseDuration(value)
 	if err != nil {
 		wait, err = time.ParseDuration(value + "s")
 	}
 
-	if err != nil || wait <= 0 || wait > mostInterval {
+	if err != nil || wait < time.Second || wait > mostInterval {
 		return 0, fmt.Errorf("%w: interval %q is not a duration from 1s to %s", action.ErrArguments, value,
 			mostInterval)
 	}

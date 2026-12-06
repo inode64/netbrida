@@ -35,7 +35,7 @@ func (f *functions) diagnoseSpec() *action.Spec {
 			Name:        "interval",
 			Type:        action.String,
 			Required:    false,
-			Description: "Time between error readings (default 1s, at most 5m); a bare number is seconds.",
+			Description: "Time between error readings, from 1s (the default) to 5m; a bare number is seconds.",
 		},
 	}
 

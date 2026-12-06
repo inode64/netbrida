@@ -2,6 +2,7 @@ package snmpports
 
 import (
 	"context"
+	"errors"
 	"regexp"
 	"slices"
 	"strings"
@@ -68,11 +69,14 @@ func TestErrorsWithIntervalShowsOnlyThePortsThatGrow(t *testing.T) {
 		`^Gi1/0/2 +up +\+4 +\+4 +\+0 +\+0 +\+0 +0% 0\.0 Mbit/s +0% 0\.0 Mbit/s +AP hall$`,
 	})
 
-	args.Set("interval", "1h")
+	// Below a second the time the readings take outweighs the interval the rates are divided by.
+	for _, refused := range []string{"1h", "0.5", "500ms"} {
+		args.Set("interval", refused)
 
-	_, err = runWith(t, agent, testCommunity, "errors", args, nil)
-	if err == nil {
-		t.Fatal("an interval of an hour was taken")
+		_, err = runWith(t, agent, testCommunity, "errors", args, nil)
+		if !errors.Is(err, action.ErrArguments) {
+			t.Fatalf("interval %s error = %v; want ErrArguments", refused, err)
+		}
 	}
 }
 

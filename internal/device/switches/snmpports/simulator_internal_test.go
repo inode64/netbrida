@@ -13,7 +13,6 @@ import (
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/secret"
-	"github.com/inode64/netbrida/internal/sleep"
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
 )
 
@@ -83,14 +82,14 @@ func checkSimulatorDiagnosis(ctx context.Context, t *testing.T, client *snmpclie
 
 	args := action.NewArgs()
 	args.Set("port", "7")
-	args.Set("interval", "1ms")
+	args.Set("interval", "1")
 
 	var output bytes.Buffer
 
 	req := action.NewRequest(cfg, "lab-switch", cfg.Devices["lab-switch"], args, secret.NewMasker(&output))
 	functions := &functions{
 		connect: func(string, *snmpclient.Options) snmpclient.Agent { return client },
-		wait:    sleep.For,
+		wait:    func(context.Context, time.Duration) error { return nil },
 	}
 
 	err = functions.diagnose(ctx, req)
