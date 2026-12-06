@@ -2,9 +2,11 @@ package config_test
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/inode64/netbrida/internal/config"
@@ -205,5 +207,51 @@ func TestLevelsKeepTheirOrderAndNames(t *testing.T) {
 	_, err := config.ParseLevel("copy")
 	if !errors.Is(err, config.ErrInvalid) {
 		t.Fatalf("ParseLevel(copy) error = %v; want ErrInvalid", err)
+	}
+}
+
+// Password runs on several devices record their files at once, as parallel MCP calls or CLI runs do: each
+// update reads and rewrites the whole file, and none may drop another's.
+func TestSetDevicePasswordFileKeepsConcurrentUpdates(t *testing.T) {
+	t.Parallel()
+
+	const devices, rounds = 8, 10
+
+	for range rounds {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "netbrida.yaml")
+		lines := make([]string, 0, 1+devices)
+		lines = append(lines, "global:\n  user: admin\n  password: Old12345\ndevices:\n")
+
+		for index := range devices {
+			lines = append(lines, fmt.Sprintf("  sw%d:\n    address: 192.0.2.%d\n    type: switch\n", index, index+1))
+		}
+
+		err := os.WriteFile(path, []byte(strings.Join(lines, "")), 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var group sync.WaitGroup
+
+		for index := range devices {
+			group.Go(func() {
+				updateErr := config.SetDevicePasswordFile(path, fmt.Sprintf("sw%d", index), filepath.Join(dir, "new"))
+				if updateErr != nil {
+					t.Error(updateErr)
+				}
+			})
+		}
+
+		group.Wait()
+
+		data, err := os.ReadFile(path) //nolint:gosec // The file was created under t.TempDir.
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if got := strings.Count(string(data), "password_file:"); got != devices {
+			t.Fatalf("%d of %d concurrent updates kept:\n%s", got, devices, data)
+		}
 	}
 }

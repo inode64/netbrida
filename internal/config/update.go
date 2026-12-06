@@ -17,8 +17,16 @@ const (
 
 // SetDevicePasswordFile points the device at file for its password, dropping any inline password, so a
 // changed password is recorded as soon as the device accepts it. The rest of the document, comments
-// included, is kept, and the previous file is copied next to it first.
+// included, is kept, and the previous file is copied next to it first. Updates of the same file come one
+// after another: each rewrites the whole file, and would drop what another recorded meanwhile.
 func SetDevicePasswordFile(path, device, file string) error {
+	unlock, err := lockUpdates(path)
+	if err != nil {
+		return err
+	}
+
+	defer unlock()
+
 	data, err := readPrivate(path, maxSize)
 	if err != nil {
 		return err
