@@ -175,12 +175,7 @@ func (d *dahua) rule(ctx context.Context) (uniform.Rule, error) {
 		}
 	}
 
-	want := []uniform.Setting{{Name: "NTP.TimeZone", Want: dahuaZone}}
-	for _, field := range dahuaSummerTime() {
-		want = append(want, uniform.Setting{Name: field.Name, Want: field.Value})
-	}
-
-	return uniform.CompareRule(want, have), nil
+	return uniform.CompareRule(append(web.Values("NTP.TimeZone", dahuaZone), dahuaSummerTime()...), have), nil
 }
 
 // table reads a configuration table as its Key=Value pairs, without the table. prefix.

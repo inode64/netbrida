@@ -365,12 +365,7 @@ func compareZone(text string) uniform.Rule {
 		}
 	}
 
-	want := make([]uniform.Setting, 0, len(zoneForm()))
-	for _, field := range zoneForm() {
-		want = append(want, uniform.Setting{Name: field.Name, Want: field.Value})
-	}
-
-	return uniform.CompareRule(want, have)
+	return uniform.CompareRule(zoneForm(), have)
 }
 
 func (s *Session) showTime(ctx context.Context, req *action.Request, when string) error {

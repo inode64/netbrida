@@ -12,6 +12,7 @@ import (
 	"github.com/inode64/netbrida/internal/device/switches"
 	"github.com/inode64/netbrida/internal/device/uniform"
 	"github.com/inode64/netbrida/internal/transport/telnet"
+	"github.com/inode64/netbrida/internal/transport/web"
 )
 
 // The console is a Cisco-like CLI over telnet, shared by the T2600G of the older family. A session waits for
@@ -522,11 +523,9 @@ func (s *session) rule(ctx context.Context) (uniform.Rule, error) {
 		}
 	}
 
-	return uniform.CompareRule([]uniform.Setting{
-		{Name: "time zone", Want: "UTC+01:00"},
-		{Name: "DST configuration", Want: "recurring (Europe)"},
-		{Name: "DST offset", Want: "60"},
-	}, have), nil
+	return uniform.CompareRule(web.Values(
+		"time zone", "UTC+01:00", "DST configuration", "recurring (Europe)", "DST offset", "60",
+	), have), nil
 }
 
 // close logs out: exit leaves the privileged mode and exit again ends the session.

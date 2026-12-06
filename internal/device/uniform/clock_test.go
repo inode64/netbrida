@@ -11,6 +11,7 @@ import (
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/device/uniform"
 	"github.com/inode64/netbrida/internal/secret"
+	"github.com/inode64/netbrida/internal/transport/web"
 )
 
 func TestFindClockReadsDeviceLayouts(t *testing.T) {
@@ -165,7 +166,7 @@ func TestPrintClockShowsTheRule(t *testing.T) {
 
 	const zone, dst, offset = "zone", "DST", "offset"
 
-	want := []uniform.Setting{{Name: zone, Want: "1"}, {Name: dst, Want: "on"}, {Name: offset, Want: "60"}}
+	want := web.Values(zone, "1", dst, "on", offset, "60")
 	differs := uniform.CompareRule(want, map[string]string{zone: "1", dst: "off"})
 	followed := uniform.CompareRule(want, map[string]string{zone: "1", dst: "on", offset: "60"})
 	unread := uniform.Rule{Err: errNoAnswer, Differs: nil}

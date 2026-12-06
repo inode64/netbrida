@@ -12,6 +12,7 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/transport/web"
 )
 
 // Clock is the name of the function that compares the device clock with this host's.
@@ -53,13 +54,9 @@ type Rule struct {
 	Differs []string
 }
 
-// Setting is one setting of the rule: its name as the device gives it and the value the time function sets.
-type Setting struct {
-	Name, Want string
-}
-
-// CompareRule compares the settings the device gave, by name, with those of want; one it did not give differs.
-func CompareRule(want []Setting, have map[string]string) Rule {
+// CompareRule compares the settings the device gave, by name, with want: each setting as the device names it
+// and the value the time function sets, in the order to report them. One the device did not give differs.
+func CompareRule(want web.Form, have map[string]string) Rule {
 	rule := Rule{Err: nil, Differs: nil}
 
 	for _, setting := range want {
@@ -68,8 +65,8 @@ func CompareRule(want []Setting, have map[string]string) Rule {
 			value = "missing"
 		}
 
-		if value != setting.Want {
-			rule.Differs = append(rule.Differs, fmt.Sprintf("%s is %s, not %s", setting.Name, value, setting.Want))
+		if value != setting.Value {
+			rule.Differs = append(rule.Differs, fmt.Sprintf("%s is %s, not %s", setting.Name, value, setting.Value))
 		}
 	}
 

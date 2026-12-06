@@ -296,11 +296,11 @@ func (r *reolink) rule(context.Context) (uniform.Rule, error) {
 		have["Dst."+key] = fmt.Sprint(value)
 	}
 
-	want := []uniform.Setting{{Name: reolinkZoneKey, Want: strconv.Itoa(reolinkZone)}}
+	want := web.Values(reolinkZoneKey, strconv.Itoa(reolinkZone))
 	summer := reolinkSummerTime()
 
 	for _, key := range slices.Sorted(maps.Keys(summer)) {
-		want = append(want, uniform.Setting{Name: "Dst." + key, Want: fmt.Sprint(summer[key])})
+		want.Add("Dst."+key, fmt.Sprint(summer[key]))
 	}
 
 	return uniform.CompareRule(want, have), nil
