@@ -73,7 +73,7 @@ devices:
   directorio `state` de las auditorías de la LAN (por defecto `/var/lib/netbrida/state`), la `community`
   SNMP (o `community_file`), las direcciones `management` que quedan autorizadas al endurecer, y en `lan`
   lo que las auditorías de la LAN dan por normal: `expected` lista las `macs` que pueden tener ciertas
-  `ips` (direcciones o prefijos).
+  `ips` (direcciones o prefijos), y `uplinks` el `switch` y el `port` hacia este servidor.
 - **`devices`** tiene una entrada por equipo: `address`, `type` (`switch`, `ups`, `bmc`, `radio`,
   `camera`, `printer` o `nas`), `family` opcional (los switches se reconocen por su página de login si
   falta; una `camera` la necesita, `dahua`, `hikvision` o `reolink`, y también un `nas`, `synology` o
@@ -139,6 +139,7 @@ netbrida net check                       # login web, de consola y SNMP de cada 
 netbrida net locate --mac 00:00:5e:00:53:01   # puerto de switch de una MAC, y vecinos LLDP
 netbrida net locate --ip 192.0.2.80      # lo mismo para una IP, por las tablas ARP
 netbrida net arp-audit --strict          # ARP spoofing y direcciones cambiadas desde la pasada anterior
+netbrida net loop-audit --ports          # tormentas de broadcast, bucles y spanning tree de los switches
 netbrida net inventory --tag rack-1      # modelo, número de serie, firmware y última copia
 netbrida net clock --type switch --max-drift 5s
 netbrida net fleet --json --strict       # termina con estado 3 si el resumen encuentra un problema
@@ -448,8 +449,8 @@ por multicast, `snmp-sweep` y `snmp-walk` leen agentes SNMP con la comunidad de 
 comparan, leyendo y escribiendo solo en el directorio de copias.
 
 `--devices`, `--tag` y `--type` eligen los equipos de `fleet`, `check`, `clock`, `time-sync`, `backup` e
-`inventory`, y `--devices` y `--tag` los switches de `locate` y `arp-audit`: un equipo debe llevar todas
-las etiquetas dadas. Por MCP solo toman los equipos que el
+`inventory`, y `--devices` y `--tag` los switches de `locate`, `arp-audit` y `loop-audit`: un equipo debe
+llevar todas las etiquetas dadas. Por MCP solo toman los equipos que el
 cliente puede leer.
 
 `fleet` resume los equipos configurados en una línea cada uno sin entrar en ninguno: si responden por
@@ -519,6 +520,29 @@ hipervisor con varias direcciones, una radio que responde ARP por los equipos de
 servidor ve el ARP spoofing que envenena a este servidor, que necesita quien se pone en medio entre la LAN
 y su router, pero no el envenenamiento entre otros dos equipos, cuyas tramas nunca le llegan. Sin switches,
 o sin comunidad, lee solo la tabla de este servidor.
+
+`loop-audit` busca bucles de red por SNMP, solo leyendo: nunca activa el spanning tree ni la detección de
+bucles de un switch, que cambia la topología y queda a tu cargo. Lee dos veces cada switch que puedes leer,
+separadas por `--interval` (10s por defecto, de 1s a 5m), y avisa de:
+
+- alertas: un puerto que recibe `--storm` broadcasts por segundo o más (500 por defecto); un puerto sin
+  vecino LLDP que devuelve casi tantos broadcasts como recibe, al menos `--reflection` por segundo (10 por
+  defecto), que es como se ve un bucle detrás de un puerto de acceso; una MAC en dos puertos durante el
+  intervalo (`mac-flap`); una MAC de este servidor aprendida en un puerto que no es el camino hacia él
+  (`own-mac`); un cambio del spanning tree durante el intervalo; y un puerto STP roto;
+- avisos: STP apagado en los puertos levantados (un puerto sin enlace se lee desactivado de todos modos),
+  un cambio del spanning tree dentro de `--recent`, y un bridge de este servidor con STP apagado y dos
+  puertos o más;
+- información: los puertos que bloquea el STP, donde estaría un bucle.
+
+El camino hacia este servidor es un puerto con vecino LLDP, un puerto de `global.lan.uplinks` o, si no, el
+puerto donde la primera pasada encontró su MAC, que guarda el estado. Una primera pasada que la encuentra
+en varios puertos, como haría un bucle, no guarda ninguno: cada uno es entonces una alerta hasta que
+`global.lan.uplinks` diga cuál es. `--ports` lista cada puerto del bridge con su estado, su STP y los
+broadcasts y multicasts por segundo de entrada y de salida. Un switch que no da su tabla de reenvío por
+SNMP, como el TP-Link TL-SG5428, se queda sin la comprobación de MAC que saltan, como dicen las notas. Las
+tasas son una muestra de unos segundos: un bucle que va y viene puede caer entre dos pasadas. No se leen las
+instancias de MSTP ni las MIB de detección de bucles de cada fabricante.
 
 Estas funciones se han probado con equipos reales, de lectura salvo que la tabla diga otra cosa (las de
 switch que cambiaron un equipo real van después). El resto solo se ha probado con equipos simulados,

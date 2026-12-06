@@ -322,7 +322,7 @@ func printClocks(req *action.Request, readings []reading, limit time.Duration) e
 		rows = append(rows, []string{item.item.name, string(item.item.device.Type), drift, item.rule, state})
 	}
 
-	err := uniform.PrintTable(req, append([][]string{{headDevice, headType, "DRIFT", "RULE", "STATE"}}, rows...))
+	err := uniform.PrintTable(req, append([][]string{{headDevice, headType, "DRIFT", "RULE", headState}}, rows...))
 	if err != nil {
 		return err
 	}

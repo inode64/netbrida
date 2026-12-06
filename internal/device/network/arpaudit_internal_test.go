@@ -28,13 +28,16 @@ const (
 	arpHeading     = "IP address       HW type     Flags       HW address            Mask     Device\n"
 )
 
-// audit runs one LAN audit as the command line does, at a time the test sets.
+// audit runs one LAN audit as the command line does, at a time the test sets; the interval of loop-audit
+// moves the clock on and runs between.
 type audit struct {
-	clock  time.Time
-	t      *testing.T
-	agents map[string]*snmpfake.Agent
-	cfg    *config.Config
-	arp    string
+	clock   time.Time
+	t       *testing.T
+	agents  map[string]*snmpfake.Agent
+	cfg     *config.Config
+	between func()
+	arp     string
+	sys     string
 }
 
 func newAudit(t *testing.T, configText string) *audit {
@@ -48,8 +51,8 @@ func newAudit(t *testing.T, configText string) *audit {
 	cfg.Global.State = t.TempDir()
 
 	return &audit{
-		t: t, agents: locateAgents(), cfg: cfg, arp: filepath.Join(t.TempDir(), "arp"),
-		clock: time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC),
+		t: t, agents: locateAgents(), cfg: cfg, arp: filepath.Join(t.TempDir(), "arp"), sys: t.TempDir(),
+		clock: time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC), between: func() {},
 	}
 }
 
@@ -79,11 +82,29 @@ func (a *audit) functions() *functions {
 				name: testInterface, mac: testOwnMAC, addrs: []netip.Addr{netip.MustParseAddr(testOwnAddress)},
 			}}, nil
 		},
-		now: func() time.Time { return a.clock },
+		now: func() time.Time { return a.clock }, sys: a.sys,
+		wait: func(_ context.Context, interval time.Duration) error {
+			a.clock = a.clock.Add(interval)
+			a.between()
+
+			return nil
+		},
 	}
 }
 
 func (a *audit) run(args map[string]any) (string, error) {
+	a.t.Helper()
+
+	return a.function("arp-audit", args)
+}
+
+func (a *audit) loops(args map[string]any) (string, error) {
+	a.t.Helper()
+
+	return a.function("loop-audit", args)
+}
+
+func (a *audit) function(function string, args map[string]any) (string, error) {
 	a.t.Helper()
 
 	catalog, err := action.NewCatalog(nil, a.functions().specs())
@@ -95,7 +116,7 @@ func (a *audit) run(args map[string]any) (string, error) {
 
 	err = catalog.Run(a.t.Context(), &action.Invocation{
 		Config: a.cfg, Out: &out, Progress: nil, Access: nil, Args: testArgs(args), Device: "",
-		Function: "arp-audit", Limit: config.LevelRead,
+		Function: function, Limit: config.LevelRead,
 	})
 
 	return out.String(), err

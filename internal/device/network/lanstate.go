@@ -35,10 +35,20 @@ var errState = errors.New("LAN state")
 // lanState is what the LAN audits saw: each address with the MAC addresses it had, and the alerts and
 // warnings of the last days.
 type lanState struct {
-	Updated time.Time `json:"updated"`
-	Pairs   []pair    `json:"pairs"`
-	Events  []finding `json:"events"`
-	Version int       `json:"version"`
+	Updated  time.Time `json:"updated"`
+	Pairs    []pair    `json:"pairs"`
+	Events   []finding `json:"events"`
+	OwnPorts []ownPort `json:"own_ports"`
+	Version  int       `json:"version"`
+}
+
+// ownPort is the switch port where loop-audit first found a MAC address of this host: the way toward it.
+// Port is empty when that first time found it on several ports.
+type ownPort struct {
+	Since  time.Time `json:"since"`
+	Switch string    `json:"switch"`
+	MAC    string    `json:"mac"`
+	Port   string    `json:"port"`
 }
 
 // pair is an address with a MAC address it had, and where a switch last learned that MAC address.
@@ -93,7 +103,9 @@ func updateState(dir string, change func(*lanState)) error {
 // loadState reads the state in dir: empty when there is none yet, and an error, never a fresh baseline, when
 // the file is not one this version writes.
 func loadState(dir string) (lanState, error) {
-	state := lanState{Updated: time.Time{}, Pairs: []pair{}, Events: []finding{}, Version: stateVersion}
+	state := lanState{
+		Updated: time.Time{}, Pairs: []pair{}, Events: []finding{}, OwnPorts: []ownPort{}, Version: stateVersion,
+	}
 
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -131,6 +143,7 @@ func loadState(dir string) (lanState, error) {
 
 	read.Pairs = orEmpty(read.Pairs)
 	read.Events = orEmpty(read.Events)
+	read.OwnPorts = orEmpty(read.OwnPorts)
 
 	return read, nil
 }

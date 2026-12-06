@@ -1,0 +1,710 @@
+package network
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"net/netip"
+	"os"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/device/uniform"
+	"github.com/inode64/netbrida/internal/transport/snmpclient"
+)
+
+// OIDs loop-audit reads: the spanning tree of BRIDGE-MIB, per port and how often the topology changed, and
+// the broadcast and multicast counters of IF-MIB.
+const (
+	stpPortState         = ".1.3.6.1.2.1.17.2.15.1.3"
+	stpPortEnable        = ".1.3.6.1.2.1.17.2.15.1.4"
+	stpTopChanges        = ".1.3.6.1.2.1.17.2.4.0"
+	stpSinceChange       = ".1.3.6.1.2.1.17.2.3.0"
+	ifHCInMulticastPkts  = ".1.3.6.1.2.1.31.1.1.1.8"
+	ifHCInBroadcastPkts  = ".1.3.6.1.2.1.31.1.1.1.9"
+	ifHCOutMulticastPkts = ".1.3.6.1.2.1.31.1.1.1.12"
+	ifHCOutBroadcastPkts = ".1.3.6.1.2.1.31.1.1.1.13"
+)
+
+// Values of dot1dStpPortState and dot1dStpPortEnable.
+const (
+	stpDisabled      = "1"
+	stpBlocking      = "2"
+	stpBroken        = "6"
+	stpPortDisabled  = "2"
+	defaultLoopWait  = 10 * time.Second
+	leastLoopWait    = time.Second
+	mostLoopWait     = 5 * time.Minute
+	defaultStorm     = 500
+	defaultReflected = 10
+	mostRate         = 1_000_000
+	// reflectedShare is how near the broadcast a port sends back must come to what it receives for a
+	// reflection: in a real one, an access port took 26 broadcasts a second and gave back 27.
+	reflectedShare = 0.9
+	paramInterval  = "interval"
+	paramStorm     = "storm"
+	paramReflected = "reflection"
+)
+
+// Kinds of findings of loop-audit.
+const (
+	kindStorm       = "storm"
+	kindReflection  = "reflection"
+	kindMACFlap     = "mac-flap"
+	kindOwnMAC      = "own-mac"
+	kindTopology    = "topology"
+	kindSTPBroken   = "stp-broken"
+	kindSTPOff      = "stp-off"
+	kindSTPBlocking = "stp-blocking"
+	kindHostBridge  = "host-bridge"
+)
+
+var errNoAnswer = errors.New("no answer")
+
+// stpName names a state of dot1dStpPortState.
+func stpName(state string) string {
+	names := []string{"disabled", "blocking", "listening", "learning", "forwarding", "broken"}
+
+	number, err := strconv.Atoi(state)
+	if err != nil || number < 1 || number > len(names) {
+		return noValue
+	}
+
+	return names[number-1]
+}
+
+// loopCounters are the counters sampled on every bridge port: broadcast in and out, multicast in and out.
+func loopCounters() []string {
+	return []string{ifHCInBroadcastPkts, ifHCOutBroadcastPkts, ifHCInMulticastPkts, ifHCOutMulticastPkts}
+}
+
+func (f *functions) loopAuditSpec() *action.Spec {
+	return spec("loop-audit", "Audit the switches for network loops, read only, by SNMP: it never changes the "+
+		"spanning tree or the loop detection of a switch. It reads every switch you may read twice, interval "+
+		"apart, and reports as alerts a port taking more than storm broadcasts a second, a port without an LLDP "+
+		"neighbor that sends back nearly as many broadcasts as it receives (reflection, the mark of a loop "+
+		"behind it), a MAC address that moved between ports in the interval (mac-flap), a MAC address of this "+
+		"host learned on another port than the way toward it (own-mac: global.lan.uplinks, an LLDP neighbor, "+
+		"or the first port seen), a topology change during the interval and a broken STP port; as warnings STP "+
+		"off on ports that are up, a topology change within recent, and a bridge of this host with STP off and "+
+		"two ports or more.",
+		f.loopAudit,
+		slices.Concat(selection("switch", false), []action.Param{
+			param(paramInterval, action.String, false, "Time between the two readings (default 10s, 1s to 5m)."),
+			param(paramStorm, action.Integer, false, "Broadcasts a second a port may take before it is a storm "+
+				"(default 500)."),
+			param(paramReflected, action.Integer, false, "Broadcasts a second a port must send back, near what it "+
+				"receives, for a reflection (default 10)."),
+			param(paramRecent, action.String, false, "How recent a topology change is a warning (default 1h, 1m "+
+				"to 168h)."),
+			param("ports", action.Boolean, false, "List every port: state, STP and broadcast and multicast a "+
+				"second in and out."),
+			locateParallel().param("Switches asked"),
+		}, reportParams(), []action.Param{warningsParam()})...,
+	)
+}
+
+// loopSettings are the thresholds of a run.
+type loopSettings struct {
+	interval, recent  time.Duration
+	storm, reflection float64
+}
+
+func loopSettingsOf(req *action.Request) (loopSettings, error) {
+	settings := loopSettings{interval: 0, recent: 0, storm: 0, reflection: 0}
+
+	interval, err := duration(req, paramInterval, defaultLoopWait, leastLoopWait, mostLoopWait)
+	if err != nil {
+		return settings, err
+	}
+
+	storm, err := bounded(req, paramStorm, defaultStorm, mostRate)
+	if err != nil {
+		return settings, err
+	}
+
+	reflection, err := bounded(req, paramReflected, defaultReflected, mostRate)
+	if err != nil {
+		return settings, err
+	}
+
+	settings.interval, settings.storm, settings.reflection = interval, float64(storm), float64(reflection)
+
+	return settings, nil
+}
+
+// loopSample is one reading of the counters of a switch, by OID, and when it started.
+type loopSample struct {
+	at     time.Time
+	values map[string]snmpclient.Variable
+}
+
+// loopSwitch is what loop-audit read from one switch.
+type loopSwitch struct {
+	found bridge
+	// stp holds dot1dStpPortEnable and dot1dStpPortState by bridge port, and up the interfaces that are up.
+	stp           map[int][2]string
+	up            map[int]bool
+	name          string
+	first, second loopSample
+	later         []sighting
+}
+
+// loopReport is the JSON object of loop-audit.
+type loopReport struct {
+	Notes    []string   `json:"notes"`
+	Ports    []loopPort `json:"ports"`
+	Findings []finding  `json:"findings"`
+	Alerts   int        `json:"alerts"`
+	Warnings int        `json:"warnings"`
+}
+
+// loopPort is one bridge port with its rates a second; Rates is false when the counters were not read.
+type loopPort struct {
+	Switch       string  `json:"switch"`
+	Port         string  `json:"port"`
+	State        string  `json:"state"`
+	STP          string  `json:"stp"`
+	Neighbor     string  `json:"neighbor,omitempty"`
+	BroadcastIn  float64 `json:"broadcast_in"`
+	BroadcastOut float64 `json:"broadcast_out"`
+	MulticastIn  float64 `json:"multicast_in"`
+	MulticastOut float64 `json:"multicast_out"`
+	Rates        bool    `json:"rates"`
+}
+
+func (f *functions) loopAudit(ctx context.Context, req *action.Request) error {
+	settings, err := loopSettingsOf(req)
+	if err != nil {
+		return err
+	}
+
+	scope, err := f.scope(req)
+	if err != nil {
+		return err
+	}
+
+	settings.recent = scope.recent
+
+	read, err := f.readLoops(ctx, req, settings.interval)
+	if err != nil {
+		return err
+	}
+
+	notes := &noter{req: req, notes: []string{}}
+	report := loopReport{Notes: nil, Ports: []loopPort{}, Findings: []finding{}, Alerts: 0, Warnings: 0}
+	now := f.now()
+
+	for index := range read {
+		ports, found := read[index].check(&settings, notes, now)
+		report.Ports = append(report.Ports, ports...)
+		report.Findings = append(report.Findings, found...)
+	}
+
+	err = updateState(req.State(), func(state *lanState) {
+		report.Findings = append(report.Findings, ownPortFindings(state, read, scope, req.Config.Global.LAN.Uplinks,
+			now)...)
+	})
+	if err != nil {
+		return err
+	}
+
+	report.Findings = append(report.Findings, f.hostBridges(now)...)
+	sortFindings(report.Findings)
+	report.Notes = notes.notes
+	report.Alerts, report.Warnings = tally(report.Findings)
+
+	err = printLoopReport(req, &report)
+	if err != nil {
+		return err
+	}
+
+	return lanFindings(req, report.Alerts, report.Warnings)
+}
+
+// readLoops reads every switch twice, interval apart. A switch that does not answer the first reading is
+// left out with a note; none answering is a failure.
+func (f *functions) readLoops(ctx context.Context, req *action.Request, interval time.Duration) ([]loopSwitch, error) {
+	switches, err := switchMembers(req)
+	if err != nil {
+		return nil, err
+	}
+
+	secret, err := req.SNMPCommunity()
+	if err != nil {
+		return nil, err
+	}
+
+	workers, err := locateParallel().workers(req)
+	if err != nil {
+		return nil, err
+	}
+
+	options := &snmpclient.Options{Community: secret, Timeout: fleetTimeout, Retries: 1, Port: 0}
+	clients := make([]snmpclient.Agent, len(switches))
+	read := make([]loopSwitch, len(switches))
+
+	forEach(ctx, len(switches), workers, func(index int) {
+		host, _ := splitAddress(switches[index].device.Address)
+		clients[index] = f.connect(host, options)
+		read[index] = f.firstReading(ctx, clients[index], switches[index].name)
+	})
+
+	err = f.wait(ctx, interval)
+	if err != nil {
+		return nil, fmt.Errorf("loop-audit: %w", err)
+	}
+
+	forEach(ctx, len(switches), workers, func(index int) {
+		if read[index].found.err == nil {
+			read[index].second = f.sample(ctx, clients[index], read[index].found.interfaces)
+			read[index].later, _ = forwarding(ctx, clients[index]) //nolint:errcheck // A note tells it is missing.
+		}
+	})
+
+	if ctx.Err() != nil {
+		return nil, fmt.Errorf("loop-audit: %w", ctx.Err())
+	}
+
+	if !slices.ContainsFunc(read, func(item loopSwitch) bool { return item.found.err == nil }) {
+		return nil, fmt.Errorf("%w: no switch answered: %w", errNoAnswer, read[0].found.err)
+	}
+
+	return read, nil
+}
+
+// firstReading reads the bridge, the spanning tree, the state of the interfaces and the counters.
+func (f *functions) firstReading(ctx context.Context, client snmpclient.Agent, name string) loopSwitch {
+	item := loopSwitch{
+		first: loopSample{at: time.Time{}, values: nil}, second: loopSample{at: time.Time{}, values: nil},
+		found: readBridge(ctx, client, netip.Addr{}), stp: map[int][2]string{}, up: map[int]bool{}, later: nil,
+		name: name,
+	}
+	if item.found.err != nil {
+		return item
+	}
+
+	enable, _ := column(ctx, client, stpPortEnable) //nolint:errcheck // Without it STP is not read.
+	state, _ := column(ctx, client, stpPortState)   //nolint:errcheck // See above.
+
+	for index, value := range state {
+		port, err := strconv.Atoi(index)
+		if err == nil {
+			item.stp[port] = [2]string{enable[index], value}
+		}
+	}
+
+	operational, _ := column(ctx, client, ifOperStatus) //nolint:errcheck // Ports of unknown state count as down.
+
+	for index, value := range operational {
+		ifIndex, err := strconv.Atoi(index)
+		if err == nil {
+			item.up[ifIndex] = value == statusUp
+		}
+	}
+
+	item.first = f.sample(ctx, client, item.found.interfaces)
+
+	return item
+}
+
+// sample reads the uptime, the topology changes and the counters of the interfaces of the bridge ports.
+func (f *functions) sample(ctx context.Context, client snmpclient.Agent, interfaces map[int]int) loopSample {
+	result := loopSample{at: f.now(), values: map[string]snmpclient.Variable{}}
+	counters := loopCounters()
+	oids := make([]string, 0, 3+len(interfaces)*len(counters)) //nolint:mnd // The three below.
+	oids = append(oids, sysUpTime, stpTopChanges, stpSinceChange)
+
+	for _, ifIndex := range slices.Sorted(maps.Values(interfaces)) {
+		for _, root := range counters {
+			oids = append(oids, root+"."+strconv.Itoa(ifIndex))
+		}
+	}
+
+	for chunk := range slices.Chunk(oids, getChunk) {
+		variables, _ := client.Get(ctx, chunk...) //nolint:errcheck // Counters the agent does not give stay unknown.
+		for _, variable := range variables {
+			result.values["."+variable.OID] = variable
+		}
+	}
+
+	return result
+}
+
+// check returns the ports of one switch and what they show: storms, reflections, MAC addresses that moved,
+// the spanning tree and its topology changes.
+func (s *loopSwitch) check(settings *loopSettings, notes *noter, now time.Time) ([]loopPort, []finding) {
+	if s.found.err != nil {
+		notes.notef("no answer from %s: %v", s.name, s.found.err)
+
+		return nil, nil
+	}
+
+	elapsed, restarted := s.elapsed()
+	if restarted {
+		notes.notef("%s: the agent restarted during the interval: rates not measured", s.name)
+	}
+
+	ports := make([]loopPort, 0, len(s.found.interfaces))
+	found := []finding{}
+
+	for _, number := range slices.Sorted(maps.Keys(s.found.interfaces)) {
+		port := s.port(number, elapsed, restarted)
+		ports = append(ports, port)
+		found = append(found, rateFindings(&port, settings, now)...)
+	}
+
+	found = append(found, s.flaps(notes, now)...)
+	found = append(found, s.stpFindings(notes, now)...)
+
+	return ports, append(found, s.topology(settings.recent, now)...)
+}
+
+// elapsed is the time between the two readings, and whether the agent restarted between them.
+func (s *loopSwitch) elapsed() (time.Duration, bool) {
+	first, firstOK := s.first.values[sysUpTime]
+	second, secondOK := s.second.values[sysUpTime]
+	_, grew := snmpclient.Increase(first, second)
+
+	return s.second.at.Sub(s.first.at), firstOK && secondOK && !grew
+}
+
+// port describes one bridge port, with its rates when both readings have them.
+func (s *loopSwitch) port(number int, elapsed time.Duration, restarted bool) loopPort {
+	ifIndex := s.found.interfaces[number]
+	stp := s.stp[number]
+	result := loopPort{
+		Switch:       s.name,
+		Port:         portName(s.found.ports, number),
+		State:        map[bool]string{true: "up", false: "down"}[s.up[ifIndex]],
+		STP:          stpName(stp[1]),
+		Neighbor:     strings.Join(peersOn(s.found.neighbors, number, ""), ", "),
+		BroadcastIn:  0,
+		BroadcastOut: 0,
+		MulticastIn:  0,
+		MulticastOut: 0,
+		Rates:        false,
+	}
+
+	if restarted || elapsed <= 0 {
+		return result
+	}
+
+	counters := loopCounters()
+	rates := make([]float64, 0, len(counters))
+
+	for _, root := range counters {
+		oid := root + "." + strconv.Itoa(ifIndex)
+
+		grown, known := snmpclient.Increase(s.first.values[oid], s.second.values[oid])
+		if !known {
+			return result
+		}
+
+		rates = append(rates, float64(grown)/elapsed.Seconds())
+	}
+
+	result.BroadcastIn, result.BroadcastOut, result.MulticastIn, result.MulticastOut = rates[0], rates[1], rates[2],
+		rates[3]
+	result.Rates = true
+
+	return result
+}
+
+// rateFindings tells a storm on a port and a reflection on a port without an LLDP neighbor.
+func rateFindings(port *loopPort, settings *loopSettings, now time.Time) []finding {
+	found := []finding{}
+	if !port.Rates {
+		return found
+	}
+
+	item := finding{
+		At: now, Severity: severityAlert, Kind: kindStorm, IP: "", MAC: "", Previous: "", Interface: "",
+		Where:  port.Switch + " " + port.Port,
+		Detail: fmt.Sprintf("%.1f broadcasts/s in, %.1f out", port.BroadcastIn, port.BroadcastOut),
+	}
+
+	if port.BroadcastIn >= settings.storm {
+		found = append(found, item)
+	}
+
+	low, high := min(port.BroadcastIn, port.BroadcastOut), max(port.BroadcastIn, port.BroadcastOut)
+	if port.Neighbor == "" && low >= settings.reflection && low >= reflectedShare*high {
+		item.Kind = kindReflection
+		found = append(found, item)
+	}
+
+	return found
+}
+
+// flaps finds the MAC addresses the two readings of the forwarding table put on different ports.
+func (s *loopSwitch) flaps(notes *noter, now time.Time) []finding {
+	found := []finding{}
+
+	if len(s.found.macs) == 0 || len(s.later) == 0 {
+		notes.notef("%s: no forwarding table by SNMP: MAC flapping not checked", s.name)
+
+		return found
+	}
+
+	before := map[[2]string]int{}
+	for _, seen := range s.found.macs {
+		before[[2]string{seen.vlan, seen.mac}] = seen.port
+	}
+
+	for _, seen := range s.later {
+		port, known := before[[2]string{seen.vlan, seen.mac}]
+		if known && port != seen.port {
+			found = append(found, finding{
+				At: now, Severity: severityAlert, Kind: kindMACFlap, IP: "", MAC: seen.mac, Previous: "", Interface: "",
+				Where:  s.name + " " + portName(s.found.ports, seen.port),
+				Detail: "was on " + portName(s.found.ports, port) + " a moment before",
+			})
+		}
+	}
+
+	return found
+}
+
+// stpFindings tells broken and blocking ports, and sums up the ports that are up with STP off.
+func (s *loopSwitch) stpFindings(notes *noter, now time.Time) []finding {
+	found := []finding{}
+
+	if len(s.stp) == 0 {
+		notes.notef("%s: no spanning tree by SNMP", s.name)
+
+		return found
+	}
+
+	var off, upPorts []string
+
+	for _, number := range slices.Sorted(maps.Keys(s.stp)) {
+		enable, state := s.stp[number][0], s.stp[number][1]
+		name := portName(s.found.ports, number)
+		item := finding{
+			At: now, Severity: severityAlert, Kind: kindSTPBroken, IP: "", MAC: "", Previous: "", Interface: "",
+			Where: s.name + " " + name, Detail: "",
+		}
+
+		switch state {
+		case stpBroken:
+			found = append(found, item)
+		case stpBlocking:
+			item.Severity, item.Kind, item.Detail = severityInfo, kindSTPBlocking, "STP cuts a redundant link here"
+			found = append(found, item)
+		}
+
+		// A port whose link is down reads disabled even where STP runs.
+		if s.up[s.found.interfaces[number]] {
+			upPorts = append(upPorts, name)
+
+			if enable == stpPortDisabled || state == stpDisabled {
+				off = append(off, name)
+			}
+		}
+	}
+
+	if len(off) > 0 {
+		found = append(found, finding{
+			At: now, Severity: severityWarning, Kind: kindSTPOff, IP: "", MAC: "", Previous: "", Interface: "",
+			Where:  s.name,
+			Detail: fmt.Sprintf("STP off on %d of %d ports that are up: nothing stops a loop", len(off), len(upPorts)),
+		})
+	}
+
+	return found
+}
+
+// topology tells a change of the spanning tree during the interval, and a recent one.
+func (s *loopSwitch) topology(recent time.Duration, now time.Time) []finding {
+	item := finding{
+		At: now, Severity: severityAlert, Kind: kindTopology, IP: "", MAC: "", Previous: "", Interface: "",
+		Where: s.name, Detail: "the spanning tree changed during the interval",
+	}
+
+	grown, known := snmpclient.Increase(s.first.values[stpTopChanges], s.second.values[stpTopChanges])
+	if known && grown > 0 {
+		return []finding{item}
+	}
+
+	changes, err := strconv.ParseUint(s.second.values[stpTopChanges].Value, 10, 64)
+	ticks, ticksErr := strconv.ParseInt(s.second.values[stpSinceChange].Value, 10, 64)
+	since := time.Duration(ticks) * time.Second / ticksPerSec
+
+	if err == nil && ticksErr == nil && changes > 0 && since <= recent {
+		item.Severity, item.Detail = severityWarning, fmt.Sprintf("the spanning tree changed %s ago (%d changes "+
+			"since the switch started)", since.Round(time.Second), changes)
+
+		return []finding{item}
+	}
+
+	return []finding{}
+}
+
+// ownPortFindings tells a MAC address of this host learned on another port than the way toward it: a port
+// with an LLDP neighbor, an uplink of the configuration, or the port where it was first found, which the
+// state keeps.
+func ownPortFindings(state *lanState, read []loopSwitch, scope *lanScope, uplinks []config.Uplink,
+	now time.Time,
+) []finding {
+	found := []finding{}
+
+	for index := range read {
+		item := &read[index]
+
+		for mac, ports := range item.ownPorts(scope, uplinks) {
+			found = append(found, state.ownPort(item.name, mac, ports, now)...)
+		}
+	}
+
+	return found
+}
+
+// ownPort checks the ports where a switch learned a MAC address of this host against the one the state
+// keeps. A first sighting on several ports at once may come from a loop, so it keeps no port: from then on
+// every port but the uplinks of the configuration is a finding.
+func (s *lanState) ownPort(name, mac string, ports []string, now time.Time) []finding {
+	found := []finding{}
+	known := slices.IndexFunc(s.OwnPorts, func(entry ownPort) bool { return entry.Switch == name && entry.MAC == mac })
+
+	if known < 0 {
+		entry := ownPort{Since: now, Switch: name, MAC: mac, Port: ""}
+		if len(ports) == 1 {
+			entry.Port = ports[0]
+		}
+
+		s.OwnPorts = append(s.OwnPorts, entry)
+		known = len(s.OwnPorts) - 1
+	}
+
+	for _, port := range ports {
+		if s.OwnPorts[known].Port != port {
+			found = append(found, finding{
+				At: now, Severity: severityAlert, Kind: kindOwnMAC, IP: "", MAC: mac, Previous: "", Interface: "",
+				Where: name + " " + port, Detail: "a MAC address of this host, on a port that is not the way toward " +
+					"it: a loop, or someone using it",
+			})
+		}
+	}
+
+	return found
+}
+
+// ownPorts lists, by MAC address of this host, the ports of the switch that learned it in either reading,
+// but those with an LLDP neighbor and the uplinks of the configuration.
+func (s *loopSwitch) ownPorts(scope *lanScope, uplinks []config.Uplink) map[string][]string {
+	ports := map[string][]string{}
+
+	if s.found.err != nil {
+		return ports
+	}
+
+	for _, seen := range slices.Concat(s.found.macs, s.later) {
+		name := portName(s.found.ports, seen.port)
+		uplink := slices.ContainsFunc(uplinks, func(entry config.Uplink) bool {
+			return entry.Switch == s.name && (entry.Port == name || entry.Port == strconv.Itoa(seen.port))
+		})
+
+		if scope.ownMACs[seen.mac] && !uplink && len(peersOn(s.found.neighbors, seen.port, "")) == 0 &&
+			!slices.Contains(ports[seen.mac], name) {
+			ports[seen.mac] = append(ports[seen.mac], name)
+		}
+	}
+
+	return ports
+}
+
+// hostBridges tells the bridges of this host with STP off and two ports or more, which a loop between them
+// would flood; sysfs is read from the root f.sys.
+func (f *functions) hostBridges(now time.Time) []finding {
+	found := []finding{}
+
+	root, err := os.OpenRoot(f.sys)
+	if err != nil {
+		return found
+	}
+
+	defer func() { _ = root.Close() }() //nolint:errcheck // Read only.
+
+	devices, _ := fs.ReadDir(root.FS(), "class/net") //nolint:errcheck // No bridges to tell of.
+
+	for _, device := range devices {
+		dir := path.Join("class/net", device.Name())
+
+		state, err := fs.ReadFile(root.FS(), path.Join(dir, "bridge", "stp_state"))
+		if err != nil || strings.TrimSpace(string(state)) != "0" {
+			continue
+		}
+
+		members, _ := fs.ReadDir(root.FS(), path.Join(dir, "brif")) //nolint:errcheck // No ports is fine.
+		if len(members) >= severalAddresses {
+			names := make([]string, 0, len(members))
+			for _, member := range members {
+				names = append(names, member.Name())
+			}
+
+			found = append(found, finding{
+				At: now, Severity: severityWarning, Kind: kindHostBridge, IP: "", MAC: "", Previous: "",
+				Interface: device.Name(), Where: "this host",
+				Detail: "STP off on a bridge of " + strings.Join(names, ", "),
+			})
+		}
+	}
+
+	return found
+}
+
+func printLoopReport(req *action.Request, report *loopReport) error {
+	if req.Args.Bool(paramJSON) {
+		return writeJSON(req, report)
+	}
+
+	if req.Args.Bool("ports") {
+		rows := make([][]string, 0, 1+len(report.Ports))
+		rows = append(rows, []string{
+			"SWITCH", "PORT", headState, "STP", "BCAST IN/S", "BCAST OUT/S", "MCAST IN/S",
+			"MCAST OUT/S", "NEIGHBOR",
+		})
+
+		for _, port := range report.Ports {
+			rows = append(rows, append([]string{port.Switch, port.Port, port.State, port.STP}, slices.Concat(
+				rateCells(port), []string{cmp.Or(port.Neighbor, noValue)},
+			)...))
+		}
+
+		err := uniform.PrintTable(req, rows)
+		if err != nil {
+			return err
+		}
+	}
+
+	err := printFindings(req, report.Findings)
+	if err != nil {
+		return err
+	}
+
+	counted(req, report.Alerts, report.Warnings, path.Join(req.State(), stateFile))
+
+	return nil
+}
+
+func rateCells(port loopPort) []string {
+	if !port.Rates {
+		return []string{noValue, noValue, noValue, noValue}
+	}
+
+	cells := make([]string, 0, len(loopCounters()))
+	for _, rate := range []float64{port.BroadcastIn, port.BroadcastOut, port.MulticastIn, port.MulticastOut} {
+		cells = append(cells, strconv.FormatFloat(rate, 'f', 1, 64))
+	}
+
+	return cells
+}

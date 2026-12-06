@@ -39,6 +39,10 @@ global:
       - description: Radio answering ARP for the hosts behind it
         macs: ['00:00:5e:00:53:30']
         ips: [192.0.2.128/26]
+    # Switch ports toward this host, where loop-audit expects its MAC addresses.
+    uplinks:
+      - switch: core-switch
+        port: '24'
 
 devices:
   core-switch:

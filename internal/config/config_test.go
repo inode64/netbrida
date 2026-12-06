@@ -176,6 +176,10 @@ func TestParseRejectsInvalidDefinitions(t *testing.T) {
 		"expected MAC":   "global:\n  lan: {expected: [{macs: [00:00:5e:00:53], ips: [192.0.2.1]}]}\n",
 		"expected IPv6":  "global:\n  lan: {expected: [{macs: [00:00:5e:00:53:01], ips: ['2001:db8::1']}]}\n",
 		"expected name":  "global:\n  lan: {expected: [{macs: [00:00:5e:00:53:01], ips: [gateway]}]}\n",
+		"uplink device": "global:\n  user: a\n  lan: {uplinks: [{switch: ups, port: '1'}]}\n" +
+			"devices:\n  ups: {address: 192.0.2.1, type: ups}\n",
+		"uplink port": "global:\n  user: a\n  lan: {uplinks: [{switch: sw}]}\n" +
+			"devices:\n  sw: {address: 192.0.2.1, type: switch}\n",
 	} {
 		_, err := config.Parse([]byte(text))
 		if err == nil {

@@ -14,6 +14,7 @@ import (
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/device/reach"
+	"github.com/inode64/netbrida/internal/sleep"
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
 )
 
@@ -21,11 +22,13 @@ type functions struct {
 	connect snmpclient.Connect
 	// probe reports whether a host accepts TCP connections on a port; tests replace it.
 	probe func(ctx context.Context, host, port string) bool
-	// own lists the interfaces of this host, and now tells the time; tests replace them.
-	own func() ([]ownInterface, error)
-	now func() time.Time
-	// arp is the ARP table of this host, as /proc/net/arp writes it.
+	// own lists the interfaces of this host, now tells the time and wait pauses; tests replace them.
+	own  func() ([]ownInterface, error)
+	now  func() time.Time
+	wait func(ctx context.Context, wait time.Duration) error
+	// arp is the ARP table of this host, as /proc/net/arp writes it, and sys the root of sysfs.
 	arp string
+	sys string
 	// vendorFiles are the OUI files that name the makers of MAC addresses, the first one present winning.
 	vendorFiles []string
 }
@@ -34,7 +37,7 @@ type functions struct {
 func Specs() []*action.Spec {
 	return (&functions{
 		connect: snmpclient.Open, probe: reach.Probe, arp: "/proc/net/arp", vendorFiles: DefaultVendorFiles(),
-		own: ownInterfaces, now: time.Now,
+		own: ownInterfaces, now: time.Now, wait: sleep.For, sys: "/sys",
 	}).specs()
 }
 
@@ -47,6 +50,7 @@ func (f *functions) specs() []*action.Spec {
 		f.backupSpec(),
 		f.locateSpec(),
 		f.arpAuditSpec(),
+		f.loopAuditSpec(),
 		f.inventorySpec(),
 		f.sadpSpec(),
 		f.sweepSpec(),

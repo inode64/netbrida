@@ -128,6 +128,14 @@ type Global struct {
 type LAN struct {
 	// Expected lists addresses that share or swap MAC addresses on purpose.
 	Expected []Expected `yaml:"expected"`
+	// Uplinks are the switch ports toward this host, where the switches may learn its MAC addresses.
+	Uplinks []Uplink `yaml:"uplinks"`
+}
+
+// Uplink is a port of a configured switch, by its name or number as loop-audit shows it.
+type Uplink struct {
+	Switch string `yaml:"switch"`
+	Port   string `yaml:"port"`
 }
 
 // Expected pairs addresses with the MAC addresses that may hold them, such as a VRRP address and its routers,
@@ -396,6 +404,14 @@ func (c *Config) validate() error {
 		// Printers and NAS are read only by SNMP: they log in nowhere.
 		if c.User(device) == "" && !slices.Contains([]Kind{KindRadio, KindPrinter, KindNAS}, device.Type) {
 			return fmt.Errorf("device %s: %w: no user for the device or in global", name, ErrInvalid)
+		}
+	}
+
+	for _, uplink := range c.Global.LAN.Uplinks {
+		device, err := c.Device(uplink.Switch)
+		if err != nil || device.Type != KindSwitch || uplink.Port == "" {
+			return fmt.Errorf("global: %w: lan uplink %q port %q is not a port of a configured switch", ErrInvalid,
+				uplink.Switch, uplink.Port)
 		}
 	}
 

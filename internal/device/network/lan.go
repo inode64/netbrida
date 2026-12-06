@@ -238,7 +238,8 @@ func severityRank(severity string) int {
 func sortFindings(found []finding) {
 	slices.SortStableFunc(found, func(left, right finding) int {
 		return cmp.Or(severityRank(left.Severity)-severityRank(right.Severity), left.At.Compare(right.At),
-			strings.Compare(left.Kind, right.Kind), addrOrder(left.IP, right.IP), strings.Compare(left.MAC, right.MAC))
+			strings.Compare(left.Kind, right.Kind), addrOrder(left.IP, right.IP), strings.Compare(left.MAC, right.MAC),
+			strings.Compare(left.Where, right.Where))
 	})
 }
 

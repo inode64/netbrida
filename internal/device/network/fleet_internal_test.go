@@ -79,7 +79,7 @@ func fleetAgents() map[string]*snmpfake.Agent {
 	}
 
 	return map[string]*snmpfake.Agent{
-		"192.0.2.20": {Variables: switchVariables},
+		testSwitchAddress: {Variables: switchVariables},
 		"192.0.2.21": {Variables: []snmpclient.Variable{
 			variable(sysUpTime, snmpclient.TagTimeTicks, "30000"),
 			variable(apcBattery, snmpclient.TagInteger, "2"), variable(apcReplace, snmpclient.TagInteger, "2"),
@@ -137,7 +137,7 @@ func runFleet(t *testing.T, args map[string]any) (string, []string, error) {
 	tested := &functions{
 		connect: answering(fleetAgents()),
 		probe:   func(_ context.Context, host, port string) bool { return host == "192.0.2.22" && port == "443" },
-		arp:     "", vendorFiles: nil, own: nil, now: nil,
+		arp:     "", vendorFiles: nil, own: nil, now: nil, wait: nil, sys: "",
 	}
 
 	var (

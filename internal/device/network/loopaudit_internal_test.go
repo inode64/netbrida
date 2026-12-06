@@ -1,0 +1,286 @@
+package network
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/transport/snmpclient/snmpfake"
+)
+
+const loopConfig = `global:
+  user: admin
+  password: Secret123
+  snmp:
+    community: fixture-ro
+devices:
+  sw-a:
+    address: 192.0.2.20
+    type: switch
+  sw-b:
+    address: 192.0.2.25
+    type: switch
+`
+
+// The address of sw-a, and FDB indexes of its forwarding table: VLAN 1 and a MAC address.
+const (
+	testSwitchAddress = "192.0.2.20"
+	fdbPrinter        = dot1qTpFdbPort + ".1.0.0.94.0.83.1"
+	fdbLaptop         = dot1qTpFdbPort + ".1.0.0.94.0.83.2"
+	fdbOwn            = dot1qTpFdbPort + ".1.0.0.94.0.83.254"
+)
+
+// loopSwitchA is a switch with ports gi1, gi2, gi3 and gi24, all up and forwarding, sw-b behind gi24 by
+// LLDP, a printer on gi1, a laptop on gi2 and this host's MAC address learned through gi24; every counter
+// reads 1000.
+func loopSwitchA() *snmpfake.Agent {
+	values := map[string]string{sysUpTime: "1000", stpTopChanges: "3", stpSinceChange: "8640000"}
+
+	for _, port := range []string{"1", "2", "3", "24"} {
+		values[dot1dBasePortIfIndex+"."+port] = port
+		values[ifName+"."+port] = `"gi` + port + `"`
+		values[ifOperStatus+"."+port] = statusUp
+		values[stpPortEnable+"."+port] = "1"
+		values[stpPortState+"."+port] = "5"
+
+		for _, counter := range loopCounters() {
+			values[counter+"."+port] = "1000"
+		}
+	}
+
+	values[lldpRemSysName+".0.24.1"] = `"sw-b"`
+	values[lldpRemPortDesc+".0.24.1"] = `"gi1"`
+	values[fdbPrinter], values[fdbLaptop], values[fdbOwn] = "1", "2", "24"
+
+	return snmpfake.With(values)
+}
+
+func newLoopAudit(t *testing.T) (*audit, *snmpfake.Agent) {
+	t.Helper()
+
+	audit := newAudit(t, loopConfig)
+	agent := loopSwitchA()
+	audit.agents = map[string]*snmpfake.Agent{testSwitchAddress: agent}
+
+	return audit, agent
+}
+
+func TestLoopAuditOfAQuietSwitchFindsNothing(t *testing.T) {
+	t.Parallel()
+
+	audit, agent := newLoopAudit(t)
+	audit.between = func() {
+		agent.Set(sysUpTime, "2000")
+		agent.Set(ifHCInBroadcastPkts+".1", "1010")
+		agent.Set(ifHCOutBroadcastPkts+".1", "1400")
+	}
+
+	output, err := audit.loops(map[string]any{paramStrict: true, paramWarnings: true, "ports": true})
+	if err != nil {
+		t.Fatalf("quiet switch = %v\n%s", err, output)
+	}
+
+	for _, want := range []string{
+		"no answer from sw-b",
+		"sw-a    gi1   up     forwarding  1.0         40.0         0.0         0.0          -",
+		"sw-a    gi24  up     forwarding  0.0         0.0          0.0         0.0          sw-b gi1",
+		"no finding\n0 alerts, 0 warnings",
+	} {
+		if !strings.Contains(output, want) {
+			t.Errorf("missing %q in\n%s", want, output)
+		}
+	}
+}
+
+// During the interval gi1 sends back almost every broadcast it gets, gi2 floods, the laptop moves from gi2
+// to gi3 and the spanning tree changes; gi24 is as busy as gi1, but toward a switch.
+func TestLoopAuditFindsAReflectionAStormAndAFlap(t *testing.T) {
+	t.Parallel()
+
+	audit, agent := newLoopAudit(t)
+	audit.between = func() {
+		agent.Set(sysUpTime, "2000")
+		agent.Set(ifHCInBroadcastPkts+".1", "1260")
+		agent.Set(ifHCOutBroadcastPkts+".1", "1270")
+		agent.Set(ifHCInBroadcastPkts+".2", "7000")
+		agent.Set(ifHCInBroadcastPkts+".24", "1260")
+		agent.Set(ifHCOutBroadcastPkts+".24", "1270")
+		agent.Set(fdbLaptop, "3")
+		agent.Set(stpTopChanges, "4")
+	}
+
+	output, err := audit.loops(map[string]any{paramStrict: true})
+
+	for _, want := range []string{
+		"alert     reflection  -   -                  -         -          sw-a gi1",
+		"26.0 broadcasts/s in, 27.0 out",
+		"alert     storm       -   -                  -         -          sw-a gi2",
+		"alert     mac-flap    -   00:00:5e:00:53:02  -         -          sw-a gi3",
+		"was on gi2 a moment before",
+		"alert     topology    -   -                  -         -          sw-a",
+		"4 alerts, 0 warnings",
+	} {
+		if !strings.Contains(output, want) {
+			t.Errorf("missing %q in\n%s", want, output)
+		}
+	}
+
+	if strings.Contains(output, "sw-a gi24") || !errors.Is(err, action.ErrFindings) {
+		t.Errorf("loop-audit = %v; gi24 has a neighbor\n%s", err, output)
+	}
+}
+
+// STP is off on gi1, broken on gi3 and blocking on gi24; gi2 is down, so its state is no news. The tree
+// changed five minutes ago.
+func TestLoopAuditReadsTheSpanningTree(t *testing.T) {
+	t.Parallel()
+
+	audit, agent := newLoopAudit(t)
+	agent.Set(stpPortEnable+".1", stpPortDisabled)
+	agent.Set(stpPortState+".1", stpDisabled)
+	agent.Set(ifOperStatus+".2", "2")
+	agent.Set(stpPortState+".2", stpDisabled)
+	agent.Set(stpPortState+".3", stpBroken)
+	agent.Set(stpPortState+".24", stpBlocking)
+	agent.Set(stpSinceChange, "30000")
+
+	output, err := audit.loops(map[string]any{paramStrict: true})
+
+	for _, want := range []string{
+		"alert     stp-broken    -   -    -         -          sw-a gi3",
+		"warning   stp-off       -   -    -         -          sw-a",
+		"STP off on 1 of 3 ports that are up: nothing stops a loop",
+		"warning   topology      -   -    -         -          sw-a",
+		"the spanning tree changed 5m0s ago (3 changes since the switch started)",
+		"info      stp-blocking  -   -    -         -          sw-a gi24",
+	} {
+		if !strings.Contains(output, want) {
+			t.Errorf("missing %q in\n%s", want, output)
+		}
+	}
+
+	if !errors.Is(err, action.ErrFindings) || !strings.Contains(err.Error(), "1 alerts") {
+		t.Errorf("strict error = %v; want the broken port only", err)
+	}
+}
+
+// This host's MAC address is first learned on gi3, its way to this host; on gi2 later it is a loop or
+// someone using it, unless the configuration names gi2 an uplink.
+func TestLoopAuditKnowsTheWayTowardThisHost(t *testing.T) {
+	t.Parallel()
+
+	audit, agent := newLoopAudit(t)
+	agent.Set(fdbOwn, "3")
+
+	output, err := audit.loops(nil)
+	if err != nil || !strings.Contains(output, "no finding") {
+		t.Fatalf("baseline = %v\n%s", err, output)
+	}
+
+	agent.Set(fdbOwn, "2")
+
+	output, err = audit.loops(map[string]any{paramStrict: true})
+	if !errors.Is(err, action.ErrFindings) ||
+		!strings.Contains(output, "alert     own-mac  -   00:00:5e:00:53:fe  -         -          sw-a gi2") {
+		t.Fatalf("own MAC address elsewhere = %v\n%s", err, output)
+	}
+
+	audit.cfg.Global.LAN.Uplinks = []config.Uplink{{Switch: testSwitchA, Port: "gi2"}}
+
+	output, err = audit.loops(map[string]any{paramStrict: true})
+	if err != nil || !strings.Contains(output, "no finding") {
+		t.Fatalf("uplink of the configuration = %v\n%s", err, output)
+	}
+}
+
+// The first run finds this host's MAC address on gi3 and then on gi2: neither is the way toward this host,
+// on that run or later.
+func TestLoopAuditTakesNoWayFromAFirstRunOnSeveralPorts(t *testing.T) {
+	t.Parallel()
+
+	audit, agent := newLoopAudit(t)
+	agent.Set(fdbOwn, "3")
+
+	audit.between = func() { agent.Set(fdbOwn, "2") }
+
+	output, err := audit.loops(nil)
+	if err != nil || strings.Count(output, "own-mac") != 2 {
+		t.Fatalf("first run = %v\n%s", err, output)
+	}
+
+	audit.between = func() {}
+
+	output, err = audit.loops(map[string]any{paramStrict: true})
+	if !errors.Is(err, action.ErrFindings) || strings.Count(output, "own-mac") != 1 ||
+		!strings.Contains(output, "00:00:5e:00:53:fe  -         -          sw-a gi2") {
+		t.Fatalf("later run = %v\n%s", err, output)
+	}
+}
+
+func TestLoopAuditWarnsOfABridgeOfThisHostWithoutSTP(t *testing.T) {
+	t.Parallel()
+
+	audit, _ := newLoopAudit(t)
+
+	for file, text := range map[string]string{
+		"class/net/br0/bridge/stp_state": "0\n", "class/net/br0/brif/eth0": "", "class/net/br0/brif/eth1": "",
+		"class/net/br1/bridge/stp_state": "1\n", "class/net/br1/brif/eth2": "", "class/net/br1/brif/eth3": "",
+		"class/net/br2/bridge/stp_state": "0\n", "class/net/br2/brif/eth4": "",
+		"class/net/eth0/mtu": "1500\n",
+	} {
+		name := filepath.Join(audit.sys, file)
+
+		err := os.MkdirAll(filepath.Dir(name), 0o700)
+		if err == nil {
+			err = os.WriteFile(name, []byte(text), 0o600)
+		}
+
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	output, err := audit.loops(map[string]any{paramStrict: true, paramWarnings: true})
+	if !errors.Is(err, action.ErrFindings) || strings.Count(output, "host-bridge") != 1 ||
+		!strings.Contains(output, "STP off on a bridge of eth0, eth1") {
+		t.Fatalf("host bridges = %v\n%s", err, output)
+	}
+}
+
+func TestLoopAuditNotesWhatItCannotMeasure(t *testing.T) {
+	t.Parallel()
+
+	audit, agent := newLoopAudit(t)
+	agent.Set(fdbPrinter, "0")
+	agent.Set(fdbLaptop, "0")
+	agent.Set(fdbOwn, "0")
+
+	audit.between = func() {
+		agent.Set(sysUpTime, "10")
+		agent.Set(ifHCInBroadcastPkts+".2", "90000")
+	}
+
+	output, err := audit.loops(map[string]any{paramStrict: true})
+	if err != nil || !strings.Contains(output, "sw-a: the agent restarted during the interval") ||
+		!strings.Contains(output, "sw-a: no forwarding table by SNMP: MAC flapping not checked") {
+		t.Fatalf("unmeasured = %v\n%s", err, output)
+	}
+
+	audit.agents = map[string]*snmpfake.Agent{}
+
+	_, err = audit.loops(nil)
+	if !errors.Is(err, errNoAnswer) {
+		t.Errorf("no switch answering error = %v; want errNoAnswer", err)
+	}
+
+	for _, args := range []map[string]any{{paramInterval: "0s"}, {paramStorm: 0}, {paramReflected: mostRate + 1}} {
+		_, err = audit.loops(args)
+		if !errors.Is(err, action.ErrArguments) {
+			t.Errorf("loop-audit %v error = %v; want ErrArguments", args, err)
+		}
+	}
+}

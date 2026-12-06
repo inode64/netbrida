@@ -72,7 +72,8 @@ devices:
   route to each device), the `backups` directory, the `state` directory of the LAN audits (default
   `/var/lib/netbrida/state`), the SNMP `community` (or `community_file`), the `management` addresses
   allowed after hardening, and under `lan` what the LAN audits take as normal: `expected` lists the
-  `macs` that may hold some `ips` (addresses or prefixes).
+  `macs` that may hold some `ips` (addresses or prefixes), and `uplinks` the `switch` and `port` toward
+  this host.
 - **`devices`** has one entry per device: `address`, `type` (`switch`, `ups`, `bmc`, `radio`,
   `camera`, `printer` or `nas`), optional `family` (switches are recognized from their login page when it
   is missing; a `camera` needs it, `dahua`, `hikvision` or `reolink`, and so does a `nas`, `synology` or
@@ -138,6 +139,7 @@ netbrida net check                       # web, console and SNMP logins of every
 netbrida net locate --mac 00:00:5e:00:53:01   # switch port of a MAC, and LLDP neighbors
 netbrida net locate --ip 192.0.2.80      # the same for an IP address, through the ARP tables
 netbrida net arp-audit --strict          # ARP spoofing and changed addresses since the last run
+netbrida net loop-audit --ports          # broadcast storms, loops and spanning tree of the switches
 netbrida net inventory --tag rack-1      # model, serial, firmware and latest backup
 netbrida net clock --type switch --max-drift 5s
 netbrida net fleet --json --strict       # exit status 3 when the summary finds a problem
@@ -432,8 +434,8 @@ multicast, `snmp-sweep` and `snmp-walk` read SNMP agents with the configured com
 reading and writing only in the backups directory.
 
 `--devices`, `--tag` and `--type` select the devices of `fleet`, `check`, `clock`, `time-sync`, `backup`
-and `inventory`, and `--devices` and `--tag` the switches of `locate` and `arp-audit`: a device must carry
-every tag given. Through MCP they take only the devices the client
+and `inventory`, and `--devices` and `--tag` the switches of `locate`, `arp-audit` and `loop-audit`: a
+device must carry every tag given. Through MCP they take only the devices the client
 may read.
 
 `fleet` summarizes the configured devices in one line each without logging in to any: whether they
@@ -502,6 +504,27 @@ a radio that answers ARP for the hosts behind it. From this host it sees ARP spo
 host, which a man in the middle between the LAN and its router needs, but not poisoning between two other
 hosts, whose frames never reach it. Without switches, or without a community, it reads only this host's
 table.
+
+`loop-audit` looks for network loops by SNMP, read only: it never turns on the spanning tree or the loop
+detection of a switch, which changes the topology and is left to you. It reads every switch you may read
+twice, `--interval` apart (10s by default, 1s to 5m), and reports:
+
+- alerts: a port taking `--storm` broadcasts a second or more (500 by default); a port without an LLDP
+  neighbor that sends back nearly as many broadcasts as it receives, at least `--reflection` a second (10
+  by default), which is what a loop behind an access port looks like; a MAC address on two ports in the
+  interval (`mac-flap`); a MAC address of this host learned on a port that is not the way toward it
+  (`own-mac`); a change of the spanning tree during the interval; and a broken STP port;
+- warnings: STP off on the ports that are up (a port whose link is down reads disabled anyway), a change
+  of the spanning tree within `--recent`, and a bridge of this host with STP off and two ports or more;
+- info: the ports STP blocks, where a loop would be.
+
+The way toward this host is a port with an LLDP neighbor, a port of `global.lan.uplinks`, or else the port
+where the first run found its MAC address, which the state keeps. A first run that finds it on several
+ports, as a loop would, keeps none: each of them is then an alert until `global.lan.uplinks` names the
+right one. `--ports` lists every bridge port with its state, STP and broadcasts and multicasts a
+second in and out. A switch that gives no forwarding table by SNMP, such as the TP-Link TL-SG5428, gets
+no MAC flapping check, which the notes tell. The rates are a sample of a few seconds: a loop that comes and
+goes may fall between two runs. MSTP instances and the loop detection MIBs of each maker are not read.
 
 These functions have been tested against real devices, read-only unless the table says otherwise (the
 switch functions that changed a real device follow it). The rest have only been tested against simulated

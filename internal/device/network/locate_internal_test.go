@@ -51,7 +51,7 @@ func locateAgents() map[string]*snmpfake.Agent {
 	text := snmpclient.TagString
 
 	return map[string]*snmpfake.Agent{
-		"192.0.2.20": {Variables: []snmpclient.Variable{
+		testSwitchAddress: {Variables: []snmpclient.Variable{
 			variable(dot1dBasePortIfIndex+".1", snmpclient.TagInteger, "1"),
 			variable(dot1dBasePortIfIndex+".24", snmpclient.TagInteger, "24"),
 			variable(ifName+".1", text, "gi1"),
@@ -140,6 +140,8 @@ func runLocate(t *testing.T, args map[string]any) (string, error) {
 		vendorFiles: []string{filepath.Join(t.TempDir(), "missing"), oui},
 		own:         nil,
 		now:         nil,
+		wait:        nil,
+		sys:         "",
 	}
 
 	catalog, err := action.NewCatalog(nil, functions.specs())

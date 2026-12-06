@@ -66,5 +66,6 @@ const (
 	paramStrict  = "strict"
 	headDevice   = "DEVICE"
 	headMAC      = "MAC"
+	headState    = "STATE"
 	headType     = "TYPE"
 )

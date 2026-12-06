@@ -67,7 +67,9 @@ func TestMergeKeepsThisHostAndPrunesTheOld(t *testing.T) {
 	t.Parallel()
 
 	start := time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC)
-	state := lanState{Updated: time.Time{}, Pairs: []pair{}, Events: []finding{}, Version: stateVersion}
+	state := lanState{
+		Updated: time.Time{}, Pairs: []pair{}, Events: []finding{}, OwnPorts: []ownPort{}, Version: stateVersion,
+	}
 
 	// The address of this host from its own MAC address is no station and no finding; from another it is.
 	found := state.merge([]observation{
@@ -94,7 +96,9 @@ func TestPruneKeepsTheNewestWithinTheCaps(t *testing.T) {
 	t.Parallel()
 
 	start := time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC)
-	state := lanState{Updated: start, Pairs: []pair{}, Events: []finding{}, Version: stateVersion}
+	state := lanState{
+		Updated: start, Pairs: []pair{}, Events: []finding{}, OwnPorts: []ownPort{}, Version: stateVersion,
+	}
 
 	for index := range mostPairs + 2 {
 		at := start.Add(time.Duration(index) * time.Second)
