@@ -3,8 +3,6 @@ package config
 import (
 	"bytes"
 	"fmt"
-	"os"
-	"path/filepath"
 	"time"
 
 	"go.yaml.in/yaml/v3"
@@ -73,12 +71,12 @@ func SetDevicePasswordFile(path, device, file string) error {
 		return fmt.Errorf("updated %s would be invalid: %w", path, err)
 	}
 
-	err = writePrivate(path+"."+time.Now().Format("20060102-150405.000000000"), data)
+	err = filelock.Replace(path+"."+time.Now().Format("20060102-150405.000000000"), data)
 	if err != nil {
 		return err
 	}
 
-	return writePrivate(path, out.Bytes())
+	return filelock.Replace(path, out.Bytes())
 }
 
 func mappingValue(node *yaml.Node, key string) *yaml.Node {
@@ -120,36 +118,4 @@ func scalar(value string) *yaml.Node {
 	node.Kind, node.Tag, node.Value = yaml.ScalarNode, stringTag, value
 
 	return node
-}
-
-// writePrivate replaces path atomically with an owner-only file.
-func writePrivate(path string, data []byte) error {
-	temp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
-	if err != nil {
-		return fmt.Errorf("create a file next to %s: %w", path, err)
-	}
-
-	name := temp.Name()
-
-	_, err = temp.Write(data)
-	if err == nil {
-		err = temp.Sync()
-	}
-
-	closeErr := temp.Close()
-	if err == nil {
-		err = closeErr
-	}
-
-	if err == nil {
-		err = os.Rename(name, path)
-	}
-
-	if err != nil {
-		_ = os.Remove(name) //nolint:errcheck // Best-effort cleanup; err already reports the failure.
-
-		return fmt.Errorf("write %s: %w", path, err)
-	}
-
-	return nil
 }
