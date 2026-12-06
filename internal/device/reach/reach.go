@@ -21,6 +21,9 @@ const (
 // ErrTimeout reports a device that did not change state in time.
 var ErrTimeout = errors.New("device did not change state in time")
 
+// ErrNotDown reports a device that did not leave the network in time, as one that ignored a reboot order.
+var ErrNotDown = errors.New("did not reboot")
+
 // ErrNotBack reports a device that left the network and did not come back in time.
 var ErrNotBack = errors.New("did not come back")
 
@@ -38,7 +41,7 @@ func Bounce(ctx context.Context, req *action.Request, port string, downLimit, up
 
 	gone, err := Down(ctx, host, port, downLimit)
 	if err != nil {
-		return fmt.Errorf("%s did not reboot: %w", req.Name, err)
+		return fmt.Errorf("%s %w: %w", req.Name, ErrNotDown, err)
 	}
 
 	req.Printf("%s: off the network after %s; waiting for it to come back (up to %s)", req.Name,

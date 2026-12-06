@@ -611,7 +611,7 @@ func firmware(ctx context.Context, req *action.Request) error {
 
 	// The first reboot order after changing the boot image did nothing on a DGS-1210-28P.
 	err = waitBack(ctx, req, 2*time.Minute) //nolint:mnd // See above.
-	if errors.Is(err, reach.ErrTimeout) {
+	if errors.Is(err, reach.ErrNotDown) {
 		return fmt.Errorf("%w; the boot image is already the new one: run reboot again", err)
 	}
 
