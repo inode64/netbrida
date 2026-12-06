@@ -326,3 +326,54 @@ func TestUnorderedWalkRefusesCyclesAndPreservesOrderedChecks(t *testing.T) {
 		t.Fatal("ordinary walks must still reject non-increasing OIDs")
 	}
 }
+
+// sleepyTable stands for a TP-Link SG2210MP 4.20 that sat idle: the first walk of its forwarding table gets
+// the last row only; the walks after it get every row.
+type sleepyTable struct {
+	rows  []snmpclient.Variable
+	walks int
+}
+
+func (*sleepyTable) Get(context.Context, ...string) ([]snmpclient.Variable, error) { return nil, nil }
+
+func (s *sleepyTable) Walk(_ context.Context, _ string, _ bool, each func(snmpclient.Variable) error) error {
+	s.walks++
+
+	rows := s.rows
+	if s.walks == 1 {
+		rows = rows[len(rows)-1:]
+	}
+
+	for _, row := range rows {
+		err := each(row)
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func TestRefreshedWalksAfterAskingOnce(t *testing.T) {
+	t.Parallel()
+
+	const root = ".1.3.6.1.2.1.17.7.1.2.2.1.2"
+
+	agent := &sleepyTable{rows: []snmpclient.Variable{
+		{OID: root[1:] + ".1.0.0.94.0.83.1", Type: snmpclient.TagInteger, Value: "1"},
+		{OID: root[1:] + ".1.0.0.94.0.83.2", Type: snmpclient.TagInteger, Value: "2"},
+		{OID: root[1:] + ".1.0.0.94.0.83.3", Type: snmpclient.TagInteger, Value: "9"},
+	}, walks: 0}
+
+	var seen []string
+
+	err := snmpclient.Refreshed(agent).Walk(t.Context(), root, false, func(variable snmpclient.Variable) error {
+		seen = append(seen, variable.Value)
+
+		return nil
+	})
+	if err != nil || !slices.Equal(seen, []string{"1", "2", "9"}) || agent.walks != 2 {
+		t.Fatalf("refreshed walk = %q, %v after %d walks; want every row after a first request", seen, err,
+			agent.walks)
+	}
+}

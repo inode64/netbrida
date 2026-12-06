@@ -294,7 +294,7 @@ func forwarding(ctx context.Context, client snmpclient.Agent) ([]sighting, error
 	var macs []sighting
 
 	for _, root := range []string{dot1qTpFdbPort, dot1dTpFdbPort} {
-		ports, err := column(ctx, client, root)
+		ports, err := column(ctx, snmpclient.Refreshed(client), root)
 		if err != nil {
 			return nil, err
 		}

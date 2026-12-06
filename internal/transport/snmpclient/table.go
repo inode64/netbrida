@@ -3,6 +3,7 @@ package snmpclient
 import (
 	"cmp"
 	"context"
+	"errors"
 	"slices"
 	"strings"
 )
@@ -103,4 +104,24 @@ type unorderedWalker struct{ client *Client }
 
 func (w unorderedWalker) Walk(ctx context.Context, root string, _ bool, each func(Variable) error) error {
 	return w.client.walk(ctx, root, false, true, each)
+}
+
+// Refreshed is agent with walks that first ask for one object of the subtree. Some agents fill a table, such as
+// the forwarding table, when asked: a TP-Link SG2210MP 4.20 that sat idle for a minute answers that first
+// request with its last row only, which ends the walk there, and the whole table right after.
+//
+//nolint:ireturn // It stands for the agent it wraps.
+func Refreshed(agent Agent) Agent { return refreshed{Agent: agent} }
+
+type refreshed struct{ Agent }
+
+var errAsked = errors.New("asked once")
+
+func (r refreshed) Walk(ctx context.Context, root string, bulk bool, each func(Variable) error) error {
+	err := r.Agent.Walk(ctx, root, false, func(Variable) error { return errAsked })
+	if err != nil && !errors.Is(err, errAsked) {
+		return err
+	}
+
+	return r.Agent.Walk(ctx, root, bulk, each)
 }

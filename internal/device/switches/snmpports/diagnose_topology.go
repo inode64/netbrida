@@ -56,7 +56,7 @@ func diagnoseMACs(ctx context.Context, req *action.Request, client snmpclient.Ag
 	}
 
 	for _, root := range []string{dot1qFdbPort, dot1dFdbPort} {
-		entries, walkErr := walk(ctx, client, root)
+		entries, walkErr := walk(ctx, snmpclient.Refreshed(client), root)
 		if walkErr != nil {
 			return walkErr
 		}
