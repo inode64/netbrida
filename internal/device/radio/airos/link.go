@@ -22,6 +22,8 @@ type linkField struct {
 	label string
 	unit  string
 	keys  []string
+	// tenths marks a value mca-status gives in tenths, as the CCQ, which the web shows divided by ten.
+	tenths bool
 }
 
 // Labels and keys margin reads too.
@@ -36,17 +38,17 @@ func noiseKeys() []string { return []string{"noise", "noisef", "noiseFloor", "wl
 
 func linkFields() []linkField {
 	return []linkField{
-		{label: "mode", unit: "", keys: []string{"wlanOpmode"}},
-		{label: "ESSID", unit: "", keys: []string{"essid"}},
-		{label: "frequency", unit: "MHz", keys: []string{"freq", "wlanFrequency", "centerFreq"}},
-		{label: "channel width", unit: "MHz", keys: []string{"chanbw", "chwidth", "wlanChanbw"}},
-		{label: labelSignal, unit: "dBm", keys: signalKeys()},
-		{label: "RSSI", unit: "", keys: []string{"rssi"}},
-		{label: labelNoise, unit: "dBm", keys: noiseKeys()},
-		{label: "CCQ", unit: "%", keys: []string{"ccq", "wlanCcq"}},
-		{label: "TX rate", unit: "Mbit/s", keys: []string{"wlanTxRate"}},
-		{label: "RX rate", unit: "Mbit/s", keys: []string{"wlanRxRate"}},
-		{label: "stations", unit: "", keys: []string{"wlanConnections"}},
+		{label: "mode", unit: "", keys: []string{"wlanOpmode"}, tenths: false},
+		{label: "ESSID", unit: "", keys: []string{"essid"}, tenths: false},
+		{label: "frequency", unit: "MHz", keys: []string{"freq", "wlanFrequency", "centerFreq"}, tenths: false},
+		{label: "channel width", unit: "MHz", keys: []string{"chanbw", "chwidth", "wlanChanbw"}, tenths: false},
+		{label: labelSignal, unit: "dBm", keys: signalKeys(), tenths: false},
+		{label: "RSSI", unit: "", keys: []string{"rssi"}, tenths: false},
+		{label: labelNoise, unit: "dBm", keys: noiseKeys(), tenths: false},
+		{label: "CCQ", unit: "%", keys: []string{"ccq", "wlanCcq"}, tenths: true},
+		{label: "TX rate", unit: "Mbit/s", keys: []string{"wlanTxRate"}, tenths: false},
+		{label: "RX rate", unit: "Mbit/s", keys: []string{"wlanRxRate"}, tenths: false},
+		{label: "stations", unit: "", keys: []string{"wlanConnections"}, tenths: false},
 	}
 }
 
@@ -80,6 +82,11 @@ func (h *host) link(ctx context.Context) error {
 	for _, field := range linkFields() {
 		value := pick(values, field.keys)
 		found = found || value != "" && slices.Contains(wireless(), field.label)
+
+		if field.tenths {
+			value = fromTenths(value)
+		}
+
 		rows = append(rows, []string{field.label, withUnit(value, field.unit)})
 
 		if field.label == labelNoise {
@@ -153,6 +160,22 @@ func withUnit(value, unit string) string {
 	}
 
 	return value + " " + unit
+}
+
+// fromTenths divides a whole number of tenths by ten, with a decimal only when it has one, as the airOS web
+// writes the CCQ: 748 is 74.8 and 640 is 64. Anything else stays as it is.
+func fromTenths(value string) string {
+	number, err := strconv.Atoi(value)
+	if err != nil {
+		return value
+	}
+
+	const perUnit = 10
+	if number%perUnit == 0 {
+		return strconv.Itoa(number / perUnit)
+	}
+
+	return strconv.FormatFloat(float64(number)/perUnit, 'f', 1, 64)
 }
 
 // margin is the signal above the noise floor, in dB, when mca-status gives both as numbers.

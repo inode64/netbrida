@@ -45,6 +45,17 @@ func TestLinkReadsMCAStatus(t *testing.T) {
 	}
 }
 
+// mca-status gives the CCQ in tenths of a percent: the web of an XW 6.3 radio shows ccq=748 as 74.8 %.
+func TestLinkShowsTheCCQInPercent(t *testing.T) {
+	t.Parallel()
+
+	for value, want := range map[string]string{"748": "74.8", "640": "64", "1000": "100", "-": "-", "": ""} {
+		if got := fromTenths(value); got != want {
+			t.Errorf("fromTenths(%q) = %q; want %q", value, got, want)
+		}
+	}
+}
+
 func TestCheckLogsInBySSH(t *testing.T) {
 	t.Parallel()
 
