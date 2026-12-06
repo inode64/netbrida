@@ -102,6 +102,24 @@ func ReadUnorderedTable(ctx context.Context, walker Walker, entry string) (Table
 
 type unorderedWalker struct{ client *Client }
 
+// Unordered is agent with walks that take indexes out of lexicographic order, as ReadUnorderedTable does, for
+// agents such as a TP-Link SG3428 that walks its forwarding table out of order now and then.
+//
+//nolint:ireturn // It stands for the agent it wraps.
+func Unordered(agent Agent) Agent {
+	if client, ok := agent.(*Client); ok {
+		return unorderedAgent{Client: client}
+	}
+
+	return agent
+}
+
+type unorderedAgent struct{ *Client }
+
+func (u unorderedAgent) Walk(ctx context.Context, root string, _ bool, each func(Variable) error) error {
+	return u.walk(ctx, root, false, true, each)
+}
+
 func (w unorderedWalker) Walk(ctx context.Context, root string, _ bool, each func(Variable) error) error {
 	return w.client.walk(ctx, root, false, true, each)
 }

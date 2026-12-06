@@ -298,6 +298,41 @@ func TestOutOfOrderLLDPTable(t *testing.T) {
 	}
 }
 
+// A forwarding table walked out of order, as a TP-Link SG3428 does now and then, through the wrappers the
+// network functions put around the client.
+func TestUnorderedAgentTakesAForwardingTableOutOfOrder(t *testing.T) {
+	t.Parallel()
+
+	const root = ".1.3.6.1.2.1.17.7.1.2.2.1.2"
+
+	values := []gosnmp.SnmpPDU{
+		{Name: root + ".1.64.141.92.214.14.4", Type: gosnmp.Integer, Value: 9},
+		{Name: root + ".1.12.196.122.157.24.129", Type: gosnmp.Integer, Value: 5},
+	}
+	port := agentWith(t, func(request *gosnmp.SnmpPacket) []gosnmp.SnmpPDU {
+		switch request.Variables[0].Name {
+		case root:
+			return values[:1]
+		case values[0].Name:
+			return values[1:]
+		default:
+			return []gosnmp.SnmpPDU{{Name: request.Variables[0].Name, Type: gosnmp.EndOfMibView, Value: nil}}
+		}
+	})
+
+	var seen []string
+
+	err := snmpclient.Refreshed(snmpclient.Unordered(dial(port, community))).Walk(t.Context(), root, false,
+		func(variable snmpclient.Variable) error {
+			seen = append(seen, variable.Value)
+
+			return nil
+		})
+	if err != nil || !slices.Equal(seen, []string{"9", "5"}) {
+		t.Fatalf("unordered walk = %v, %v", seen, err)
+	}
+}
+
 func TestUnorderedWalkRefusesCyclesAndPreservesOrderedChecks(t *testing.T) {
 	t.Parallel()
 

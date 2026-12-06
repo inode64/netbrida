@@ -289,12 +289,13 @@ func bridgeInterfaces(bases, names map[string]string) map[int]int {
 }
 
 // forwarding reads the forwarding table of Q-BRIDGE-MIB, with the VLAN (the filtering database) of each
-// address, else that of BRIDGE-MIB, which switches without VLAN learning keep.
+// address, else that of BRIDGE-MIB, which switches without VLAN learning keep. Some agents give it out of
+// order now and then, so the walk takes that.
 func forwarding(ctx context.Context, client snmpclient.Agent) ([]sighting, error) {
 	var macs []sighting
 
 	for _, root := range []string{dot1qTpFdbPort, dot1dTpFdbPort} {
-		ports, err := column(ctx, snmpclient.Refreshed(client), root)
+		ports, err := column(ctx, snmpclient.Refreshed(snmpclient.Unordered(client)), root)
 		if err != nil {
 			return nil, err
 		}
