@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"maps"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -313,5 +314,39 @@ func TestLocateCountsAddressesNotEntries(t *testing.T) {
 
 	if !strings.Contains(out.String(), testSwitchA+" (1 addresses)") {
 		t.Errorf("neighbors = %q; want 1 address on %s", out.String(), testSwitchA)
+	}
+}
+
+// A TP-Link SG3428 gives its bridge ports by ifIndex and its Q-BRIDGE table by port; a switch whose port 3
+// is a bridge port keeps the numbers it gives.
+func TestForwardingTakesThePortsOfAnSG3428(t *testing.T) {
+	t.Parallel()
+
+	agent := snmpfake.With(map[string]string{
+		dot1qTpFdbPort + ".1.0.0.94.0.83.1": "3", dot1qTpFdbPort + ".1.0.0.94.0.83.2": "32769",
+		dot1qTpFdbPort + ".1.0.0.94.0.83.3": "7",
+	})
+
+	for _, test := range []struct {
+		interfaces map[int]int
+		want       int
+	}{
+		{interfaces: map[int]int{49155: 49155, 32769: 32769, 3: 3}, want: 3},
+		{interfaces: map[int]int{49155: 49155, 32769: 32769}, want: 49155},
+	} {
+		macs, err := forwarding(t.Context(), agent, test.interfaces)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		got := map[string]int{}
+		for _, seen := range macs {
+			got[seen.mac] = seen.port
+		}
+
+		want := map[string]int{"00:00:5e:00:53:01": test.want, "00:00:5e:00:53:02": 32769, "00:00:5e:00:53:03": 7}
+		if !maps.Equal(got, want) {
+			t.Errorf("ports with bridge ports %v = %v; want %v", test.interfaces, got, want)
+		}
 	}
 }

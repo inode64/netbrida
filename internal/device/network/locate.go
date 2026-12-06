@@ -246,7 +246,7 @@ func readBridge(ctx context.Context, client snmpclient.Agent, addr netip.Addr) b
 		result.ports[port] = cmp.Or(names[strconv.Itoa(ifIndex)], "port "+strconv.Itoa(port))
 	}
 
-	result.macs, result.err = forwarding(ctx, client)
+	result.macs, result.err = forwarding(ctx, client, result.interfaces)
 	if result.err == nil {
 		result.neighbors = neighbors(ctx, client)
 	}
@@ -291,7 +291,7 @@ func bridgeInterfaces(bases, names map[string]string) map[int]int {
 // forwarding reads the forwarding table of Q-BRIDGE-MIB, with the VLAN (the filtering database) of each
 // address, else that of BRIDGE-MIB, which switches without VLAN learning keep. Some agents give it out of
 // order now and then, so the walk takes that.
-func forwarding(ctx context.Context, client snmpclient.Agent) ([]sighting, error) {
+func forwarding(ctx context.Context, client snmpclient.Agent, interfaces map[int]int) ([]sighting, error) {
 	var macs []sighting
 
 	for _, root := range []string{dot1qTpFdbPort, dot1dTpFdbPort} {
@@ -311,10 +311,9 @@ func forwarding(ctx context.Context, client snmpclient.Agent) ([]sighting, error
 
 			mac, ok := macOf(parts[len(parts)-macOctets:])
 			if ok {
-				macs = append(
-					macs,
-					sighting{mac: mac, vlan: strings.Join(parts[:len(parts)-macOctets], "."), port: port},
-				)
+				macs = append(macs, sighting{
+					mac: mac, vlan: strings.Join(parts[:len(parts)-macOctets], "."), port: bridgePort(interfaces, port),
+				})
 			}
 		}
 
@@ -324,6 +323,19 @@ func forwarding(ctx context.Context, client snmpclient.Agent) ([]sighting, error
 	}
 
 	return macs, nil
+}
+
+// bridgePort is the bridge port a forwarding table names. A TP-Link SG3428 numbers its bridge ports by their
+// ifIndex, the port plus 49152, and its Q-BRIDGE table by the port alone.
+func bridgePort(interfaces map[int]int, port int) int {
+	_, known := interfaces[port]
+	_, shifted := interfaces[port+jetstreamBridgeIfIndex]
+
+	if !known && shifted {
+		return port + jetstreamBridgeIfIndex
+	}
+
+	return port
 }
 
 // macOf writes the six decimal sub-identifiers of an index as a MAC address.

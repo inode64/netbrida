@@ -266,7 +266,8 @@ func (f *functions) readLoops(ctx context.Context, req *action.Request, interval
 	forEach(ctx, len(switches), workers, func(index int) {
 		if read[index].found.err == nil {
 			read[index].second = f.sample(ctx, clients[index], read[index].found.interfaces)
-			read[index].later, _ = forwarding(ctx, clients[index]) //nolint:errcheck // A note tells it is missing.
+			//nolint:errcheck // A note tells it is missing.
+			read[index].later, _ = forwarding(ctx, clients[index], read[index].found.interfaces)
 		}
 	})
 
