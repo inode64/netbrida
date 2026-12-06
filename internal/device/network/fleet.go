@@ -416,7 +416,8 @@ func described(ctx context.Context, client snmpclient.Agent, numbers []int) []st
 
 		values := map[string]string{}
 		for _, variable := range variables {
-			values["."+variable.OID] = strings.TrimSpace(variable.Display())
+			// Text and not Display: a description with an accent comes in hexadecimal.
+			values["."+variable.OID] = strings.TrimSpace(variable.Text())
 		}
 
 		for _, number := range chunk {

@@ -3,6 +3,7 @@ package network
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"net/netip"
 	"os"
@@ -60,7 +61,8 @@ func locateAgents() map[string]*snmpfake.Agent {
 				"1",
 			),
 			variable(ifHighSpeed+".1", snmpclient.TagGauge32, "1000"),
-			variable(ifAlias+".1", text, "printer hall"),
+			// An agent sends text with an accent in hexadecimal.
+			variable(ifAlias+".1", snmpclient.TagHexString, hex.EncodeToString([]byte("printer café"))),
 			variable(dot1qTpFdbPort+".10.0.0.94.0.83.1", snmpclient.TagInteger, "1"),
 			variable(dot1qTpFdbPort+".10.0.0.94.0.83.2", snmpclient.TagInteger, "24"),
 			variable(dot1qTpFdbPort+".10.0.0.94.0.83.3", snmpclient.TagInteger, "24"),
@@ -68,7 +70,7 @@ func locateAgents() map[string]*snmpfake.Agent {
 			variable(lldpRemSysName+".0.24.1", text, "sw-b"),
 			variable(lldpRemPortDesc+".0.24.1", text, "gi1"),
 			// The device itself speaks LLDP on port 1.
-			variable(lldpRemSysName+".0.1.2", text, "printer"),
+			variable(lldpRemSysName+".0.1.2", snmpclient.TagHexString, hex.EncodeToString([]byte("printer-café"))),
 			variable(lldpRemPortID+".0.1.2", text, "eth0"),
 			variable(lldpRemChassisID+".0.1.2", snmpclient.TagHexString, "00005e005301"),
 		}},
@@ -155,7 +157,7 @@ func runLocate(t *testing.T, args map[string]any) (string, error) {
 const locateHeader = "MAC                VENDOR                  SWITCH  PORT  STATE  VLAN  DESCRIPTION   NOTE\n"
 
 func locateNeighbors() string {
-	return "neighbors:\n  sw-a: gi1 -> printer eth0; gi24 -> sw-b gi1\n  sw-b: gi1 -> sw-a gi24\n" +
+	return "neighbors:\n  sw-a: gi1 -> printer-café eth0; gi24 -> sw-b gi1\n  sw-b: gi1 -> sw-a gi24\n" +
 		"  sw-d: none by LLDP\n" +
 		"no answer from sw-c: walk " + dot1dBasePortIfIndex + ": request timeout\n"
 }
@@ -165,7 +167,7 @@ func TestLocateFindsTheEdgePortFirst(t *testing.T) {
 
 	for mac, want := range map[string]string{
 		"00-00-5E-00-53-01": locateHeader +
-			"00:00:5e:00:53:01  ICANN, IANA Department  sw-a    gi1   up 1G  10    printer hall  LLDP: printer eth0\n" +
+			"00:00:5e:00:53:01  ICANN, IANA Department  sw-a    gi1   up 1G  10    printer café  LLDP: printer-café eth0\n" +
 			"00:00:5e:00:53:01  ICANN, IANA Department  sw-b    gi1   -      -                   uplink to sw-a gi24\n" +
 			locateNeighbors(),
 		"53:02": "MAC                VENDOR                  SWITCH  PORT  STATE    VLAN  DESCRIPTION  NOTE\n" +
@@ -174,7 +176,7 @@ func TestLocateFindsTheEdgePortFirst(t *testing.T) {
 			"00:00:5e:00:53:02  ICANN, IANA Department  sw-a    gi24  -        10                 uplink to sw-b gi1\n" +
 			locateNeighbors(),
 		"0000.5e00.53ff": "no switch has learned a MAC address matching \"0000.5e00.53ff\"\n" + locateNeighbors(),
-		"": "neighbors:\n  sw-a (3 addresses): gi1 -> printer eth0; gi24 -> sw-b gi1\n" +
+		"": "neighbors:\n  sw-a (3 addresses): gi1 -> printer-café eth0; gi24 -> sw-b gi1\n" +
 			"  sw-b (3 addresses): gi1 -> sw-a gi24\n" +
 			"  sw-d (1 addresses): none by LLDP\n" +
 			"no answer from sw-c: walk " + dot1dBasePortIfIndex + ": request timeout\n",

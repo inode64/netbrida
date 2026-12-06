@@ -377,8 +377,8 @@ func neighbors(ctx context.Context, client snmpclient.Agent) []neighbor {
 		chassis, _ := macValue(row[lldpChassisColumn])
 
 		found = append(found, neighbor{
-			system:  cmp.Or(system.Value, "?"),
-			port:    cmp.Or(row[lldpPortDescColumn].Value, row[lldpPortIDColumn].Value, "?"),
+			system:  cmp.Or(system.Text(), "?"),
+			port:    cmp.Or(row[lldpPortDescColumn].Text(), row[lldpPortIDColumn].Text(), "?"),
 			chassis: chassis, local: local,
 		})
 	}
@@ -535,7 +535,7 @@ func storeContext(contexts map[[2]int][3]string, switchIndex int, variable snmpc
 
 		if found && err == nil {
 			known := contexts[[2]int{switchIndex, ifIndex}]
-			known[position] = variable.Display()
+			known[position] = variable.Text()
 			contexts[[2]int{switchIndex, ifIndex}] = known
 		}
 	}

@@ -3,6 +3,7 @@ package network
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"regexp"
@@ -66,7 +67,8 @@ func fleetAgents() map[string]*snmpfake.Agent {
 	switchVariables := []snmpclient.Variable{
 		// 41 days and 3 hours, in hundredths of a second.
 		variable(sysUpTime, snmpclient.TagTimeTicks, "355320000"),
-		variable(ifName+".2", snmpclient.TagString, "gi2"), variable(ifAlias+".2", snmpclient.TagString, "cam-patio"),
+		variable(ifName+".2", snmpclient.TagString, "gi2"),
+		variable(ifAlias+".2", snmpclient.TagHexString, hex.EncodeToString([]byte("cámara-patio"))),
 		variable(ifName+".5", snmpclient.TagString, "gi5"),
 	}
 	for _, ports := range [][]snmpclient.Variable{
@@ -163,7 +165,7 @@ func TestFleetSummarizesEachDeviceInOneLine(t *testing.T) {
 
 	want := []string{
 		`^bmc-a +bmc +- +DOWN +-$`,
-		`^sw-a +switch +fam-x +up +41d3h +ports 1/4 up; down: gi2 \(cam-patio\)$`,
+		`^sw-a +switch +fam-x +up +41d3h +ports 1/4 up; down: gi2 \(cámara-patio\)$`,
 		`^ups-a +ups +apc-nmc +up +5m +UPS ALARM: battery needs replacing; on battery$`,
 		`^ups-b +ups +apc-nmc +up \(tcp/443, no SNMP\) +-$`,
 		`^4 devices: 3 answer, 1 down, 1 UPS alarms$`,
