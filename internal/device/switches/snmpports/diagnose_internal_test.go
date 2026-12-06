@@ -227,3 +227,24 @@ func TestDiagnoseStopsOnCancellation(t *testing.T) {
 		t.Fatalf("continued after cancellation: %s", output.String())
 	}
 }
+
+func TestDiagnosePreservesPVIDWithoutMembershipTables(t *testing.T) {
+	t.Parallel()
+
+	args := action.NewArgs()
+	args.Set("port", "7")
+
+	agent := snmpfake.Lines(ifType+".7 6", ifName+`.7 "Gi7"`, dot1dBasePortIfIndex+".3 7", dot1qPvid+".3 20")
+
+	output, err := runWith(
+		t,
+		agent,
+		testCommunity,
+		diagnoseName,
+		args,
+		func(context.Context, time.Duration) error { return nil },
+	)
+	if err != nil || !strings.Contains(output, "VLAN: PVID=20 untagged=- tagged=-") {
+		t.Fatalf("PVID lost: %s, %v", output, err)
+	}
+}

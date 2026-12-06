@@ -120,8 +120,17 @@ func readVlans(ctx context.Context, client snmpclient.Agent) (*vlanMap, error) {
 		return nil, err
 	}
 
-	if len(vlans.names) == 0 {
-		return tplinkVlans(ctx, client)
+	if len(vlans.names) > 0 {
+		return vlans, nil
+	}
+
+	vendor, err := tplinkVlans(ctx, client)
+	if err != nil {
+		return nil, err
+	}
+	// An agent may publish its PVIDs without publishing VLAN membership.
+	if len(vendor.names) > 0 || len(vlans.pvid) == 0 {
+		return vendor, nil
 	}
 
 	return vlans, nil
@@ -152,7 +161,7 @@ func bridgeVlans(ctx context.Context, client snmpclient.Agent) (*vlanMap, error)
 		egress, untagged = lastIndex(current[0]), lastIndex(current[1])
 	}
 
-	if len(egress) == 0 {
+	if len(egress) == 0 && len(columns[4]) == 0 {
 		return vlans, nil
 	}
 
