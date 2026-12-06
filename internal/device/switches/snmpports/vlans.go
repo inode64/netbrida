@@ -43,8 +43,35 @@ const (
 	tplinkVlanUntagged   = ".1.3.6.1.4.1.11863.6.14.1.2.1.1.4"
 )
 
+// vlanTables are where an agent keeps its VLANs with the columns of the static table of Q-BRIDGE-MIB, by
+// VLAN ID, and its PVIDs, by bridge port.
+type vlanTables struct {
+	name, egress, untagged, pvid string
+	// current tells that the agent may keep its VLANs in the current table instead, as Q-BRIDGE-MIB allows.
+	current bool
+}
+
+func qBridgeTables() vlanTables {
+	return vlanTables{
+		name: vlanStaticName, egress: vlanStaticEgress, untagged: vlanStaticUntagged, pvid: dot1qPvid, current: true,
+	}
+}
+
+// dlinkFTables are the VLAN tables of D-Link DGS-1210 F switches (firmware 6.x), which publish none in
+// Q-BRIDGE-MIB: a copy of its static table, whose fifth column is the row status, and the PVID by port, which
+// is the bridge port there. No MIB of them is published; they were read off the switches.
+func dlinkFTables() vlanTables {
+	const root = ".1.3.6.1.4.1.171.11.153.1000.7"
+
+	return vlanTables{
+		name: root + ".6.1.1", egress: root + ".6.1.2", untagged: root + ".6.1.4", pvid: root + ".7.1.1",
+		current: false,
+	}
+}
+
 var (
-	errNoVlans = errors.New("the SNMP agent lists no VLANs in Q-BRIDGE-MIB or the TP-Link VLAN MIB")
+	errNoVlans = errors.New("the SNMP agent lists no VLANs in Q-BRIDGE-MIB, the D-Link DGS-1210 F VLAN " +
+		"tables or the TP-Link VLAN MIB")
 	// tplinkPorts are the port ranges of the TP-Link VLAN MIB, as LibreNMS reads them.
 	tplinkPorts = regexp.MustCompile(`(LAG|\d+/\d+/)(\d+)(?:-(\d+))?`)
 )
@@ -69,8 +96,9 @@ func newVlanMap() *vlanMap {
 func (f *functions) vlansSpec() *action.Spec {
 	return spec("vlans", "Show the VLANs by SNMP, read only: each VLAN with its name and how many ports "+
 		"carry it untagged and tagged, then each port with its PVID (the VLAN of the frames it receives "+
-		"untagged), the VLANs it sends untagged and those it carries tagged. Reads Q-BRIDGE-MIB, and the "+
-		"TP-Link VLAN MIB on JetStream switches that do not publish their VLANs there.", f.vlans)
+		"untagged), the VLANs it sends untagged and those it carries tagged. Reads Q-BRIDGE-MIB, and on "+
+		"switches that do not publish their VLANs there the VLAN tables of D-Link DGS-1210 F switches and the "+
+		"TP-Link VLAN MIB of JetStream switches.", f.vlans)
 }
 
 func (f *functions) vlans(ctx context.Context, req *action.Request) error {
@@ -115,13 +143,22 @@ func (f *functions) vlans(ctx context.Context, req *action.Request) error {
 }
 
 func readVlans(ctx context.Context, client snmpclient.Agent) (*vlanMap, error) {
-	vlans, err := bridgeVlans(ctx, client)
+	vlans, err := bridgeVlans(ctx, client, qBridgeTables())
 	if err != nil {
 		return nil, err
 	}
 
 	if len(vlans.names) > 0 {
 		return vlans, nil
+	}
+
+	dlink, err := bridgeVlans(ctx, client, dlinkFTables())
+	if err != nil {
+		return nil, err
+	}
+
+	if len(dlink.names) > 0 {
+		return dlink, nil
 	}
 
 	vendor, err := tplinkVlans(ctx, client)
@@ -140,18 +177,18 @@ func (v *vlanMap) portRow(name string) []string {
 	return []string{name, valueOr(v.pvid[name]), vlanList(v.untagged, name), vlanList(v.tagged, name)}
 }
 
-// bridgeVlans reads Q-BRIDGE-MIB: the static table, else the current one.
-func bridgeVlans(ctx context.Context, client snmpclient.Agent) (*vlanMap, error) {
+// bridgeVlans reads the VLANs of tables with the shape of Q-BRIDGE-MIB: the static table, else the current one
+// where the agent may keep them there.
+func bridgeVlans(ctx context.Context, client snmpclient.Agent, tables vlanTables) (*vlanMap, error) {
 	vlans := newVlanMap()
 
-	columns, err := walk(ctx, client, dot1dBasePortIfIndex, vlanStaticName, vlanStaticEgress, vlanStaticUntagged,
-		dot1qPvid)
+	columns, err := walk(ctx, client, dot1dBasePortIfIndex, tables.name, tables.egress, tables.untagged, tables.pvid)
 	if err != nil {
 		return nil, err
 	}
 
 	egress, untagged := columns[2], columns[3]
-	if len(egress) == 0 {
+	if len(egress) == 0 && tables.current {
 		current, currentErr := walk(ctx, client, vlanCurrentEgress, vlanCurrentUntagged)
 		if currentErr != nil {
 			return nil, currentErr

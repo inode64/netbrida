@@ -108,6 +108,12 @@ func TestIncreaseWrapsOnlyThirtyTwoBitCounters(t *testing.T) {
 	}
 }
 
+// The headings of the two tables of vlans.
+const (
+	vlanHeading     = `^VLAN +NAME +UNTAGGED +TAGGED$`
+	vlanPortHeading = `^PORT +PVID +UNTAGGED +TAGGED$`
+)
+
 func TestVlansReadQBridgeBitmaps(t *testing.T) {
 	t.Parallel()
 
@@ -137,15 +143,54 @@ func TestVlansReadQBridgeBitmaps(t *testing.T) {
 	}
 
 	matchOutput(t, output, []string{
-		`^VLAN +NAME +UNTAGGED +TAGGED$`,
+		vlanHeading,
 		`^1 +default +1 +1$`,
 		`^10 +cams +1 +1$`,
 		`^11 +- +0 +1$`,
 		`^$`,
-		`^PORT +PVID +UNTAGGED +TAGGED$`,
+		vlanPortHeading,
 		`^Gi1/0/1 +1 +1 +-$`,
 		`^Gi1/0/2 +10 +10 +-$`,
 		`^Gi1/0/3 +1 +- +1,10-11$`,
+	})
+}
+
+// DGS-1210 F switches publish their VLANs and PVIDs only in their own tables, with the columns of the static
+// table of Q-BRIDGE-MIB, and the PVID by bridge port.
+func TestVlansReadTheDLinkFTablesWithoutQBridge(t *testing.T) {
+	t.Parallel()
+
+	tables := dlinkFTables()
+	agent := snmpfake.Lines(
+		dot1dBasePortIfIndex+".1 1", dot1dBasePortIfIndex+".2 2", dot1dBasePortIfIndex+".3 3",
+		ifName+`.1 "Slot0/1"`, ifName+`.2 "Slot0/2"`, ifName+`.3 "Slot0/3"`,
+		tables.name+`.1 "default"`, tables.name+`.20 "cams"`,
+		tables.pvid+".1 1", tables.pvid+".2 20", tables.pvid+".3 1",
+	)
+	// Ports 1 and 3 untagged in VLAN 1; port 2 untagged and port 3 tagged in VLAN 20.
+	for oid, value := range map[string]string{
+		tables.egress + ".1": "a0", tables.untagged + ".1": "a0",
+		tables.egress + ".20": "60", tables.untagged + ".20": "40",
+	} {
+		agent.Variables = append(agent.Variables, snmpclient.Variable{
+			OID: strings.TrimPrefix(oid, "."), Type: snmpclient.TagHexString, Value: value,
+		})
+	}
+
+	output, err := run(t, agent, testCommunity, "vlans")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	matchOutput(t, output, []string{
+		vlanHeading,
+		`^1 +default +2 +0$`,
+		`^20 +cams +1 +1$`,
+		`^$`,
+		vlanPortHeading,
+		`^Slot0/1 +1 +1 +-$`,
+		`^Slot0/2 +20 +20 +-$`,
+		`^Slot0/3 +1 +1 +20$`,
 	})
 }
 
@@ -165,11 +210,11 @@ func TestVlansReadTheTPLinkTablesWithoutQBridge(t *testing.T) {
 	}
 
 	matchOutput(t, output, []string{
-		`^VLAN +NAME +UNTAGGED +TAGGED$`,
+		vlanHeading,
 		`^1 +System-VLAN +1 +0$`,
 		`^20 +voice +1 +1$`,
 		`^$`,
-		`^PORT +PVID +UNTAGGED +TAGGED$`,
+		vlanPortHeading,
 		`^1/0/1 +1 +1 +20$`,
 		`^1/0/2 +20 +20 +-$`,
 	})

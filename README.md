@@ -243,9 +243,10 @@ switch's SNMP agent must be enabled:
 - `optics`: transceiver diagnostics (DOM/DDM), with temperature, voltage, bias and transmitted and
   received power in dBm, from the TP-Link, D-Link and FS tables.
 - `vlans`: each VLAN with its name and how many ports carry it, then each port with its PVID and the
-  VLANs it sends untagged and tagged, from Q-BRIDGE-MIB, or the TP-Link VLAN MIB on JetStream switches
-  that publish none there. D-Link DGS-1210 switches (F1, firmware 6.33) publish neither, so it fails on
-  them.
+  VLANs it sends untagged and tagged, from Q-BRIDGE-MIB, or on switches that publish none there from
+  the VLAN tables of D-Link DGS-1210 F switches (firmware 6.x) or the TP-Link VLAN MIB of JetStream
+  switches. The D-Link tables have no published MIB; they were read off switches with only VLAN 1, so
+  their tagged ports have not been seen on a real switch.
 
 How the device applies a restored file depends on the family. D-Link DGS-1210 and TP-Link new
 switches reboot to apply it. D-Link DGS-1510, DGS-2000 and FS S3900 switches apply it on their next

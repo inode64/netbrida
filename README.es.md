@@ -253,9 +253,10 @@ configuración, así que el agente SNMP del switch debe estar activo:
 - `optics`: diagnóstico de los transceptores (DOM/DDM), con temperatura, tensión, corriente de
   polarización y potencia transmitida y recibida en dBm, de las tablas de TP-Link, D-Link y FS.
 - `vlans`: cada VLAN con su nombre y cuántos puertos la llevan, y después cada puerto con su PVID y las
-  VLAN que envía sin etiqueta y con etiqueta, de Q-BRIDGE-MIB, o de la MIB de VLAN de TP-Link en los
-  JetStream que no las publican ahí. Los D-Link DGS-1210 (F1, firmware 6.33) no las publican en ninguna,
-  así que en ellos falla.
+  VLAN que envía sin etiqueta y con etiqueta, de Q-BRIDGE-MIB, o en los switches que no las publican
+  ahí, de las tablas de VLAN de los D-Link DGS-1210 F (firmware 6.x) o de la MIB de VLAN de TP-Link en los
+  JetStream. Las tablas de D-Link no tienen MIB publicada; se leyeron en switches que solo tenían la
+  VLAN 1, así que sus puertos con etiqueta no se han visto en un switch real.
 
 Cómo aplica el equipo un fichero restaurado depende de la familia. Los switches D-Link DGS-1210 y
 TP-Link nuevos reinician para aplicarlo. Los D-Link DGS-1510, DGS-2000 y FS S3900 lo aplican en el
