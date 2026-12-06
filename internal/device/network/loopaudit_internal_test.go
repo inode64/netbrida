@@ -216,7 +216,8 @@ func TestLoopAuditTakesNoWayFromAFirstRunOnSeveralPorts(t *testing.T) {
 
 	output, err = audit.loops(map[string]any{paramStrict: true})
 	if !errors.Is(err, action.ErrFindings) || strings.Count(output, "own-mac") != 1 ||
-		!strings.Contains(output, "00:00:5e:00:53:fe  -         -          sw-a gi2") {
+		!strings.Contains(output, "00:00:5e:00:53:fe  -         -          sw-a gi2") ||
+		!strings.Contains(output, "global.lan.uplinks names the way toward this host") {
 		t.Fatalf("later run = %v\n%s", err, output)
 	}
 }

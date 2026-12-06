@@ -586,12 +586,17 @@ func (s *lanState) ownPort(name, mac string, ports []string, now time.Time) []fi
 		known = len(s.OwnPorts) - 1
 	}
 
+	detail := "a MAC address of this host, on a port that is not the way toward it: a loop, or someone using it"
+	if s.OwnPorts[known].Port == "" {
+		detail = "a MAC address of this host, which the first run found on several ports: a loop, or someone " +
+			"using it; global.lan.uplinks names the way toward this host"
+	}
+
 	for _, port := range ports {
 		if s.OwnPorts[known].Port != port {
 			found = append(found, finding{
 				At: now, Severity: severityAlert, Kind: kindOwnMAC, IP: "", MAC: mac, Previous: "", Interface: "",
-				Where: name + " " + port, Detail: "a MAC address of this host, on a port that is not the way toward " +
-					"it: a loop, or someone using it",
+				Where: name + " " + port, Detail: detail,
 			})
 		}
 	}
