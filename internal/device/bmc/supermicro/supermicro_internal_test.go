@@ -49,8 +49,10 @@ type fakeBMC struct {
 	dateTime    string
 	bootTarget  string
 	bootEnabled string
-	// intrusion is the chassis intrusion sensor, none when empty; stillOpen keeps it asserted after a reset.
+	// intrusion is the chassis intrusion sensor, none when empty; stillOpen keeps it asserted after a reset,
+	// and a re-arm shows only after lagReads more reads, as a real BMC applies it seconds later.
 	intrusion      string
+	rearmed        string
 	systemResets   []string
 	ipmi           []string
 	patches        []string
@@ -59,6 +61,7 @@ type fakeBMC struct {
 	changes        []string
 	reloaded       []string
 	logouts        int
+	lagReads       int
 	staticKey      bool
 	snmp           bool
 	oemSNMP        bool
@@ -270,6 +273,12 @@ func (f *fakeBMC) server(writer http.ResponseWriter, path string) {
 	}
 
 	// The chassis, with its intrusion sensor when it has one, as an X11 does.
+	if f.rearmed != "" && f.lagReads == 0 {
+		f.intrusion, f.rearmed = f.rearmed, ""
+	}
+
+	f.lagReads = max(f.lagReads-1, 0)
+
 	security := ""
 	if f.intrusion != "" {
 		security = `, "PhysicalSecurity": {"IntrusionSensorNumber": 170, "IntrusionSensor": "` + f.intrusion +
@@ -399,7 +408,7 @@ func (f *fakeBMC) changeSystem(fields map[string]any) {
 
 	security, _ := fields["PhysicalSecurity"].(map[string]any) //nolint:errcheck // See the recorded body.
 	if sensor, found := security["IntrusionSensor"].(string); found && !f.stillOpen {
-		f.intrusion = sensor
+		f.rearmed = sensor
 	}
 
 	boot, _ := fields["Boot"].(map[string]any) //nolint:errcheck // Checked through the recorded body.

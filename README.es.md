@@ -352,9 +352,10 @@ con `--persistent`) y necesita admin. No reinicia nada: el servidor lo toma en s
 `intrusion` muestra el sensor de intrusión del chasis de un BMC Supermicro (`PhysicalSecurity` del Chassis
 de Redfish) con acceso read: `Normal`, o `HardwareIntrusion` desde que se abrió el chasis. El sensor sigue
 activado hasta que alguien lo rearma, y mientras tanto la salud del chasis sigue OK: solo lo delatan
-`intrusion` y `sensors`. `events` muestra cada apertura. `--state reset` lo rearma a `Normal` y necesita admin; un chasis
-que sigue abierto lo vuelve a activar enseguida, y netbrida falla diciéndolo. Las entradas de `events` se
-quedan.
+`intrusion` y `sensors`. `events` muestra cada apertura. `--state reset` lo rearma a `Normal` y necesita
+admin. El BMC lo aplica unos segundos después (unos 4 con el firmware 1.68), así que netbrida espera hasta
+30 segundos a que el sensor lea `Normal`; un chasis que sigue abierto lo vuelve a activar, y netbrida falla
+diciéndolo. Las entradas de `events` se quedan, con una más por el rearme.
 
 En los switches TP-Link, `community` añade la comunidad SNMP de solo lectura de `global.snmp` si el switch
 no la tiene, con la vista por defecto, conserva las comunidades que tenga y guarda la configuración de
@@ -489,8 +490,9 @@ puerto. `--ip` busca la MAC de una dirección IP en la tabla ARP de este servido
 switches, y sigue como `--mac`. Siempre termina con los vecinos de cada switch y los switches que no
 respondieron. El agente SNMP del switch debe estar activo.
 
-Estas funciones se han probado con equipos reales, todas de lectura. El resto solo se ha probado con
-equipos simulados, incluidas todas las que cambian un equipo:
+Estas funciones se han probado con equipos reales, de lectura salvo que la tabla diga otra cosa (las de
+switch que cambiaron un equipo real van después). El resto solo se ha probado con equipos simulados,
+incluidas casi todas las que cambian un equipo:
 
 | Familia | Probadas con equipos |
 | --- | --- |
@@ -501,7 +503,7 @@ equipos simulados, incluidas todas las que cambian un equipo:
 | `dlink-dgs2000` | detect, check, rpc-get, interfaces, uptime, snmp show, backup |
 | `fs-s3900` | detect, check, interfaces, uptime, snmp show, backup |
 | `apc-nmc` | info (telnet y SSH), files (FTP), download (SCP), uptime, snmp show, backup |
-| `supermicro` | info, interfaces, uptime, snmp show, backup, sensors, boot (show), intrusion (show) |
+| `supermicro` | info, interfaces, uptime, snmp show, backup, sensors, boot (show), intrusion (show y reset) |
 | `airos` | exec, interfaces, uptime, snmp show, backup |
 
 `backup` falla en un BMC Supermicro con firmware 3.78.04. El BMC escribe el fichero, pero su descarga

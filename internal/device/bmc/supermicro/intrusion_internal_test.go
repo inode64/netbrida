@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
@@ -32,14 +33,22 @@ func TestIntrusionShowsTheSensor(t *testing.T) {
 	}
 }
 
+// rearmWithin runs intrusion polling every millisecond for up to limit.
+func rearmWithin(t *testing.T, req *action.Request, limit time.Duration) error {
+	t.Helper()
+
+	return intrusionWith(t.Context(), req, time.Millisecond, limit)
+}
+
 func TestIntrusionResetReArmsTheSensor(t *testing.T) {
 	t.Parallel()
 
 	fake, address, caFile := newFake(t)
-	fake.intrusion = asserted
+	// The BMC still shows the opening on the first two reads after it takes the re-arm.
+	fake.intrusion, fake.lagReads = asserted, 3
 	req, out := request(t, address, caFile, map[string]any{uniform.ParamState: stateReset})
 
-	output := finish(t, req, out, intrusion(t.Context(), req))
+	output := finish(t, req, out, rearmWithin(t, req, 5*time.Second))
 
 	want := "bmc1: intrusion sensor re-armed\nbmc1: chassis intrusion Normal (sensor 170, re-arm Manual)\n"
 	if output != want || strings.Join(fake.changes, "\n") != reArmPatch {
@@ -49,7 +58,7 @@ func TestIntrusionResetReArmsTheSensor(t *testing.T) {
 	// Already Normal: nothing is sent.
 	req, out = request(t, address, caFile, map[string]any{uniform.ParamState: stateReset})
 
-	output = finish(t, req, out, intrusion(t.Context(), req))
+	output = finish(t, req, out, rearmWithin(t, req, 5*time.Second))
 	if output != "bmc1: chassis intrusion Normal (sensor 170, re-arm Manual)\n" || len(fake.changes) != 1 {
 		t.Fatalf("intrusion reset when Normal = %q, changes %v", output, fake.changes)
 	}
@@ -62,7 +71,7 @@ func TestIntrusionResetOfAChassisStillOpenFails(t *testing.T) {
 	fake.intrusion, fake.stillOpen = asserted, true
 	req, _ := request(t, address, caFile, map[string]any{uniform.ParamState: stateReset})
 
-	err := intrusion(t.Context(), req)
+	err := rearmWithin(t, req, 50*time.Millisecond)
 	if err == nil || !errors.Is(err, errUnexpected) || !strings.Contains(err.Error(), "reads "+asserted) {
 		t.Fatalf("reset of a chassis still open error = %v; want it to say the sensor stays asserted", err)
 	}

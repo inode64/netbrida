@@ -341,8 +341,10 @@ admin access. Nothing restarts: the server takes it at its next boot.
 `intrusion` shows the chassis intrusion sensor of a Supermicro BMC (Redfish Chassis `PhysicalSecurity`)
 with read access: `Normal`, or `HardwareIntrusion` once the chassis was opened. The sensor stays asserted
 until someone re-arms it, and the health of the chassis stays OK meanwhile: only `intrusion` and `sensors`
-tell. `events` lists each opening. `--state reset` re-arms it to `Normal` and needs admin access; a chassis that is still
-open asserts it again at once, and netbrida then fails saying so. The entries of `events` stay.
+tell. `events` lists each opening. `--state reset` re-arms it to `Normal` and needs admin access. The BMC
+applies it some seconds later (about 4 on firmware 1.68), so netbrida waits up to 30 seconds for the
+sensor to read `Normal`; a chassis that is still open asserts it again, and netbrida then fails saying so.
+The entries of `events` stay, with one more for the re-arm.
 
 On TP-Link switches, `community` adds the read-only SNMP community of `global.snmp` when the switch lacks
 it, with the default view, keeps the communities it has and saves the startup configuration; it needs
@@ -473,8 +475,9 @@ port. `--ip` finds the MAC address of an IP address in the ARP table of this hos
 switches, and goes on as `--mac`. It always ends with the neighbors of each switch and the switches that
 did not answer. The switch's SNMP agent must be enabled.
 
-These functions have been tested against real devices, all of them read-only. The rest have only been
-tested against simulated devices, including every function that changes a device:
+These functions have been tested against real devices, read-only unless the table says otherwise (the
+switch functions that changed a real device follow it). The rest have only been tested against simulated
+devices, including most functions that change a device:
 
 | Family | Tested on devices |
 | --- | --- |
@@ -485,7 +488,7 @@ tested against simulated devices, including every function that changes a device
 | `dlink-dgs2000` | detect, check, rpc-get, interfaces, uptime, snmp show, backup |
 | `fs-s3900` | detect, check, interfaces, uptime, snmp show, backup |
 | `apc-nmc` | info (telnet and SSH), files (FTP), download (SCP), uptime, snmp show, backup |
-| `supermicro` | info, interfaces, uptime, snmp show, backup, sensors, boot (show), intrusion (show) |
+| `supermicro` | info, interfaces, uptime, snmp show, backup, sensors, boot (show), intrusion (show and reset) |
 | `airos` | exec, interfaces, uptime, snmp show, backup |
 
 `backup` fails on a Supermicro BMC with firmware 3.78.04. The BMC writes the file, but its download

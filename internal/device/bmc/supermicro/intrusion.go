@@ -8,10 +8,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/device/uniform"
+	"github.com/inode64/netbrida/internal/sleep"
 )
 
 // The chassis intrusion sensor of Redfish Chassis PhysicalSecurity stays asserted once the chassis was opened,
@@ -21,6 +23,10 @@ const (
 	intrusionField  = "IntrusionSensor"
 	intrusionNormal = "Normal"
 	stateReset      = "reset"
+	// The BMC applies a re-arm some seconds after it accepts it (about 4 on an X11 with firmware 1.68), so
+	// the sensor is read again every intrusionPoll for up to intrusionLimit.
+	intrusionPoll  = 2 * time.Second
+	intrusionLimit = 30 * time.Second
 )
 
 // physicalSecurity is PhysicalSecurity of Chassis: IntrusionSensor is Normal, HardwareIntrusion or
@@ -46,6 +52,10 @@ func intrusionSpec() *action.Spec {
 }
 
 func intrusion(ctx context.Context, req *action.Request) error {
+	return intrusionWith(ctx, req, intrusionPoll, intrusionLimit)
+}
+
+func intrusionWith(ctx context.Context, req *action.Request, poll, limit time.Duration) error {
 	state := req.Args.String(uniform.ParamState)
 	if !slices.Contains([]string{"", uniform.StateShow, stateReset}, state) {
 		return fmt.Errorf("%w: state must be show or reset, not %q", action.ErrArguments, state)
@@ -66,7 +76,7 @@ func intrusion(ctx context.Context, req *action.Request) error {
 	}
 
 	if state == stateReset && sensor.IntrusionSensor != intrusionNormal {
-		sensor, err = client.rearm(ctx, req, etag)
+		sensor, err = client.rearm(ctx, req, etag, poll, limit)
 		if err != nil {
 			return err
 		}
@@ -82,8 +92,10 @@ func intrusion(ctx context.Context, req *action.Request) error {
 	return nil
 }
 
-// rearm sets the intrusion sensor back to Normal and reads it again: a chassis still open asserts it at once.
-func (r *redfish) rearm(ctx context.Context, req *action.Request, etag string) (physicalSecurity, error) {
+// rearm sets the intrusion sensor back to Normal and waits for it to read so; a chassis still open asserts
+// it again.
+func (r *redfish) rearm(ctx context.Context, req *action.Request, etag string, poll, limit time.Duration,
+) (physicalSecurity, error) {
 	err := r.send(ctx, http.MethodPatch, chassisPath, map[string]any{
 		physicalField: map[string]string{intrusionField: intrusionNormal},
 	}, etag)
@@ -91,19 +103,30 @@ func (r *redfish) rearm(ctx context.Context, req *action.Request, etag string) (
 		return physicalSecurity{}, err
 	}
 
-	sensor, _, err := r.readIntrusion(ctx)
-	if err != nil {
-		return physicalSecurity{}, err
+	deadline := time.Now().Add(limit)
+
+	for {
+		sensor, _, err := r.readIntrusion(ctx)
+		if err != nil {
+			return physicalSecurity{}, err
+		}
+
+		if sensor.IntrusionSensor == intrusionNormal {
+			req.Printf("%s: intrusion sensor re-armed", req.Name)
+
+			return sensor, nil
+		}
+
+		if time.Now().After(deadline) {
+			return physicalSecurity{}, fmt.Errorf("%w: the BMC took the reset but after %s the sensor reads %s; "+
+				"the chassis may still be open", errUnexpected, limit, cmp.Or(sensor.IntrusionSensor, "nothing"))
+		}
+
+		err = sleep.For(ctx, poll)
+		if err != nil {
+			return physicalSecurity{}, err
+		}
 	}
-
-	if sensor.IntrusionSensor != intrusionNormal {
-		return physicalSecurity{}, fmt.Errorf("%w: the BMC took the reset but the sensor reads %s; the chassis "+
-			"may still be open", errUnexpected, cmp.Or(sensor.IntrusionSensor, "nothing"))
-	}
-
-	req.Printf("%s: intrusion sensor re-armed", req.Name)
-
-	return sensor, nil
 }
 
 // readIntrusion reads the intrusion sensor of the chassis and its ETag; IntrusionSensor is empty when the
