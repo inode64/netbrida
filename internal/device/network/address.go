@@ -154,8 +154,8 @@ func localMAC(path string, addr netip.Addr) string {
 
 // neighbour is one complete entry of this host's ARP table.
 type neighbour struct {
-	ip  netip.Addr
-	mac string
+	ip          netip.Addr
+	mac, device string
 }
 
 // The flags of /proc/net/arp are a hexadecimal mask: ATF_COM marks a complete entry, and ATF_PUBL an address
@@ -195,7 +195,7 @@ func neighbours(path string) ([]neighbour, error) {
 			continue
 		}
 
-		entries = append(entries, neighbour{ip: addr, mac: hardware.String()})
+		entries = append(entries, neighbour{ip: addr, mac: hardware.String(), device: fields[columns-1]})
 	}
 
 	return entries, nil

@@ -137,7 +137,7 @@ func runFleet(t *testing.T, args map[string]any) (string, []string, error) {
 	tested := &functions{
 		connect: answering(fleetAgents()),
 		probe:   func(_ context.Context, host, port string) bool { return host == "192.0.2.22" && port == "443" },
-		arp:     "", vendorFiles: nil,
+		arp:     "", vendorFiles: nil, own: nil, now: nil,
 	}
 
 	var (
@@ -212,7 +212,7 @@ func TestFleetTakesOnlyDevicesTheCallerReads(t *testing.T) {
 func TestFleetReportsJSONAndFailsWhenStrict(t *testing.T) {
 	t.Parallel()
 
-	output, _, err := runFleet(t, map[string]any{paramJSON: true, "strict": true})
+	output, _, err := runFleet(t, map[string]any{paramJSON: true, paramStrict: true})
 	if !errors.Is(err, action.ErrFindings) ||
 		!strings.Contains(err.Error(), "1 devices down, 1 UPS alarms, 1 described ports down") {
 		t.Fatalf("strict fleet error = %v", err)

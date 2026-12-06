@@ -69,8 +69,10 @@ devices:
 
 - **`global`** holds the default `user` and `password` (or `password_file`), the default MCP
   `access` and the MCP call `log`, the `server` address devices use to reach this host (default: the source address of the
-  route to each device), the `backups` directory, the SNMP `community` (or `community_file`) and the
-  `management` addresses allowed after hardening.
+  route to each device), the `backups` directory, the `state` directory of the LAN audits (default
+  `/var/lib/netbrida/state`), the SNMP `community` (or `community_file`), the `management` addresses
+  allowed after hardening, and under `lan` what the LAN audits take as normal: `expected` lists the
+  `macs` that may hold some `ips` (addresses or prefixes).
 - **`devices`** has one entry per device: `address`, `type` (`switch`, `ups`, `bmc`, `radio`,
   `camera`, `printer` or `nas`), optional `family` (switches are recognized from their login page when it
   is missing; a `camera` needs it, `dahua`, `hikvision` or `reolink`, and so does a `nas`, `synology` or
@@ -135,6 +137,7 @@ netbrida net fleet                       # one line per device, without logging 
 netbrida net check                       # web, console and SNMP logins of every device
 netbrida net locate --mac 00:00:5e:00:53:01   # switch port of a MAC, and LLDP neighbors
 netbrida net locate --ip 192.0.2.80      # the same for an IP address, through the ARP tables
+netbrida net arp-audit --strict          # ARP spoofing and changed addresses since the last run
 netbrida net inventory --tag rack-1      # model, serial, firmware and latest backup
 netbrida net clock --type switch --max-drift 5s
 netbrida net fleet --json --strict       # exit status 3 when the summary finds a problem
@@ -429,7 +432,8 @@ multicast, `snmp-sweep` and `snmp-walk` read SNMP agents with the configured com
 reading and writing only in the backups directory.
 
 `--devices`, `--tag` and `--type` select the devices of `fleet`, `check`, `clock`, `time-sync`, `backup`
-and `inventory`: a device must carry every tag given. Through MCP they take only the devices the client
+and `inventory`, and `--devices` and `--tag` the switches of `locate` and `arp-audit`: a device must carry
+every tag given. Through MCP they take only the devices the client
 may read.
 
 `fleet` summarizes the configured devices in one line each without logging in to any: whether they
@@ -474,6 +478,30 @@ maker of the address, from the IEEE OUI list of the system (`/usr/share/hwdata/o
 port. `--ip` finds the MAC address of an IP address in the ARP table of this host, else in those of the
 switches, and goes on as `--mac`. It always ends with the neighbors of each switch and the switches that
 did not answer. The switch's SNMP agent must be enabled.
+
+`arp-audit` watches the ARP table of this host as arpwatch does, read only. Each run reads the complete
+entries of `/proc/net/arp` on the interfaces given with `--interface` (by default every one that is up
+with a MAC address and an IPv4 address) and, by SNMP, the forwarding table, LLDP neighbors and ARP table
+(IP-MIB) of the switches you may read, which tell the switch port each MAC address hangs from. It compares
+them with what earlier runs saw, kept in `lan.json` in the `state` directory, owner-only; a file it does
+not recognize stops it rather than being replaced. The first run only records a baseline. Then it reports:
+
+- alerts: an address of this host given another MAC address (`gateway-claimed`, the mark of ARP spoofing
+  aimed at the router), an address whose MAC address changed while the old one held it within `--recent`
+  (`changed`, one hour by default), and one that went back to a MAC address it had (`flip-flop`);
+- warnings: a MAC address holding several addresses (`multi-ip`), and an address the ARP table of a switch
+  gives another MAC address than this host's (`conflict`, which may also be a stale entry of the switch);
+- info: new stations, marking random MAC addresses, addresses DHCP gave to another device (the old MAC
+  address unseen for longer than `--recent`) and MAC addresses that moved to another switch port.
+
+Alerts stay reported for `--recent`, so monitoring that runs it every few minutes with `--strict` sees
+each one; `--warnings` makes warnings fail too. `--stations` lists every address with its maker, switch
+port and first sighting, and `--json` prints one object. Addresses that share or swap MAC addresses on
+purpose go in `global.lan.expected`: a VRRP address and its routers, a hypervisor with several addresses,
+a radio that answers ARP for the hosts behind it. From this host it sees ARP spoofing that poisons this
+host, which a man in the middle between the LAN and its router needs, but not poisoning between two other
+hosts, whose frames never reach it. Without switches, or without a community, it reads only this host's
+table.
 
 These functions have been tested against real devices, read-only unless the table says otherwise (the
 switch functions that changed a real device follow it). The rest have only been tested against simulated

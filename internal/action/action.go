@@ -18,6 +18,9 @@ import (
 // DefaultBackups is where backups go when the configuration names no directory.
 const DefaultBackups = "/var/lib/netbrida/backups"
 
+// DefaultState is where the LAN audits keep what they saw when the configuration names no directory.
+const DefaultState = "/var/lib/netbrida/state"
+
 // Errors returned before a function runs.
 var (
 	ErrDenied      = errors.New("access denied")
@@ -238,6 +241,15 @@ func (r *Request) Backups() string {
 	}
 
 	return DefaultBackups
+}
+
+// State is the directory where the LAN audits keep what they saw between runs.
+func (r *Request) State() string {
+	if r.Config.Global.State != "" {
+		return r.Config.Global.State
+	}
+
+	return DefaultState
 }
 
 // Server is the address the device uses to reach this host: the configured one, else the source address

@@ -21,6 +21,8 @@ global:
   # server: 192.0.2.254
   # Where backup functions store configurations (default /var/lib/netbrida/backups).
   backups: /var/lib/netbrida/backups
+  # Where the LAN audits keep what they saw between runs (default /var/lib/netbrida/state).
+  # state: /var/lib/netbrida/state
   # Read-only community the security function leaves on switches and SNMP functions use.
   snmp:
     community_file: /etc/netbrida/secrets/snmp.community
@@ -28,6 +30,15 @@ global:
   management:
     - 192.0.2.254
     - 192.0.2.253
+  # What the LAN audits take as normal: MAC addresses that may hold some addresses (or prefixes).
+  lan:
+    expected:
+      - description: VRRP address of the two routers
+        macs: ['00:00:5e:00:53:21', '00:00:5e:00:53:22']
+        ips: [192.0.2.1]
+      - description: Radio answering ARP for the hosts behind it
+        macs: ['00:00:5e:00:53:30']
+        ips: [192.0.2.128/26]
 
 devices:
   core-switch:

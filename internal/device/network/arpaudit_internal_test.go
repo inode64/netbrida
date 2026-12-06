@@ -1,0 +1,301 @@
+package network
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/transport/snmpclient"
+	"github.com/inode64/netbrida/internal/transport/snmpclient/snmpfake"
+)
+
+// This host is 192.0.2.1 on eth0 in the audits, and the printer of locateAgents 192.0.2.50.
+const (
+	testOwnAddress = "192.0.2.1"
+	testOwnMAC     = "00:00:5e:00:53:fe"
+	testInterface  = "eth0"
+	testPrinter    = "192.0.2.50"
+	testPrinterMAC = "00:00:5e:00:53:01"
+	arpHeading     = "IP address       HW type     Flags       HW address            Mask     Device\n"
+)
+
+// audit runs one LAN audit as the command line does, at a time the test sets.
+type audit struct {
+	clock  time.Time
+	t      *testing.T
+	agents map[string]*snmpfake.Agent
+	cfg    *config.Config
+	arp    string
+}
+
+func newAudit(t *testing.T, configText string) *audit {
+	t.Helper()
+
+	cfg, err := config.Parse([]byte(configText))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cfg.Global.State = t.TempDir()
+
+	return &audit{
+		t: t, agents: locateAgents(), cfg: cfg, arp: filepath.Join(t.TempDir(), "arp"),
+		clock: time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC),
+	}
+}
+
+// table writes the ARP table of this host: address, MAC address and interface per line.
+func (a *audit) table(lines ...string) {
+	a.t.Helper()
+
+	text := make([]string, 0, 1+len(lines))
+	text = append(text, arpHeading)
+
+	for _, line := range lines {
+		fields := strings.Fields(line)
+		text = append(text, fields[0]+"  0x1  0x2  "+fields[1]+"  *  "+fields[2]+"\n")
+	}
+
+	err := os.WriteFile(a.arp, []byte(strings.Join(text, "")), 0o600)
+	if err != nil {
+		a.t.Fatal(err)
+	}
+}
+
+func (a *audit) functions() *functions {
+	return &functions{
+		connect: answering(a.agents), probe: func(context.Context, string, string) bool { return false },
+		arp: a.arp, vendorFiles: nil, own: func() ([]ownInterface, error) {
+			return []ownInterface{{
+				name: testInterface, mac: testOwnMAC, addrs: []netip.Addr{netip.MustParseAddr(testOwnAddress)},
+			}}, nil
+		},
+		now: func() time.Time { return a.clock },
+	}
+}
+
+func (a *audit) run(args map[string]any) (string, error) {
+	a.t.Helper()
+
+	catalog, err := action.NewCatalog(nil, a.functions().specs())
+	if err != nil {
+		a.t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+
+	err = catalog.Run(a.t.Context(), &action.Invocation{
+		Config: a.cfg, Out: &out, Progress: nil, Access: nil, Args: testArgs(args), Device: "",
+		Function: "arp-audit", Limit: config.LevelRead,
+	})
+
+	return out.String(), err
+}
+
+func TestArpAuditRecordsABaselineThenReportsChanges(t *testing.T) {
+	t.Parallel()
+
+	audit := newAudit(t, locateConfig)
+	audit.table("192.0.2.50 00:00:5e:00:53:01 eth0", "192.0.2.52 00:00:5e:00:53:03 eth0")
+
+	strict := map[string]any{paramStrict: true}
+
+	output, err := audit.run(strict)
+	if err != nil || !strings.Contains(output, "first run: baseline of 2 stations recorded") ||
+		!strings.Contains(output, "no finding\n0 alerts, 0 warnings") {
+		t.Fatalf("first run = %v\n%s", err, output)
+	}
+
+	// The printer's address now answers from another MAC address, five minutes after the old one.
+	audit.clock = audit.clock.Add(5 * time.Minute)
+	audit.table("192.0.2.50 00:00:5e:00:53:09 eth0", "192.0.2.52 00:00:5e:00:53:03 eth0")
+
+	output, err = audit.run(strict)
+	if !errors.Is(err, action.ErrFindings) ||
+		!strings.Contains(output, "alert     changed  192.0.2.50  00:00:5e:00:53:09  00:00:5e:00:53:01  eth0") {
+		t.Fatalf("changed MAC address = %v\n%s", err, output)
+	}
+
+	// Two hours later the alert is past recent, and the address holding the new MAC address is no news.
+	audit.clock = audit.clock.Add(2 * time.Hour)
+
+	output, err = audit.run(strict)
+	if err != nil || !strings.Contains(output, "no finding") {
+		t.Fatalf("after recent = %v\n%s", err, output)
+	}
+
+	// Back to the first MAC address while the second held it a moment ago.
+	audit.clock = audit.clock.Add(5 * time.Minute)
+	audit.table("192.0.2.50 00:00:5e:00:53:01 eth0", "192.0.2.52 00:00:5e:00:53:03 eth0")
+
+	output, err = audit.run(strict)
+	if !errors.Is(err, action.ErrFindings) || !strings.Contains(output, "alert     flip-flop  192.0.2.50") {
+		t.Fatalf("flip-flop = %v\n%s", err, output)
+	}
+}
+
+func TestArpAuditTellsAReassignmentFromAChange(t *testing.T) {
+	t.Parallel()
+
+	audit := newAudit(t, locateConfig)
+	audit.table("192.0.2.52 00:00:5e:00:53:03 eth0")
+
+	_, err := audit.run(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A day later DHCP gave the address to another device, and a new device appeared: news, no alert.
+	audit.clock = audit.clock.Add(24 * time.Hour)
+	audit.table("192.0.2.52 00:00:5e:00:53:04 eth0", "192.0.2.53 02:00:5e:00:53:05 eth0")
+
+	output, err := audit.run(map[string]any{paramStrict: true})
+	if err != nil ||
+		!strings.Contains(output, "info      reassigned  192.0.2.52  00:00:5e:00:53:04  00:00:5e:00:53:03") ||
+		!strings.Contains(output, "random or locally administered MAC address") ||
+		!strings.Contains(output, "eth0: 2 stations, 1 new") {
+		t.Fatalf("reassignment = %v\n%s", err, output)
+	}
+}
+
+// sw-b gives in its ARP table the address of this host to a foreign MAC address, and another MAC address
+// for the printer than this host has; this host sees one MAC address with two addresses.
+func TestArpAuditReadsTheSwitchesAndWarnsOnlyWhenAsked(t *testing.T) {
+	t.Parallel()
+
+	audit := newAudit(t, locateConfig)
+
+	switchB, found := audit.agents["192.0.2.25"]
+	if !found || switchB == nil {
+		t.Fatal("locateAgents lost sw-b")
+	}
+
+	switchB.Variables = append(switchB.Variables,
+		variable(ipNetToPhysicalPhysAddress+".2.1.4.192.0.2.1", snmpclient.TagHexString, "00005e0053ee"),
+		variable(ipNetToPhysicalPhysAddress+".2.1.4.192.0.2.50", snmpclient.TagHexString, "00005e005308"))
+
+	audit.table("192.0.2.50 00:00:5e:00:53:01 eth0", "192.0.2.60 00:00:5e:00:53:07 eth0",
+		"192.0.2.61 00:00:5e:00:53:07 eth0")
+
+	output, err := audit.run(map[string]any{paramStrict: true, "stations": true})
+
+	for _, want := range []string{
+		"alert     gateway-claimed  192.0.2.1   00:00:5e:00:53:ee",
+		"warning   conflict         192.0.2.50  00:00:5e:00:53:08  00:00:5e:00:53:01  eth0       ARP table of sw-b",
+		"warning   multi-ip         192.0.2.60  00:00:5e:00:53:07",
+		"holds 192.0.2.60, 192.0.2.61",
+		"192.0.2.50  00:00:5e:00:53:01  -       eth0       sw-a gi1",
+		"no answer from sw-c",
+		"1 alerts, 2 warnings",
+	} {
+		if !strings.Contains(output, want) {
+			t.Errorf("missing %q in\n%s", want, output)
+		}
+	}
+
+	if !errors.Is(err, action.ErrFindings) || !strings.Contains(err.Error(), "1 alerts") {
+		t.Errorf("strict error = %v; want the alert only", err)
+	}
+
+	_, err = audit.run(map[string]any{paramStrict: true, paramWarnings: true})
+	if !errors.Is(err, action.ErrFindings) || !strings.Contains(err.Error(), "1 alerts, 2 warnings") {
+		t.Errorf("strict with warnings error = %v", err)
+	}
+}
+
+func TestArpAuditLeavesExpectedPairingsAlone(t *testing.T) {
+	t.Parallel()
+
+	audit := newAudit(t, locateConfig+"\n")
+	audit.cfg.Global.LAN.Expected = []config.Expected{{
+		Description: "VRRP", MACs: []string{testPrinterMAC, "00-00-5E-00-53-09"}, IPs: []string{"192.0.2.48/29"},
+	}}
+	audit.table("192.0.2.50 00:00:5e:00:53:01 eth0", "192.0.2.53 00:00:5e:00:53:01 eth0")
+
+	_, err := audit.run(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	audit.clock = audit.clock.Add(time.Minute)
+	audit.table("192.0.2.50 00:00:5e:00:53:09 eth0", "192.0.2.53 00:00:5e:00:53:01 eth0")
+
+	output, err := audit.run(map[string]any{paramStrict: true, paramWarnings: true})
+	if err != nil || !strings.Contains(output, "no finding") {
+		t.Fatalf("expected pairings = %v\n%s", err, output)
+	}
+}
+
+func TestArpAuditWithoutSwitchesReadsThisHostOnly(t *testing.T) {
+	t.Parallel()
+
+	audit := newAudit(t, "global:\n  user: admin\n")
+	audit.table("192.0.2.50 00:00:5e:00:53:01 eth0", "192.0.2.70 00:00:5e:00:53:02 eth1")
+
+	output, err := audit.run(map[string]any{paramJSON: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var report arpReport
+
+	err = json.Unmarshal([]byte(output), &report)
+	if err != nil || len(report.Stations) != 1 || report.Stations[0].IP != testPrinter ||
+		len(report.Findings) != 0 || !strings.Contains(strings.Join(report.Notes, "\n"), "no switch to read") {
+		t.Fatalf("JSON = %v\n%s", err, output)
+	}
+}
+
+func TestArpAuditRefusesBadArgumentsAndAStrangeState(t *testing.T) {
+	t.Parallel()
+
+	audit := newAudit(t, locateConfig)
+	audit.table("192.0.2.50 00:00:5e:00:53:01 eth0")
+
+	for _, args := range []map[string]any{
+		{paramInterface: []string{"wlan9"}}, {paramRecent: "forever"}, {paramRecent: "8d"}, {paramRecent: "10s"},
+	} {
+		_, err := audit.run(args)
+		if !errors.Is(err, action.ErrArguments) {
+			t.Errorf("arp-audit %v error = %v; want ErrArguments", args, err)
+		}
+	}
+
+	err := os.WriteFile(filepath.Join(audit.cfg.Global.State, stateFile), []byte(`{"version": 9}`), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = audit.run(nil)
+	if !errors.Is(err, errState) || !strings.Contains(err.Error(), "move it away") {
+		t.Errorf("arp-audit with a newer state error = %v", err)
+	}
+}
+
+func TestArpIndexReadsOnlyIPv4(t *testing.T) {
+	t.Parallel()
+
+	for index, want := range map[string]string{
+		"2.1.4.192.0.2.1": "192.0.2.1",
+		"2.2.16.32.1.13.184.0.0.0.0.0.0.0.0.0.0.0.1": "",
+		"2.1.3.192.0.2": "",
+	} {
+		addr, ok := arpIndex(index, true)
+		if got := map[bool]string{true: addr.String(), false: ""}[ok]; got != want {
+			t.Errorf("arpIndex(%s, physical) = %q; want %q", index, got, want)
+		}
+	}
+
+	if addr, ok := arpIndex("7.192.0.2.8", false); !ok || addr.String() != "192.0.2.8" {
+		t.Errorf("arpIndex(ipNetToMedia) = %v, %t", addr, ok)
+	}
+}

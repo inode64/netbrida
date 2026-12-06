@@ -1,13 +1,15 @@
-// Package network holds the functions that act on the network rather than on one configured device:
-// discovery of Hikvision devices, SNMP sweeps and walks, and offline work on walks (snmprec conversion,
-// sanitizing for public fixtures, and what LibreNMS does not read). Every file they read or write lives in
-// the backups directory.
+// Package network holds the functions that act on the network rather than on one configured device: the
+// summaries and runs over the fleet, where a device hangs, the audits of the LAN, discovery of Hikvision
+// devices, SNMP sweeps and walks, and offline work on walks (snmprec conversion, sanitizing for public
+// fixtures, and what LibreNMS does not read). Walks and backups go to the backups directory and the LAN
+// audits keep their state in the state directory; they also read the ARP table of this host.
 package network
 
 import (
 	"context"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
@@ -19,6 +21,9 @@ type functions struct {
 	connect snmpclient.Connect
 	// probe reports whether a host accepts TCP connections on a port; tests replace it.
 	probe func(ctx context.Context, host, port string) bool
+	// own lists the interfaces of this host, and now tells the time; tests replace them.
+	own func() ([]ownInterface, error)
+	now func() time.Time
 	// arp is the ARP table of this host, as /proc/net/arp writes it.
 	arp string
 	// vendorFiles are the OUI files that name the makers of MAC addresses, the first one present winning.
@@ -29,6 +34,7 @@ type functions struct {
 func Specs() []*action.Spec {
 	return (&functions{
 		connect: snmpclient.Open, probe: reach.Probe, arp: "/proc/net/arp", vendorFiles: DefaultVendorFiles(),
+		own: ownInterfaces, now: time.Now,
 	}).specs()
 }
 
@@ -40,6 +46,7 @@ func (f *functions) specs() []*action.Spec {
 		f.timeSyncSpec(),
 		f.backupSpec(),
 		f.locateSpec(),
+		f.arpAuditSpec(),
 		f.inventorySpec(),
 		f.sadpSpec(),
 		f.sweepSpec(),
@@ -49,8 +56,9 @@ func (f *functions) specs() []*action.Spec {
 	}, f.gapSpecs()...)
 }
 
-// spec describes a network function. Every one reads devices, and files only in the backups directory,
-// without replacing any, unless it sets a higher level: backup takes backups and time-sync sets clocks.
+// spec describes a network function. Every one reads devices and changes none, unless it sets a higher level:
+// backup takes backups and time-sync sets clocks. Files go to the backups directory, never replacing one, but
+// the LAN audits, which keep their own state in the state directory.
 func spec(name, summary string, run func(context.Context, *action.Request) error, params ...action.Param) *action.Spec {
 	return &action.Spec{
 		Run: run, Kind: config.KindNetwork, Name: name, Summary: summary, Families: nil, Params: params,

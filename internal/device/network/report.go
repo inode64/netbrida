@@ -11,7 +11,7 @@ import (
 func reportParams() []action.Param {
 	return []action.Param{
 		jsonParam(),
-		param("strict", action.Boolean, false, "Fail, after printing, when the summary finds a problem; the "+
+		param(paramStrict, action.Boolean, false, "Fail, after printing, when the summary finds a problem; the "+
 			"command line exits with status 3."),
 	}
 }
@@ -33,7 +33,7 @@ func writeJSON(req *action.Request, value any) error {
 
 // findings is the error a strict run ends with when it found count problems.
 func findings(req *action.Request, count int, what string) error {
-	if count == 0 || !req.Args.Bool("strict") {
+	if count == 0 || !req.Args.Bool(paramStrict) {
 		return nil
 	}
 
@@ -63,6 +63,8 @@ const (
 	paramTag     = "tag"
 	paramDevices = "devices"
 	paramMAC     = "mac"
+	paramStrict  = "strict"
 	headDevice   = "DEVICE"
+	headMAC      = "MAC"
 	headType     = "TYPE"
 )

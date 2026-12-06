@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -115,9 +116,90 @@ type Global struct {
 	Server string `yaml:"server"`
 	// Backups is the directory where backup functions store device configurations.
 	Backups string `yaml:"backups"`
-	SNMP    SNMP   `yaml:"snmp"`
+	// State is the directory where the LAN audits keep what they saw between runs.
+	State string `yaml:"state"`
+	SNMP  SNMP   `yaml:"snmp"`
 	// Management lists the addresses allowed to manage devices, this host first.
 	Management []string `yaml:"management"`
+	LAN        LAN      `yaml:"lan"`
+}
+
+// LAN holds what the LAN audits take as normal on the networks of this host.
+type LAN struct {
+	// Expected lists addresses that share or swap MAC addresses on purpose.
+	Expected []Expected `yaml:"expected"`
+}
+
+// Expected pairs addresses with the MAC addresses that may hold them, such as a VRRP address and its routers,
+// a hypervisor with several addresses, or a radio that answers ARP for the hosts behind it.
+type Expected struct {
+	Description string `yaml:"description"`
+	// MACs are MAC addresses in any notation net.ParseMAC reads.
+	MACs []string `yaml:"macs"`
+	// IPs are IPv4 addresses or prefixes, such as 192.0.2.128/26 for the hosts behind a radio.
+	IPs []string `yaml:"ips"`
+}
+
+// Prefixes are the addresses of IPs, a single address as a full-length prefix.
+func (e *Expected) Prefixes() ([]netip.Prefix, error) {
+	prefixes := make([]netip.Prefix, 0, len(e.IPs))
+
+	for _, text := range e.IPs {
+		prefix, err := netip.ParsePrefix(text)
+		if !strings.Contains(text, "/") {
+			var addr netip.Addr
+
+			addr, err = netip.ParseAddr(text)
+			prefix = netip.PrefixFrom(addr, addr.BitLen())
+		}
+
+		if err != nil || !prefix.Addr().Is4() {
+			return nil, fmt.Errorf("%w: %q is not an IPv4 address or prefix", ErrInvalid, text)
+		}
+
+		prefixes = append(prefixes, prefix.Masked())
+	}
+
+	return prefixes, nil
+}
+
+// MACAddresses are MACs in the form net.HardwareAddr writes, lower case with colons.
+func (e *Expected) MACAddresses() ([]string, error) {
+	macs := make([]string, 0, len(e.MACs))
+
+	for _, text := range e.MACs {
+		hardware, err := net.ParseMAC(text)
+		if err != nil || len(hardware) != macLength {
+			return nil, fmt.Errorf("%w: %q is not a MAC address", ErrInvalid, text)
+		}
+
+		macs = append(macs, hardware.String())
+	}
+
+	return macs, nil
+}
+
+// macLength is the length of an Ethernet MAC address; net.ParseMAC also reads longer ones.
+const macLength = 6
+
+func (l *LAN) validate() error {
+	for index := range l.Expected {
+		entry := &l.Expected[index]
+		if len(entry.MACs) == 0 || len(entry.IPs) == 0 {
+			return fmt.Errorf("%w: lan expected %d needs macs and ips", ErrInvalid, index+1)
+		}
+
+		_, err := entry.Prefixes()
+		if err == nil {
+			_, err = entry.MACAddresses()
+		}
+
+		if err != nil {
+			return fmt.Errorf("lan expected %d: %w", index+1, err)
+		}
+	}
+
+	return nil
 }
 
 // Device is one managed device.
@@ -332,6 +414,15 @@ func (g *Global) validate() error {
 
 	if g.MCP.Log != "" && !filepath.IsAbs(g.MCP.Log) {
 		return fmt.Errorf("%w: mcp log %q is not an absolute path", ErrInvalid, g.MCP.Log)
+	}
+
+	if g.State != "" && !filepath.IsAbs(g.State) {
+		return fmt.Errorf("%w: state %q is not an absolute path", ErrInvalid, g.State)
+	}
+
+	err = g.LAN.validate()
+	if err != nil {
+		return err
 	}
 
 	if g.Server != "" && net.ParseIP(g.Server) == nil {

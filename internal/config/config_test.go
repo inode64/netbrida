@@ -96,6 +96,25 @@ func TestLoadResolvesCredentialsAndAccess(t *testing.T) {
 	}
 }
 
+func TestExpectedReadsPrefixesAndMACs(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := config.Parse([]byte("global:\n  lan:\n    expected:\n      - description: radio\n" +
+		"        macs: [00-00-5E-00-53-30]\n        ips: [192.0.2.130/26, 198.51.100.7]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	entry := &cfg.Global.LAN.Expected[0]
+	prefixes, prefixErr := entry.Prefixes()
+	macs, macErr := entry.MACAddresses()
+
+	if prefixErr != nil || macErr != nil || fmt.Sprint(prefixes) != "[192.0.2.128/26 198.51.100.7/32]" ||
+		fmt.Sprint(macs) != "[00:00:5e:00:53:30]" {
+		t.Fatalf("expected = %v %v, %v %v", prefixes, prefixErr, macs, macErr)
+	}
+}
+
 func TestTaggedNeedsEveryTag(t *testing.T) {
 	t.Parallel()
 
@@ -152,6 +171,11 @@ func TestParseRejectsInvalidDefinitions(t *testing.T) {
 		"bad tag":        "devices:\n  sw: {address: 192.0.2.1, type: switch, user: a, tags: [Rack 1]}\n",
 		"bad management": "global:\n  management: [gateway]\n",
 		"two documents":  "global: {}\n---\nglobal: {}\n",
+		"relative state": "global:\n  state: state\n",
+		"expected bare":  "global:\n  lan: {expected: [{description: vrrp, ips: [192.0.2.1]}]}\n",
+		"expected MAC":   "global:\n  lan: {expected: [{macs: [00:00:5e:00:53], ips: [192.0.2.1]}]}\n",
+		"expected IPv6":  "global:\n  lan: {expected: [{macs: [00:00:5e:00:53:01], ips: ['2001:db8::1']}]}\n",
+		"expected name":  "global:\n  lan: {expected: [{macs: [00:00:5e:00:53:01], ips: [gateway]}]}\n",
 	} {
 		_, err := config.Parse([]byte(text))
 		if err == nil {

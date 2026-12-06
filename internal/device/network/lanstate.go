@@ -1,0 +1,314 @@
+package network
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/inode64/netbrida/internal/filelock"
+)
+
+// The state of the LAN audits is one file in the state directory. Its size, the time it keeps addresses and
+// events and their count are bounded, so a flood of random addresses cannot grow it without end.
+const (
+	stateFile      = "lan.json"
+	stateVersion   = 1
+	stateLimit     = 16 << 20
+	pairRetention  = 30 * 24 * time.Hour
+	eventRetention = 7 * 24 * time.Hour
+	mostPairs      = 16384
+	mostEvents     = 4096
+	stateDirMode   = 0o700
+)
+
+var errState = errors.New("LAN state")
+
+// lanState is what the LAN audits saw: each address with the MAC addresses it had, and the alerts and
+// warnings of the last days.
+type lanState struct {
+	Updated time.Time `json:"updated"`
+	Pairs   []pair    `json:"pairs"`
+	Events  []finding `json:"events"`
+	Version int       `json:"version"`
+}
+
+// pair is an address with a MAC address it had, and where a switch last learned that MAC address.
+type pair struct {
+	FirstSeen time.Time `json:"first_seen"`
+	LastSeen  time.Time `json:"last_seen"`
+	IP        string    `json:"ip"`
+	MAC       string    `json:"mac"`
+	Interface string    `json:"interface"`
+	Where     string    `json:"where,omitempty"`
+}
+
+// observation is an address seen with a MAC address on an interface of this host, and where a switch learned
+// that MAC address.
+type observation struct {
+	ip                netip.Addr
+	mac, iface, where string
+}
+
+// updateState reads the state in dir, lets change update it and writes it back, under a lock of dir so the
+// runs of monitoring and of MCP clients never lose each other's changes.
+func updateState(dir string, change func(*lanState)) error {
+	err := os.MkdirAll(dir, stateDirMode)
+	if err != nil {
+		return fmt.Errorf("create the state directory: %w", err)
+	}
+
+	path := filepath.Join(dir, stateFile)
+
+	unlock, err := filelock.Dir(path)
+	if err != nil {
+		return err
+	}
+
+	defer unlock()
+
+	state, err := loadState(dir)
+	if err != nil {
+		return err
+	}
+
+	change(&state)
+
+	data, err := json.MarshalIndent(state, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode %s: %w", path, err)
+	}
+
+	return filelock.Replace(path, append(data, '\n'))
+}
+
+// loadState reads the state in dir: empty when there is none yet, and an error, never a fresh baseline, when
+// the file is not one this version writes.
+func loadState(dir string) (lanState, error) {
+	state := lanState{Updated: time.Time{}, Pairs: []pair{}, Events: []finding{}, Version: stateVersion}
+
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return state, fmt.Errorf("open the state directory: %w", err)
+	}
+
+	defer func() { _ = root.Close() }() //nolint:errcheck // Read only.
+
+	file, err := root.Open(stateFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		return state, nil
+	}
+
+	if err != nil {
+		return state, fmt.Errorf("open %s: %w", stateFile, err)
+	}
+
+	defer func() { _ = file.Close() }() //nolint:errcheck // Read only.
+
+	data, err := io.ReadAll(io.LimitReader(file, stateLimit+1))
+	if err != nil {
+		return state, fmt.Errorf("read %s: %w", stateFile, err)
+	}
+
+	var read lanState
+
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+
+	err = decoder.Decode(&read)
+	if len(data) > stateLimit || err != nil || read.Version != stateVersion {
+		return state, fmt.Errorf("%w: %s in %s is not a state this netbrida writes; move it away to start a new "+
+			"baseline", errState, stateFile, dir)
+	}
+
+	read.Pairs = orEmpty(read.Pairs)
+	read.Events = orEmpty(read.Events)
+
+	return read, nil
+}
+
+// orEmpty is items, or an empty slice for a list the file left out.
+func orEmpty[T any](items []T) []T {
+	if items == nil {
+		return []T{}
+	}
+
+	return items
+}
+
+// merge records batch, what one run saw, and returns what changed: an address of this host held by a foreign
+// MAC address, an address that took another MAC address or went back to one it had, or a new address, which
+// the first run only records. Pairings the configuration expects are no finding. Alerts and warnings stay as
+// events.
+func (s *lanState) merge(batch []observation, scope *lanScope, now time.Time) []finding {
+	baseline := s.Updated.IsZero()
+	found := []finding{}
+
+	for _, seen := range batch {
+		item, noted := s.observe(seen, scope, now, baseline)
+		if noted && !scope.expects(seen.ip, seen.mac) {
+			found = append(found, item)
+		}
+	}
+
+	s.Updated = now
+
+	for _, item := range found {
+		if item.Severity != severityInfo {
+			s.Events = append(s.Events, item)
+		}
+	}
+
+	s.prune(now)
+
+	return found
+}
+
+// observe records one observation and returns the finding it makes, if any.
+func (s *lanState) observe(seen observation, scope *lanScope, now time.Time, baseline bool) (finding, bool) {
+	item := finding{
+		At: now, Severity: severityInfo, Kind: kindNew, IP: seen.ip.String(), MAC: seen.mac, Previous: "",
+		Interface: seen.iface, Where: seen.where, Detail: "",
+	}
+
+	if scope.own[seen.ip] {
+		item.Severity, item.Kind = severityAlert, kindGateway
+		item.Detail = "an address of this host answered by another MAC address"
+
+		return item, !scope.ownMACs[seen.mac]
+	}
+
+	current, same := s.lookup(seen.ip, seen.mac)
+
+	switch {
+	case same >= 0 && same == current:
+		return s.refresh(same, seen, now, item)
+	case same >= 0:
+		// Back to a MAC address the address had: an alert while the other one held it recently.
+		item.Kind, item.Previous = kindFlipFlop, s.Pairs[current].MAC
+		if now.Sub(s.Pairs[current].LastSeen) <= scope.recent {
+			item.Severity = severityAlert
+		}
+
+		s.touch(same, seen, now)
+	case current >= 0:
+		item.Kind, item.Previous = kindReassigned, s.Pairs[current].MAC
+		if now.Sub(s.Pairs[current].LastSeen) <= scope.recent {
+			item.Severity, item.Kind = severityAlert, kindChanged
+		}
+
+		s.add(seen, now)
+	default:
+		s.add(seen, now)
+
+		if _, assigned := prefixOf(seen.mac); !assigned {
+			item.Detail = "random or locally administered MAC address"
+		}
+
+		return item, !baseline
+	}
+
+	return item, true
+}
+
+// refresh records that a known pairing was seen again, which is a finding only when its MAC address hangs
+// from another switch port than before.
+func (s *lanState) refresh(index int, seen observation, now time.Time, item finding) (finding, bool) {
+	before := s.Pairs[index].Where
+	s.touch(index, seen, now)
+
+	item.Kind, item.Detail = kindMoved, "was on "+before
+
+	return item, before != "" && seen.where != "" && before != seen.where
+}
+
+// lookup finds the pairing of addr seen last, and that of addr with mac; -1 when there is none.
+func (s *lanState) lookup(addr netip.Addr, mac string) (int, int) {
+	current, same := -1, -1
+	text := addr.String()
+
+	for index := range s.Pairs {
+		entry := &s.Pairs[index]
+		if entry.IP != text {
+			continue
+		}
+
+		if current < 0 || entry.LastSeen.After(s.Pairs[current].LastSeen) {
+			current = index
+		}
+
+		if entry.MAC == mac {
+			same = index
+		}
+	}
+
+	return current, same
+}
+
+func (s *lanState) touch(index int, seen observation, now time.Time) {
+	entry := &s.Pairs[index]
+	entry.LastSeen, entry.Interface = now, seen.iface
+
+	if seen.where != "" {
+		entry.Where = seen.where
+	}
+}
+
+func (s *lanState) add(seen observation, now time.Time) {
+	s.Pairs = append(s.Pairs, pair{
+		FirstSeen: now, LastSeen: now, IP: seen.ip.String(), MAC: seen.mac, Interface: seen.iface, Where: seen.where,
+	})
+}
+
+// prune drops what is older than its retention, then the oldest beyond the caps, and sorts the pairs by
+// address and the events by time.
+func (s *lanState) prune(now time.Time) {
+	s.Pairs = slices.DeleteFunc(s.Pairs, func(item pair) bool { return now.Sub(item.LastSeen) > pairRetention })
+	s.Events = slices.DeleteFunc(s.Events, func(item finding) bool { return now.Sub(item.At) > eventRetention })
+
+	slices.SortStableFunc(s.Pairs, func(left, right pair) int { return right.LastSeen.Compare(left.LastSeen) })
+	s.Pairs = s.Pairs[:min(len(s.Pairs), mostPairs)]
+
+	slices.SortStableFunc(s.Events, func(left, right finding) int { return right.At.Compare(left.At) })
+	s.Events = s.Events[:min(len(s.Events), mostEvents)]
+	slices.Reverse(s.Events)
+
+	slices.SortStableFunc(s.Pairs, func(left, right pair) int {
+		if order := addrOrder(left.IP, right.IP); order != 0 {
+			return order
+		}
+
+		return strings.Compare(left.MAC, right.MAC)
+	})
+}
+
+// recentEvents are the events of the last window.
+func (s *lanState) recentEvents(now time.Time, window time.Duration) []finding {
+	found := []finding{}
+
+	for _, item := range s.Events {
+		if now.Sub(item.At) <= window {
+			found = append(found, item)
+		}
+	}
+
+	return found
+}
+
+// since is when the pairing of addr with mac was first seen.
+func (s *lanState) since(addr netip.Addr, mac string) time.Time {
+	_, same := s.lookup(addr, mac)
+	if same < 0 {
+		return time.Time{}
+	}
+
+	return s.Pairs[same].FirstSeen
+}

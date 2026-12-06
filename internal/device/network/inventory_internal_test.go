@@ -88,6 +88,7 @@ func runInventory(t *testing.T, args map[string]any) (string, error) {
 			return orSilent(agents[host])
 		},
 		probe: func(context.Context, string, string) bool { return false }, arp: "", vendorFiles: nil,
+		own: nil, now: nil,
 	}
 
 	catalog, err := action.NewCatalog(nil, append(functions.specs(), inventoryUptimes()...))

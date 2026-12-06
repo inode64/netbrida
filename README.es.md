@@ -69,8 +69,11 @@ devices:
 
 - **`global`** contiene el `user` y la `password` (o `password_file`) por defecto, el `access` MCP
   por defecto y el `log` de llamadas MCP, la dirección `server` por la que los equipos llegan a este
-  servidor (por defecto, la de origen de la ruta hacia cada equipo), el directorio `backups`, la `community` SNMP (o
-  `community_file`) y las direcciones `management` que quedan autorizadas al endurecer.
+  servidor (por defecto, la de origen de la ruta hacia cada equipo), el directorio `backups`, el
+  directorio `state` de las auditorías de la LAN (por defecto `/var/lib/netbrida/state`), la `community`
+  SNMP (o `community_file`), las direcciones `management` que quedan autorizadas al endurecer, y en `lan`
+  lo que las auditorías de la LAN dan por normal: `expected` lista las `macs` que pueden tener ciertas
+  `ips` (direcciones o prefijos).
 - **`devices`** tiene una entrada por equipo: `address`, `type` (`switch`, `ups`, `bmc`, `radio`,
   `camera`, `printer` o `nas`), `family` opcional (los switches se reconocen por su página de login si
   falta; una `camera` la necesita, `dahua`, `hikvision` o `reolink`, y también un `nas`, `synology` o
@@ -135,6 +138,7 @@ netbrida net fleet                       # una línea por equipo, sin entrar en 
 netbrida net check                       # login web, de consola y SNMP de cada equipo
 netbrida net locate --mac 00:00:5e:00:53:01   # puerto de switch de una MAC, y vecinos LLDP
 netbrida net locate --ip 192.0.2.80      # lo mismo para una IP, por las tablas ARP
+netbrida net arp-audit --strict          # ARP spoofing y direcciones cambiadas desde la pasada anterior
 netbrida net inventory --tag rack-1      # modelo, número de serie, firmware y última copia
 netbrida net clock --type switch --max-drift 5s
 netbrida net fleet --json --strict       # termina con estado 3 si el resumen encuentra un problema
@@ -444,7 +448,8 @@ por multicast, `snmp-sweep` y `snmp-walk` leen agentes SNMP con la comunidad de 
 comparan, leyendo y escribiendo solo en el directorio de copias.
 
 `--devices`, `--tag` y `--type` eligen los equipos de `fleet`, `check`, `clock`, `time-sync`, `backup` e
-`inventory`: un equipo debe llevar todas las etiquetas dadas. Por MCP solo toman los equipos que el
+`inventory`, y `--devices` y `--tag` los switches de `locate` y `arp-audit`: un equipo debe llevar todas
+las etiquetas dadas. Por MCP solo toman los equipos que el
 cliente puede leer.
 
 `fleet` resume los equipos configurados en una línea cada uno sin entrar en ninguno: si responden por
@@ -489,6 +494,31 @@ fabricante de la dirección, de la lista OUI del IEEE del sistema (`/usr/share/h
 puerto. `--ip` busca la MAC de una dirección IP en la tabla ARP de este servidor, si no en las de los
 switches, y sigue como `--mac`. Siempre termina con los vecinos de cada switch y los switches que no
 respondieron. El agente SNMP del switch debe estar activo.
+
+`arp-audit` vigila la tabla ARP de este servidor como arpwatch, solo leyendo. En cada pasada lee las
+entradas completas de `/proc/net/arp` en las interfaces de `--interface` (por defecto todas las levantadas
+con MAC y dirección IPv4) y, por SNMP, la tabla de reenvío, los vecinos LLDP y la tabla ARP (IP-MIB) de los
+switches que puedes leer, que dicen de qué puerto cuelga cada MAC. Lo compara con lo que vieron las
+pasadas anteriores, guardado en `lan.json` del directorio `state`, solo para el propietario; un fichero que
+no reconoce la detiene en vez de sustituirlo. La primera pasada solo registra la línea base. Después avisa
+de:
+
+- alertas: una dirección de este servidor con otra MAC (`gateway-claimed`, la huella del ARP spoofing
+  contra el router), una dirección cuya MAC cambió mientras la anterior la tenía dentro de `--recent`
+  (`changed`, una hora por defecto) y una que volvió a una MAC que ya tuvo (`flip-flop`);
+- avisos: una MAC con varias direcciones (`multi-ip`) y una dirección a la que la tabla ARP de un switch da
+  otra MAC que la de este servidor (`conflict`, que también puede ser una entrada vieja del switch);
+- información: estaciones nuevas, señalando las MAC aleatorias, direcciones que el DHCP dio a otro equipo
+  (la MAC anterior sin verse más de `--recent`) y MAC que pasaron a otro puerto de switch.
+
+Las alertas se siguen mostrando durante `--recent`, así que una vigilancia que la lance cada pocos minutos
+con `--strict` ve cada una; `--warnings` hace fallar también los avisos. `--stations` lista cada dirección
+con su fabricante, puerto de switch y primera vez vista, y `--json` imprime un objeto. Las direcciones que
+comparten o cambian de MAC a propósito van en `global.lan.expected`: una dirección VRRP y sus routers, un
+hipervisor con varias direcciones, una radio que responde ARP por los equipos de detrás. Desde este
+servidor ve el ARP spoofing que envenena a este servidor, que necesita quien se pone en medio entre la LAN
+y su router, pero no el envenenamiento entre otros dos equipos, cuyas tramas nunca le llegan. Sin switches,
+o sin comunidad, lee solo la tabla de este servidor.
 
 Estas funciones se han probado con equipos reales, de lectura salvo que la tabla diga otra cosa (las de
 switch que cambiaron un equipo real van después). El resto solo se ha probado con equipos simulados,

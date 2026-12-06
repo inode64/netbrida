@@ -64,7 +64,7 @@ func runCheck(t *testing.T, args map[string]any) (string, error) {
 			}
 		},
 		probe: func(_ context.Context, host, port string) bool { return host == "192.0.2.22" && port == "443" },
-		arp:   "", vendorFiles: nil,
+		arp:   "", vendorFiles: nil, own: nil, now: nil,
 	}
 
 	return runInFleet(t, tested, checkSpecs(), "check", config.LevelRead, args, nil)
@@ -105,7 +105,7 @@ func TestCheckLogsInWhereFamiliesCanAndAsksSNMP(t *testing.T) {
 func TestCheckReportsJSONAndFailsWhenStrict(t *testing.T) {
 	t.Parallel()
 
-	output, err := runCheck(t, map[string]any{paramJSON: true, "strict": true})
+	output, err := runCheck(t, map[string]any{paramJSON: true, paramStrict: true})
 	if !errors.Is(err, action.ErrFindings) {
 		t.Fatalf("strict check error = %v", err)
 	}

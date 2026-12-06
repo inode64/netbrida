@@ -138,6 +138,8 @@ func runLocate(t *testing.T, args map[string]any) (string, error) {
 		probe:       func(context.Context, string, string) bool { return false },
 		arp:         arp,
 		vendorFiles: []string{filepath.Join(t.TempDir(), "missing"), oui},
+		own:         nil,
+		now:         nil,
 	}
 
 	catalog, err := action.NewCatalog(nil, functions.specs())
