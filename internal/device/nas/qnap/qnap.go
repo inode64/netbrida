@@ -1,5 +1,6 @@
 // Package qnap reads QNAP NAS through their SNMP agent: the system tables of NAS-MIB (systemInfo), which
-// QTS has long published, with the disks and volumes. It only reads.
+// QTS has long published, with the disks and volumes; or, for a NAS whose entry has a password of its own,
+// through the QTS web API. It only reads.
 package qnap
 
 import (
@@ -41,7 +42,7 @@ const (
 
 // Specs returns the QNAP functions.
 func Specs() []*action.Spec {
-	return []*action.Spec{nas.StatusSpec(nas.QNAP, snmpclient.Open, Read)}
+	return append([]*action.Spec{nas.StatusSpec(nas.QNAP, snmpclient.Open, Read, ReadWeb)}, webSpecs()...)
 }
 
 // Read reads the state of a QNAP NAS from its agent.

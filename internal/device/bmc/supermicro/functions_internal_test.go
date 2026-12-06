@@ -153,10 +153,6 @@ func TestUptimeText(t *testing.T) {
 			t.Errorf("uptimeText(%v) error = %v; want errUnexpected", variables, err)
 		}
 	}
-
-	if got := duration(3723); got != "01:02:03" {
-		t.Errorf("duration(3723) = %q", got)
-	}
 }
 
 // passwordRequest is a request whose configuration is a file, which the password function records into.

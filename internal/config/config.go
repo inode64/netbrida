@@ -136,6 +136,12 @@ type Device struct {
 	SSH    SSH      `yaml:"ssh"`
 }
 
+// OwnPassword reports whether the device sets a password of its own rather than taking the global one. Printers
+// and NAS log in to their web only with one: the global password is the switches'.
+func (d *Device) OwnPassword() bool {
+	return d.Credentials.Password != "" || d.Credentials.PasswordFile != ""
+}
+
 // Tagged reports whether the device carries every one of tags.
 func (d *Device) Tagged(tags []string) bool {
 	for _, tag := range tags {

@@ -78,8 +78,9 @@ devices:
   (palabras en minúscula, como un rack, una sede o una función, que `--tag` selecciona en las funciones
   que actúan sobre varios equipos), su propio `user` y `password`/`password_file`, su propio
   `mcp.access`, `ssh.known_hosts`, `tls.ca_file` o `tls.skip_verify` y los ajustes `telnet.eol` o de
-  algoritmos `ssh` para las consolas que los necesitan. Las impresoras y los NAS solo se leen por SNMP:
-  necesitan la comunidad, no un usuario.
+  algoritmos `ssh` para las consolas que los necesitan. Las impresoras y los NAS se leen por SNMP con la
+  comunidad; un NAS QNAP cuya entrada tiene `password` o `password_file` propios se lee en su lugar por su
+  web. La contraseña global, pensada para los demás tipos, nunca se prueba en su web.
 - **Niveles de acceso**: `none`, `read`, `backup`, `write` y `admin`, en ese orden, y cada uno incluye
   los anteriores. `backup` añade las funciones que copian configuraciones y ficheros del equipo al
   directorio de copias (`backup` y el `download` de las tarjetas de SAI) y el resource `backup://`:
@@ -332,7 +333,7 @@ Las demás funciones dependen de la familia:
 | camera | `reolink` | time |
 | printer | `printer-mib` | status |
 | nas | `synology` | status |
-| nas | `qnap` | status |
+| nas | `qnap` | status, check, uptime |
 
 En los BMC Supermicro, `events` muestra el registro de eventos del sistema (SEL) por Redfish, del más
 antiguo al más reciente. `power` muestra el estado de alimentación del servidor con acceso read; `on`,
@@ -372,6 +373,16 @@ una fuente averiados, un volumen degradado o caído, un disco dañado o con mala
 responden con las MIB SYNOLOGY-SYSTEM, DISK y RAID; los QNAP con las tablas de sistema de NAS-MIB, cuyos
 estados de volumen y SMART se muestran con las palabras del NAS. Ninguna de las dos familias se distingue
 por su web ni por `sysDescr`, así que un `nas` necesita `family`.
+
+Un QNAP cuya entrada tiene contraseña propia se lee en su lugar por la API web de QTS, solo por HTTPS,
+porque QTS envía la contraseña solo en base64: `status` (con `authLogin.cgi` y después `manaRequest.cgi`,
+`chartReq.cgi`, `qsmart.cgi` y `sysRequest.cgi`) añade el número de serie, la actualización de firmware
+que ofrece QTS, el estado general, las temperaturas de CPU y de sistema con los umbrales de QTS y cada
+ventilador del sistema; los volúmenes muestran su tipo de RAID y su espacio, y los discos el resumen
+SMART de QTS. `check` entra y sale una vez y `uptime` muestra el nombre, el modelo, el número de serie, el
+firmware y el tiempo encendido. QTS bloquea una dirección tras varios logins rechazados, así que cada
+función entra una sola vez y sale al terminar. Sin contraseña propia, `status` lee SNMP y ese NAS no
+ofrece `check` ni `uptime`.
 
 En radios airOS, `link` muestra el enlace inalámbrico a partir de `mca-status` por SSH con acceso read:
 modo, ESSID, frecuencia, ancho de canal, señal, ruido y su diferencia, CCQ, velocidades, airMAX y la
@@ -482,7 +493,8 @@ y `show time` las lee un lector genérico de fechas; solo los formatos del FS IE
 y el DGS-1210 vienen de switches reales, así que `clock` muestra la línea que leyó para poder comprobarla.
 
 `status` de impresoras se ha ejecutado en diez impresoras reales, nueve Kyocera y un HP Designjet. Las
-familias de NAS solo se han probado con agentes simulados construidos a partir de sus MIB. `check`,
+familias de NAS por SNMP solo se han probado con agentes simulados construidos a partir de sus MIB; la
+API web de QTS (`check`, `uptime` y `status`), en un QNAP TS-431XeU real con QTS 4.5.4. `check`,
 `uptime` y `clock` se han ejecutado en cámaras Dahua (firmware 2.820 y 2.622) y Reolink (RLC-820A 3.1 y
 Duo 2 PoE 3.0) reales, y `time` en una Dahua con firmware 2.622 que estaba en el año 2000 y una RLC-820A
 3.1 que iba 29 minutos atrasada: las dos quedaron con la hora de este servidor. El horario de verano se

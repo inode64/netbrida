@@ -56,7 +56,7 @@ const (
 
 // Specs returns the Synology functions.
 func Specs() []*action.Spec {
-	return []*action.Spec{nas.StatusSpec(nas.Synology, snmpclient.Open, Read)}
+	return []*action.Spec{nas.StatusSpec(nas.Synology, snmpclient.Open, Read, nil)}
 }
 
 // Read reads the state of a Synology NAS from its agent.

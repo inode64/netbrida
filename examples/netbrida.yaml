@@ -109,7 +109,7 @@ devices:
     password_file: /etc/netbrida/secrets/radio.pass
     description: Point-to-point link, side A
 
-  # Printers and NAS are read only by SNMP, with the community of global.snmp: no user or password.
+  # Printers and NAS are read by SNMP, with the community of global.snmp: no user or password.
   office-printer:
     address: 192.0.2.60
     type: printer
@@ -121,3 +121,14 @@ devices:
     # A NAS needs its family: synology or qnap.
     family: synology
     description: File server
+
+  qnap-storage:
+    address: 192.0.2.71
+    type: nas
+    family: qnap
+    # A password of its own: check, uptime and status log in to the QTS web API instead of using SNMP.
+    password_file: /etc/netbrida/secrets/nas.pass
+    # QTS keeps a self-signed certificate that does not name the address.
+    tls:
+      skip_verify: true
+    description: Backup NAS

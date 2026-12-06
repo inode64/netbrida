@@ -32,9 +32,6 @@ const (
 	resetBack       = 15 * time.Minute
 	snmpTimeout     = 3 * time.Second
 	ticksPerSecond  = 100
-	secondsPerDay   = 24 * 60 * 60
-	secondsPerHour  = 60 * 60
-	secondsPerMin   = 60
 	// hrSystemUptime is how long the BMC system has run; sysUpTime, how long its agent has.
 	hrSystemUptime = ".1.3.6.1.2.1.25.1.1.0"
 	sysUpTime      = ".1.3.6.1.2.1.1.3.0"
@@ -207,26 +204,11 @@ func uptimeText(variables []snmpclient.Variable) (string, error) {
 				return "", fmt.Errorf("%w: uptime %q", errUnexpected, variable.Value)
 			}
 
-			return duration(ticks / ticksPerSecond), nil
+			return uniform.Duration(ticks / ticksPerSecond), nil
 		}
 	}
 
 	return "", fmt.Errorf("%w: the SNMP agent has no uptime", errUnexpected)
-}
-
-func duration(seconds int64) string {
-	days := seconds / secondsPerDay
-	clock := fmt.Sprintf("%02d:%02d:%02d", seconds%secondsPerDay/secondsPerHour,
-		seconds%secondsPerHour/secondsPerMin, seconds%secondsPerMin)
-
-	switch days {
-	case 0:
-		return clock
-	case 1:
-		return "1 day, " + clock
-	default:
-		return fmt.Sprintf("%d days, %s", days, clock)
-	}
 }
 
 // password changes the password of the configured user by Redfish, which keeps it at once.

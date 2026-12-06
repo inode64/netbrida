@@ -142,3 +142,15 @@ func TestPrintersAlignAndSkipEmptyFields(t *testing.T) {
 		t.Fatalf("output:\n%q\nwant:\n%q", out.String(), want)
 	}
 }
+
+func TestDuration(t *testing.T) {
+	t.Parallel()
+
+	for seconds, want := range map[int64]string{
+		3723: "01:02:03", 90061: "1 day, 01:01:01", 3*86400 + 4*3600 + 5*60 + 6: "3 days, 04:05:06",
+	} {
+		if got := uniform.Duration(seconds); got != want {
+			t.Errorf("Duration(%d) = %q, want %q", seconds, got, want)
+		}
+	}
+}

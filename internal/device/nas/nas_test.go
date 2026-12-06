@@ -43,7 +43,7 @@ func runStatus(t *testing.T, family, community string, read nas.Reader, fake *sn
 		return fake
 	}
 
-	err = nas.StatusSpec(family, connect, read).Run(t.Context(), req)
+	err = nas.StatusSpec(family, connect, read, nil).Run(t.Context(), req)
 
 	return out.String(), err
 }

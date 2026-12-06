@@ -247,6 +247,28 @@ func PrintTable(req *action.Request, rows [][]string) error {
 	return err
 }
 
+const (
+	secondsPerDay  = 24 * 60 * 60
+	secondsPerHour = 60 * 60
+	secondsPerMin  = 60
+)
+
+// Duration writes an uptime in seconds as days and a clock, such as "3 days, 04:05:06".
+func Duration(seconds int64) string {
+	days := seconds / secondsPerDay
+	clock := fmt.Sprintf("%02d:%02d:%02d", seconds%secondsPerDay/secondsPerHour,
+		seconds%secondsPerHour/secondsPerMin, seconds%secondsPerMin)
+
+	switch days {
+	case 0:
+		return clock
+	case 1:
+		return "1 day, " + clock
+	default:
+		return fmt.Sprintf("%d days, %s", days, clock)
+	}
+}
+
 // PrintSystem writes the fields of system that the device reported.
 func PrintSystem(req *action.Request, system System) {
 	for _, field := range [...]struct{ label, value string }{

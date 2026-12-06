@@ -79,7 +79,9 @@ devices:
   functions acting on several devices), its own `user` and `password`/`password_file`, its own
   `mcp.access`, `ssh.known_hosts`, `tls.ca_file` or `tls.skip_verify`, and `telnet.eol` or `ssh` algorithm
   overrides for consoles
-  that need them. Printers and NAS are read only by SNMP: they need the community, not a user.
+  that need them. Printers and NAS are read by SNMP with the community; a QNAP NAS whose entry has a
+  `password` or `password_file` of its own is read through its web instead. The global password, meant for
+  the other types, is never tried on their web.
 - **Access levels** are `none`, `read`, `backup`, `write` and `admin`, in that order, each including
   the ones before it. `backup` adds the functions that copy configurations and files of the device
   into the backups directory (`backup` and the `download` of UPS cards) and the `backup://` resource:
@@ -320,7 +322,7 @@ The other functions depend on the family:
 | camera | `reolink` | time |
 | printer | `printer-mib` | status |
 | nas | `synology` | status |
-| nas | `qnap` | status |
+| nas | `qnap` | status, check, uptime |
 
 On Supermicro BMCs, `events` lists the system event log (SEL) through Redfish, oldest first.
 `power` shows the server's power state with read access; `on`, `off` and `cycle` need admin access.
@@ -358,6 +360,15 @@ with its model, state and temperature, and lists the alarms: a failed fan or pow
 crashed volume, a damaged disk or one in bad health. Synology NAS answer through SYNOLOGY-SYSTEM, DISK
 and RAID MIBs; QNAP NAS through the system tables of NAS-MIB, whose volume and SMART states are shown as
 the NAS words them. Neither family can be told apart by its web or `sysDescr`, so a `nas` needs `family`.
+
+A QNAP whose entry has a password of its own is read instead through the QTS web API, over HTTPS only,
+since QTS sends the password merely in base64: `status` (by `authLogin.cgi`, then `manaRequest.cgi`,
+`chartReq.cgi`, `qsmart.cgi` and `sysRequest.cgi`) adds the serial number, the firmware update QTS
+offers, the overall health, the CPU and system temperatures with the thresholds QTS sets, and each
+system fan; volumes show their RAID type and space, and disks the SMART summary of QTS. `check` logs in
+and out once and `uptime` shows the name, model, serial number, firmware and uptime. QTS blocks an
+address after several refused logins, so each function logs in once and logs out at the end. Without a
+password of its own, `status` reads SNMP and `check` and `uptime` are not offered for that NAS.
 
 On airOS radios, `link` shows the wireless link from `mca-status` over SSH with read access: mode,
 ESSID, frequency, channel width, signal, noise and their difference, CCQ, rates, airMAX and the signal of
@@ -468,7 +479,8 @@ come from real switches, so
 `clock` shows the line it read for checking.
 
 Printer `status` has been run on ten real printers, nine Kyocera and an HP Designjet. The NAS
-families have only been tested against simulated agents built from their MIBs. `check`, `uptime` and
+families have only been tested by SNMP against simulated agents built from their MIBs; the QTS web API
+(`check`, `uptime` and `status`), on a real QNAP TS-431XeU with QTS 4.5.4. `check`, `uptime` and
 `clock` have been run on real Dahua cameras (firmware 2.820 and 2.622) and Reolink cameras (RLC-820A 3.1
 and Duo 2 PoE 3.0), and `time` on a Dahua with firmware 2.622 left in the year 2000 and an RLC-820A 3.1
 29 minutes behind: both ended on this host's clock. Summer time has been set but not yet seen in effect,

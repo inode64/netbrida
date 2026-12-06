@@ -25,6 +25,9 @@ var ErrNoMIB = errors.New("the SNMP agent does not publish the MIB of this famil
 // Reader reads the state of a NAS of one family from its agent.
 type Reader func(ctx context.Context, client snmpclient.Agent) (*State, error)
 
+// WebReader reads the state of a NAS of one family through its web API, with the password of the device.
+type WebReader func(ctx context.Context, req *action.Request) (*State, error)
+
 // Item is a volume or a disk: its name and its state, already written for the reader.
 type Item struct {
 	Name, State string
@@ -39,10 +42,22 @@ type State struct {
 	Alarms         []string
 }
 
-// StatusSpec is the status function of a family, whose read fills in the state.
-func StatusSpec(family string, connect snmpclient.Connect, read Reader) *action.Spec {
+// StatusSpec is the status function of a family, whose read fills in the state. A family with web reads
+// through it a NAS whose entry has a password of its own, and by SNMP the others.
+func StatusSpec(family string, connect snmpclient.Connect, read Reader, web WebReader) *action.Spec {
 	return &action.Spec{
 		Run: func(ctx context.Context, req *action.Request) error {
+			if web != nil && req.Device.OwnPassword() {
+				state, err := web(ctx, req)
+				if err != nil {
+					return err
+				}
+
+				printState(req, state)
+
+				return nil
+			}
+
 			return status(ctx, req, connect, read)
 		},
 		Kind: config.KindNAS, Name: "status", Families: []string{family}, Change: nil,
@@ -51,7 +66,10 @@ func StatusSpec(family string, connect snmpclient.Connect, read Reader) *action.
 			"reports them, the general state (status, temperature, power supplies and fans), each volume with " +
 			"its state and free space, and each disk with its model, state and temperature, with the alarms " +
 			"at the end. Synology: SYNOLOGY-SYSTEM, DISK and RAID MIBs; QNAP: the system tables of NAS-MIB, " +
-			"whose volume and SMART states are shown as the NAS words them.",
+			"whose volume and SMART states are shown as the NAS words them. A QNAP whose entry has a password " +
+			"of its own is read instead through the QTS web API over HTTPS (authLogin.cgi, manaRequest.cgi, " +
+			"chartReq.cgi, qsmart.cgi and sysRequest.cgi), which adds the serial number, the firmware update QTS " +
+			"offers, the overall health, the CPU and system temperatures and the system fans.",
 	}
 }
 
