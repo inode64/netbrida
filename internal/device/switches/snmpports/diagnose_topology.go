@@ -122,18 +122,9 @@ func diagnoseLLDP(ctx context.Context, req *action.Request, client snmpclient.Ag
 		return err
 	}
 
-	local, err := diagnoseBridgePorts(ctx, client, selected)
+	local, err := lldpPortNumbers(ctx, client, selected, list, values[0])
 	if err != nil {
 		return err
-	}
-	// An explicit local ID takes precedence over a bridge number when firmware uses another numbering.
-	for index, variable := range values[0] {
-		label := variable.Display()
-		if label != "" && onlyEnding(list, label) == selected.name {
-			local = []string{index}
-
-			break
-		}
 	}
 
 	if len(local) == 0 {
@@ -165,6 +156,47 @@ func diagnoseLLDP(ctx context.Context, req *action.Request, client snmpclient.Ag
 	}
 
 	return nil
+}
+
+func lldpPortNumbers(
+	ctx context.Context,
+	client snmpclient.Agent,
+	selected port,
+	list []port,
+	ids table,
+) ([]string, error) {
+	mapped := map[string]string{}
+
+	var matches []string
+
+	for index, variable := range ids {
+		label := variable.Display()
+		if label == "" {
+			continue
+		}
+
+		name := onlyEnding(list, label)
+
+		mapped[index] = name
+		if name == selected.name {
+			matches = append(matches, index)
+		}
+	}
+	// An explicit local ID takes precedence over bridge numbering, which may be different.
+	if len(matches) > 0 {
+		return matches, nil
+	}
+
+	fallback, err := diagnoseBridgePorts(ctx, client, selected)
+	if err != nil {
+		return nil, err
+	}
+
+	return slices.DeleteFunc(fallback, func(index string) bool {
+		name := mapped[index]
+
+		return name != "" && name != selected.name
+	}), nil
 }
 
 func diagnosePoE(ctx context.Context, req *action.Request, client snmpclient.Agent, selected port, list []port) error {

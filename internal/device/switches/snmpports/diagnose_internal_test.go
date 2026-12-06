@@ -248,3 +248,29 @@ func TestDiagnosePreservesPVIDWithoutMembershipTables(t *testing.T) {
 		t.Fatalf("PVID lost: %s, %v", output, err)
 	}
 }
+
+func TestDiagnoseDoesNotUseAnLLDPPortMappedToAnotherInterface(t *testing.T) {
+	t.Parallel()
+
+	args := action.NewArgs()
+	args.Set("port", "7")
+
+	agent := snmpfake.Lines(ifType+".7 6", ifType+".8 6", ifName+`.7 "Gi7"`, ifName+`.8 "Gi8"`,
+		dot1dBasePortIfIndex+".3 7", lldpLocalID+`.3 "Gi8"`, lldpRemoteName+`.0.3.1 "other-camera"`)
+
+	output, err := runWith(
+		t,
+		agent,
+		testCommunity,
+		diagnoseName,
+		args,
+		func(context.Context, time.Duration) error { return nil },
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if strings.Contains(output, "other-camera") {
+		t.Fatalf("neighbor belongs to another interface: %s", output)
+	}
+}
