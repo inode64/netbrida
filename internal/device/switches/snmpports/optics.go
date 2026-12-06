@@ -67,13 +67,9 @@ func (f *functions) optics(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	optics := map[int]optic{}
-
-	for _, table := range sources() {
-		err = read(ctx, client, table, optics)
-		if err != nil {
-			return err
-		}
+	optics, err := readOptics(ctx, client)
+	if err != nil {
+		return err
 	}
 
 	if len(optics) == 0 {
@@ -107,17 +103,32 @@ func (f *functions) optics(ctx context.Context, req *action.Request) error {
 			name = strconv.Itoa(index)
 		}
 
-		values := optics[index]
-		rows = append(rows, []string{
-			name, format(values[0], 1, " C"), format(values[1], voltDecimals, " V"), format(values[2], 1, " mA"),
-			format(values[3], 1, " dBm"), format(values[4], 1, " dBm"),
-		})
+		rows = append(rows, append([]string{name}, optics[index].values()...))
 	}
 
 	return uniform.PrintTable(
 		req,
 		append([][]string{{headPort, "TEMPERATURE", "VOLTAGE", "BIAS", "TX", "RX"}}, rows...),
 	)
+}
+
+func readOptics(ctx context.Context, client snmpclient.Agent) (map[int]optic, error) {
+	optics := map[int]optic{}
+	for _, source := range sources() {
+		err := read(ctx, client, source, optics)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	return optics, nil
+}
+
+func (o optic) values() []string {
+	return []string{
+		format(o[0], 1, " C"), format(o[1], voltDecimals, " V"), format(o[2], 1, " mA"),
+		format(o[3], 1, " dBm"), format(o[4], 1, " dBm"),
+	}
 }
 
 // read adds the modules of one table; a module already found in another table keeps those values.

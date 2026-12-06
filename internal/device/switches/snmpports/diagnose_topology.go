@@ -210,12 +210,9 @@ func diagnoseOptics(
 	selected port,
 	list []port,
 ) error {
-	optics := map[int]optic{}
-	for _, source := range sources() {
-		err := read(ctx, client, source, optics)
-		if err != nil {
-			return err
-		}
+	optics, err := readOptics(ctx, client)
+	if err != nil {
+		return err
 	}
 
 	names, err := walk(ctx, client, tplinkDDMPort)
@@ -229,14 +226,14 @@ func diagnoseOptics(
 			continue
 		}
 
-		values := optics[index]
+		values := optics[index].values()
 		req.Printf(
 			"optics: temperature=%s voltage=%s bias=%s TX=%s RX=%s",
-			format(values[0], 1, " C"),
-			format(values[1], voltDecimals, " V"),
-			format(values[2], 1, " mA"),
-			format(values[3], 1, " dBm"),
-			format(values[4], 1, " dBm"),
+			values[0],
+			values[1],
+			values[2],
+			values[3],
+			values[4],
 		)
 
 		return nil
