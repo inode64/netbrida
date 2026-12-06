@@ -31,7 +31,6 @@ const (
 	mostInterval      = 5 * time.Minute
 	percent           = 100
 	megabit           = 1e6
-	counter32Wrap     = 1 << 32
 )
 
 func errorsSpec(run func(context.Context, *action.Request) error) *action.Spec {
@@ -184,7 +183,7 @@ func errorGrowth(before, after []table, key string) ([]string, bool) {
 	grown := false
 
 	for position := range errorColumns() {
-		delta, known := increase(before[position][key], after[position][key])
+		delta, known := snmpclient.Increase(before[position][key], after[position][key])
 		value := missing
 
 		if known {
@@ -198,28 +197,10 @@ func errorGrowth(before, after []table, key string) ([]string, bool) {
 	return row, grown
 }
 
-// increase is how much a counter grew between two readings; a 32-bit counter may wrap once, and a counter
-// that went back otherwise was cleared, so its growth is unknown.
-func increase(first, second snmpclient.Variable) (uint64, bool) {
-	start, startErr := strconv.ParseUint(first.Value, 10, 64)
-	end, endErr := strconv.ParseUint(second.Value, 10, 64)
-
-	switch {
-	case startErr != nil || endErr != nil:
-		return 0, false
-	case end >= start:
-		return end - start, true
-	case second.Type == snmpclient.TagCounter32:
-		return end + counter32Wrap - start, true
-	default:
-		return 0, false
-	}
-}
-
 // traffic shows the rate of an octet counter over wait, with the share of speed (Mbit/s) when known, and
 // reports whether it reached saturation percent.
 func traffic(first, second snmpclient.Variable, wait time.Duration, speed float64, saturation int) (string, bool) {
-	octets, known := increase(first, second)
+	octets, known := snmpclient.Increase(first, second)
 	if !known {
 		return missing, false
 	}
