@@ -330,30 +330,34 @@ func TestConsoleUptimeReadsSystemInfo(t *testing.T) {
 }
 
 // The console prints a log line, such as the logout of the session before, at any moment: right after the
-// login prompts too. An SG2210MP 4.20 answered "User:" followed by one; the login must still go on.
+// login prompts too, and with no line break before it. An SG2210MP 4.20 answered
+// "User:#2026-12-06 08:21:43,[User]/5/Logout the CLI."; the login must still go on.
 func TestConsoleLoginToleratesLogLinesAfterThePrompts(t *testing.T) {
 	t.Parallel()
 
-	const logLine = "\r\n#2026-12-06 07:50:00,[User]/5/Logout the CLI.\r\n"
+	const logLine = "#2026-12-06 07:50:00,[User]/5/Logout the CLI.\r\n"
 
-	for _, lfcr := range []bool{false, true} {
-		console := newFakeConsole(map[string]string{showSystem: fixture(t, "system-info.txt")})
-		console.lfcr = lfcr
-		console.add(logLine)
-		console.logLine = logLine
-		cli, out, _ := consoleRequest(t, action.NewArgs(), console)
+	for _, line := range []string{logLine, "\r\n" + logLine} {
+		for _, lfcr := range []bool{false, true} {
+			console := newFakeConsole(map[string]string{showSystem: fixture(t, "system-info.txt")})
+			console.lfcr = lfcr
+			console.add(line)
+			console.logLine = line
+			cli, out, _ := consoleRequest(t, action.NewArgs(), console)
 
-		err := cli.Uptime(t.Context())
-		if err != nil {
-			t.Fatalf("LF CR %v: uptime with log lines after the prompts: %v", lfcr, err)
-		}
+			err := cli.Uptime(t.Context())
+			if err != nil {
+				t.Fatalf("log %q, LF CR %v: uptime with log lines after the prompts: %v", line, lfcr, err)
+			}
 
-		if text := flushed(t, cli, out); !strings.Contains(text, "name: SW1\n") {
-			t.Fatalf("LF CR %v: uptime output %q lacks the name", lfcr, text)
-		}
+			if text := flushed(t, cli, out); !strings.Contains(text, "name: SW1\n") {
+				t.Fatalf("log %q, LF CR %v: uptime output %q lacks the name", line, lfcr, text)
+			}
 
-		if len(console.sent) < 2 || console.sent[0] != cli.req.User() || console.sent[1] != testPassword {
-			t.Fatalf("LF CR %v: sent %q; want the user and then the password", lfcr, console.sent)
+			if len(console.sent) < 2 || console.sent[0] != cli.req.User() || console.sent[1] != testPassword {
+				t.Fatalf("log %q, LF CR %v: sent %q; want the user and then the password", line, lfcr,
+					console.sent)
+			}
 		}
 	}
 }

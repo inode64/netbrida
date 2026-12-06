@@ -45,18 +45,21 @@ const (
 	columnDesc       = "Description"
 )
 
+// promptEnd follows a login prompt: the end of its line, or the start of a log line the console printed right
+// after it without a line break, as an SG2210MP 4.20 does with "#2026-12-06 07:50:00,[User]/5/Logout the
+// CLI." of the session that left before. Waiting for the prompt alone then times out, which the switch counts
+// as a failed login and answers by locking the console for some minutes.
+const promptEnd = `[ \t\r]*(?:$|#\d{4}-\d\d-\d\d )`
+
 // ErrNoConsole reports a console that refuses every login: telnet without a password set closes at once.
 var ErrNoConsole = errors.New("the console does not log in")
 
 var (
-	// The login prompts end a line, not the answer: the console may print a log line right after them, such
-	// as "#2026-12-06 07:50:00,[User]/5/Logout the CLI." of the session that left before, and waiting for
-	// the prompt at the end then times out, which the switch counts as a failed login.
-	userPrompt     = regexp.MustCompile(`(?im)user(?:name)?:[ \t\r]*$`)
-	passwordPrompt = regexp.MustCompile(`(?im)password:[ \t\r]*$`)
+	userPrompt     = regexp.MustCompile(`(?im)user(?:name)?:` + promptEnd)
+	passwordPrompt = regexp.MustCompile(`(?im)password:` + promptEnd)
 	// afterLogin is the first prompt, name> or name#, or the user prompt again after a refused password.
 	// Lines may start with a carriage return: some firmware (T2600G-28TS 2.0) ends them with LF CR.
-	afterLogin = regexp.MustCompile(`(?m)^\r*([A-Za-z0-9._-]+)[>#] ?$|(?i:user(?:name)?:)\s*$`)
+	afterLogin = regexp.MustCompile(`(?m)^\r*([A-Za-z0-9._-]+)[>#]` + promptEnd + `|(?i:user(?:name)?:)` + promptEnd)
 	// lockedOut is the answer while the console refuses logins after several failures; connections that
 	// leave without logging in count as failures too.
 	lockedOut = regexp.MustCompile(`(?i)too many login failures`)
