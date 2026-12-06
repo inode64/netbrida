@@ -380,10 +380,11 @@ func change(ctx context.Context, req *action.Request, commands []string) error {
 	return accepted(output, len(commands)-1, err)
 }
 
-// accepted fails unless output carries a Success for each of count commands and no refusal, with the error
-// of the console session when there was one.
+// accepted fails unless the answers in output carry a Success for each of count commands and no refusal, with
+// the error of the console session when there was one.
 func accepted(output string, count int, err error) error {
-	if strings.Count(output, "Success") >= count && !rejected.MatchString(output) {
+	answers := switches.Answers(output)
+	if strings.Count(answers, "Success") >= count && !rejected.MatchString(answers) {
 		return nil
 	}
 

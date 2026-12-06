@@ -88,7 +88,7 @@ func setTime(ctx context.Context, req *action.Request) error {
 		}
 	}
 
-	if consoleErr == nil && failedLines.MatchString(output) {
+	if consoleErr == nil && failedLines.MatchString(switches.Answers(output)) {
 		consoleErr = errConsole
 	}
 

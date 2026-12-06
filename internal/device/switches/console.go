@@ -22,9 +22,28 @@ const (
 	dialogMaxSize  = 64 << 10
 )
 
-// hiddenArgument hides what follows password, secret or passwd in a console transcript, such as the
-// passwords of a configuration listing.
-var hiddenArgument = regexp.MustCompile(`(?i)((?:password|secret|passwd)\s+(?:\d\s+)?)\S+`)
+var (
+	// hiddenArgument hides what follows password, secret or passwd in a console transcript, such as the
+	// passwords of a configuration listing.
+	hiddenArgument = regexp.MustCompile(`(?i)((?:password|secret|passwd)\s+(?:\d\s+)?)\S+`)
+	// echo is a transcript line that repeats a command: after the prompt, such as "switch(config-if)#description
+	// x", or after "Command: ", as a DGS-2000 repeats each one.
+	echo = regexp.MustCompile(`^\s*(?:[^\s#]*#|Command: )`)
+)
+
+// Answers returns the lines of a transcript that do not repeat a command, so that looking for Success, Done or a
+// failure in the answers of the console is not fooled by the text of a command, such as a port description.
+func Answers(transcript string) string {
+	var answers []string
+
+	for line := range strings.Lines(transcript) {
+		if !echo.MatchString(line) {
+			answers = append(answers, line)
+		}
+	}
+
+	return strings.Join(answers, "")
+}
 
 func consoleSpec() *action.Spec {
 	return &action.Spec{

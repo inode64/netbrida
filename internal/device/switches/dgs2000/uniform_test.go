@@ -171,6 +171,22 @@ func TestAcceptedNeedsASuccessPerCommand(t *testing.T) {
 	if !errors.Is(err, errClosed) {
 		t.Fatalf("Accepted() with a refused command = %v; want the console error too", err)
 	}
+
+	// The console repeats each command, description included: only its answers count.
+	words := "DGS-2000-28:5#config ports 5 description \"Failover\"\nCommand: config ports 5 description " +
+		"\"Failover\"\n\nSuccess.\nDGS-2000-28:5#config ports 6 description \"Mirror\"\nCommand: config ports " +
+		"6 description \"Mirror\"\n\nSuccess.\n"
+
+	err = dgs2000.Accepted(words, 2, nil)
+	if err != nil {
+		t.Fatalf("Accepted() with descriptions that read as failures = %v", err)
+	}
+
+	err = dgs2000.Accepted("DGS-2000-28:5#config ports 5 description \"Success\"\nCommand: config ports 5 "+
+		"description \"Success\"\n", 1, nil)
+	if !errors.Is(err, switches.ErrUnexpected) {
+		t.Fatalf("Accepted() with a description but no answer = %v; want ErrUnexpected", err)
+	}
 }
 
 func TestReadFunctionsUseCommonGet(t *testing.T) {

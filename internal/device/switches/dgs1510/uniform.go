@@ -295,10 +295,12 @@ func PortCommands(lines []string) ([]string, error) {
 	return append(commands, "end", saveCommand, "y", "", "", logout), nil
 }
 
-// saved tells from a transcript that ends in copy running-config startup-config whether the switch took
-// every command and saved: the console closes the connection at logout, so only the transcript tells.
+// saved tells from the answers in a transcript that ends in copy running-config startup-config whether the
+// switch took every command and saved: the console closes the connection at logout, so only the transcript
+// tells.
 func saved(output string, err error) error {
-	if strings.Contains(output, "Done") && !failedLines.MatchString(output) {
+	answers := switches.Answers(output)
+	if strings.Contains(answers, "Done") && !failedLines.MatchString(answers) {
 		return nil
 	}
 

@@ -200,6 +200,17 @@ func TestSavedNeedsDoneWithoutFailures(t *testing.T) {
 	if !errors.Is(err, errClosed) {
 		t.Fatalf("Saved() without the save = %v; want the console error", err)
 	}
+
+	// The console echoes each command, description included: only its answers count.
+	err = dgs1510.Saved("switch(config-if)#description Invalid VLAN, ERROR LED\n"+done, nil)
+	if err != nil {
+		t.Fatalf("Saved() with a description that reads as a failure = %v", err)
+	}
+
+	err = dgs1510.Saved("switch(config-if)#description Done\nswitch(config-if)#", errClosed)
+	if !errors.Is(err, errClosed) {
+		t.Fatalf("Saved() with a description but no save = %v; want the console error", err)
+	}
 }
 
 var savedPath = regexp.MustCompile(`-> (\S+)`)
