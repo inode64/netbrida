@@ -458,6 +458,9 @@ Las semillas se ejecutan con `make test`; `make fuzz-smoke FUZZ_TIME=5s` descubr
 objetivos por separado. Para prolongarlo:
 `make fuzz FUZZ_PACKAGE=./internal/secret FUZZ_TARGET=FuzzMaskerWrites FUZZ_TIME=5m`.
 
+La caducidad de sesiones y las notificaciones periódicas MCP usan
+[synctest](https://pkg.go.dev/testing/synctest), con tiempo simulado.
+
 El código se organiza por tipo de equipo y familia: `internal/device/<tipo>/<familia>/` contiene las
 funciones de una familia, `internal/transport/` los protocolos e `internal/action` el catálogo de
 funciones que comparten `internal/cli` e `internal/mcpserver`.

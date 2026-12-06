@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/inode64/netbrida/internal/action"
@@ -302,27 +303,27 @@ func TestFailedWorkLogsOutAndReadsTryOnce(t *testing.T) {
 
 func TestKeptSessionsExpire(t *testing.T) {
 	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		device := new(pool)
+		catalog := sessionCatalog(t, device, time.Minute, time.Hour)
+		mustRun(t, catalog, showName)
+		time.Sleep(59 * time.Second)
+		synctest.Wait()
+		wantCounts(t, device, 1, 0, "before idle expiry")
+		mustRun(t, catalog, showName)
+		time.Sleep(59 * time.Second)
+		synctest.Wait()
+		wantCounts(t, device, 1, 0, "use renews idle expiry")
+		time.Sleep(time.Second)
+		synctest.Wait()
+		wantCounts(t, device, 1, 1, "idle expiry")
 
-	device := new(pool)
-	catalog := sessionCatalog(t, device, 10*time.Millisecond, time.Hour)
-
-	mustRun(t, catalog, showName)
-
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
-		if _, closed := device.counts(); closed == 1 {
-			break
-		}
-
-		if time.Now().After(deadline) {
-			t.Fatal("the idle session was not logged out")
-		}
-	}
-
-	old := sessionCatalog(t, device, time.Minute, time.Nanosecond)
-
-	mustRun(t, old, showName)
-	mustRun(t, old, showName)
-	wantCounts(t, device, 3, 2, "a session too old")
+		old := sessionCatalog(t, device, time.Hour, time.Minute)
+		mustRun(t, old, showName)
+		time.Sleep(time.Minute + time.Nanosecond)
+		mustRun(t, old, showName)
+		wantCounts(t, device, 3, 2, "maximum age despite a longer idle timeout")
+	})
 }
 
 func TestDeadSessionsAreNotTaken(t *testing.T) {

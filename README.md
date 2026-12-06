@@ -443,6 +443,9 @@ clocks, SNMP octets/walk conversion, sanitizing and secret masking across writes
 with `make test`; `make fuzz-smoke FUZZ_TIME=5s` discovers and fuzzes every target separately.
 For a longer run: `make fuzz FUZZ_PACKAGE=./internal/secret FUZZ_TARGET=FuzzMaskerWrites FUZZ_TIME=5m`.
 
+Session expiry and periodic MCP notifications use [synctest](https://pkg.go.dev/testing/synctest)
+with simulated time.
+
 The code is organized by device type and family: `internal/device/<type>/<family>/` holds the
 functions of one family, `internal/transport/` the protocols, `internal/action` the function
 catalog shared by `internal/cli` and `internal/mcpserver`.

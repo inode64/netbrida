@@ -2,10 +2,10 @@ package mcpserver
 
 import (
 	"context"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -13,61 +13,50 @@ import (
 
 func TestHeartbeatCountsUpUntilStopped(t *testing.T) {
 	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var sent []*mcp.ProgressNotificationParams
 
-	var (
-		lock  sync.Mutex
-		sent  []*mcp.ProgressNotificationParams
-		ready = make(chan struct{})
-	)
+		progress := &reporter{
+			notify: func(_ context.Context, params *mcp.ProgressNotificationParams) error {
+				sent = append(sent, params)
 
-	progress := &reporter{
-		notify: func(_ context.Context, params *mcp.ProgressNotificationParams) error {
-			lock.Lock()
-			defer lock.Unlock()
-
-			sent = append(sent, params)
-			if len(sent) == 3 {
-				close(ready)
-			}
-
-			return nil
-		},
-		token: 7, mu: sync.Mutex{}, count: 0,
-	}
-
-	progress.send(t.Context(), "first line")
-	stop := progress.beat(t.Context(), "switch_reboot", time.Millisecond)
-
-	select {
-	case <-ready:
-	case <-time.After(5 * time.Second):
-		t.Fatal("no heartbeat")
-	}
-
-	stop()
-
-	lock.Lock()
-	stopped := slices.Clone(sent)
-	lock.Unlock()
-
-	for index, params := range stopped {
-		if params.Progress != float64(index+1) || params.ProgressToken != 7 {
-			t.Fatalf("notification %d = %+v", index, params)
+				return nil
+			},
+			token: 7, mu: sync.Mutex{}, count: 0,
 		}
-	}
+		progress.send(t.Context(), "first line")
+		stop := progress.beat(t.Context(), "switch_reboot", 15*time.Second)
 
-	if !strings.HasPrefix(stopped[1].Message, "switch_reboot: still running after ") {
-		t.Fatalf("heartbeat message = %q", stopped[1].Message)
-	}
+		synctest.Wait()
 
-	time.Sleep(5 * time.Millisecond)
+		for range 2 {
+			time.Sleep(15 * time.Second)
+			synctest.Wait()
+		}
 
-	lock.Lock()
-	defer lock.Unlock()
+		stop()
 
-	if len(sent) != len(stopped) {
-		t.Fatalf("%d notifications after stop", len(sent)-len(stopped))
-	}
+		if len(sent) != 3 {
+			t.Fatalf("got %d notifications, want 3", len(sent))
+		}
+
+		for index, params := range sent {
+			if params.Progress != float64(index+1) || params.ProgressToken != 7 {
+				t.Fatalf("notification %d = %+v", index, params)
+			}
+		}
+
+		if !strings.HasSuffix(sent[2].Message, "after 30s") {
+			t.Fatalf("heartbeat message = %q", sent[2].Message)
+		}
+
+		time.Sleep(time.Minute)
+		synctest.Wait()
+
+		if len(sent) != 3 {
+			t.Fatalf("%d notifications after stop", len(sent)-3)
+		}
+	})
 }
 
 func TestNoReporterWithoutAProgressToken(t *testing.T) {
