@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -189,5 +191,66 @@ func TestChangeRefusesAnOpenNewPasswordFile(t *testing.T) {
 	err = passwd.Change(t.Context(), req, device)
 	if !errors.Is(err, config.ErrInvalid) || len(device.logins) != 0 {
 		t.Fatalf("error = %v after %d logins; want ErrInvalid before any login", err, len(device.logins))
+	}
+}
+
+// Runs on several devices that share a new password file not yet there, as parallel MCP calls, give every
+// device the one password the file ends up holding: one that kept a password of its own would be left with
+// a password no file holds.
+func TestConcurrentChangesShareTheGeneratedPassword(t *testing.T) {
+	t.Parallel()
+
+	const devices = 6
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "netbrida.yaml")
+	newFile := filepath.Join(dir, "new.pass")
+	lines := make([]string, 0, devices+1)
+	lines = append(lines, "global:\n  user: admin\n  password: "+oldPassword+"\ndevices:\n")
+
+	for index := range devices {
+		lines = append(lines, fmt.Sprintf("  ups%d:\n    address: 192.0.2.%d\n    type: ups\n", index, index+1))
+	}
+
+	err := os.WriteFile(path, []byte(strings.Join(lines, "")), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fakes := make([]*fake, devices)
+
+	var group sync.WaitGroup
+
+	for index := range devices {
+		fakes[index] = &fake{password: oldPassword, logins: nil, saves: 0, mu: sync.Mutex{}}
+		name := fmt.Sprintf("ups%d", index)
+		args := action.NewArgs()
+		args.Set(passwd.ParamFile, newFile)
+		req := action.NewRequest(cfg, name, cfg.Devices[name], args, secret.NewMasker(io.Discard))
+
+		group.Go(func() {
+			changeErr := passwd.Change(t.Context(), req, fakes[index])
+			if changeErr != nil {
+				t.Error(changeErr)
+			}
+		})
+	}
+
+	group.Wait()
+
+	data, err := os.ReadFile(newFile) //nolint:gosec // A file of the test directory.
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for index, device := range fakes {
+		if device.password != strings.TrimSpace(string(data)) {
+			t.Errorf("ups%d has a password the file does not hold", index)
+		}
 	}
 }
