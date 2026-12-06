@@ -24,10 +24,19 @@ const (
 	dot1dTpFdbPort       = ".1.3.6.1.2.1.17.4.3.1.2"
 	dot1qTpFdbPort       = ".1.3.6.1.2.1.17.7.1.2.2.1.2"
 	lldpLocPortID        = ".1.0.8802.1.1.2.1.3.7.1.3"
-	lldpRemChassisID     = ".1.0.8802.1.1.2.1.4.1.1.5"
-	lldpRemPortID        = ".1.0.8802.1.1.2.1.4.1.1.7"
-	lldpRemPortDesc      = ".1.0.8802.1.1.2.1.4.1.1.8"
-	lldpRemSysName       = ".1.0.8802.1.1.2.1.4.1.1.9"
+	lldpRemEntry         = ".1.0.8802.1.1.2.1.4.1.1"
+	lldpRemChassisID     = lldpRemEntry + "." + lldpChassisColumn
+	lldpRemPortID        = lldpRemEntry + "." + lldpPortIDColumn
+	lldpRemPortDesc      = lldpRemEntry + "." + lldpPortDescColumn
+	lldpRemSysName       = lldpRemEntry + "." + lldpSysNameColumn
+)
+
+// Columns of the LLDP remote table.
+const (
+	lldpChassisColumn  = "5"
+	lldpPortIDColumn   = "7"
+	lldpPortDescColumn = "8"
+	lldpSysNameColumn  = "9"
 )
 
 const (
@@ -335,18 +344,22 @@ func macOf(parts []string) (string, bool) {
 // neighbors reads the LLDP remote table, indexed by time mark, local port and remote index. The local
 // port is the bridge port on bridges, as LLDP-MIB asks; lldpLocPortId names the ports a bridge does not.
 func neighbors(ctx context.Context, client snmpclient.Agent) []neighbor {
-	systems, err := column(ctx, client, lldpRemSysName)
+	// Some agents, such as a TP-Link SG2210MP 4.20, give the rows out of order, where an ordered walk stops.
+	remote, err := snmpclient.ReadUnorderedTable(ctx, client, lldpRemEntry)
 	if err != nil {
 		return nil
 	}
 
-	ports, _ := column(ctx, client, lldpRemPortID)          //nolint:errcheck // A neighbor without a port id
-	descriptions, _ := column(ctx, client, lldpRemPortDesc) //nolint:errcheck // still has a name.
-	chassis := chassisMACs(ctx, client)
+	found := make([]neighbor, 0, len(remote))
 
-	found := make([]neighbor, 0, len(systems))
+	for _, index := range remote.Indexes("") {
+		row := remote[index]
 
-	for index, system := range systems {
+		system, named := row[lldpSysNameColumn]
+		if !named {
+			continue
+		}
+
 		parts := strings.Split(index, ".")
 
 		// The time mark, the local port and the remote index.
@@ -360,9 +373,13 @@ func neighbors(ctx context.Context, client snmpclient.Agent) []neighbor {
 			continue
 		}
 
+		// Without a chassis ID that is a MAC address the neighbor counts as an uplink.
+		chassis, _ := macValue(row[lldpChassisColumn])
+
 		found = append(found, neighbor{
-			system: cmp.Or(system, "?"), port: cmp.Or(descriptions[index], ports[index], "?"),
-			chassis: chassis[index], local: local,
+			system:  cmp.Or(system.Value, "?"),
+			port:    cmp.Or(row[lldpPortDescColumn].Value, row[lldpPortIDColumn].Value, "?"),
+			chassis: chassis, local: local,
 		})
 	}
 
@@ -594,24 +611,4 @@ func printNeighbors(req *action.Request, counted bool, switches []member, bridge
 	for _, line := range silent {
 		req.Printf("no answer from %s", line)
 	}
-}
-
-// chassisMACs reads the chassis IDs of the LLDP neighbors that are MAC addresses, by the index of the remote
-// table.
-func chassisMACs(ctx context.Context, client snmpclient.Agent) map[string]string {
-	found := map[string]string{}
-
-	err := client.Walk(ctx, lldpRemChassisID, false, func(variable snmpclient.Variable) error {
-		if mac, ok := macValue(variable); ok {
-			found[strings.TrimPrefix(variable.OID, strings.TrimPrefix(lldpRemChassisID, ".")+".")] = mac
-		}
-
-		return nil
-	})
-	if err != nil {
-		// Without chassis IDs every neighbor counts as an uplink, as before.
-		return nil
-	}
-
-	return found
 }
