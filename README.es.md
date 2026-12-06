@@ -461,6 +461,8 @@ objetivos por separado. Para prolongarlo:
 La caducidad de sesiones y las notificaciones periódicas MCP usan
 [synctest](https://pkg.go.dev/testing/synctest), con tiempo simulado.
 
+La suite habitual también compila el ejecutable y comprueba MCP mediante stdin/stdout.
+
 El código se organiza por tipo de equipo y familia: `internal/device/<tipo>/<familia>/` contiene las
 funciones de una familia, `internal/transport/` los protocolos e `internal/action` el catálogo de
 funciones que comparten `internal/cli` e `internal/mcpserver`.

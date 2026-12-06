@@ -446,6 +446,8 @@ For a longer run: `make fuzz FUZZ_PACKAGE=./internal/secret FUZZ_TARGET=FuzzMask
 Session expiry and periodic MCP notifications use [synctest](https://pkg.go.dev/testing/synctest)
 with simulated time.
 
+The ordinary suite also builds the executable and checks MCP over stdio.
+
 The code is organized by device type and family: `internal/device/<type>/<family>/` holds the
 functions of one family, `internal/transport/` the protocols, `internal/action` the function
 catalog shared by `internal/cli` and `internal/mcpserver`.
