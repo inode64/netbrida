@@ -2,11 +2,14 @@ package camera
 
 import (
 	"context"
+	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/device/uniform"
+	"github.com/inode64/netbrida/internal/transport/web"
 )
 
 // Calls of the Dahua HTTP API (DAHUA HTTP API FOR IPC 1.40, sections 9.2.1 and 9.8), each answering
@@ -17,6 +20,20 @@ const (
 	dahuaVersion = "/cgi-bin/magicBox.cgi?action=getSoftwareVersion"
 	// dahuaTime answers "result=2011-7-3 21:02:32", the local time of the camera.
 	dahuaTime = "/cgi-bin/global.cgi?action=getCurrentTime"
+	// dahuaConfig reads (getConfig&name=NTP) and sets (setConfig&NTP.Enable=true) the configuration tables of
+	// sections 5.8 and 9.3; dahuaSetTime takes the time as getCurrentTime gives it, the space as %20 (9.2.2).
+	// Both answer OK or ERROR.
+	dahuaConfig  = "/cgi-bin/configManager.cgi?action="
+	dahuaSetTime = "/cgi-bin/global.cgi?action=setCurrentTime&time="
+)
+
+// Values of the Dahua tables: NTP.TimeZone 1 is GMT+01:00; a Locales.DST Week of -1 is the last week of the
+// month, and its Day then the weekday, 0 being Sunday.
+const (
+	dahuaZone     = "1"
+	dahuaLastWeek = "-1"
+	dahuaSunday   = "0"
+	dahuaAnswerOK = "OK"
 )
 
 // dahua reads a Dahua camera or recorder, which asks for HTTP Digest on every call.
@@ -58,4 +75,83 @@ func (d *dahua) clock(ctx context.Context) (uniform.Answer, error) {
 	}
 
 	return uniform.FindClock(text, time.Now())
+}
+
+// setTime takes the time by NTP from server in Central European time and sets the clock to this host's.
+func (d *dahua) setTime(ctx context.Context, server string) error {
+	err := d.showTime(ctx, "before")
+	if err != nil {
+		return err
+	}
+
+	for _, settings := range []web.Form{
+		web.Values("NTP.Enable", "true", "NTP.Address", server, "NTP.Port", ntpPort, "NTP.TimeZone", dahuaZone),
+		dahuaSummerTime(),
+	} {
+		err = d.set(ctx, dahuaConfig+"setConfig&"+settings.Encode())
+		if err != nil {
+			return err
+		}
+	}
+
+	now := hostNow()
+
+	err = d.set(ctx, dahuaSetTime+now.Format("2006-1-2")+"%20"+now.Format(time.TimeOnly))
+	if err != nil {
+		return err
+	}
+
+	d.req.Printf("%s: NTP from %s, UTC+01:00 with summer time, clock set to %s", d.req.Name, server,
+		now.Format(time.DateTime))
+
+	return d.showTime(ctx, "after")
+}
+
+// dahuaSummerTime is the Locales table of Central European summer time.
+func dahuaSummerTime() web.Form {
+	form := web.Values("Locales.DSTEnable", "true")
+
+	for index, edge := range summerEdges() {
+		prefix := [2]string{"Locales.DSTStart.", "Locales.DSTEnd."}[index]
+		form = append(form, web.Values(prefix+"Month", strconv.Itoa(edge.month), prefix+"Week", dahuaLastWeek,
+			prefix+"Day", dahuaSunday, prefix+"Hour", strconv.Itoa(edge.hour), prefix+"Minute", "0")...)
+	}
+
+	return form
+}
+
+// set sends a setting, which the camera answers with OK or ERROR.
+func (d *dahua) set(ctx context.Context, path string) error {
+	text, err := digestGet(ctx, d.req, path)
+	if err != nil {
+		return err
+	}
+
+	if strings.TrimSpace(text) != dahuaAnswerOK {
+		return fmt.Errorf("%w: %s answered %.200q", errUnexpected, path, text)
+	}
+
+	return nil
+}
+
+// showTime prints the NTP and Locales tables, one line each.
+func (d *dahua) showTime(ctx context.Context, when string) error {
+	for _, table := range []string{"NTP", "Locales"} {
+		text, err := digestGet(ctx, d.req, dahuaConfig+"getConfig&name="+table)
+		if err != nil {
+			return err
+		}
+
+		var pairs []string
+
+		for line := range strings.Lines(text) {
+			if pair := strings.TrimPrefix(strings.TrimSpace(line), "table."+table+"."); pair != "" {
+				pairs = append(pairs, pair)
+			}
+		}
+
+		d.req.Printf("%s: %s: %s %s", d.req.Name, when, table, strings.Join(pairs, " "))
+	}
+
+	return nil
 }

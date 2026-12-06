@@ -277,9 +277,9 @@ The other functions depend on the family:
 | ups | `apc-nmc` | console, info, files, download, upload, firmware, status, self-test |
 | bmc | `supermicro` | info, name, web, firmware, events, power, uid, sensors, boot |
 | radio | `airos` | exec, configure, link |
-| camera | `dahua` | |
+| camera | `dahua` | time |
 | camera | `hikvision` | |
-| camera | `reolink` | |
+| camera | `reolink` | time |
 | printer | `printer-mib` | status |
 | nas | `synology` | status |
 | nas | `qnap` | status |
@@ -326,8 +326,16 @@ ESSID, frequency, channel width, signal, noise and their difference, CCQ, rates,
 the signal of each chain. Firmware versions name some values differently: one that is missing shows as
 `-`, and `--raw` adds every line of `mca-status`.
 
-Cameras are only read, with the credentials of the device, through the HTTP API of their maker: `check`,
-`uptime` (name, model and firmware; netbrida reads no uptime from these APIs) and `clock`. Dahua
+Cameras are read with the credentials of the device, through the HTTP API of their maker: `check`,
+`uptime` (name, model and firmware; netbrida reads no uptime from these APIs) and `clock`. Dahua and
+Reolink cameras also have `time`, which needs write access: it points their NTP at the address the camera
+reaches this host by, sets Central European time (UTC+01:00) with summer time from the last Sunday of
+March to the last Sunday of October, as the switches take it, sets the clock to this host's local time at
+once, since the camera asks NTP only every few minutes or once a day, shows the settings before and after
+and reads the clock back. Dahua takes them through `configManager.cgi` and the `setCurrentTime` of
+`global.cgi`, Reolink through `SetNtp` and `SetTime`, which get back what `GetNtp` and `GetTime` gave
+with only those values changed. Hikvision has no `time`: no camera of it has been at hand to try the
+writes on. Dahua
 (`magicBox.cgi` and `global.cgi`) and Hikvision (ISAPI) ask for HTTP Digest, which netbrida answers once
 per request, over HTTP or over HTTPS when the camera refuses HTTP connections. Reolink opens a token
 session through `/cgi-bin/api.cgi`, only over HTTPS because its login carries the password in its body,
@@ -363,10 +371,11 @@ object instead of the table, and `--strict`, which ends with status 3 when the s
 `clock` reads the clock of every device with its own `clock` function and lists them by their drift
 from this host's, those beyond `--max-drift` (5s by default) first. `time-sync` does the same and then
 runs `time` on the devices beyond the limit, which needs write access: switches take the time by SNTP
-from this host and save. Devices whose family has no `time` are listed to set by hand. `backup` takes the
-backup of every device asked for, with backup access, and lists the failures and the families without
-one. `inventory` lists model, serial and firmware by SNMP (the TP-Link system information, PowerNet-MIB,
-ENTITY-MIB, else `sysDescr`) and, with backup access, the date of the latest backup; it takes `--json`.
+from this host and save, and Dahua and Reolink cameras take it by NTP and get their clock set at once.
+Devices whose family has no `time` are listed to set by hand. `backup` takes the backup of every device
+asked for, with backup access, and lists the failures and the families without one. `inventory` lists
+model, serial and firmware by SNMP (the TP-Link system information, PowerNet-MIB, ENTITY-MIB, else
+`sysDescr`) and, with backup access, the date of the latest backup; it takes `--json`.
 A device whose agent does not answer, such as a camera or an airOS radio without SNMP, gets the model and
 firmware of its `uptime`, which logs in to it, a few devices at a time.
 
@@ -415,9 +424,12 @@ come from real switches, so
 `clock` shows the line it read for checking.
 
 Printer `status` has been run on ten real printers, nine Kyocera and an HP Designjet. The NAS
-families have only been tested against simulated agents built from their MIBs. The camera families
-have only been tested against simulated cameras; their answers without credentials (the Digest
-challenges of Dahua and Hikvision, Reolink's "please login first") come from real ones.
+families have only been tested against simulated agents built from their MIBs. `check`, `uptime` and
+`clock` have been run on real Dahua cameras (firmware 2.820 and 2.622) and Reolink cameras (RLC-820A 3.1
+and Duo 2 PoE 3.0), and `time` on a Dahua with firmware 2.622 left in the year 2000 and an RLC-820A 3.1
+29 minutes behind: both ended on this host's clock. Summer time has been set but not yet seen in effect,
+which needs March. Hikvision has only been tested against simulated cameras; its answer without credentials (the
+Digest challenge) comes from a real one.
 
 `netbrida functions` lists the parameters and access level of each function.
 

@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/device/uniform"
@@ -19,6 +22,16 @@ const reolinkAPI = "/cgi-bin/api.cgi"
 
 // reolinkLogin is the command that opens a session.
 const reolinkLogin = "Login"
+
+// Central European time as SetTime takes it: timeZone in seconds west of UTC, as a camera on UTC+01:00 gives
+// -3600 in GetTime; the summer time offset in hours, week 5 the last of the month and weekday 0 Sunday, as
+// reolink_aio reads them.
+const (
+	reolinkZone     = -3600
+	reolinkLastWeek = 5
+	reolinkSunday   = 0
+	reolinkOn       = 1
+)
 
 // reolink reads a Reolink camera or recorder through a token session: Login gives the token, Logout ends it,
 // since the camera keeps only a few at once.
@@ -204,4 +217,104 @@ func (r *reolink) post(ctx context.Context, command string, param any) (*web.Res
 	}
 
 	return r.session.PostJSON(ctx, reolinkAPI, body, web.Query(query))
+}
+
+// reolinkTime holds GetNtp and GetTime as the camera gives them, so the settings it sends back keep the keys
+// netbrida does not change, as reolink_aio does.
+type reolinkTime struct {
+	Ntp  map[string]any
+	Dst  map[string]any
+	Time map[string]any
+}
+
+// setTime takes the time by NTP from server in Central European time and sets the clock to this host's, in one
+// session.
+func (r *reolink) setTime(ctx context.Context, server string) error {
+	return r.with(ctx, func() error {
+		settings, err := r.showTime(ctx, "before")
+		if err != nil {
+			return err
+		}
+
+		port, err := strconv.Atoi(ntpPort)
+		if err != nil {
+			return fmt.Errorf("NTP port: %w", err)
+		}
+
+		maps.Copy(settings.Ntp, map[string]any{"enable": reolinkOn, "server": server, "port": port})
+
+		var done struct{ RspCode int }
+
+		err = r.call(ctx, "SetNtp", map[string]any{"Ntp": settings.Ntp}, &done)
+		if err != nil {
+			return err
+		}
+
+		maps.Copy(settings.Dst, reolinkSummerTime())
+
+		now := hostNow()
+		maps.Copy(settings.Time, map[string]any{
+			"year": now.Year(), "mon": int(now.Month()), "day": now.Day(), "hour": now.Hour(), "min": now.Minute(),
+			"sec": now.Second(), "timeZone": reolinkZone,
+		})
+
+		err = r.call(ctx, "SetTime", map[string]any{"Dst": settings.Dst, "Time": settings.Time}, &done)
+		if err != nil {
+			return err
+		}
+
+		r.req.Printf("%s: NTP from %s, UTC+01:00 with summer time, clock set to %s", r.req.Name, server,
+			now.Format(time.DateTime))
+
+		_, err = r.showTime(ctx, "after")
+
+		return err
+	})
+}
+
+// reolinkSummerTime is the Dst of Central European summer time, one hour ahead.
+func reolinkSummerTime() map[string]any {
+	dst := map[string]any{"enable": reolinkOn, "offset": 1}
+
+	for index, edge := range summerEdges() {
+		prefix := [2]string{"start", "end"}[index]
+		maps.Copy(dst, map[string]any{
+			prefix + "Mon": edge.month, prefix + "Week": reolinkLastWeek, prefix + "Weekday": reolinkSunday,
+			prefix + "Hour": edge.hour, prefix + "Min": 0, prefix + "Sec": 0,
+		})
+	}
+
+	return dst
+}
+
+// showTime reads and prints the NTP, the time zone and the summer time of the camera.
+func (r *reolink) showTime(ctx context.Context, when string) (reolinkTime, error) {
+	var settings reolinkTime
+
+	err := r.call(ctx, "GetNtp", map[string]any{}, &settings)
+	if err == nil {
+		err = r.call(ctx, "GetTime", map[string]any{}, &settings)
+	}
+
+	if err != nil {
+		return reolinkTime{}, err
+	}
+
+	for _, table := range []*map[string]any{&settings.Ntp, &settings.Dst, &settings.Time} {
+		if *table == nil {
+			*table = map[string]any{}
+		}
+	}
+
+	ntp, ntpErr := json.Marshal(settings.Ntp)
+	dst, dstErr := json.Marshal(settings.Dst)
+
+	err = errors.Join(ntpErr, dstErr)
+	if err != nil {
+		return reolinkTime{}, fmt.Errorf("time settings: %w", err)
+	}
+
+	r.req.Printf("%s: %s: Ntp %s timeZone %v Dst %s", r.req.Name, when, ntp, settings.Time["timeZone"], dst)
+
+	return settings, nil
 }

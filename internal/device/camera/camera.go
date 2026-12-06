@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
@@ -60,6 +61,30 @@ type api interface {
 	clock(ctx context.Context) (uniform.Answer, error)
 }
 
+// timeSetter is the API of a family whose time netbrida sets: Dahua and Reolink. Hikvision has none: no camera
+// of it has been at hand to try the ISAPI writes on.
+type timeSetter interface {
+	// setTime points the NTP of the camera at server, sets Central European time with summer time and sets the
+	// clock to this host's, showing the settings before and after.
+	setTime(ctx context.Context, server string) error
+}
+
+// Central European time as the switches take it: UTC+01:00 with summer time from 02:00 of the last Sunday of
+// March to 03:00 of the last Sunday of October.
+const ntpPort = "123"
+
+// summerEdge is a change of summer time: the last Sunday of month, at hour.
+type summerEdge struct {
+	month, hour int
+}
+
+// summerEdges are the start and the end of summer time, in that order.
+func summerEdges() [2]summerEdge {
+	const startHour, endHour = 2, 3
+
+	return [2]summerEdge{{month: int(time.March), hour: startHour}, {month: int(time.October), hour: endHour}}
+}
+
 // Specs lists the camera functions.
 func Specs() []*action.Spec {
 	return []*action.Spec{
@@ -70,6 +95,15 @@ func Specs() []*action.Spec {
 			"netbrida reads no uptime from their HTTP API.", with(uptime)),
 		uniform.ClockSpec(config.KindCamera, families(), " Dahua (global.cgi getCurrentTime) and Reolink "+
 			"(GetTime) give no UTC offset; Hikvision reads /ISAPI/System/time.", with(clock)),
+		{
+			Run: with(setClock), Kind: config.KindCamera, Name: "time", Families: []string{Dahua, Reolink},
+			Change: nil, Params: nil, Level: config.LevelWrite,
+			Summary: "Take the time by NTP from the address the camera reaches this host by, in Central European " +
+				"time (UTC+01:00) with summer time from the last Sunday of March to the last Sunday of October, " +
+				"and set the clock to this host's local time at once, since the camera asks NTP only every few " +
+				"minutes or once a day; then read the clock back. Dahua by configManager.cgi and global.cgi " +
+				"setCurrentTime, Reolink by SetNtp and SetTime.",
+		},
 	}
 }
 
@@ -130,6 +164,29 @@ func clock(ctx context.Context, req *action.Request, camera api) error {
 
 	return nil
 }
+
+// setClock sets the time of a camera whose family can, then reads its clock back.
+func setClock(ctx context.Context, req *action.Request, camera api) error {
+	setter, ok := camera.(timeSetter)
+	if !ok {
+		return fmt.Errorf("%w: time on %s cameras", action.ErrUnsupported, req.Family)
+	}
+
+	server, err := req.Server(ctx)
+	if err != nil {
+		return err
+	}
+
+	err = setter.setTime(ctx, server)
+	if err != nil {
+		return err
+	}
+
+	return clock(ctx, req, camera)
+}
+
+// hostNow is this host's time in its zone, the one the camera clocks are compared in.
+func hostNow() time.Time { return time.Now().In(uniform.HostZone()) }
 
 // digestGet asks the camera for path, answering its Digest challenge with the credentials of the device, and
 // returns the body of a 200 answer.

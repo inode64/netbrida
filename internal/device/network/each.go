@@ -129,8 +129,9 @@ func driftParam() action.Param {
 func (f *functions) timeSyncSpec() *action.Spec {
 	sync := spec("time-sync", "Read the clock of every device asked for and, on those beyond max_drift, run "+
 		"their time function: switches take the time by SNTP from the address they reach this host by, in "+
-		"Central European time, and save the startup configuration. Devices whose family has no time "+
-		"function are listed. A switch may take a few minutes to correct its clock: read it again with clock.",
+		"Central European time, and save the startup configuration; Dahua and Reolink cameras take it by NTP "+
+		"the same way and get their clock set at once. Devices whose family has no time function are listed. "+
+		"A switch may take a few minutes to correct its clock: read it again with clock.",
 		f.timeSync, append(eachParams("asked"), driftParam())...)
 	sync.Level = config.LevelWrite
 

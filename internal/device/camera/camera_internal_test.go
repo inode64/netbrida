@@ -4,15 +4,18 @@ import (
 	"bytes"
 	"crypto/md5" //nolint:gosec // The fake cameras check HTTP Digest, which is MD5.
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
@@ -24,12 +27,15 @@ import (
 const (
 	rightPassword = "Right-Passw0rd"
 	testToken     = "TokenOfTheTest"
+	testServer    = "192.0.2.254"
 )
 
 // fakeDigest is a Dahua or Hikvision camera: it serves pages by request URI to requests answering its
-// Digest challenge for admin and rightPassword, checked with its own computation, and counts requests.
+// Digest challenge for admin and rightPassword, checked with its own computation, and counts requests. It
+// answers OK to the settings of the Dahua API (action=set), which it keeps in order.
 type fakeDigest struct {
 	pages    map[string]string
+	sets     []string
 	requests int
 	lock     sync.Mutex
 }
@@ -65,6 +71,16 @@ func (f *fakeDigest) ServeHTTP(writer http.ResponseWriter, request *http.Request
 		return
 	}
 
+	if strings.Contains(request.URL.RawQuery, "action=set") {
+		f.lock.Lock()
+		f.sets = append(f.sets, request.URL.RequestURI())
+		f.lock.Unlock()
+
+		_, _ = io.WriteString(writer, "OK\r\n") //nolint:errcheck // Test server.
+
+		return
+	}
+
 	page, ok := f.pages[request.URL.RequestURI()]
 	if !ok {
 		http.NotFound(writer, request)
@@ -85,7 +101,10 @@ func (f *fakeDigest) count() int {
 func request(t *testing.T, address, family, password string, args map[string]any) (*action.Request, *bytes.Buffer) {
 	t.Helper()
 
-	cfg, err := config.Parse([]byte("global:\n  user: admin\n  password: " + password + "\ndevices:\n  cam1:\n" +
+	// The server is the address the time function points the camera at; the route to the test server would
+	// give the loopback.
+	cfg, err := config.Parse([]byte("global:\n  user: admin\n  server: " + testServer + "\n  password: " + password +
+		"\ndevices:\n  cam1:\n" +
 		"    address: " + address + "\n    type: camera\n    family: " + family + "\n"))
 	if err != nil {
 		t.Fatal(err)
@@ -152,7 +171,7 @@ func TestDahuaUptimeAndClock(t *testing.T) {
 		dahuaName:    "name=Entrada\r\n",
 		dahuaVersion: "version=2.800.0000016.0.R,build:2022-07-28\r\n",
 		dahuaTime:    "result=2000-1-6 8:48:38\r\n",
-	}, requests: 0, lock: sync.Mutex{}}, false)
+	}, sets: nil, requests: 0, lock: sync.Mutex{}}, false)
 
 	req, out := request(t, address, Dahua, rightPassword, nil)
 
@@ -198,7 +217,7 @@ func TestHikvisionUptimeAndClock(t *testing.T) {
 <localTime>2026-12-05T21:17:28+01:00</localTime>
 <timeZone>CST-1:00:00</timeZone>
 </Time>`,
-	}, requests: 0, lock: sync.Mutex{}}, false)
+	}, sets: nil, requests: 0, lock: sync.Mutex{}}, false)
 
 	req, out := request(t, address, Hikvision, rightPassword, nil)
 
@@ -227,7 +246,7 @@ func TestCheckTriesAWrongPasswordOnce(t *testing.T) {
 	t.Parallel()
 
 	for family, path := range map[string]string{Dahua: dahuaType, Hikvision: hikvisionInfo} {
-		camera := &fakeDigest{pages: map[string]string{path: "ok"}, requests: 0, lock: sync.Mutex{}}
+		camera := &fakeDigest{pages: map[string]string{path: "ok"}, sets: nil, requests: 0, lock: sync.Mutex{}}
 		address := serve(t, camera, false)
 
 		req, out := request(t, address, family, rightPassword, nil)
@@ -256,8 +275,9 @@ func TestCheckTriesAWrongPasswordOnce(t *testing.T) {
 }
 
 // fakeReolink is a Reolink camera answering its JSON API over HTTPS with one account; detail, when set, is
-// how it refuses every login.
+// how it refuses every login. It keeps the parameters of the settings, by command.
 type fakeReolink struct {
+	sets    map[string]string
 	detail  string
 	logouts int
 	lock    sync.Mutex
@@ -265,13 +285,8 @@ type fakeReolink struct {
 
 func (f *fakeReolink) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	var commands []struct {
-		Param struct {
-			User struct {
-				UserName string
-				Password string
-			}
-		}
-		Cmd string
+		Cmd   string
+		Param json.RawMessage
 	}
 
 	body, err := io.ReadAll(request.Body)
@@ -296,7 +311,7 @@ func (f *fakeReolink) ServeHTTP(writer http.ResponseWriter, request *http.Reques
 
 	switch {
 	case command.Cmd == reolinkLogin:
-		answer = f.login(command.Param.User.UserName, command.Param.User.Password)
+		answer = f.login(command.Param)
 	case request.URL.Query().Get("token") != testToken:
 		answer = refuse("please login first", -6)
 	case command.Cmd == "Logout":
@@ -309,8 +324,16 @@ func (f *fakeReolink) ServeHTTP(writer http.ResponseWriter, request *http.Reques
 		answer = `[{"cmd":"GetDevInfo","code":0,"value":{"DevInfo":{"firmVer":"v3.0.0.4867_2505072124",` +
 			`"hardVer":"IPC_NT13NA68MP","model":"RLC-510A","name":"Patio","serial":"00000000000000"}}}]`
 	case command.Cmd == "GetTime":
-		answer = `[{"cmd":"GetTime","code":0,"value":{"Time":{"day":5,"hour":21,"hourFmt":0,"min":17,` +
-			`"mon":12,"sec":28,"timeFmt":"DD/MM/YYYY","timeZone":-3600,"year":2026}}}]`
+		// As an RLC-820A 3.1 gives it, with the summer time of its factory settings.
+		answer = `[{"cmd":"GetTime","code":0,"value":{"Dst":{"enable":0,"endHour":2,"endMin":0,"endMon":10,` +
+			`"endSec":0,"endWeek":5,"endWeekday":0,"offset":1,"startHour":2,"startMin":0,"startMon":3,` +
+			`"startSec":0,"startWeek":2,"startWeekday":0},"Time":{"day":5,"hour":21,"hourFmt":0,"isDst":0,` +
+			`"min":17,"mon":12,"sec":28,"timeFmt":"DD/MM/YYYY","timeZone":-3600,"year":2026}}}]`
+	case command.Cmd == "GetNtp":
+		answer = `[{"cmd":"GetNtp","code":0,"value":{"Ntp":{"enable":1,"interval":1440,"port":123,` +
+			`"server":"198.51.100.254"}}}]`
+	case command.Cmd == "SetNtp" || command.Cmd == "SetTime":
+		answer = f.keep(command.Cmd, command.Param)
 	default:
 		answer = refuse("not supported", -9)
 	}
@@ -318,16 +341,34 @@ func (f *fakeReolink) ServeHTTP(writer http.ResponseWriter, request *http.Reques
 	_, _ = io.WriteString(writer, answer) //nolint:errcheck // Test server.
 }
 
+// keep takes a setting and answers it was done.
+func (f *fakeReolink) keep(command string, param json.RawMessage) string {
+	f.lock.Lock()
+	f.sets[command] = string(param)
+	f.lock.Unlock()
+
+	return `[{"cmd":"` + command + `","code":0,"value":{"rspCode":200}}]`
+}
+
 // login answers Login: a refusal with detail when set, else a token for admin and rightPassword only.
-func (f *fakeReolink) login(user, password string) string {
+func (f *fakeReolink) login(param json.RawMessage) string {
 	refuse := func(detail string) string {
 		return `[{"cmd":"Login","code":1,"error":{"detail":"` + detail + `","rspCode":-7}}]`
 	}
 
+	var account struct {
+		User struct{ UserName, Password string }
+	}
+
+	err := decode(param, &account)
+	user := account.User
+
 	switch {
+	case err != nil:
+		return refuse("bad request")
 	case f.detail != "":
 		return refuse(f.detail)
-	case user == "admin" && password == rightPassword:
+	case user.UserName == "admin" && user.Password == rightPassword:
 		return `[{"cmd":"Login","code":0,"value":{"Token":{"leaseTime":3600,"name":"` + testToken + `"}}}]`
 	default:
 		return refuse("login failed")
@@ -344,7 +385,7 @@ func (f *fakeReolink) count() int {
 func TestReolinkLogsInReadsAndLogsOut(t *testing.T) {
 	t.Parallel()
 
-	camera := &fakeReolink{detail: "", logouts: 0, lock: sync.Mutex{}}
+	camera := &fakeReolink{sets: map[string]string{}, detail: "", logouts: 0, lock: sync.Mutex{}}
 	address := serve(t, camera, true)
 
 	req, out := request(t, address, Reolink, rightPassword, nil)
@@ -375,7 +416,7 @@ func TestReolinkTellsARefusedPasswordFromALockout(t *testing.T) {
 	t.Parallel()
 
 	for detail, want := range map[string]error{"": errLogin, "Login has been locked": errBlocked} {
-		camera := &fakeReolink{detail: detail, logouts: 0, lock: sync.Mutex{}}
+		camera := &fakeReolink{sets: map[string]string{}, detail: detail, logouts: 0, lock: sync.Mutex{}}
 		address := serve(t, camera, true)
 
 		req, out := request(t, address, Reolink, "Wrong-Passw0rd", nil)
@@ -416,7 +457,7 @@ func TestOnlyARefusedConnectionCountsAsRefused(t *testing.T) {
 		t.Fatalf("a closed port: refused(%v) = false", err)
 	}
 
-	address := serve(t, &fakeDigest{pages: nil, requests: 0, lock: sync.Mutex{}}, false)
+	address := serve(t, &fakeDigest{pages: nil, sets: nil, requests: 0, lock: sync.Mutex{}}, false)
 
 	response, err := web.New(address).Get(t.Context(), hikvisionInfo)
 	if err != nil {
@@ -425,5 +466,123 @@ func TestOnlyARefusedConnectionCountsAsRefused(t *testing.T) {
 
 	if response.Status != http.StatusUnauthorized {
 		t.Fatalf("an answering camera answered %d", response.Status)
+	}
+}
+
+// The settings time sends a Dahua camera, in the syntax of DAHUA HTTP API FOR IPC 1.40, and the tables it shows.
+func TestDahuaTimeTakesNTPAndSummerTimeAndSetsTheClock(t *testing.T) {
+	t.Parallel()
+
+	camera := &fakeDigest{pages: map[string]string{
+		dahuaConfig + "getConfig&name=NTP": "table.NTP.Address=192.0.2.254\r\ntable.NTP.Enable=false\r\n" +
+			"table.NTP.Port=123\r\ntable.NTP.TimeZone=1\r\ntable.NTP.UpdatePeriod=10\r\n",
+		dahuaConfig + "getConfig&name=Locales": "table.Locales.DSTEnable=false\r\n",
+		dahuaTime:                              "result=2026-12-6 9:30:00\r\n",
+	}, sets: nil, requests: 0, lock: sync.Mutex{}}
+	address := serve(t, camera, false)
+
+	req, out := request(t, address, Dahua, rightPassword, nil)
+
+	output, err := run(t, req, out, "time")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	server := testServer
+
+	want := []string{
+		dahuaConfig + "setConfig&NTP.Enable=true&NTP.Address=" + server + "&NTP.Port=123&NTP.TimeZone=1",
+		dahuaConfig + "setConfig&Locales.DSTEnable=true&Locales.DSTStart.Month=3&Locales.DSTStart.Week=-1&" +
+			"Locales.DSTStart.Day=0&Locales.DSTStart.Hour=2&Locales.DSTStart.Minute=0&Locales.DSTEnd.Month=10&" +
+			"Locales.DSTEnd.Week=-1&Locales.DSTEnd.Day=0&Locales.DSTEnd.Hour=3&Locales.DSTEnd.Minute=0",
+	}
+	clockSet := regexp.MustCompile(`^` + regexp.QuoteMeta(dahuaSetTime) + `\d{4}-\d{1,2}-\d{1,2}%20\d\d:\d\d:\d\d$`)
+
+	if len(camera.sets) != len(want)+1 || camera.sets[0] != want[0] || camera.sets[1] != want[1] ||
+		!clockSet.MatchString(camera.sets[2]) {
+		t.Fatalf("settings sent = %q;\nwant %q and then the clock", camera.sets, want)
+	}
+
+	for _, line := range []string{
+		"cam1: before: NTP Address=192.0.2.254 Enable=false Port=123 TimeZone=1 UpdatePeriod=10\n",
+		"cam1: before: Locales DSTEnable=false\n", "cam1: NTP from " + server + ", UTC+01:00 with summer time",
+		"cam1: after: NTP ", "shown:  result=2026-12-6 9:30:00",
+	} {
+		if !strings.Contains(output, line) {
+			t.Errorf("time output lacks %q:\n%s", line, output)
+		}
+	}
+}
+
+// checkReolinkSetTime checks the SetTime that time sent: Central European summer time, the zone and the clock of
+// this host, and the keys of GetTime it does not change.
+func checkReolinkSetTime(t *testing.T, param string) {
+	t.Helper()
+
+	var sent struct {
+		Dst  map[string]any
+		Time struct {
+			TimeFmt                                  string
+			Year, Mon, Day, Hour, Min, Sec, TimeZone int
+		}
+	}
+
+	err := decode([]byte(param), &sent)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dst := `{"enable":1,"endHour":3,"endMin":0,"endMon":10,"endSec":0,"endWeek":5,"endWeekday":0,"offset":1,` +
+		`"startHour":2,"startMin":0,"startMon":3,"startSec":0,"startWeek":5,"startWeekday":0}`
+
+	got, err := json.Marshal(sent.Dst)
+	if err != nil || string(got) != dst {
+		t.Errorf("SetTime Dst = %s, %v; want %s", got, err, dst)
+	}
+
+	// The fake camera gives 2026-12-05 21:17:28; time sends this host's clock instead.
+	at := sent.Time
+	clock := time.Date(at.Year, time.Month(at.Mon), at.Day, at.Hour, at.Min, at.Sec, 0, uniform.HostZone())
+
+	if at.TimeZone != reolinkZone || at.TimeFmt != "DD/MM/YYYY" || time.Since(clock).Abs() > time.Minute {
+		t.Errorf("SetTime Time = %+v; want this host's clock on UTC+01:00, with timeFmt kept", at)
+	}
+}
+
+// Reolink takes the settings back as GetNtp and GetTime gave them, with the keys netbrida does not change.
+func TestReolinkTimeTakesNTPAndSummerTimeAndSetsTheClock(t *testing.T) {
+	t.Parallel()
+
+	camera := &fakeReolink{sets: map[string]string{}, detail: "", logouts: 0, lock: sync.Mutex{}}
+	address := serve(t, camera, true)
+
+	req, out := request(t, address, Reolink, rightPassword, nil)
+
+	output, err := run(t, req, out, "time")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	server := testServer
+
+	if want := `{"Ntp":{"enable":1,"interval":1440,"port":123,"server":"` + server + `"}}`; camera.sets["SetNtp"] != want {
+		t.Errorf("SetNtp = %s; want %s", camera.sets["SetNtp"], want)
+	}
+
+	checkReolinkSetTime(t, camera.sets["SetTime"])
+
+	for _, line := range []string{
+		`cam1: before: Ntp {"enable":1,"interval":1440,"port":123,"server":"198.51.100.254"} timeZone -3600 Dst `,
+		"cam1: NTP from " + server + ", UTC+01:00 with summer time", "cam1: after: Ntp ",
+		"shown:  GetTime 2026-12-05 21:17:28",
+	} {
+		if !strings.Contains(output, line) {
+			t.Errorf("time output lacks %q:\n%s", line, output)
+		}
+	}
+
+	// One session to set the time and one to read the clock back, each logged out.
+	if camera.count() != 2 {
+		t.Errorf("time logged out %d times; want 2", camera.count())
 	}
 }

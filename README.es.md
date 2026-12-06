@@ -288,9 +288,9 @@ Las demás funciones dependen de la familia:
 | ups | `apc-nmc` | console, info, files, download, upload, firmware, status, self-test |
 | bmc | `supermicro` | info, name, web, firmware, events, power, uid, sensors, boot |
 | radio | `airos` | exec, configure, link |
-| camera | `dahua` | |
+| camera | `dahua` | time |
 | camera | `hikvision` | |
-| camera | `reolink` | |
+| camera | `reolink` | time |
 | printer | `printer-mib` | status |
 | nas | `synology` | status |
 | nas | `qnap` | status |
@@ -339,8 +339,16 @@ modo, ESSID, frecuencia, ancho de canal, señal, ruido y su diferencia, CCQ, vel
 airMAX y la señal de cada cadena. Las versiones de firmware nombran algunos valores de otra forma: el que
 falta sale como `-`, y `--raw` añade todas las líneas de `mca-status`.
 
-Las cámaras solo se leen, con las credenciales del equipo, por la API HTTP de su fabricante: `check`,
-`uptime` (nombre, modelo y firmware; netbrida no lee el tiempo encendido de estas API) y `clock`. Dahua
+Las cámaras se leen con las credenciales del equipo, por la API HTTP de su fabricante: `check`,
+`uptime` (nombre, modelo y firmware; netbrida no lee el tiempo encendido de estas API) y `clock`. Las
+Dahua y Reolink tienen además `time`, que necesita acceso write: apunta su NTP a la dirección por la que
+la cámara llega a este servidor, pone la hora de Europa central (UTC+01:00) con horario de verano del
+último domingo de marzo al último domingo de octubre, como la toman los switches, pone ya el reloj a la
+hora local de este servidor, porque la cámara solo pregunta al NTP cada pocos minutos o una vez al día,
+muestra los ajustes de antes y de después y vuelve a leer el reloj. Dahua los toma por `configManager.cgi`
+y `global.cgi?action=setCurrentTime`, Reolink por `SetNtp` y `SetTime`, que reciben lo que dieron
+`GetNtp` y `GetTime` con solo esos valores cambiados. Hikvision no tiene `time`: no ha habido una cámara
+suya a mano para probar las escrituras. Dahua
 (`magicBox.cgi` y `global.cgi`) y Hikvision (ISAPI) piden HTTP Digest, que netbrida responde una vez por
 petición, por HTTP o por HTTPS cuando la cámara rechaza las conexiones HTTP. Reolink abre una sesión con
 token por `/cgi-bin/api.cgi`, solo por HTTPS porque su login lleva la contraseña en el cuerpo, y la
@@ -376,7 +384,8 @@ no responde, un puerto caído, una alarma de SAI, un login fallido), para la mon
 `clock` lee el reloj de cada equipo con su propia función `clock` y los ordena por su deriva respecto a
 este servidor, primero los que pasan de `--max-drift` (5s por defecto). `time-sync` hace lo mismo y
 después ejecuta `time` en los que pasan del límite, lo que necesita write: los switches toman la hora
-por SNTP de este servidor y guardan. Los equipos cuya familia no tiene `time` se listan para ponerles la
+por SNTP de este servidor y guardan, y las cámaras Dahua y Reolink la toman por NTP y se les pone ya el
+reloj. Los equipos cuya familia no tiene `time` se listan para ponerles la
 hora a mano. `backup` hace la copia de cada equipo pedido, con acceso backup, y lista los fallos y las
 familias sin copia. `inventory` lista modelo, número de serie y firmware por SNMP (la información de
 sistema de TP-Link, PowerNet-MIB, ENTITY-MIB y si no `sysDescr`) y, con acceso backup, la fecha de la
@@ -427,9 +436,12 @@ y `show time` las lee un lector genérico de fechas; solo los formatos del FS IE
 y el DGS-1210 vienen de switches reales, así que `clock` muestra la línea que leyó para poder comprobarla.
 
 `status` de impresoras se ha ejecutado en diez impresoras reales, nueve Kyocera y un HP Designjet. Las
-familias de NAS solo se han probado con agentes simulados construidos a partir de sus MIB. Las familias
-de cámaras solo se han probado con cámaras simuladas; sus respuestas sin credenciales (los desafíos
-Digest de Dahua y Hikvision, el «please login first» de Reolink) vienen de cámaras reales.
+familias de NAS solo se han probado con agentes simulados construidos a partir de sus MIB. `check`,
+`uptime` y `clock` se han ejecutado en cámaras Dahua (firmware 2.820 y 2.622) y Reolink (RLC-820A 3.1 y
+Duo 2 PoE 3.0) reales, y `time` en una Dahua con firmware 2.622 que estaba en el año 2000 y una RLC-820A
+3.1 que iba 29 minutos atrasada: las dos quedaron con la hora de este servidor. El horario de verano se
+ha configurado pero aún no se ha visto en efecto, lo que requiere esperar a marzo. Hikvision solo se ha
+probado con cámaras simuladas; su respuesta sin credenciales (el desafío Digest) viene de una real.
 
 `netbrida functions` muestra los parámetros y el nivel de acceso de cada función.
 
