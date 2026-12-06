@@ -19,7 +19,7 @@ func TestPageClockReadsDateTimeInfo(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want := time.Date(2026, 12, 5, 10, 22, 33, 0, uniform.HostZone())
+	want := time.Date(2026, 12, 5, 10, 22, 33, 0, uniform.Unzoned())
 	if !reading.Time.Equal(want) || reading.Zoned || reading.Shown != "dateTimeInfo 12, 5, 2026, 10, 22, 33" {
 		t.Fatalf("PageClock = %v zoned %t shown %q; want %v", reading.Time, reading.Zoned, reading.Shown, want)
 	}

@@ -150,7 +150,7 @@ func cardClock(transcript string) (uniform.Answer, error) {
 		return uniform.FindClock(text, time.Now())
 	}
 
-	value, err := time.ParseInLocation(layout+" 15:04:05", text, uniform.HostZone())
+	value, err := time.ParseInLocation(layout+" 15:04:05", text, uniform.Unzoned())
 	if err != nil {
 		return uniform.Answer{}, fmt.Errorf("%w: date %q in format %s", errUnexpected, text, fields["Format"])
 	}

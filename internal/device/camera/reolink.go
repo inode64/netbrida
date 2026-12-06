@@ -114,7 +114,7 @@ func (r *reolink) clock(ctx context.Context) (uniform.Answer, error) {
 		clock.Sec)
 
 	value, valid := uniform.Date(clock.Year, clock.Mon, clock.Day, clock.Hour, clock.Min, clock.Sec,
-		uniform.HostZone())
+		uniform.Unzoned())
 	if !valid {
 		return uniform.Answer{}, fmt.Errorf("%w: GetTime gave %s", errUnexpected, shown)
 	}

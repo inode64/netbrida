@@ -219,8 +219,9 @@ falla como no soportado.
 
 `clock` sirve para correlacionar logs: muestra la hora del equipo, la línea de la que se leyó, la de
 este servidor y la diferencia, y la diferencia entre los desfases UTC cuando el equipo da el suyo. Un
-equipo que no da desfase se compara como hora local de este servidor; una fecha en la que no se sabe
-el orden de día y mes se lee como la más cercana a hoy, con una nota. Los switches TP-Link legacy se
+equipo que no da desfase se compara como hora local de este servidor, por la hora que marca, también
+en la hora que el cambio de horario repite o se salta; una fecha en la que no se sabe el orden de día
+y mes se lee como la más cercana a hoy, con una nota. Los switches TP-Link legacy se
 leen por la página de hora de la web y los demás por la consola (`show system-time` en TP-Link nuevos,
 `show clock` en DGS-1510, FS S3900 y FS IES3110, `show time` en DGS-2000 y la línea System Time de
 `show switch` en DGS-1210); las tarjetas APC

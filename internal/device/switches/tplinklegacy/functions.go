@@ -310,7 +310,7 @@ func PageClock(page string) (uniform.Answer, error) {
 		fields[position] = clockField(values[position])
 	}
 
-	value, ok := uniform.Date(fields[2], fields[0], fields[1], fields[3], fields[4], fields[5], uniform.HostZone())
+	value, ok := uniform.Date(fields[2], fields[0], fields[1], fields[3], fields[4], fields[5], uniform.Unzoned())
 	if !ok {
 		return uniform.Answer{}, fmt.Errorf("%w: dateTimeInfo %s is not a date", switches.ErrUnexpected, match[1])
 	}

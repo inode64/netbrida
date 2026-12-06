@@ -19,7 +19,7 @@ func TestFindClockReadsDeviceLayouts(t *testing.T) {
 
 	near := time.Date(2026, 12, 5, 10, 0, 0, 0, uniform.HostZone())
 	local := func(month time.Month, day, hour, minute, second int) time.Time {
-		return time.Date(2026, month, day, hour, minute, second, 0, uniform.HostZone())
+		return time.Date(2026, month, day, hour, minute, second, 0, uniform.Unzoned())
 	}
 	dateLine := "Current Time Source : SNTP\nCurrent Time : 10:22:33, 2026-12-05\nTime Zone : UTC +01:00\n"
 

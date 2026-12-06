@@ -212,8 +212,9 @@ other consoles do not tell a refused login apart; a channel a family cannot chec
 
 `clock` is for correlating logs: it shows the device time, the line it was read from, this host's
 time and the difference, and the difference between the UTC offsets when the device gives one. A
-device that gives no offset is compared as local time of this host; a date whose day and month order
-is unclear is read as the one nearer to today, with a note. TP-Link legacy switches are read through
+device that gives no offset is compared as local time of this host, by wall clock, also in the hour
+the change of summer time repeats or skips; a date whose day and month order is unclear is read as
+the one nearer to today, with a note. TP-Link legacy switches are read through
 the web time page, the other switches through the console (`show system-time` on TP-Link new, `show
 clock` on DGS-1510, FS S3900 and FS IES3110, `show time` on DGS-2000 and the System Time line of
 `show switch` on DGS-1210), APC cards with

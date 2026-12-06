@@ -299,7 +299,7 @@ func TestClockReadsTheDeclaredFormat(t *testing.T) {
 
 	// Without the format and zone lines, the generic reader takes the date as this host's local time.
 	reading, err := cardClock("Date : 01/02/2026\napc>date\nE000: Success\nDate: 2026-12-05\nTime: 09:22:33\n")
-	if err != nil || reading.Zoned || !reading.Time.Equal(time.Date(2026, 12, 5, 9, 22, 33, 0, uniform.HostZone())) {
+	if err != nil || reading.Zoned || !reading.Time.Equal(time.Date(2026, 12, 5, 9, 22, 33, 0, uniform.Unzoned())) {
 		t.Fatalf("cardClock without format = %+v, %v", reading, err)
 	}
 

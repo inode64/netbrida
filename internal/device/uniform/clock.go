@@ -23,8 +23,9 @@ var ErrNoClock = errors.New("no clear date and time in the answer")
 
 // Answer is what the device answered about its clock.
 type Answer struct {
-	// Time is the device time. When the device gives no UTC offset it holds the wall clock of the device
-	// in this host's zone, which is how it reads in logs taken next to this host's.
+	// Time is the device time. When the device gives no UTC offset it holds the wall clock of the device in
+	// Unzoned, and is compared with the wall clock of this host, which is how it reads in logs taken next to
+	// this host's.
 	Time time.Time
 	// Shown is the part of the answer the time was read from, for the operator to check.
 	Shown string
@@ -93,6 +94,27 @@ func HostZone() *time.Location {
 	return time.Local //nolint:gosmopolitan // The drift is measured against this host's own clock and zone.
 }
 
+// Unzoned is the location of a time a device gives without a UTC offset, whose fields are its wall clock. In
+// a zone with summer time an hour repeats when it ends, and one does not exist when it starts: a device on
+// time could read an hour off, and one without summer time could not be read at all.
+func Unzoned() *time.Location { return time.UTC }
+
+// wall is the date and time moment reads in its own location, in Unzoned.
+func wall(moment time.Time) time.Time {
+	return time.Date(moment.Year(), moment.Month(), moment.Day(), moment.Hour(), moment.Minute(), moment.Second(),
+		moment.Nanosecond(), Unzoned())
+}
+
+// clockDrift is the device clock minus host, this host's clock in its zone: by wall clock when the device
+// gives no UTC offset.
+func clockDrift(answer *Answer, host time.Time) time.Duration {
+	if answer.Zoned {
+		return answer.Time.Sub(host)
+	}
+
+	return wall(answer.Time).Sub(wall(host))
+}
+
 // ClockSpec reads the device clock and its difference from this host's.
 func ClockSpec(kind config.Kind, families []string, note string, run Run) *action.Spec {
 	return spec(kind, Clock, "Read the device clock and compare it with this host's, read only, to know how "+
@@ -132,7 +154,7 @@ func PrintClock(req *action.Request, reading *Reading) {
 	host := reading.Before.Add(reading.After.Sub(reading.Before) / 2) //nolint:mnd // The middle of the request.
 	// The device shows whole seconds and the answer came at some moment of the request.
 	margin := (reading.After.Sub(reading.Before)/2 + time.Second).Round(time.Second)
-	drift := answer.Time.Sub(host).Round(time.Second)
+	drift := clockDrift(&answer, host.In(HostZone())).Round(time.Second)
 
 	device := answer.Time.Format(time.DateTime + " -07:00")
 	if !answer.Zoned {
@@ -304,7 +326,7 @@ func lineClock(line string, near time.Time) *Answer {
 		return nil
 	}
 
-	location, zoned := HostZone(), false
+	location, zoned := Unzoned(), false
 
 	if clock[4] != "" {
 		offset, ok := parseOffset(clock[4])
@@ -369,12 +391,12 @@ func lineDates(line string, near time.Time) ([][3]int, string) {
 }
 
 func distance(date [3]int, near time.Time) time.Duration {
-	value, ok := Date(date[0], date[1], date[2], 0, 0, 0, HostZone())
+	value, ok := Date(date[0], date[1], date[2], 0, 0, 0, Unzoned())
 	if !ok {
 		return time.Duration(math.MaxInt64)
 	}
 
-	return value.Sub(near).Abs()
+	return value.Sub(wall(near.In(HostZone()))).Abs()
 }
 
 // Date builds a time from fields a device showed, refusing those that are not a real date and time.
