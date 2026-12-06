@@ -217,7 +217,7 @@ func TestPromptsNameTheToolsToCall(t *testing.T) {
 
 	text, isText := result.Messages[0].Content.(*mcp.TextContent)
 	if !isText || !strings.Contains(text.Text, "Port 7 of switch sw-read") ||
-		!strings.Contains(text.Text, "switch_errors on sw-read") {
+		!strings.Contains(text.Text, "switch_diagnose_port on sw-read") {
 		t.Fatalf("port_down = %#v", result.Messages[0].Content)
 	}
 

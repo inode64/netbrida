@@ -32,19 +32,15 @@ func portDown() prompt {
 		description: "Find out, read only, why a switch port is down or failing.",
 		arguments: []*mcp.PromptArgument{
 			argument("device", "Switch name, as list_devices shows it.", true),
-			argument("port", "Port, as switch_interfaces names it.", true),
+			argument("port", "Exact SNMP ifName or numeric ifIndex.", true),
 		},
 		text: func(arguments map[string]string) string {
 			return fmt.Sprintf("Port %[2]s of switch %[1]s is down or failing. Find out why, read only, "+
 				"changing nothing:\n"+
-				"1. switch_interfaces on %[1]s: state, speed and description of port %[2]s.\n"+
-				"2. switch_errors on %[1]s with interval 30s: whether CRC and input errors on the port "+
-				"grow now (cable or far end), rather than counted since the switch started.\n"+
-				"3. switch_poe on %[1]s if the port powers a device: detection status, class and the "+
-				"budget left.\n"+
-				"4. switch_optics on %[1]s if it is a fibre port: received power and temperature.\n"+
-				"5. network_locate without mac: whether an LLDP neighbor hangs on the port, and with "+
-				"the MAC of the device the user expects there, where it is now.\n"+
+				"1. switch_diagnose_port on %[1]s with port %[2]s and interval 30s: state, speed, "+
+				"error growth, VLAN, LLDP, learned MACs, PoE and optics in one reading. "+
+				"Use the exact SNMP ifName or ifIndex. Treat unavailable sections as missing evidence.\n"+
+				"2. network_locate with the MAC of the expected device to check where it is now.\n"+
 				"End with the likely cause and what to check on site.", arguments["device"],
 				arguments["port"])
 		},

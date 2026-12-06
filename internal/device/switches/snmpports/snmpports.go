@@ -79,6 +79,7 @@ func (f *functions) specs() []*action.Spec {
 			"TP-Link, D-Link (DLINKSW-DDM-MIB) and FS tables. Ports without a module, or with one without "+
 			"diagnostics, are not listed.", f.optics),
 		f.vlansSpec(),
+		f.diagnoseSpec(),
 	}
 }
 

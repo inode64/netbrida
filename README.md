@@ -224,6 +224,15 @@ switch's SNMP agent must be enabled:
 
 - `poe`: per port, whether PoE is enabled, the detection status, the class and the watts, and the
   power budget. Watts per port come from the TP-Link and D-Link PoE MIBs; POWER-ETHERNET-MIB has none.
+- `diagnose-port --port IFNAME_OR_INDEX [--interval 1s]`: a read-only diagnosis of one Ethernet
+  port, also available as MCP `switch_diagnose_port`. Reports administrative/link state, speed,
+  before/after error counters and their growth, VLANs, LLDP, learned MACs, PoE and optics. Use the
+  exact SNMP `ifName` or numeric `ifIndex` (not a front-panel number). The interval defaults to one
+  second and accepts up to five minutes. A reset/discontinuity invalidates the growth; missing
+  markers are noted. Optional sections that fail or are unsupported remain explicitly unavailable.
+  An empty LLDP table does not prove that no device is connected. MAC entries show the filtering
+  database ID (`FDB`), which need not equal a VLAN ID. This is current evidence, not a historical
+  explanation of an outage. For example: `netbrida sw1 diagnose-port --port 7 --interval 10s`.
 - `errors`: per Ethernet port, CRC (FCS) errors and input and output errors and discards. They are
   counters since the switch started or they were cleared. `--interval 10s` reads them twice that far
   apart (5 minutes at most) and shows only the ports whose errors or discards grew, or whose traffic
