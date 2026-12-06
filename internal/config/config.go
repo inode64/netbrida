@@ -82,8 +82,10 @@ type SNMP struct {
 	CommunityFile string `yaml:"community_file"`
 }
 
-// SSH overrides the algorithms offered to one device; empty lists keep the defaults.
+// SSH selects the trusted host keys and algorithms for one device; empty values keep the defaults.
 type SSH struct {
+	// KnownHosts is an absolute path to an OpenSSH known_hosts file; empty uses ~/.ssh/known_hosts.
+	KnownHosts        string   `yaml:"known_hosts"`
 	HostKeyAlgorithms []string `yaml:"host_key_algorithms"`
 	KeyExchanges      []string `yaml:"key_exchanges"`
 	Ciphers           []string `yaml:"ciphers"`
@@ -345,6 +347,10 @@ func validateDevice(name string, device *Device) error {
 
 	if device.Address == "" || strings.ContainsAny(device.Address, " /\\@") {
 		return fmt.Errorf("%w: address must be an IP address or host name", ErrInvalid)
+	}
+
+	if device.SSH.KnownHosts != "" && !filepath.IsAbs(device.SSH.KnownHosts) {
+		return fmt.Errorf("%w: ssh known_hosts %q is not an absolute path", ErrInvalid, device.SSH.KnownHosts)
 	}
 
 	if !slices.Contains(Kinds(), device.Type) {

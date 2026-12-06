@@ -58,6 +58,9 @@ devices:
     telnet:
       eol: crlf
     ssh:
+      # Optional absolute path; defaults to ~/.ssh/known_hosts of the user running netbrida.
+      # Unknown, changed or revoked keys are rejected before authentication.
+      known_hosts: /etc/netbrida/known_hosts
       host_key_algorithms:
         - ssh-rsa
     # Not offered to MCP clients at all.

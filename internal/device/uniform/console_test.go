@@ -21,6 +21,7 @@ devices:
     address: 192.0.2.30
     type: switch
     ssh:
+      known_hosts: /etc/netbrida/known_hosts
       host_key_algorithms: [ssh-rsa]
       key_exchanges: [diffie-hellman-group14-sha1]
       ciphers: [aes128-ctr]
@@ -55,11 +56,12 @@ func TestConsoleRefusesAnUnknownWayIn(t *testing.T) {
 	}
 }
 
-func TestSSHOptionsCarryTheDeviceAlgorithms(t *testing.T) {
+func TestSSHOptionsCarryTheDeviceSettings(t *testing.T) {
 	t.Parallel()
 
 	options := uniform.SSHOptions(consoleRequest(t), "operator", "next-password")
 	if options.User != "operator" || options.Password != "next-password" ||
+		options.KnownHosts != "/etc/netbrida/known_hosts" ||
 		!slices.Equal(options.HostKeyAlgorithms, []string{"ssh-rsa"}) ||
 		!slices.Equal(options.KeyExchanges, []string{"diffie-hellman-group14-sha1"}) ||
 		!slices.Equal(options.Ciphers, []string{"aes128-ctr"}) {

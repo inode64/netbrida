@@ -95,10 +95,11 @@ func Shell(ctx context.Context, req *action.Request, password string, commands [
 	return transcript, err
 }
 
-// SSHOptions are the SSH credentials of user and the algorithm overrides of the device configuration.
+// SSHOptions are the credentials of user and the SSH settings of the device configuration.
 func SSHOptions(req *action.Request, user, password string) *sshclient.Options {
 	return &sshclient.Options{
 		User: user, Password: password, HostKeyAlgorithms: req.Device.SSH.HostKeyAlgorithms,
+		KnownHosts:   req.Device.SSH.KnownHosts,
 		KeyExchanges: req.Device.SSH.KeyExchanges, Ciphers: req.Device.SSH.Ciphers,
 	}
 }

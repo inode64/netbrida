@@ -77,7 +77,7 @@ devices:
   `qnap`),
   `description`, `tags` (words in lowercase, such as a rack, site or role, that `--tag` selects on the
   functions acting on several devices), its own `user` and `password`/`password_file`, its own
-  `mcp.access`, and `telnet.eol` or `ssh` algorithm overrides for consoles that need them. Printers
+  `mcp.access`, `ssh.known_hosts`, and `telnet.eol` or `ssh` algorithm overrides for consoles that need them. Printers
   and NAS are read only by SNMP: they need the community, not a user.
 - **Access levels** are `none`, `read`, `backup`, `write` and `admin`, in that order, each including
   the ones before it. `backup` adds the functions that copy configurations and files of the device
@@ -88,6 +88,18 @@ devices:
 
 The configuration and every password or community file must be mode `0600` or `0400`; netbrida
 refuses to read them otherwise.
+
+SSH connections (including SCP) verify the device key against `~/.ssh/known_hosts` of the user running
+netbrida. Set `ssh.known_hosts` on a device to use another file, with an absolute path, such as
+`/etc/netbrida/known_hosts`. The file uses the OpenSSH format, including hashed host names; entries must
+match the device's configured `address`. Missing or malformed files, unknown keys, changed keys and
+revoked keys stop the connection before credentials are sent. There is no automatic key enrollment.
+
+Before the first SSH connection, compare the device's host key fingerprint with one obtained through
+a trusted channel, such as its local console. Add that verified key to the selected `known_hosts` file.
+`ssh-keyscan` can collect a key, but does not authenticate it: do not trust its output without checking
+the fingerprint independently. After a factory reset or key rotation, verify the replacement before
+updating the entry. Existing installations must register their device keys before using SSH or SCP.
 
 ## Command line
 
@@ -456,8 +468,8 @@ answer without credentials (the Digest challenge) comes from a real one.
   `<COMMUNITY>` in all output and error messages, also in their URL-encoded forms.
 - Passwords never appear on a command line: netbrida reads them from the configuration or from
   owner-only files.
-- Device certificates and SSH host keys are not verified: devices regenerate them on every reset.
-  Use netbrida only on management networks you trust.
+- SSH host keys are verified against `known_hosts` before authentication, including SCP transfers.
+  Device HTTPS certificates are not verified. Use netbrida only on management networks you trust.
 - On D-Link DGS-1210 switches some form handlers change the device even on `GET`, and one left a
   switch without its web until it rebooted. netbrida only posts to handlers; when using the `web`
   function, request only pages and the data scripts they load.

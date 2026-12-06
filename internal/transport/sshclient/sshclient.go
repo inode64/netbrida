@@ -11,7 +11,9 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -20,6 +22,7 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
 
 	"github.com/inode64/netbrida/internal/sleep"
 )
@@ -44,9 +47,11 @@ var ErrAuth = errors.New("ssh login refused")
 // ClientVersion is the identification netbrida sends to SSH servers.
 const ClientVersion = "SSH-2.0-netbrida"
 
-// Options are the credentials and algorithm overrides for one device.
+// Options are the credentials, trusted host keys and algorithm overrides for one device.
 type Options struct {
 	User, Password string
+	// KnownHosts is an OpenSSH known_hosts file; empty uses ~/.ssh/known_hosts.
+	KnownHosts string
 	// HostKeyAlgorithms replaces the default list, which adds ssh-rsa to the secure algorithms because many
 	// devices only have an RSA key; a device that closes when offered the full list may need ssh-rsa alone.
 	HostKeyAlgorithms []string
@@ -59,13 +64,18 @@ type Client struct {
 	client *ssh.Client
 }
 
-// Dial connects to host and logs in with the password, also answering keyboard-interactive prompts with it.
-// Device host keys are not verified: they change with every reset and nothing records them.
+// Dial verifies the host key before logging in with the password, also answering keyboard-interactive
+// prompts with it. Unknown, changed and revoked host keys are rejected.
 func Dial(ctx context.Context, host string, options *Options) (*Client, error) {
 	return dial(ctx, net.JoinHostPort(host, port), options)
 }
 
 func dial(ctx context.Context, address string, options *Options) (*Client, error) {
+	verify, err := hostKeyCallback(options.KnownHosts)
+	if err != nil {
+		return nil, err
+	}
+
 	config := new(ssh.ClientConfig)
 	config.User = options.User
 	config.Auth = []ssh.AuthMethod{
@@ -82,7 +92,7 @@ func dial(ctx context.Context, address string, options *Options) (*Client, error
 	// The cryptlib server of APC NMC cards drops the handshake when the client calls itself exactly
 	// "SSH-2.0-Go", the library default; any other name works.
 	config.ClientVersion = ClientVersion
-	config.HostKeyCallback = ssh.InsecureIgnoreHostKey() //nolint:gosec // See the function comment.
+	config.HostKeyCallback = verify
 	config.HostKeyAlgorithms = options.HostKeyAlgorithms
 
 	if len(config.HostKeyAlgorithms) == 0 {
@@ -121,6 +131,24 @@ func dial(ctx context.Context, address string, options *Options) (*Client, error
 	}
 
 	return &Client{client: ssh.NewClient(clientConn, channels, requests)}, nil
+}
+
+func hostKeyCallback(file string) (ssh.HostKeyCallback, error) {
+	if file == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, fmt.Errorf("ssh known_hosts home directory: %w", err)
+		}
+
+		file = filepath.Join(home, ".ssh", "known_hosts")
+	}
+
+	verify, err := knownhosts.New(file)
+	if err != nil {
+		return nil, fmt.Errorf("ssh known_hosts %s: %w", file, err)
+	}
+
+	return verify, nil
 }
 
 // Alive sends a keepalive request, as ssh -o ServerAliveInterval does, and reports whether the server

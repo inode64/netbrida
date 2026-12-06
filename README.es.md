@@ -77,7 +77,7 @@ devices:
   `qnap`), `description`, `tags`
   (palabras en minúscula, como un rack, una sede o una función, que `--tag` selecciona en las funciones
   que actúan sobre varios equipos), su propio `user` y `password`/`password_file`, su propio
-  `mcp.access` y los ajustes `telnet.eol` o de algoritmos `ssh` para las consolas que los necesitan.
+  `mcp.access`, `ssh.known_hosts` y los ajustes `telnet.eol` o de algoritmos `ssh` para las consolas que los necesitan.
   Las impresoras y los NAS solo se leen por SNMP: necesitan la comunidad, no un usuario.
 - **Niveles de acceso**: `none`, `read`, `backup`, `write` y `admin`, en ese orden, y cada uno incluye
   los anteriores. `backup` añade las funciones que copian configuraciones y ficheros del equipo al
@@ -88,6 +88,19 @@ devices:
 
 La configuración y cada fichero de contraseña o comunidad deben tener modo `0600` o `0400`; si no,
 netbrida se niega a leerlos.
+
+Las conexiones SSH (incluido SCP) verifican la clave del equipo con `~/.ssh/known_hosts` del usuario que
+ejecuta netbrida. Para usar otro fichero, indica una ruta absoluta en `ssh.known_hosts` del equipo, como
+`/etc/netbrida/known_hosts`. El formato es el de OpenSSH, incluidos los nombres de host con hash; las
+entradas deben corresponder al `address` configurado. Si el fichero falta o está mal formado, o la clave
+es desconocida, ha cambiado o está revocada, la conexión se detiene antes de enviar credenciales. No se
+registran claves automáticamente.
+
+Antes de la primera conexión SSH, compara la huella de la clave del equipo con la obtenida por un canal
+de confianza, como su consola local. Añade esa clave verificada al fichero `known_hosts` elegido.
+`ssh-keyscan` permite recoger una clave, pero no la autentica: no confíes en su salida sin comprobar la
+huella por otro canal. Tras un reinicio a fábrica o una rotación de claves, verifica la nueva antes de
+actualizar la entrada. Las instalaciones existentes deben registrar las claves antes de usar SSH o SCP.
 
 ## Línea de órdenes
 
@@ -470,8 +483,8 @@ probado con cámaras simuladas; su respuesta sin credenciales (el desafío Diges
   `<COMMUNITY>` en toda la salida y en los mensajes de error, también codificados para URL.
 - Las contraseñas nunca van en la línea de órdenes: netbrida las lee de la configuración o de
   ficheros accesibles solo por su dueño.
-- No se verifican los certificados ni las claves SSH de los equipos: los regeneran en cada reinicio
-  a fábrica. Usa netbrida solo en redes de gestión de confianza.
+- Las claves SSH se verifican con `known_hosts` antes de autenticarse, también en las copias SCP.
+  No se verifican los certificados HTTPS de los equipos. Usa netbrida solo en redes de gestión de confianza.
 - En los D-Link DGS-1210 algunos manejadores de formularios modifican el equipo incluso con `GET`, y
   uno dejó un switch sin web hasta reiniciarlo. netbrida solo hace POST a los manejadores; con la
   función `web`, pide solo páginas y los scripts de datos que cargan.

@@ -11,13 +11,17 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
 
 	"github.com/inode64/netbrida/internal/transport/sshclient"
 )
@@ -32,8 +36,11 @@ var errDenied = errors.New("denied")
 // device is a minimal SSH server: a line-echoing shell, commands and the legacy SCP protocol on files kept
 // in memory, as device consoles and UPS cards offer.
 type device struct {
-	files map[string][]byte
-	mu    sync.Mutex
+	files      map[string][]byte
+	key        ssh.PublicKey
+	knownHosts string
+	authCalls  atomic.Int32
+	mu         sync.Mutex
 	// silent leaves global requests unanswered, as a device that rebooted behind a half-open connection.
 	silent bool
 }
@@ -51,8 +58,14 @@ func startDevice(t *testing.T) (*device, string) {
 		t.Fatal(err)
 	}
 
+	fake := new(device)
+	fake.files = map[string][]byte{"/config.ini": []byte("[System]\nName=ups\n")}
+	fake.key = signer.PublicKey()
+
 	config := new(ssh.ServerConfig)
 	config.PasswordCallback = func(meta ssh.ConnMetadata, password []byte) (*ssh.Permissions, error) {
+		fake.authCalls.Add(1)
+
 		if meta.User() == testUser && string(password) == testPassword &&
 			string(meta.ClientVersion()) == sshclient.ClientVersion {
 			return new(ssh.Permissions), nil
@@ -71,9 +84,7 @@ func startDevice(t *testing.T) (*device, string) {
 
 	t.Cleanup(func() { _ = listener.Close() }) //nolint:errcheck // Test cleanup.
 
-	fake := &device{
-		files: map[string][]byte{"/config.ini": []byte("[System]\nName=ups\n")}, mu: sync.Mutex{}, silent: false,
-	}
+	fake.knownHosts = writeKnownHosts(t, knownhosts.Line([]string{listener.Addr().String()}, fake.key))
 
 	go func() {
 		for {
@@ -221,25 +232,39 @@ func (d *device) sink(channel ssh.Channel, path string) uint32 {
 	return 0
 }
 
-func dial(t *testing.T, address, password string) (*sshclient.Client, error) {
+func writeKnownHosts(t *testing.T, contents string) string {
+	t.Helper()
+
+	file := filepath.Join(t.TempDir(), "known_hosts")
+
+	err := os.WriteFile(file, []byte(contents+"\n"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return file
+}
+
+func dial(t *testing.T, address, password, knownHosts string) (*sshclient.Client, error) {
 	t.Helper()
 
 	return sshclient.DialAddress(t.Context(), address, &sshclient.Options{
-		User: testUser, Password: password, HostKeyAlgorithms: nil, KeyExchanges: nil, Ciphers: nil,
+		User: testUser, Password: password, KnownHosts: knownHosts,
+		HostKeyAlgorithms: nil, KeyExchanges: nil, Ciphers: nil,
 	})
 }
 
 func TestShellRunAndRefusedPassword(t *testing.T) {
 	t.Parallel()
 
-	_, address := startDevice(t)
+	fake, address := startDevice(t)
 
-	_, err := dial(t, address, "wrong")
+	_, err := dial(t, address, "wrong", fake.knownHosts)
 	if !errors.Is(err, sshclient.ErrAuth) {
 		t.Fatalf("a wrong password: error = %v; want ErrAuth", err)
 	}
 
-	client, err := dial(t, address, testPassword)
+	client, err := dial(t, address, testPassword, fake.knownHosts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +288,7 @@ func TestLegacySCPCopiesBothWays(t *testing.T) {
 
 	fake, address := startDevice(t)
 
-	client, err := dial(t, address, testPassword)
+	client, err := dial(t, address, testPassword, fake.knownHosts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,9 +342,9 @@ func TestQuoteLeavesPlainPathsBare(t *testing.T) {
 func TestAliveTellsWhetherTheServerAnswers(t *testing.T) {
 	t.Parallel()
 
-	_, address := startDevice(t)
+	fake, address := startDevice(t)
 
-	client, err := dial(t, address, testPassword)
+	client, err := dial(t, address, testPassword, fake.knownHosts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -341,12 +366,12 @@ func TestAliveTellsWhetherTheServerAnswers(t *testing.T) {
 		t.Fatalf("a closed connection: close error %v, alive %t", err, client.Alive(t.Context()))
 	}
 
-	fake, address := startDevice(t)
+	fake, address = startDevice(t)
 	fake.mu.Lock()
 	fake.silent = true
 	fake.mu.Unlock()
 
-	silent, err := dial(t, address, testPassword)
+	silent, err := dial(t, address, testPassword, fake.knownHosts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -390,9 +415,122 @@ func TestDialEndsWithTheRunOnASilentServer(t *testing.T) {
 	start := time.Now()
 
 	_, err = sshclient.DialAddress(ctx, listener.Addr().String(), &sshclient.Options{
-		User: testUser, Password: testPassword, HostKeyAlgorithms: nil, KeyExchanges: nil, Ciphers: nil,
+		User: testUser, Password: testPassword, KnownHosts: writeKnownHosts(t, ""),
+		HostKeyAlgorithms: nil, KeyExchanges: nil, Ciphers: nil,
 	})
 	if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 2*time.Second {
 		t.Fatalf("Dial() to a silent server = %v after %s; want the end of the run", err, time.Since(start))
+	}
+}
+
+func TestDialRejectsUntrustedHostKeysBeforeAuthentication(t *testing.T) {
+	t.Parallel()
+
+	other, _ := startDevice(t)
+
+	for _, name := range []string{"unknown", "changed", "wrong host", "revoked"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			fake, address := startDevice(t)
+
+			var entry string
+
+			switch name {
+			case "unknown":
+			case "changed":
+				entry = knownhosts.Line([]string{address}, other.key)
+			case "wrong host":
+				entry = knownhosts.Line([]string{"other.example"}, fake.key)
+			case "revoked":
+				entry = "@revoked " + knownhosts.Line([]string{address}, fake.key)
+			}
+
+			client, err := dial(t, address, testPassword, writeKnownHosts(t, entry))
+			if client != nil {
+				defer client.Close() //nolint:errcheck // Test cleanup.
+			}
+
+			if err == nil || errors.Is(err, sshclient.ErrAuth) || fake.authCalls.Load() != 0 {
+				t.Fatalf("Dial with %s key = %v, authentication calls = %d; want rejection before authentication",
+					name, err, fake.authCalls.Load())
+			}
+
+			var keyError *knownhosts.KeyError
+
+			var revokedError *knownhosts.RevokedError
+
+			if !errors.As(err, &keyError) && !errors.As(err, &revokedError) {
+				t.Fatalf("Dial with %s key = %v; want a host key error", name, err)
+			}
+		})
+	}
+}
+
+func TestDialRejectsUnavailableKnownHosts(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"missing", "malformed"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			fake, address := startDevice(t)
+			file := filepath.Join(t.TempDir(), "missing")
+
+			if name == "malformed" {
+				file = writeKnownHosts(t, "not a host key")
+			}
+
+			client, err := dial(t, address, testPassword, file)
+			if client != nil {
+				defer client.Close() //nolint:errcheck // Test cleanup.
+			}
+
+			if err == nil || !strings.Contains(err.Error(), file) || fake.authCalls.Load() != 0 {
+				t.Fatalf("Dial with %s known_hosts = %v, authentication calls = %d; want failure with file path",
+					name, err, fake.authCalls.Load())
+			}
+		})
+	}
+}
+
+func TestDialUsesDefaultKnownHostsWithHashedNames(t *testing.T) {
+	fake, address := startDevice(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	err := os.Mkdir(filepath.Join(home, ".ssh"), 0o700)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	file := filepath.Join(home, ".ssh", "known_hosts")
+	entry := knownhosts.Line([]string{knownhosts.HashHostname(knownhosts.Normalize(address))}, fake.key)
+
+	err = os.WriteFile(file, []byte(entry+"\n"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	client, err := dial(t, address, testPassword, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer client.Close() //nolint:errcheck // Test cleanup.
+
+	err = os.Remove(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	unexpected, err := dial(t, address, testPassword, "")
+	if unexpected != nil {
+		defer unexpected.Close() //nolint:errcheck // Test cleanup.
+	}
+
+	if !errors.Is(err, os.ErrNotExist) || fake.authCalls.Load() != 1 {
+		t.Fatalf("Dial with missing default known_hosts = %v, authentication calls = %d; want no second login",
+			err, fake.authCalls.Load())
 	}
 }

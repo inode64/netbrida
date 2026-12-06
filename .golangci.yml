@@ -30,6 +30,7 @@ linters:
             - github.com/modelcontextprotocol/go-sdk/mcp$
             - go.yaml.in/yaml/v3$
             - golang.org/x/crypto/ssh$
+            - golang.org/x/crypto/ssh/knownhosts$
             - github.com/inode64/netbrida$
             - github.com/inode64/netbrida/
         mcp-adapter:
