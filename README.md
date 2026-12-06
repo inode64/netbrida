@@ -442,11 +442,48 @@ The native [Go fuzz targets](https://go.dev/doc/security/fuzz/) cover console tr
 clocks, SNMP octets/walk conversion, sanitizing and secret masking across writes. Seed cases run
 with `make test`; `make fuzz-smoke FUZZ_TIME=5s` discovers and fuzzes every target separately.
 For a longer run: `make fuzz FUZZ_PACKAGE=./internal/secret FUZZ_TARGET=FuzzMaskerWrites FUZZ_TIME=5m`.
-
 Session expiry and periodic MCP notifications use [synctest](https://pkg.go.dev/testing/synctest)
-with simulated time.
+with simulated time. The ordinary suite also builds the executable and checks MCP over stdio.
 
-The ordinary suite also builds the executable and checks MCP over stdio.
+Optional independent labs install into `bin/`, without adding runtime dependencies:
+
+```sh
+make tools-lab
+make test-snmpsim
+make test-inspector
+make test-toxiproxy
+make test-mitmproxy
+make test-netem
+```
+
+- [snmpsim](https://docs.lextudio.com/snmpsim/): serves the synthetic
+  `tools/fixtures/snmp/public.snmprec` over UDP and checks GET, missing objects, Counter64, GETBULK
+  and the full port diagnosis, using an agent independent of gosnmp. Add sanitized model/firmware
+  recordings alongside it to explore other responses; the automated expectations use `public`.
+  Device writes still need hardware validation.
+- [MCP Inspector](https://github.com/modelcontextprotocol/inspector): independently enumerates the
+  executable's tools and calls `list_devices` using a temporary configuration. Pinned Inspector v2
+  needs Node `^22.23.4`, `^24.22.1` or `>=26.12.1`.
+- [Toxiproxy](https://github.com/Shopify/toxiproxy): checks HTTP through a TCP proxy before, during
+  and after latency and connection resets. The production web transport must cancel a delayed
+  request and recover after fault removal.
+- [mitmproxy](https://docs.mitmproxy.org/stable/overview/features/): replays a native flow generated
+  from `tools/fixtures/http.json` through the production HTTP transport. `tools/http-replay.py`
+  converts reviewed JSON records (method, relative path, status, content type and body) to native
+  replay files; unexpected fields are rejected. Private captures stay outside this repository.
+  Strip credentials, cookies, tokens, identifiers and private addresses from paths and bodies
+  before creating fixtures, then run the privacy and secret checks. The converter does not sanitize
+  arbitrary captures. Netbrida ignores proxy environment variables, so use a reverse proxy address
+  in a temporary device configuration when investigating a manufacturer's web interface.
+- [netem](https://man7.org/linux/man-pages/man8/NetEm.8.html): starts a private user/network namespace,
+  checks snmpsim, introduces 100% UDP loss, verifies cancellation and checks recovery after removing
+  the fault. Requires Linux, `unshare`, `ip`, `tc`, user namespaces and the kernel's netem support.
+  It changes only the disposable namespace's loopback interface. Missing prerequisites fail the lab
+  explicitly; they do not silently skip validation.
+
+The labs bind loopback, use temporary data and stop their child processes on exit. Run them as an
+unprivileged user. They are opt-in and separate from `make check`; their Go tests skip when no lab
+endpoint is supplied. No production device or host network is needed.
 
 The code is organized by device type and family: `internal/device/<type>/<family>/` holds the
 functions of one family, `internal/transport/` the protocols, `internal/action` the function

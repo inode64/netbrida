@@ -457,11 +457,49 @@ consola, fechas, octetos SNMP, conversión de walks, saneado y ocultamiento de s
 Las semillas se ejecutan con `make test`; `make fuzz-smoke FUZZ_TIME=5s` descubre y ejecuta todos los
 objetivos por separado. Para prolongarlo:
 `make fuzz FUZZ_PACKAGE=./internal/secret FUZZ_TARGET=FuzzMaskerWrites FUZZ_TIME=5m`.
-
 La caducidad de sesiones y las notificaciones periódicas MCP usan
-[synctest](https://pkg.go.dev/testing/synctest), con tiempo simulado.
+[synctest](https://pkg.go.dev/testing/synctest), con tiempo simulado. La suite habitual también
+compila el ejecutable y comprueba MCP mediante stdin/stdout.
 
-La suite habitual también compila el ejecutable y comprueba MCP mediante stdin/stdout.
+Los laboratorios independientes se instalan en `bin/`, sin dependencias nuevas en producción:
+
+```sh
+make tools-lab
+make test-snmpsim
+make test-inspector
+make test-toxiproxy
+make test-mitmproxy
+make test-netem
+```
+
+- [snmpsim](https://docs.lextudio.com/snmpsim/): sirve el fichero sintético
+  `tools/fixtures/snmp/public.snmprec` por UDP y comprueba GET, objetos ausentes, Counter64, GETBULK
+  y el diagnóstico completo con un agente independiente de gosnmp. Se pueden añadir grabaciones
+  saneadas por modelo/firmware; las expectativas automáticas usan `public`. Las escrituras siguen
+  necesitando validación con equipos reales.
+- [MCP Inspector](https://github.com/modelcontextprotocol/inspector): enumera las herramientas del
+  ejecutable y llama a `list_devices` con una configuración temporal. La versión v2 fijada requiere
+  Node `^22.23.4`, `^24.22.1` o `>=26.12.1`.
+- [Toxiproxy](https://github.com/Shopify/toxiproxy): comprueba HTTP antes, durante y después de
+  introducir latencia y cortes TCP. El transporte web debe cancelar las peticiones retrasadas
+  y volver a funcionar tras retirar el fallo.
+- [mitmproxy](https://docs.mitmproxy.org/stable/overview/features/): reproduce una captura nativa
+  generada desde `tools/fixtures/http.json` y la consulta con el transporte HTTP de netbrida.
+  `tools/http-replay.py` convierte registros JSON revisados (método, ruta relativa, estado, tipo y
+  cuerpo) en capturas reproducibles y rechaza campos adicionales. Las capturas privadas se guardan
+  fuera del repositorio. Antes de crear fixtures hay que eliminar credenciales, cookies, tokens,
+  identificadores y direcciones privadas de rutas y cuerpos, y ejecutar los controles de privacidad
+  y secretos. El conversor no sanea capturas arbitrarias. Netbrida ignora las variables de proxy;
+  para investigar una web se usa la dirección de un proxy inverso en una configuración temporal.
+- [netem](https://man7.org/linux/man-pages/man8/NetEm.8.html): crea espacios de nombres de usuario y
+  red privados, comprueba snmpsim, introduce pérdida UDP del 100%, verifica la cancelación y vuelve a
+  comprobar la comunicación al retirar el fallo. Requiere Linux, `unshare`, `ip`, `tc`, espacios de
+  nombres de usuario y soporte netem en el kernel. Solo modifica el loopback del espacio desechable.
+  Si falta un requisito, el laboratorio falla explícitamente, sin omitir la comprobación.
+
+Los laboratorios escuchan en loopback, usan datos temporales y cierran sus procesos al terminar.
+Se ejecutan como usuario normal. Son opcionales y separados de `make check`; sus pruebas Go se
+omiten cuando no se proporciona un extremo de laboratorio. No necesitan equipos de producción.
 
 El código se organiza por tipo de equipo y familia: `internal/device/<tipo>/<familia>/` contiene las
 funciones de una familia, `internal/transport/` los protocolos e `internal/action` el catálogo de

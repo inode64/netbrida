@@ -35,8 +35,8 @@ endef
 .PHONY: check tools lint-config lint nilaway vuln retracted modules build test test-stress fmt yaml markdown fuzz
 .PHONY: check-static check-security tools-go tools-python tools-node
 .PHONY: fmt-check deadcode lint-shell lint-workflows secrets secrets-staged secrets-history vuln-binaries publication-check
-.PHONY: fuzz-smoke
 .PHONY: privacy-check
+.PHONY: tools-lab test-snmpsim test-inspector test-toxiproxy test-netem test-mitmproxy fuzz-smoke
 
 check: check-static check-security build test
 
@@ -178,6 +178,18 @@ fuzz-smoke:
 			$(GO) test -race -run='^$$' -fuzz="^$$target$$" -fuzztime=$(FUZZ_TIME) -parallel=2 "$$package"; \
 		done; \
 	done
+
+tools-lab:
+	$(PYTHON) -m venv bin/lab-venv
+	bin/lab-venv/bin/python -m pip install snmpsim==$(SNMPSIM_VERSION) mitmproxy==$(MITMPROXY_VERSION)
+	npm install --prefix bin/lab-node --no-audit --no-fund --save-exact @modelcontextprotocol/inspector@$(MCP_INSPECTOR_VERSION)
+	GOBIN=$(CURDIR)/bin $(GO) install github.com/Shopify/toxiproxy/v2/cmd/server@$(TOXIPROXY_VERSION)
+
+test-snmpsim test-toxiproxy test-netem test-mitmproxy:
+	$(PYTHON) tools/lab.py $(patsubst test-%,%,$@)
+
+test-inspector: build
+	$(PYTHON) tools/lab.py inspector
 
 # DESTDIR stages packaging without embedding the staging directory in installed paths.
 install: build
