@@ -11,6 +11,7 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/device/uniform"
+	"github.com/inode64/netbrida/internal/transport/snmpclient"
 )
 
 // POWER-ETHERNET-MIB (RFC 3621): ports indexed by group and port, the power supply by group, in watts.
@@ -58,25 +59,17 @@ func (f *functions) poe(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	standard, err := walk(ctx, client, pethAdmin, pethDetection, pethClass, dlinkPortPower)
+	supplies, err := readSupplies(ctx, client)
 	if err != nil {
 		return err
 	}
 
-	vendor, err := walk(ctx, client, tplinkPortStatus, tplinkPortPower, tplinkPortClass, tplinkPowerStatus)
+	budget, err := readBudget(ctx, client)
 	if err != nil {
 		return err
 	}
 
-	budget, err := walk(ctx, client, pethPower, pethOperStatus, pethConsumption, tplinkGlobal)
-	if err != nil {
-		return err
-	}
-
-	supplies := standardSupplies(standard)
-	tplinkSupplies(supplies, vendor)
-
-	for _, line := range budgetLines(budget) {
+	for _, line := range budget {
 		req.Printf("%s", line)
 	}
 
@@ -94,11 +87,7 @@ func (f *functions) poe(ctx context.Context, req *action.Request) error {
 
 	rows := make([][]string, 0, len(supplies))
 
-	for _, key := range slices.SortedFunc(maps.Keys(supplies), func(left, right [2]int) int {
-		return cmp.Or(cmp.Compare(left[0], right[0]), cmp.Compare(left[1], right[1]))
-	}) {
-		item := supplies[key]
-
+	for _, item := range supplies {
 		name := named(list, item.group, item.port)
 		if name == "" {
 			name = missing
@@ -114,6 +103,36 @@ func (f *functions) poe(ctx context.Context, req *action.Request) error {
 		req,
 		append([][]string{{"PSE/PORT", "NAME", "POE", headStatus, "CLASS", "WATTS"}}, rows...),
 	)
+}
+
+func readSupplies(ctx context.Context, client snmpclient.Agent) ([]supply, error) {
+	standard, err := walk(ctx, client, pethAdmin, pethDetection, pethClass, dlinkPortPower)
+	if err != nil {
+		return nil, err
+	}
+
+	vendor, err := walk(ctx, client, tplinkPortStatus, tplinkPortPower, tplinkPortClass, tplinkPowerStatus)
+	if err != nil {
+		return nil, err
+	}
+
+	supplies := standardSupplies(standard)
+	tplinkSupplies(supplies, vendor)
+	ordered := slices.Collect(maps.Values(supplies))
+	slices.SortFunc(ordered, func(left, right supply) int {
+		return cmp.Or(cmp.Compare(left.group, right.group), cmp.Compare(left.port, right.port))
+	})
+
+	return ordered, nil
+}
+
+func readBudget(ctx context.Context, client snmpclient.Agent) ([]string, error) {
+	budget, err := walk(ctx, client, pethPower, pethOperStatus, pethConsumption, tplinkGlobal)
+	if err != nil {
+		return nil, err
+	}
+
+	return budgetLines(budget), nil
 }
 
 // standardSupplies reads POWER-ETHERNET-MIB, with the watts of the D-Link table under the same index.

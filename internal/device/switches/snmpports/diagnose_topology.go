@@ -170,25 +170,14 @@ func diagnoseLLDP(ctx context.Context, req *action.Request, client snmpclient.Ag
 }
 
 func diagnosePoE(ctx context.Context, req *action.Request, client snmpclient.Agent, selected port, list []port) error {
-	standard, err := walk(ctx, client, pethAdmin, pethDetection, pethClass, dlinkPortPower)
+	supplies, err := readSupplies(ctx, client)
 	if err != nil {
 		return err
 	}
-
-	vendor, err := walk(ctx, client, tplinkPortStatus, tplinkPortPower, tplinkPortClass, tplinkPowerStatus)
-	if err != nil {
-		return err
-	}
-
-	supplies := standardSupplies(standard)
-	tplinkSupplies(supplies, vendor)
 
 	found := false
 
-	for _, key := range slices.SortedFunc(maps.Keys(supplies), func(left, right [2]int) int {
-		return cmp.Or(cmp.Compare(left[0], right[0]), cmp.Compare(left[1], right[1]))
-	}) {
-		item := supplies[key]
+	for _, item := range supplies {
 		if named(list, item.group, item.port) != selected.name {
 			continue
 		}
@@ -202,12 +191,12 @@ func diagnosePoE(ctx context.Context, req *action.Request, client snmpclient.Age
 		return errNotReported
 	}
 
-	budget, err := walk(ctx, client, pethPower, pethOperStatus, pethConsumption, tplinkGlobal)
+	budget, err := readBudget(ctx, client)
 	if err != nil {
 		return err
 	}
 
-	for _, line := range budgetLines(budget) {
+	for _, line := range budget {
 		req.Printf("%s", line)
 	}
 
