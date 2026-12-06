@@ -121,6 +121,7 @@ func writeBackups(t *testing.T, dir string) {
 	writeFile(t, filepath.Join(backups, "sw-copy-20261201-100000.cfg"), "hostname old\n")
 	writeFile(t, filepath.Join(backups, "sw-copy-20261205-090000.cfg"), "hostname sw\nsnmp-server community "+
 		fixtureCommunity+" ro\nuser admin password "+fixturePassword+"\nwpa.1.psk=linkkey\n"+
+		"wpa.2.psk=correct horse battery staple\nusers.1.password=ab;cd,ef\n"+`{"password":"my secret phrase"}`+"\n"+
 		"ssh user admin authentication-method password\nend\n\x00")
 	writeFile(t, filepath.Join(backups, "sw-copy-20261205-090000.bin"), "\x00\x01config")
 	writeFile(t, filepath.Join(backups, "sw-read-20261205-090000.cfg"), "hostname read\n")
@@ -185,13 +186,15 @@ func TestBackupResourceHidesSecrets(t *testing.T) {
 	}
 
 	text := files[1].Text
-	for _, secret := range []string{fixturePassword, fixtureCommunity, "linkkey"} {
+	// A value ends at its quote, after = at the end of the line, and otherwise at a space or punctuation.
+	for _, secret := range []string{fixturePassword, fixtureCommunity, "linkkey", "staple", "cd,ef", "phrase"} {
 		if strings.Contains(text, secret) {
 			t.Fatalf("backup shows %q:\n%s", secret, text)
 		}
 	}
 
 	if !strings.HasPrefix(text, "hostname sw\n") || !strings.Contains(text, "wpa.1.psk=<HIDDEN>") ||
+		!strings.Contains(text, " ro\n") || !strings.Contains(text, `{"password":"<HIDDEN>"}`) ||
 		!strings.HasSuffix(text, "authentication-method password\nend\n") {
 		t.Fatalf("backup text = %q", text)
 	}
