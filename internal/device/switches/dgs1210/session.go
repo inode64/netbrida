@@ -137,7 +137,9 @@ type Images struct {
 }
 
 var (
-	imageLine = regexp.MustCompile(`(?m)^var (Multi_Image|Boot_Up)\S* *=.*$`)
+	// imageLine is a Multi_Image or Boot_Up variable, with the name in its first group; the scripts of this
+	// firmware write "var Name = [" or "var Name= [".
+	imageLine = regexp.MustCompile(`(?m)^var ((?:Multi_Image|Boot_Up)\S*?) *=.*$`)
 	quoted    = regexp.MustCompile(`'([^']*)'`)
 	bootImage = regexp.MustCompile(`Boot_Up_Image *= *(\d)`)
 	bootCfg   = regexp.MustCompile(`Boot_Up_Config *= *(\d)`)
@@ -150,22 +152,22 @@ func (s *Session) Images(ctx context.Context) (*Images, error) {
 		return nil, err
 	}
 
+	return parseImages(text), nil
+}
+
+// parseImages reads the image table of Multi_Image.js.
+func parseImages(text string) *Images {
 	images := new(Images)
-	images.Lines = imageLine.FindAllString(text, -1)
+	index := map[string]int{"Multi_Image": 0, "Multi_Image2": 1}
 
-	for _, line := range images.Lines {
-		index := -1
+	for _, match := range imageLine.FindAllStringSubmatch(text, -1) {
+		images.Lines = append(images.Lines, match[0])
 
-		switch {
-		case strings.HasPrefix(line, "var Multi_Image "):
-			index = 0
-		case strings.HasPrefix(line, "var Multi_Image2 "):
-			index = 1
-		}
+		position, image := index[match[1]]
 
-		values := quoted.FindAllStringSubmatch(line, -1)
-		if index >= 0 && len(values) >= 2 {
-			images.Flags[index], images.Versions[index] = values[0][1], values[1][1]
+		values := quoted.FindAllStringSubmatch(match[0], -1)
+		if image && len(values) >= 2 {
+			images.Flags[position], images.Versions[position] = values[0][1], values[1][1]
 		}
 	}
 
@@ -177,7 +179,7 @@ func (s *Session) Images(ctx context.Context) (*Images, error) {
 		images.BootConfig = match[1]
 	}
 
-	return images, nil
+	return images
 }
 
 // bootConfig is the configuration the switch boots with, which saving, backup and restore need. A page without
