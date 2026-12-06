@@ -44,9 +44,12 @@ type Reading struct {
 	Answer        Answer
 }
 
-// Rule is how the time zone and summer time a device is set to compare with those its time function sets:
-// Central European time, UTC+01:00 with summer time from the last Sunday of March to the last Sunday of
-// October. A clock on time says nothing of them until summer time starts or ends.
+// CentralEuropean is the time zone and summer time the time functions set, as their descriptions give it.
+const CentralEuropean = "Central European time (UTC+01:00) with summer time from the last Sunday of March to " +
+	"the last Sunday of October"
+
+// Rule is how the time zone and summer time a device is set to compare with CentralEuropean, which its time
+// function sets. A clock on time says nothing of them until summer time starts or ends.
 type Rule struct {
 	// Err is why they could not be read; the clock reading stands without them.
 	Err error

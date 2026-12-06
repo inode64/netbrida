@@ -76,11 +76,11 @@ type ruleReader interface {
 	rule(ctx context.Context) (uniform.Rule, error)
 }
 
-// Central European time as the switches take it: UTC+01:00 with summer time from 02:00 of the last Sunday of
-// March to 03:00 of the last Sunday of October.
 const ntpPort = "123"
 
-// summerEdge is a change of summer time: the last Sunday of month, at hour.
+// summerEdge is a change of summer time: the last Sunday of month, at hour. Central European summer time, as
+// the switches take it, starts at 02:00 of the last Sunday of March and ends at 03:00 of the last Sunday of
+// October.
 type summerEdge struct {
 	month, hour int
 }
@@ -106,11 +106,10 @@ func Specs() []*action.Spec {
 		{
 			Run: with(setClock), Kind: config.KindCamera, Name: "time", Families: []string{Dahua, Reolink},
 			Change: nil, Params: nil, Level: config.LevelWrite,
-			Summary: "Take the time by NTP from the address the camera reaches this host by, in Central European " +
-				"time (UTC+01:00) with summer time from the last Sunday of March to the last Sunday of October, " +
-				"and set the clock to this host's local time at once, since the camera asks NTP only every few " +
-				"minutes or once a day; then read the clock back. Dahua by configManager.cgi and global.cgi " +
-				"setCurrentTime, Reolink by SetNtp and SetTime.",
+			Summary: "Take the time by NTP from the address the camera reaches this host by, in " +
+				uniform.CentralEuropean + ", and set the clock to this host's local time at once, since the " +
+				"camera asks NTP only every few minutes or once a day; then read the clock back. Dahua by " +
+				"configManager.cgi and global.cgi setCurrentTime, Reolink by SetNtp and SetTime.",
 		},
 	}
 }
