@@ -79,16 +79,9 @@ func (f *functions) vlans(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	vlans, err := bridgeVlans(ctx, client)
+	vlans, err := readVlans(ctx, client)
 	if err != nil {
 		return err
-	}
-
-	if len(vlans.names) == 0 {
-		vlans, err = tplinkVlans(ctx, client)
-		if err != nil {
-			return err
-		}
 	}
 
 	if len(vlans.names) == 0 {
@@ -115,12 +108,27 @@ func (f *functions) vlans(ctx context.Context, req *action.Request) error {
 	rows = make([][]string, 0, len(vlans.ports))
 
 	for _, port := range vlans.ports {
-		rows = append(rows, []string{
-			port, cmp.Or(vlans.pvid[port], missing), vlanList(vlans.untagged, port), vlanList(vlans.tagged, port),
-		})
+		rows = append(rows, vlans.portRow(port))
 	}
 
 	return uniform.PrintTable(req, append([][]string{{headPort, "PVID", "UNTAGGED", "TAGGED"}}, rows...))
+}
+
+func readVlans(ctx context.Context, client snmpclient.Agent) (*vlanMap, error) {
+	vlans, err := bridgeVlans(ctx, client)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(vlans.names) == 0 {
+		return tplinkVlans(ctx, client)
+	}
+
+	return vlans, nil
+}
+
+func (v *vlanMap) portRow(name string) []string {
+	return []string{name, valueOr(v.pvid[name]), vlanList(v.untagged, name), vlanList(v.tagged, name)}
 }
 
 // bridgeVlans reads Q-BRIDGE-MIB: the static table, else the current one.

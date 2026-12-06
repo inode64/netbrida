@@ -255,25 +255,18 @@ func printDiagnosticErrors(
 }
 
 func diagnoseVLAN(ctx context.Context, req *action.Request, client snmpclient.Agent, selected port) error {
-	vlans, err := bridgeVlans(ctx, client)
+	vlans, err := readVlans(ctx, client)
 	if err != nil {
 		return err
 	}
 
 	name := selected.name
+	// TP-Link's VLAN MIB omits the interface type prefix used by IF-MIB.
+	for _, candidate := range vlans.ports {
+		if strings.HasSuffix(name, " "+candidate) {
+			name = candidate
 
-	if len(vlans.names) == 0 {
-		vlans, err = tplinkVlans(ctx, client)
-		if err != nil {
-			return err
-		}
-		// TP-Link's VLAN MIB omits the interface type prefix used by IF-MIB.
-		for _, candidate := range vlans.ports {
-			if strings.HasSuffix(name, " "+candidate) {
-				name = candidate
-
-				break
-			}
+			break
 		}
 	}
 
@@ -281,12 +274,8 @@ func diagnoseVLAN(ctx context.Context, req *action.Request, client snmpclient.Ag
 		return errNotReported
 	}
 
-	req.Printf(
-		"VLAN: PVID=%s untagged=%s tagged=%s",
-		valueOr(vlans.pvid[name]),
-		vlanList(vlans.untagged, name),
-		vlanList(vlans.tagged, name),
-	)
+	row := vlans.portRow(name)
+	req.Printf("VLAN: PVID=%s untagged=%s tagged=%s", row[1], row[2], row[3])
 
 	return nil
 }
