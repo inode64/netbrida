@@ -103,13 +103,22 @@ func PortsSpec(family string, run Run) *action.Spec {
 func ClockSpec(family string, run Run) *action.Spec {
 	return uniform.ClockSpec(config.KindSwitch, []string{family}, " Switches: TP-Link legacy by the time page "+
 		"of the web, the others by the console (show system-time, show clock, show time or the System Time "+
-		"of show switch), so the margin includes the console pauses.", run)
+		"of show switch), so the margin includes the console pauses. The rule is read on D-Link DGS-1210 from "+
+		"the time zone page of the web and on TP-Link newer from show system-time ntp and dst.", run)
 }
 
 // ConsoleClock reads the clock from the answer to command in the console transcript read returns, and shows
 // it with the difference from this host's clock.
 func ConsoleClock(ctx context.Context, req *action.Request, command string,
 	read func(context.Context) (string, error),
+) error {
+	return ConsoleClockAndRule(ctx, req, command, read, nil)
+}
+
+// ConsoleClockAndRule reads the clock as ConsoleClock does and then, when rule is given, compares the time zone
+// and summer time of the switch with those its time function sets.
+func ConsoleClockAndRule(ctx context.Context, req *action.Request, command string,
+	read func(context.Context) (string, error), rule func(context.Context) (uniform.Rule, error),
 ) error {
 	reading, err := uniform.ReadClock(ctx, func(ctx context.Context) (uniform.Answer, error) {
 		transcript, err := read(ctx)
@@ -126,6 +135,10 @@ func ConsoleClock(ctx context.Context, req *action.Request, command string,
 	})
 	if err != nil {
 		return err
+	}
+
+	if rule != nil {
+		uniform.ReadRule(ctx, &reading, rule)
 	}
 
 	uniform.PrintClock(req, &reading)

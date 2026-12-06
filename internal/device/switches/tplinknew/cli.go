@@ -129,14 +129,16 @@ func (c *CLI) Uptime(ctx context.Context) error {
 }
 
 // Clock compares the time of show system-time with this host's.
+//
+// One session reads both: the clock, timed alone, so the login stays out of its margin, and then the zone and
+// summer time, which outside the MCP server would cost another login.
 func (c *CLI) Clock(ctx context.Context) error {
-	return switches.ConsoleClock(ctx, c.req, "", func(ctx context.Context) (string, error) {
-		outputs, err := c.show(ctx, "show system-time")
-		if err != nil {
-			return "", err
-		}
-
-		return outputs[0], nil
+	return action.Keep(ctx, c.req, consoleSession, c.open, func(session *session) error {
+		return switches.ConsoleClockAndRule(ctx, c.req, "", func(ctx context.Context) (string, error) {
+			return session.run(ctx, "show system-time", promptTimeout)
+		}, func(ctx context.Context) (uniform.Rule, error) {
+			return session.rule(ctx)
+		})
 	})
 }
 
@@ -484,6 +486,49 @@ func (s *session) run(ctx context.Context, command string, timeout time.Duration
 	}
 
 	return output, nil
+}
+
+// Lines of show system-time ntp and show system-time dst, as an SG2210MP 4.20 gives them: "Time zone :
+// UTC+01:00", "DST configuration is recurring (Europe)" and "DST offset is 60".
+var (
+	zoneLine   = regexp.MustCompile(`(?m)^\s*Time zone\s*:\s*(\S+)`)
+	dstKind    = regexp.MustCompile(`(?m)^\s*DST configuration is (.+?)\s*$`)
+	dstMinutes = regexp.MustCompile(`(?m)^\s*DST offset is (\d+)`)
+)
+
+// rule compares the zone and summer time of the console with those the time dialog sets: UTC+01:00 and the
+// predefined European summer time, which the console shows as recurring (Europe). A recurring rule set by hand
+// with the same dates shows otherwise and counts as different.
+func (s *session) rule(ctx context.Context) (uniform.Rule, error) {
+	commands := []string{"show system-time ntp", "show system-time dst"}
+	outputs := make([]string, 0, len(commands))
+
+	for _, command := range commands {
+		output, err := s.run(ctx, command, promptTimeout)
+		if err != nil {
+			return uniform.Rule{}, err
+		}
+
+		outputs = append(outputs, output)
+	}
+
+	text := strings.Join(outputs, "\n")
+
+	have := map[string]string{}
+
+	for name, pattern := range map[string]*regexp.Regexp{
+		"time zone": zoneLine, "DST configuration": dstKind, "DST offset": dstMinutes,
+	} {
+		if match := pattern.FindStringSubmatch(text); match != nil {
+			have[name] = match[1]
+		}
+	}
+
+	return uniform.CompareRule([]uniform.Setting{
+		{Name: "time zone", Want: "UTC+01:00"},
+		{Name: "DST configuration", Want: "recurring (Europe)"},
+		{Name: "DST offset", Want: "60"},
+	}, have), nil
 }
 
 // close logs out: exit leaves the privileged mode and exit again ends the session.

@@ -220,6 +220,12 @@ clock` on DGS-1510, FS S3900 and FS IES3110, `show time` on DGS-2000 and the Sys
 `date`, Supermicro BMCs through the Redfish manager, airOS radios with `date` over SSH and cameras
 through their HTTP API. `time` sets and saves the clock; `clock` only reads it.
 
+A clock on time says nothing of a wrong summer time until summer time starts or ends. Where the family
+reads them, `clock` adds a `rule` line telling whether the time zone and summer time are the Central
+European ones `time` sets, or which settings differ: on Dahua cameras `NTP.TimeZone` and the `Locales`
+table, on Reolink the `timeZone` and `Dst` of `GetTime`, on DGS-1210 switches the time zone page of the
+web and on TP-Link new switches `show system-time ntp` and `show system-time dst`.
+
 Every switch family also has three read-only SNMP functions. They use the configured community, so the
 switch's SNMP agent must be enabled:
 
@@ -371,8 +377,10 @@ object instead of the table, and `--strict`, which ends with status 3 when the s
 (a device that does not answer, a port down, a UPS alarm, a failed login), for monitoring.
 
 `clock` reads the clock of every device with its own `clock` function and lists them by their drift
-from this host's, those beyond `--max-drift` (5s by default) first. `time-sync` does the same and then
-runs `time` on the devices beyond the limit, which needs write access: switches take the time by SNTP
+from this host's, those beyond `--max-drift` (5s by default) first; its RULE column tells whether their
+time zone and summer time are Central European time's (`ok`, `wrong`, or `-` where the family does not read
+them). `time-sync` does the same and then runs `time` on the devices beyond the limit or with a wrong rule,
+which needs write access: switches take the time by SNTP
 from this host and save, and Dahua and Reolink cameras take it by NTP and get their clock set at once.
 Devices whose family has no `time` are listed to set by hand. `backup` takes the backup of every device
 asked for, with backup access, and lists the failures and the families without one. `inventory` lists
@@ -432,8 +440,10 @@ families have only been tested against simulated agents built from their MIBs. `
 `clock` have been run on real Dahua cameras (firmware 2.820 and 2.622) and Reolink cameras (RLC-820A 3.1
 and Duo 2 PoE 3.0), and `time` on a Dahua with firmware 2.622 left in the year 2000 and an RLC-820A 3.1
 29 minutes behind: both ended on this host's clock. Summer time has been set but not yet seen in effect,
-which needs March. Hikvision has only been tested against simulated cameras; its answer without credentials (the
-Digest challenge) comes from a real one.
+which needs March. The `rule` line has been read on a TP-Link SG2210MP 4.20, D-Link DGS-1210 F1 switches
+and those cameras: the Dahua 2.820 came with summer time set by the dates of one year, most from late May to
+the end of October, and the Reolink with it off. Hikvision has only been tested against simulated cameras; its
+answer without credentials (the Digest challenge) comes from a real one.
 
 `netbrida functions` lists the parameters and access level of each function.
 

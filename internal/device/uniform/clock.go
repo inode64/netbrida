@@ -35,9 +35,57 @@ type Answer struct {
 
 // Reading is one look at the device clock: its answer and when this host asked.
 type Reading struct {
+	// Rule is how the time zone and summer time of the device compare with those its time function sets; nil
+	// where the family does not read them.
+	Rule *Rule
 	// Before and After are this host's clock just before asking and once the answer arrived.
 	Before, After time.Time
 	Answer        Answer
+}
+
+// Rule is how the time zone and summer time a device is set to compare with those its time function sets:
+// Central European time, UTC+01:00 with summer time from the last Sunday of March to the last Sunday of
+// October. A clock on time says nothing of them until summer time starts or ends.
+type Rule struct {
+	// Err is why they could not be read; the clock reading stands without them.
+	Err error
+	// Differs lists each setting that differs from the one the time function gives it; empty when none does.
+	Differs []string
+}
+
+// Setting is one setting of the rule: its name as the device gives it and the value the time function sets.
+type Setting struct {
+	Name, Want string
+}
+
+// CompareRule compares the settings the device gave, by name, with those of want; one it did not give differs.
+func CompareRule(want []Setting, have map[string]string) Rule {
+	rule := Rule{Err: nil, Differs: nil}
+
+	for _, setting := range want {
+		value, found := have[setting.Name]
+		if !found {
+			value = "missing"
+		}
+
+		if value != setting.Want {
+			rule.Differs = append(rule.Differs, fmt.Sprintf("%s is %s, not %s", setting.Name, value, setting.Want))
+		}
+	}
+
+	return rule
+}
+
+// ReadRule adds to reading how the time zone and summer time of the device compare with those its time function
+// sets. It runs after ReadClock, so its requests stay out of the margin of the clock, and keeps a failure in the
+// rule instead of returning it: the clock was read.
+func ReadRule(ctx context.Context, reading *Reading, read func(context.Context) (Rule, error)) {
+	rule, err := read(ctx)
+	if err != nil {
+		rule = Rule{Err: err, Differs: nil}
+	}
+
+	reading.Rule = &rule
 }
 
 // HostZone is this host's time zone, the one a device that gives no UTC offset is compared in.
@@ -50,8 +98,10 @@ func ClockSpec(kind config.Kind, families []string, note string, run Run) *actio
 	return spec(kind, Clock, "Read the device clock and compare it with this host's, read only, to know how "+
 		"far its log times are from this host's before correlating them. Shows the device time, the answer it "+
 		"was read from, this host's time and the difference, with the margin of the request (the device "+
-		"answers in whole seconds). A device that gives no UTC offset is compared as local time of this host."+
-		note, config.LevelRead, nil, families, run)
+		"answers in whole seconds). A device that gives no UTC offset is compared as local time of this host. "+
+		"Where the family reads them, the rule line tells whether the time zone and summer time are the "+
+		"Central European ones its time function sets, which a clock on time does not show until summer time "+
+		"starts or ends."+note, config.LevelRead, nil, families, run)
 }
 
 // ChangeUnlessShow is the access a function with a state argument needs: reading with show or no state,
@@ -73,7 +123,7 @@ func ReadClock(ctx context.Context, read func(context.Context) (Answer, error)) 
 		return Reading{}, err
 	}
 
-	return Reading{Before: before, After: time.Now(), Answer: answer}, nil
+	return Reading{Rule: nil, Before: before, After: time.Now(), Answer: answer}, nil
 }
 
 // PrintClock writes the device time, this host's and their difference.
@@ -110,6 +160,8 @@ func PrintClock(req *action.Request, reading *Reading) {
 		req.Printf("drift:  device %s behind this host (±%s)", -drift, margin)
 	}
 
+	printRule(req, reading.Rule)
+
 	if !answer.Zoned {
 		return
 	}
@@ -122,6 +174,40 @@ func PrintClock(req *action.Request, reading *Reading) {
 		req.Printf("zone:   the device is on UTC%s and this host on UTC%s: its local times differ from this "+
 			"host's by %s", answer.Time.Format("-07:00"), host.In(HostZone()).Format("-07:00"), signed(wall))
 	}
+}
+
+// Texts of the rule line PrintClock writes.
+const (
+	ruleFollowed = "Central European time with its summer time"
+	ruleNot      = "not "
+	ruleUnread   = "not read: "
+)
+
+// printRule writes the rule line, when the family read the rule.
+func printRule(req *action.Request, rule *Rule) {
+	switch {
+	case rule == nil:
+	case rule.Err != nil:
+		req.Printf("rule:   %s%v", ruleUnread, rule.Err)
+	case len(rule.Differs) > 0:
+		req.Printf("rule:   %s%s: %s", ruleNot, ruleFollowed, strings.Join(rule.Differs, "; "))
+	default:
+		req.Printf("rule:   %s", ruleFollowed)
+	}
+}
+
+// ruleLine is the rule line PrintClock writes, when the family read the rule.
+var ruleLine = regexp.MustCompile(`(?m)^rule:\s+(` + ruleNot + `)?` + ruleFollowed)
+
+// RuleDiffers reads the output of a clock function: first whether the time zone and summer time of the device
+// differ from those its time function sets, then whether the output tells.
+func RuleDiffers(output string) (bool, bool) {
+	match := ruleLine.FindStringSubmatch(output)
+	if match == nil {
+		return false, false
+	}
+
+	return match[1] != "", true
 }
 
 // driftLine is the drift line PrintClock writes.

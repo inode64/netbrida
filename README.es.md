@@ -227,6 +227,12 @@ leen por la página de hora de la web y los demás por la consola (`show system-
 con `date`, los BMC Supermicro por el manager de Redfish, las radios airOS con `date` por SSH y las
 cámaras por su API HTTP. `time` pone y guarda la hora; `clock` solo la lee.
 
+Un reloj en hora no delata un horario de verano mal puesto hasta que este empieza o acaba. Donde la
+familia los lee, `clock` añade una línea `rule` que dice si la zona horaria y el horario de verano son
+los de Europa central que pone `time`, o qué ajustes difieren: en las cámaras Dahua, `NTP.TimeZone` y
+la tabla `Locales`; en las Reolink, el `timeZone` y el `Dst` de `GetTime`; en los switches DGS-1210, la
+página de zona horaria de la web, y en los TP-Link nuevos, `show system-time ntp` y `show system-time dst`.
+
 Todas las familias de switch tienen además tres funciones SNMP de solo lectura. Usan la comunidad de la
 configuración, así que el agente SNMP del switch debe estar activo:
 
@@ -385,8 +391,10 @@ la tabla, y `--strict`, que termina con estado 3 cuando el resumen encuentra un 
 no responde, un puerto caído, una alarma de SAI, un login fallido), para la monitorización.
 
 `clock` lee el reloj de cada equipo con su propia función `clock` y los ordena por su deriva respecto a
-este servidor, primero los que pasan de `--max-drift` (5s por defecto). `time-sync` hace lo mismo y
-después ejecuta `time` en los que pasan del límite, lo que necesita write: los switches toman la hora
+este servidor, primero los que pasan de `--max-drift` (5s por defecto); su columna RULE dice si su zona
+horaria y su horario de verano son los de Europa central (`ok`, `wrong`, o `-` donde la familia no los
+lee). `time-sync` hace lo mismo y después ejecuta `time` en los que pasan del límite o tienen la regla
+mal, lo que necesita write: los switches toman la hora
 por SNTP de este servidor y guardan, y las cámaras Dahua y Reolink la toman por NTP y se les pone ya el
 reloj. Los equipos cuya familia no tiene `time` se listan para ponerles la
 hora a mano. `backup` hace la copia de cada equipo pedido, con acceso backup, y lista los fallos y las
@@ -445,7 +453,10 @@ familias de NAS solo se han probado con agentes simulados construidos a partir d
 `uptime` y `clock` se han ejecutado en cámaras Dahua (firmware 2.820 y 2.622) y Reolink (RLC-820A 3.1 y
 Duo 2 PoE 3.0) reales, y `time` en una Dahua con firmware 2.622 que estaba en el año 2000 y una RLC-820A
 3.1 que iba 29 minutos atrasada: las dos quedaron con la hora de este servidor. El horario de verano se
-ha configurado pero aún no se ha visto en efecto, lo que requiere esperar a marzo. Hikvision solo se ha
+ha configurado pero aún no se ha visto en efecto, lo que requiere esperar a marzo. La línea `rule` se ha
+leído en un TP-Link SG2210MP 4.20, en switches D-Link DGS-1210 F1 y en esas cámaras: las Dahua 2.820
+venían con el horario de verano por las fechas de un año, casi todas de finales de mayo a finales de
+octubre, y las Reolink con él desactivado. Hikvision solo se ha
 probado con cámaras simuladas; su respuesta sin credenciales (el desafío Digest) viene de una real.
 
 `netbrida functions` muestra los parámetros y el nivel de acceso de cada función.

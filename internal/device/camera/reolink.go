@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -31,6 +32,8 @@ const (
 	reolinkLastWeek = 5
 	reolinkSunday   = 0
 	reolinkOn       = 1
+	// reolinkZoneKey is the key of the time zone in the Time of GetTime and SetTime.
+	reolinkZoneKey = "timeZone"
 )
 
 // reolink reads a Reolink camera or recorder through a token session: Login gives the token, Logout ends it,
@@ -38,7 +41,11 @@ const (
 type reolink struct {
 	req     *action.Request
 	session *web.Session
-	token   string
+	// dst and zone are the Dst and timeZone of the GetTime the clock read, which rule compares without another
+	// login; dst is nil until the clock is read.
+	dst   map[string]any
+	token string
+	zone  int
 }
 
 // reolinkAnswer is the answer to one command; encoding/json matches its fields to the camera's keys
@@ -89,8 +96,9 @@ func (r *reolink) system(ctx context.Context) (uniform.System, error) {
 // so the time is compared as local time of this host, as the other cameras' are.
 func (r *reolink) clock(ctx context.Context) (uniform.Answer, error) {
 	var answer struct {
+		Dst  map[string]any
 		Time struct {
-			Year, Mon, Day, Hour, Min, Sec int
+			Year, Mon, Day, Hour, Min, Sec, TimeZone int
 		}
 	}
 
@@ -98,6 +106,8 @@ func (r *reolink) clock(ctx context.Context) (uniform.Answer, error) {
 	if err != nil {
 		return uniform.Answer{}, err
 	}
+
+	r.dst, r.zone = answer.Dst, answer.Time.TimeZone
 
 	clock := answer.Time
 	shown := fmt.Sprintf("%04d-%02d-%02d %02d:%02d:%02d", clock.Year, clock.Mon, clock.Day, clock.Hour, clock.Min,
@@ -257,7 +267,7 @@ func (r *reolink) setTime(ctx context.Context, server string) error {
 		now := hostNow()
 		maps.Copy(settings.Time, map[string]any{
 			"year": now.Year(), "mon": int(now.Month()), "day": now.Day(), "hour": now.Hour(), "min": now.Minute(),
-			"sec": now.Second(), "timeZone": reolinkZone,
+			"sec": now.Second(), reolinkZoneKey: reolinkZone,
 		})
 
 		err = r.call(ctx, "SetTime", map[string]any{"Dst": settings.Dst, "Time": settings.Time}, &done)
@@ -272,6 +282,28 @@ func (r *reolink) setTime(ctx context.Context, server string) error {
 
 		return err
 	})
+}
+
+// rule compares the timeZone and Dst of the GetTime the clock read with those setTime sends.
+func (r *reolink) rule(context.Context) (uniform.Rule, error) {
+	if r.dst == nil {
+		return uniform.Rule{}, fmt.Errorf("%w: GetTime gave no Dst", errUnexpected)
+	}
+
+	// JSON numbers come as float64, which print as the integers setTime sends.
+	have := map[string]string{reolinkZoneKey: strconv.Itoa(r.zone)}
+	for key, value := range r.dst {
+		have["Dst."+key] = fmt.Sprint(value)
+	}
+
+	want := []uniform.Setting{{Name: reolinkZoneKey, Want: strconv.Itoa(reolinkZone)}}
+	summer := reolinkSummerTime()
+
+	for _, key := range slices.Sorted(maps.Keys(summer)) {
+		want = append(want, uniform.Setting{Name: "Dst." + key, Want: fmt.Sprint(summer[key])})
+	}
+
+	return uniform.CompareRule(want, have), nil
 }
 
 // reolinkSummerTime is the Dst of Central European summer time, one hour ahead.
@@ -316,7 +348,7 @@ func (r *reolink) showTime(ctx context.Context, when string) (reolinkTime, error
 		return reolinkTime{}, fmt.Errorf("time settings: %w", err)
 	}
 
-	r.req.Printf("%s: %s: Ntp %s timeZone %v Dst %s", r.req.Name, when, ntp, settings.Time["timeZone"], dst)
+	r.req.Printf("%s: %s: Ntp %s timeZone %v Dst %s", r.req.Name, when, ntp, settings.Time[reolinkZoneKey], dst)
 
 	return settings, nil
 }

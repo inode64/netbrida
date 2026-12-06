@@ -69,6 +69,13 @@ type timeSetter interface {
 	setTime(ctx context.Context, server string) error
 }
 
+// ruleReader is the API of a family whose time zone and summer time netbrida compares with those setTime sets:
+// Dahua and Reolink.
+type ruleReader interface {
+	// rule compares the time zone and summer time of the camera with those setTime sets.
+	rule(ctx context.Context) (uniform.Rule, error)
+}
+
 // Central European time as the switches take it: UTC+01:00 with summer time from 02:00 of the last Sunday of
 // March to 03:00 of the last Sunday of October.
 const ntpPort = "123"
@@ -94,7 +101,8 @@ func Specs() []*action.Spec {
 		uniform.UptimeSpec(config.KindCamera, families(), " Cameras show only their name, model, serial number "+
 			"and firmware: netbrida reads no uptime from their HTTP API.", with(uptime)),
 		uniform.ClockSpec(config.KindCamera, families(), " Dahua (global.cgi getCurrentTime) and Reolink "+
-			"(GetTime) give no UTC offset; Hikvision reads /ISAPI/System/time.", with(clock)),
+			"(GetTime) give no UTC offset; Hikvision reads /ISAPI/System/time. The rule compares, on Dahua, "+
+			"NTP.TimeZone and the Locales table and, on Reolink, the timeZone and Dst of GetTime.", with(clock)),
 		{
 			Run: with(setClock), Kind: config.KindCamera, Name: "time", Families: []string{Dahua, Reolink},
 			Change: nil, Params: nil, Level: config.LevelWrite,
@@ -116,7 +124,7 @@ func with(run func(ctx context.Context, req *action.Request, camera api) error) 
 		case Hikvision:
 			return run(ctx, req, &hikvision{req: req})
 		case Reolink:
-			return run(ctx, req, &reolink{req: req, session: nil, token: ""})
+			return run(ctx, req, &reolink{req: req, session: nil, dst: nil, token: "", zone: 0})
 		default:
 			return fmt.Errorf("%w: not %q", ErrFamily, req.Family)
 		}
@@ -158,6 +166,10 @@ func clock(ctx context.Context, req *action.Request, camera api) error {
 	reading, err := uniform.ReadClock(ctx, camera.clock)
 	if err != nil {
 		return err
+	}
+
+	if reader, ok := camera.(ruleReader); ok {
+		uniform.ReadRule(ctx, &reading, reader.rule)
 	}
 
 	uniform.PrintClock(req, &reading)

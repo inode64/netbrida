@@ -45,9 +45,9 @@ func Specs() []*action.Spec {
 		switches.ConfigureSpec(family, configure),
 		switches.TimeSpec(family, setTime),
 		switches.ClockSpec(family, func(ctx context.Context, req *action.Request) error {
-			return switches.ConsoleClock(ctx, req, showSwitch, func(ctx context.Context) (string, error) {
+			return switches.ConsoleClockAndRule(ctx, req, showSwitch, func(ctx context.Context) (string, error) {
 				return switches.Transcript(ctx, req, []string{showSwitch, "logout"}, "", clockPause)
-			})
+			}, func(ctx context.Context) (uniform.Rule, error) { return zoneRule(ctx, req) })
 		}),
 		switches.SecuritySpec(family, security),
 		switches.InterfacesSpec(family, interfaces),
@@ -287,12 +287,7 @@ func setTime(ctx context.Context, req *action.Request) error {
 
 		req.Printf("%s: SNTP from %s -> HTTP %d", req.Name, server, response.Status)
 
-		response, err = session.post(ctx, "Sntp_TimeZoneSettings.htm", "SNTPTimeZone.js", web.Values(
-			"DST_STATUS", "2", "DST_OFFSET", "60", "GMT_SIGN", "1", "GMT_HR", "1", "GMT_MIN", "0",
-			"RPT_START_MON", "3", "RPT_START_WEEK", "0", "RPT_START_WEEKDAY", "0", "RPT_START_HR", "2",
-			"RPT_START_MIN", "0", "RPT_END_MON", "10", "RPT_END_WEEK", "0", "RPT_END_WEEKDAY", "0",
-			"RPT_END_HR", "3", "RPT_END_MIN", "0",
-		))
+		response, err = session.post(ctx, "Sntp_TimeZoneSettings.htm", "SNTPTimeZone.js", zoneForm())
 		if err != nil {
 			return err
 		}
@@ -314,6 +309,70 @@ func setTime(ctx context.Context, req *action.Request) error {
 
 		return session.save(ctx, req)
 	})
+}
+
+// zoneForm is the time zone form setTime posts: recurring summer time of 60 minutes, UTC+01:00, from the last
+// Sunday of March at 02:00 to the last Sunday of October at 03:00.
+func zoneForm() web.Form {
+	return web.Values(
+		"DST_STATUS", "2", "DST_OFFSET", "60", "GMT_SIGN", "1", "GMT_HR", "1", "GMT_MIN", "0",
+		"RPT_START_MON", "3", "RPT_START_WEEK", "0", "RPT_START_WEEKDAY", "0", "RPT_START_HR", "2",
+		"RPT_START_MIN", "0", "RPT_END_MON", "10", "RPT_END_WEEK", "0", "RPT_END_WEEKDAY", "0",
+		"RPT_END_HR", "3", "RPT_END_MIN", "0",
+	)
+}
+
+// zoneArrays name the values of the arrays of SNTPTimeZone.js by the fields of the time zone form, in the order
+// the form page reads them.
+func zoneArrays() map[string][]string {
+	return map[string][]string{
+		"TimeZone_Setting": {"DST_STATUS", "DST_OFFSET", "GMT_SIGN", "GMT_HR", "GMT_MIN"},
+		"TimeZoneRpt_Table_Setting": {
+			"RPT_START_MON", "RPT_START_WEEK", "RPT_START_WEEKDAY", "RPT_START_HR", "RPT_START_MIN",
+			"RPT_END_MON", "RPT_END_WEEK", "RPT_END_WEEKDAY", "RPT_END_HR", "RPT_END_MIN",
+		},
+	}
+}
+
+var zoneArray = regexp.MustCompile(`(?m)^ *var (TimeZone_Setting|TimeZoneRpt_Table_Setting) *= *\[([^\]]*)\]`)
+
+// zoneRule compares the time zone settings of the web with those setTime posts.
+func zoneRule(ctx context.Context, req *action.Request) (uniform.Rule, error) {
+	var text string
+
+	err := with(ctx, req, func(session *Session) error {
+		var err error
+
+		text, err = session.data(ctx, "SNTPTimeZone.js")
+
+		return err
+	})
+	if err != nil {
+		return uniform.Rule{}, err
+	}
+
+	return compareZone(text), nil
+}
+
+// compareZone compares the arrays of SNTPTimeZone.js with the form setTime posts.
+func compareZone(text string) uniform.Rule {
+	have := map[string]string{}
+
+	for _, match := range zoneArray.FindAllStringSubmatch(text, -1) {
+		values := strings.Split(match[2], ",")
+		for index, name := range zoneArrays()[match[1]] {
+			if index < len(values) {
+				have[name] = strings.TrimSpace(values[index])
+			}
+		}
+	}
+
+	want := make([]uniform.Setting, 0, len(zoneForm()))
+	for _, field := range zoneForm() {
+		want = append(want, uniform.Setting{Name: field.Name, Want: field.Value})
+	}
+
+	return uniform.CompareRule(want, have)
 }
 
 func (s *Session) showTime(ctx context.Context, req *action.Request, when string) error {

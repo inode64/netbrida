@@ -13,14 +13,15 @@ import (
 	"github.com/inode64/netbrida/internal/device/uniform"
 )
 
-// eachSpecs stand for the functions of the families: the switch clock is a minute ahead and takes the time,
-// the UPS clock is on time, the switch backs up and the UPS backup fails.
+// eachSpecs stand for the functions of the families: the switch clock is a minute ahead, with the time zone and
+// summer time of its time function, and takes the time; the UPS clock is on time but its summer time differs,
+// and the UPS has no time function; the switch backs up and the UPS backup fails.
 func eachSpecs() []*action.Spec {
-	clockAt := func(drift time.Duration) uniform.Run {
+	clockAt := func(drift time.Duration, differs []string) uniform.Run {
 		return func(_ context.Context, req *action.Request) error {
 			now := time.Now()
 			uniform.PrintClock(req, &uniform.Reading{
-				Before: now, After: now,
+				Rule: &uniform.Rule{Err: nil, Differs: differs}, Before: now, After: now,
 				Answer: uniform.Answer{Time: now.Add(drift), Shown: "", Note: "", Zoned: true},
 			})
 
@@ -29,8 +30,8 @@ func eachSpecs() []*action.Spec {
 	}
 
 	return []*action.Spec{
-		uniform.ClockSpec(config.KindSwitch, []string{famX}, "", clockAt(time.Minute)),
-		uniform.ClockSpec(config.KindUPS, []string{apcNMC}, "", clockAt(0)),
+		uniform.ClockSpec(config.KindSwitch, []string{famX}, "", clockAt(time.Minute, nil)),
+		uniform.ClockSpec(config.KindUPS, []string{apcNMC}, "", clockAt(0, []string{"DST is off, not on"})),
 		uniform.BackupSpec(config.KindSwitch, []string{famX}, "", func(_ context.Context, req *action.Request) error {
 			req.Printf("%s: backup in sw-a.cfg", req.Name)
 
@@ -77,27 +78,29 @@ func matchLines(t *testing.T, output string, want []string) {
 func TestClockListsTheFarthestFirst(t *testing.T) {
 	t.Parallel()
 
-	output, err := runEachFunction(t, "clock", config.LevelRead, map[string]any{"max_drift": "30"})
+	output, err := runEachFunction(t, "clock", config.LevelRead, map[string]any{paramMaxDrift: "30"})
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	matchLines(t, output, []string{
-		`^DEVICE +TYPE +DRIFT +STATE$`,
-		`^sw-a +switch +\+1m0s +BEYOND 30s$`,
-		`^ups-[ab] +ups +\+0s +ok$`,
-		`^ups-[ab] +ups +\+0s +ok$`,
-		`^bmc-a +bmc +- +failed: .*needs a family$`,
-		`^4 devices: 1 beyond 30s, 1 without a reading$`,
+		`^DEVICE +TYPE +DRIFT +RULE +STATE$`,
+		`^sw-a +switch +\+1m0s +ok +BEYOND 30s$`,
+		`^ups-[ab] +ups +\+0s +wrong +ok$`,
+		`^ups-[ab] +ups +\+0s +wrong +ok$`,
+		`^bmc-a +bmc +- +- +failed: .*needs a family$`,
+		`^4 devices: 1 beyond 30s, 1 without a reading, 2 with a wrong time zone or summer time$`,
 	})
 
-	_, err = runEachFunction(t, "clock", config.LevelRead, map[string]any{"max_drift": "soon"})
+	_, err = runEachFunction(t, "clock", config.LevelRead, map[string]any{paramMaxDrift: "soon"})
 	if !errors.Is(err, action.ErrArguments) {
 		t.Fatalf("clock with max_drift soon error = %v; want ErrArguments", err)
 	}
 }
 
-func TestTimeSyncCorrectsOnlyTheDevicesBeyondTheLimit(t *testing.T) {
+// The UPS clocks are on time, but their summer time differs: time-sync takes them too and, as their family has
+// no time function, lists them to set by hand.
+func TestTimeSyncCorrectsTheDevicesBeyondTheLimitOrWithAnotherRule(t *testing.T) {
 	t.Parallel()
 
 	output, err := runEachFunction(t, "time-sync", config.LevelWrite, nil)
@@ -105,8 +108,24 @@ func TestTimeSyncCorrectsOnlyTheDevicesBeyondTheLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if !strings.HasSuffix(output, "4 devices: 1 beyond 5s, 1 without a reading\nsw-a: SNTP from this host, saved\n") {
-		t.Fatalf("time-sync output:\n%s", output)
+	lines := strings.SplitAfter(output, "summer time\n")
+	if len(lines) != 2 {
+		t.Fatalf("time-sync output without its summary:\n%s", output)
+	}
+
+	matchLines(t, lines[1], []string{
+		`^sw-a: SNTP from this host, saved$`,
+		`^ups-[ab]: no time function for its family; set its time by hand$`,
+		`^ups-[ab]: no time function for its family; set its time by hand$`,
+	})
+
+	output, err = runEachFunction(t, "time-sync", config.LevelWrite, map[string]any{
+		"type":        "switch",
+		paramMaxDrift: "2m",
+	})
+	if err != nil || !strings.HasSuffix(output, "\nno device beyond 2m0s or with a wrong time zone or summer "+
+		"time: nothing to correct\n") {
+		t.Fatalf("time-sync of the switch within 2m = %v:\n%s", err, output)
 	}
 
 	_, err = runEachFunction(t, "time-sync", config.LevelRead, nil)

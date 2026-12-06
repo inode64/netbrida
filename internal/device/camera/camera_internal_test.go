@@ -8,10 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,7 +36,8 @@ const (
 
 // fakeDigest is a Dahua or Hikvision camera: it serves pages by request URI to requests answering its
 // Digest challenge for admin and rightPassword, checked with its own computation, and counts requests. It
-// answers OK to the settings of the Dahua API (action=set), which it keeps in order.
+// answers OK to the settings of the Dahua API (action=set), which it keeps in order and, for setConfig, in
+// the getConfig page of their table.
 type fakeDigest struct {
 	pages    map[string]string
 	sets     []string
@@ -75,6 +79,7 @@ func (f *fakeDigest) ServeHTTP(writer http.ResponseWriter, request *http.Request
 	if strings.Contains(request.URL.RawQuery, "action=set") {
 		f.lock.Lock()
 		f.sets = append(f.sets, request.URL.RequestURI())
+		f.apply(request.URL.Query())
 		f.lock.Unlock()
 
 		_, _ = io.WriteString(writer, "OK\r\n") //nolint:errcheck // Test server.
@@ -82,7 +87,10 @@ func (f *fakeDigest) ServeHTTP(writer http.ResponseWriter, request *http.Request
 		return
 	}
 
+	f.lock.Lock()
 	page, ok := f.pages[request.URL.RequestURI()]
+	f.lock.Unlock()
+
 	if !ok {
 		http.NotFound(writer, request)
 
@@ -90,6 +98,33 @@ func (f *fakeDigest) ServeHTTP(writer http.ResponseWriter, request *http.Request
 	}
 
 	_, _ = io.WriteString(writer, page) //nolint:errcheck // Test server.
+}
+
+// apply keeps each Table.Key=value of a setConfig in the getConfig page of its table, replacing the line of the
+// key or adding it; the caller holds the lock.
+func (f *fakeDigest) apply(query url.Values) {
+	if query.Get("action") != "setConfig" {
+		return
+	}
+
+	for _, key := range slices.Sorted(maps.Keys(query)) {
+		table, _, found := strings.Cut(key, ".")
+		if !found {
+			continue
+		}
+
+		path, line := dahuaConfig+"getConfig&name="+table, "table."+key+"="+query.Get(key)+"\r\n"
+		lines := strings.SplitAfter(f.pages[path], "\n")
+		index := slices.IndexFunc(lines, func(old string) bool { return strings.HasPrefix(old, "table."+key+"=") })
+
+		if index < 0 {
+			lines = append(lines, line)
+		} else {
+			lines[index] = line
+		}
+
+		f.pages[path] = strings.Join(lines, "")
+	}
 }
 
 func (f *fakeDigest) count() int {
@@ -208,11 +243,43 @@ func TestDahuaUptimeAndClock(t *testing.T) {
 
 	for _, want := range []string{
 		"device: 2000-01-06 08:48:38 (no UTC offset", "shown:  result=2000-1-6 8:48:38",
-		"behind this host",
+		"behind this host", "rule:   not read: unexpected answer",
 	} {
 		if !strings.Contains(output, want) {
 			t.Errorf("clock output lacks %q:\n%s", want, output)
 		}
+	}
+}
+
+// The Locales table of a camera set by date, as a 2.820 one came, has summer time from May 27 to October 30 of
+// one year: the rule line names what differs from the last Sundays of March and October.
+func TestDahuaClockComparesTheZoneAndSummerTime(t *testing.T) {
+	t.Parallel()
+
+	pages := map[string]string{
+		dahuaTime: "result=2026-12-6 9:30:00\r\n",
+		dahuaConfig + "getConfig&name=NTP": "table.NTP.Address=192.0.2.254\r\ntable.NTP.Enable=true\r\n" +
+			"table.NTP.TimeZone=1\r\n",
+		dahuaConfig + "getConfig&name=Locales": "table.Locales.DSTEnable=true\r\ntable.Locales.DSTEnd.Day=30\r\n" +
+			"table.Locales.DSTEnd.Hour=3\r\ntable.Locales.DSTEnd.Minute=0\r\ntable.Locales.DSTEnd.Month=10\r\n" +
+			"table.Locales.DSTEnd.Week=0\r\ntable.Locales.DSTEnd.Year=2023\r\ntable.Locales.DSTStart.Day=27\r\n" +
+			"table.Locales.DSTStart.Hour=2\r\ntable.Locales.DSTStart.Minute=0\r\n" +
+			"table.Locales.DSTStart.Month=5\r\ntable.Locales.DSTStart.Week=0\r\n" +
+			"table.Locales.DSTStart.Year=2023\r\n",
+	}
+	req, out := request(t, serve(t, &fakeDigest{pages: pages, sets: nil, requests: 0, lock: sync.Mutex{}}, false),
+		Dahua, rightPassword, nil)
+
+	output, err := run(t, req, out, uniform.Clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := "\nrule:   not Central European time with its summer time: Locales.DSTStart.Month is 5, not 3; " +
+		"Locales.DSTStart.Week is 0, not -1; Locales.DSTStart.Day is 27, not 0; Locales.DSTEnd.Week is 0, not -1; " +
+		"Locales.DSTEnd.Day is 30, not 0\n"
+	if !strings.Contains(output, want) {
+		t.Fatalf("clock output lacks %q:\n%s", want, output)
 	}
 }
 
@@ -342,11 +409,10 @@ func (f *fakeReolink) ServeHTTP(writer http.ResponseWriter, request *http.Reques
 		answer = `[{"cmd":"GetDevInfo","code":0,"value":{"DevInfo":{"firmVer":"v3.0.0.4867_2505072124",` +
 			`"hardVer":"IPC_NT13NA68MP","model":"RLC-510A","name":"Patio","serial":"00000000000000"}}}]`
 	case command.Cmd == "GetTime":
-		// As an RLC-820A 3.1 gives it, with the summer time of its factory settings.
-		answer = `[{"cmd":"GetTime","code":0,"value":{"Dst":{"enable":0,"endHour":2,"endMin":0,"endMon":10,` +
-			`"endSec":0,"endWeek":5,"endWeekday":0,"offset":1,"startHour":2,"startMin":0,"startMon":3,` +
-			`"startSec":0,"startWeek":2,"startWeekday":0},"Time":{"day":5,"hour":21,"hourFmt":0,"isDst":0,` +
-			`"min":17,"mon":12,"sec":28,"timeFmt":"DD/MM/YYYY","timeZone":-3600,"year":2026}}}]`
+		// As an RLC-820A 3.1 gives it, with the summer time of its factory settings or the one SetTime sent.
+		answer = `[{"cmd":"GetTime","code":0,"value":{"Dst":` + f.dst() + `,"Time":{"day":5,"hour":21,` +
+			`"hourFmt":0,"isDst":0,"min":17,"mon":12,"sec":28,"timeFmt":"DD/MM/YYYY","timeZone":-3600,` +
+			`"year":2026}}}]`
 	case command.Cmd == "GetNtp":
 		answer = `[{"cmd":"GetNtp","code":0,"value":{"Ntp":{"enable":1,"interval":1440,"port":123,` +
 			`"server":"198.51.100.254"}}}]`
@@ -357,6 +423,21 @@ func (f *fakeReolink) ServeHTTP(writer http.ResponseWriter, request *http.Reques
 	}
 
 	_, _ = io.WriteString(writer, answer) //nolint:errcheck // Test server.
+}
+
+// dst is the Dst of GetTime: the factory one of an RLC-820A 3.1, or the one SetTime sent.
+func (f *fakeReolink) dst() string {
+	f.lock.Lock()
+	defer f.lock.Unlock()
+
+	var set struct{ Dst json.RawMessage }
+
+	if decode([]byte(f.sets["SetTime"]), &set) == nil && len(set.Dst) > 0 {
+		return string(set.Dst)
+	}
+
+	return `{"enable":0,"endHour":2,"endMin":0,"endMon":10,"endSec":0,"endWeek":5,"endWeekday":0,"offset":1,` +
+		`"startHour":2,"startMin":0,"startMon":3,"startSec":0,"startWeek":2,"startWeekday":0}`
 }
 
 // keep takes a setting and answers it was done.
@@ -425,8 +506,13 @@ func TestReolinkLogsInReadsAndLogsOut(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// The rule comes from the same GetTime, without another login.
+	rule := "\nrule:   not Central European time with its summer time: Dst.enable is 0, not 1; Dst.endHour is 2, " +
+		"not 3; Dst.startWeek is 2, not 5\n"
+
 	if !strings.Contains(output, "device: 2026-12-05 21:17:28 (no UTC offset") ||
-		!strings.Contains(output, "shown:  GetTime 2026-12-05 21:17:28") || camera.count() != 2 {
+		!strings.Contains(output, "shown:  GetTime 2026-12-05 21:17:28") || !strings.Contains(output, rule) ||
+		camera.count() != 2 {
 		t.Fatalf("clock output = %q after %d logouts", output, camera.count())
 	}
 }
@@ -526,6 +612,7 @@ func TestDahuaTimeTakesNTPAndSummerTimeAndSetsTheClock(t *testing.T) {
 		"cam1: before: NTP Address=192.0.2.254 Enable=false Port=123 TimeZone=1 UpdatePeriod=10\n",
 		"cam1: before: Locales DSTEnable=false\n", "cam1: NTP from " + server + ", UTC+01:00 with summer time",
 		"cam1: after: NTP ", "shown:  result=2026-12-6 9:30:00",
+		"\nrule:   Central European time with its summer time\n",
 	} {
 		if !strings.Contains(output, line) {
 			t.Errorf("time output lacks %q:\n%s", line, output)
@@ -593,7 +680,7 @@ func TestReolinkTimeTakesNTPAndSummerTimeAndSetsTheClock(t *testing.T) {
 	for _, line := range []string{
 		`cam1: before: Ntp {"enable":1,"interval":1440,"port":123,"server":"198.51.100.254"} timeZone -3600 Dst `,
 		"cam1: NTP from " + server + ", UTC+01:00 with summer time", "cam1: after: Ntp ",
-		"shown:  GetTime 2026-12-05 21:17:28",
+		"shown:  GetTime 2026-12-05 21:17:28", "\nrule:   Central European time with its summer time\n",
 	} {
 		if !strings.Contains(output, line) {
 			t.Errorf("time output lacks %q:\n%s", line, output)

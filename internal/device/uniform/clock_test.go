@@ -104,7 +104,7 @@ func TestPrintClockShowsTheDrift(t *testing.T) {
 
 	reading := func(device time.Time, after time.Duration, shown string, zoned bool) uniform.Reading {
 		return uniform.Reading{
-			Before: before, After: before.Add(after),
+			Rule: nil, Before: before, After: before.Add(after),
 			Answer: uniform.Answer{Time: device, Shown: shown, Note: "", Zoned: zoned},
 		}
 	}
@@ -153,5 +153,51 @@ func TestPrintClockShowsTheDrift(t *testing.T) {
 	_, err := uniform.Drift("device: 2026-12-05 10:00:00\n")
 	if !errors.Is(err, uniform.ErrNoClock) {
 		t.Errorf("Drift without a drift line error = %v; want ErrNoClock", err)
+	}
+}
+
+var errNoAnswer = errors.New("no answer")
+
+// The rule line tells what differs from the settings the time function gives, and functions over several
+// devices read back whether it differs; a rule that could not be read, or none, tells nothing.
+func TestPrintClockShowsTheRule(t *testing.T) {
+	t.Parallel()
+
+	const zone, dst, offset = "zone", "DST", "offset"
+
+	want := []uniform.Setting{{Name: zone, Want: "1"}, {Name: dst, Want: "on"}, {Name: offset, Want: "60"}}
+	differs := uniform.CompareRule(want, map[string]string{zone: "1", dst: "off"})
+	followed := uniform.CompareRule(want, map[string]string{zone: "1", dst: "on", offset: "60"})
+	unread := uniform.Rule{Err: errNoAnswer, Differs: nil}
+
+	for _, test := range []struct {
+		rule           *uniform.Rule
+		line           string
+		differs, known bool
+	}{
+		{
+			rule: &differs, differs: true, known: true,
+			line: "rule:   not Central European time with its summer time: DST is off, not on; offset is missing, " +
+				"not 60\n",
+		},
+		{rule: &followed, line: "rule:   Central European time with its summer time\n", differs: false, known: true},
+		{rule: &unread, line: "rule:   not read: no answer\n", differs: false, known: false},
+		{rule: nil, line: "", differs: false, known: false},
+	} {
+		now := time.Now()
+		output := printedClock(t, &uniform.Reading{
+			Rule: test.rule, Before: now, After: now,
+			Answer: uniform.Answer{Time: now, Shown: "", Note: "", Zoned: true},
+		})
+
+		if test.line != "" && !strings.Contains(output, "\n"+test.line) ||
+			test.line == "" && strings.Contains(output, "rule:") {
+			t.Errorf("PrintClock output = %q; want the rule line %q", output, test.line)
+		}
+
+		differs, known := uniform.RuleDiffers(output)
+		if differs != test.differs || known != test.known {
+			t.Errorf("RuleDiffers(%q) = %v, %v; want %v, %v", output, differs, known, test.differs, test.known)
+		}
 	}
 }

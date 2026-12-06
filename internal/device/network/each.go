@@ -117,17 +117,21 @@ func (*functions) backup(ctx context.Context, req *action.Request) error {
 func (f *functions) clockSpec() *action.Spec {
 	return spec("clock", "Read the clock of every device asked for, as the clock function of each does, "+
 		"read only, and list them by their drift from this host's, those beyond max_drift first: the devices "+
-		"whose time synchronization fails, before their logs are compared.", f.clock,
+		"whose time synchronization fails, before their logs are compared. The RULE column tells whether the "+
+		"time zone and summer time are the Central European ones the time function sets (ok), are not "+
+		"(wrong), or the family does not read them (-); a clock on time does not show a wrong summer time "+
+		"until it starts or ends.", f.clock,
 		append(eachParams("asked"), driftParam())...)
 }
 
 func driftParam() action.Param {
-	return param("max_drift", action.String, false, "Drift that counts as wrong, such as 5s or 2m; a bare "+
+	return param(paramMaxDrift, action.String, false, "Drift that counts as wrong, such as 5s or 2m; a bare "+
 		"number is seconds (default 5s).")
 }
 
 func (f *functions) timeSyncSpec() *action.Spec {
-	sync := spec("time-sync", "Read the clock of every device asked for and, on those beyond max_drift, run "+
+	sync := spec("time-sync", "Read the clock of every device asked for and, on those beyond max_drift or "+
+		"whose time zone or summer time are not the Central European ones (RULE wrong in clock), run "+
 		"their time function: switches take the time by SNTP from the address they reach this host by, in "+
 		"Central European time, and save the startup configuration; Dahua and Reolink cameras take it by NTP "+
 		"the same way and get their clock set at once. Devices whose family has no time function are listed. "+
@@ -138,12 +142,21 @@ func (f *functions) timeSyncSpec() *action.Spec {
 	return sync
 }
 
-// reading is the drift of one device, or why there is none.
+// reading is the drift of one device, or why there is none, and how its time zone and summer time compare with
+// Central European time: ruleOK, ruleWrong, or missing where its family does not read them.
 type reading struct {
 	err   error
 	item  member
+	rule  string
 	drift time.Duration
 }
+
+// RULE values of the clock table, and the parameter of the drift that counts as wrong.
+const (
+	ruleOK        = "ok"
+	ruleWrong     = "wrong"
+	paramMaxDrift = "max_drift"
+)
 
 func (*functions) clock(ctx context.Context, req *action.Request) error {
 	readings, limit, err := readClocks(ctx, req)
@@ -168,13 +181,13 @@ func (*functions) timeSync(ctx context.Context, req *action.Request) error {
 	var wrong []member
 
 	for _, item := range readings {
-		if item.err == nil && item.drift.Abs() > limit {
+		if item.err == nil && (item.drift.Abs() > limit || item.rule == ruleWrong) {
 			wrong = append(wrong, item.item)
 		}
 	}
 
 	if len(wrong) == 0 {
-		req.Printf("no device beyond %s: nothing to correct", limit)
+		req.Printf("no device beyond %s or with a wrong time zone or summer time: nothing to correct", limit)
 
 		return nil
 	}
@@ -184,7 +197,7 @@ func (*functions) timeSync(ctx context.Context, req *action.Request) error {
 	for index, result := range runEach(ctx, req, wrong, workers, timeFunction, action.NewArgs()) {
 		switch {
 		case errors.Is(result.err, action.ErrUnsupported):
-			req.Printf("%s: no time function for its family; set its clock by hand", wrong[index].name)
+			req.Printf("%s: no time function for its family; set its time by hand", wrong[index].name)
 		case result.err != nil:
 			req.Printf("%s: time failed: %v", wrong[index].name, result.err)
 		default:
@@ -204,7 +217,7 @@ func (*functions) timeSync(ctx context.Context, req *action.Request) error {
 
 // readClocks reads the drift of every device asked for, sorted by how far it is, failures last.
 func readClocks(ctx context.Context, req *action.Request) ([]reading, time.Duration, error) {
-	limit, err := driftLimit(req.Args.String("max_drift"))
+	limit, err := driftLimit(req.Args.String(paramMaxDrift))
 	if err != nil {
 		return nil, 0, err
 	}
@@ -227,7 +240,7 @@ func readClocks(ctx context.Context, req *action.Request) ([]reading, time.Durat
 	readings := make([]reading, len(members))
 
 	for index, item := range members {
-		readings[index] = reading{err: outcomes[index].err, item: item, drift: 0}
+		readings[index] = reading{err: outcomes[index].err, item: item, rule: ruleOf(outcomes[index].output), drift: 0}
 
 		if readings[index].err == nil {
 			readings[index].drift, readings[index].err = uniform.Drift(outcomes[index].output)
@@ -247,6 +260,20 @@ func readClocks(ctx context.Context, req *action.Request) ([]reading, time.Durat
 	})
 
 	return readings, limit, nil
+}
+
+// ruleOf is the RULE of a clock output: ruleOK, ruleWrong, or missing where the family does not read it.
+func ruleOf(output string) string {
+	differs, known := uniform.RuleDiffers(output)
+
+	switch {
+	case !known:
+		return missing
+	case differs:
+		return ruleWrong
+	default:
+		return ruleOK
+	}
 }
 
 // driftLimit reads max_drift: a duration, or a bare number of seconds.
@@ -269,7 +296,7 @@ func driftLimit(value string) (time.Duration, error) {
 
 func printClocks(req *action.Request, readings []reading, limit time.Duration) error {
 	rows := make([][]string, 0, len(readings))
-	beyond, failed := 0, 0
+	beyond, failed, wrongRule := 0, 0, 0
 
 	for _, item := range readings {
 		drift, state := "-", "ok"
@@ -288,15 +315,20 @@ func printClocks(req *action.Request, readings []reading, limit time.Duration) e
 			drift = signedDrift(item.drift)
 		}
 
-		rows = append(rows, []string{item.item.name, string(item.item.device.Type), drift, state})
+		if item.rule == ruleWrong {
+			wrongRule++
+		}
+
+		rows = append(rows, []string{item.item.name, string(item.item.device.Type), drift, item.rule, state})
 	}
 
-	err := uniform.PrintTable(req, append([][]string{{headDevice, headType, "DRIFT", "STATE"}}, rows...))
+	err := uniform.PrintTable(req, append([][]string{{headDevice, headType, "DRIFT", "RULE", "STATE"}}, rows...))
 	if err != nil {
 		return err
 	}
 
-	req.Printf("%d devices: %d beyond %s, %d without a reading", len(readings), beyond, limit, failed)
+	req.Printf("%d devices: %d beyond %s, %d without a reading, %d with a wrong time zone or summer time",
+		len(readings), beyond, limit, failed, wrongRule)
 
 	return nil
 }

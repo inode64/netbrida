@@ -305,6 +305,46 @@ func TestConsoleInterfacesJoinStatusAndConfiguration(t *testing.T) {
 	}
 }
 
+// The answers of an SG2210MP 4.20 set by the time dialog.
+const (
+	systemTime = "    Current time source : NTP Server\r\n    Current system time : Sun Dec  6 09:51:29 2026\r\n"
+	ntpTime    = "    Time zone : UTC+01:00\r\n\t  NTP server 1: 192.0.2.254\r\n\t  NTP server 2: 192.0.2.254\r\n" +
+		"    Update Rate: 12 hour(s)\r\n"
+	dstTime = "    DST starts at 01:00:00 on Last Sun in Mar\r\n    DST ends  at  01:00:00 on Last Sun in Oct\r\n" +
+		"    DST offset is 60\r\n    DST configuration is recurring (Europe)\r\n"
+)
+
+// The clock reads the time zone and summer time in the same session, after the clock; another zone, or no
+// summer time, differs from the time dialog.
+func TestConsoleClockComparesTheZoneAndSummerTime(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct{ ntp, dst, rule string }{
+		{ntp: ntpTime, dst: dstTime, rule: "rule:   Central European time with its summer time\n"},
+		{
+			ntp: strings.Replace(ntpTime, "UTC+01:00", "UTC", 1), dst: "",
+			rule: "rule:   not Central European time with its summer time: time zone is UTC, not UTC+01:00; " +
+				"DST configuration is missing, not recurring (Europe); DST offset is missing, not 60\n",
+		},
+	} {
+		console := newFakeConsole(map[string]string{
+			"show system-time": systemTime, "show system-time ntp": test.ntp, "show system-time dst": test.dst,
+		})
+		cli, out, dials := consoleRequest(t, action.NewArgs(), console)
+
+		err := cli.Clock(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		text := flushed(t, cli, out)
+		if !strings.Contains(text, "device: 2026-12-06 09:51:29") || !strings.HasSuffix(text, test.rule) ||
+			*dials != 1 {
+			t.Fatalf("clock output after %d logins = %q; want the clock and %q", *dials, text, test.rule)
+		}
+	}
+}
+
 // Consoles end their lines with CR LF, or LF CR as the T2600G-28TS 2.0 does.
 func TestConsoleUptimeReadsSystemInfo(t *testing.T) {
 	t.Parallel()

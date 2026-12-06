@@ -146,21 +146,57 @@ func (d *dahua) set(ctx context.Context, path string) error {
 // showTime prints the NTP and Locales tables, one line each.
 func (d *dahua) showTime(ctx context.Context, when string) error {
 	for _, table := range []string{"NTP", "Locales"} {
-		text, err := digestGet(ctx, d.req, dahuaConfig+"getConfig&name="+table)
+		pairs, err := d.table(ctx, table)
 		if err != nil {
 			return err
-		}
-
-		var pairs []string
-
-		for line := range strings.Lines(text) {
-			if pair := strings.TrimPrefix(strings.TrimSpace(line), "table."+table+"."); pair != "" {
-				pairs = append(pairs, pair)
-			}
 		}
 
 		d.req.Printf("%s: %s: %s %s", d.req.Name, when, table, strings.Join(pairs, " "))
 	}
 
 	return nil
+}
+
+// rule compares NTP.TimeZone and the Locales table with those setTime sets. A Locales table set by date, as the
+// cameras come, holds one year's dates: it differs in its Week, and in its Month or Day when they are not the
+// rule's.
+func (d *dahua) rule(ctx context.Context) (uniform.Rule, error) {
+	have := map[string]string{}
+
+	for _, table := range []string{"NTP", "Locales"} {
+		pairs, err := d.table(ctx, table)
+		if err != nil {
+			return uniform.Rule{}, err
+		}
+
+		for _, pair := range pairs {
+			key, value, _ := strings.Cut(pair, "=")
+			have[table+"."+key] = value
+		}
+	}
+
+	want := []uniform.Setting{{Name: "NTP.TimeZone", Want: dahuaZone}}
+	for _, field := range dahuaSummerTime() {
+		want = append(want, uniform.Setting{Name: field.Name, Want: field.Value})
+	}
+
+	return uniform.CompareRule(want, have), nil
+}
+
+// table reads a configuration table as its Key=Value pairs, without the table. prefix.
+func (d *dahua) table(ctx context.Context, name string) ([]string, error) {
+	text, err := digestGet(ctx, d.req, dahuaConfig+"getConfig&name="+name)
+	if err != nil {
+		return nil, err
+	}
+
+	var pairs []string
+
+	for line := range strings.Lines(text) {
+		if pair := strings.TrimPrefix(strings.TrimSpace(line), "table."+name+"."); pair != "" {
+			pairs = append(pairs, pair)
+		}
+	}
+
+	return pairs, nil
 }
