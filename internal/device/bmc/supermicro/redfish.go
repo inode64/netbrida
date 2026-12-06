@@ -99,17 +99,21 @@ func newRedfish(req *action.Request) (*redfish, error) {
 		return nil, err
 	}
 
-	return newRedfishAs(req, req.User(), password), nil
+	return newRedfishAs(req, req.User(), password)
 }
 
 // newRedfishAs is a Redfish client with the given credentials, such as a password being checked.
-func newRedfishAs(req *action.Request, user, password string) *redfish {
-	session := web.New(req.Address())
+func newRedfishAs(req *action.Request, user, password string) (*redfish, error) {
+	session, err := web.NewWithCA(req.Address(), req.Device.TLS.CAFile)
+	if err != nil {
+		return nil, err
+	}
+
 	session.UseHTTPS()
 
 	credentials := base64.StdEncoding.EncodeToString([]byte(user + ":" + password))
 
-	return &redfish{web: session, authorization: "Basic " + credentials}
+	return &redfish{web: session, authorization: "Basic " + credentials}, nil
 }
 
 func (r *redfish) fetch(ctx context.Context, path string) (*web.Response, error) {

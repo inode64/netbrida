@@ -148,7 +148,10 @@ func prepare(ctx context.Context, req *action.Request) error {
 		return fmt.Errorf("firmware state: %w", err)
 	}
 
-	session := newCGI(req)
+	session, err := newCGI(req)
+	if err != nil {
+		return err
+	}
 
 	err = session.login(ctx, req)
 	if err != nil {

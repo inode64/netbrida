@@ -50,8 +50,8 @@ const (
 func TestInterfaces(t *testing.T) {
 	t.Parallel()
 
-	_, address := newFake(t)
-	req, out := request(t, address, nil)
+	_, address, caFile := newFake(t)
+	req, out := request(t, address, caFile, nil)
 
 	output := finish(t, req, out, interfaces(t.Context(), req))
 	if !strings.Contains(output, "1     up      1000M full  MAC 00:00:5e:00:53:01, IPv4 "+address+" (Static)") {
@@ -99,9 +99,9 @@ func TestPortStatus(t *testing.T) {
 func TestUptime(t *testing.T) {
 	t.Parallel()
 
-	_, address := newFake(t)
+	_, address, caFile := newFake(t)
 
-	req, out := request(t, address, nil)
+	req, out := request(t, address, caFile, nil)
 
 	output := finish(t, req, out, showUptime(t.Context(), req,
 		func(context.Context, *action.Request) (string, error) { return "3 days, 00:14:24", nil }))
@@ -111,7 +111,7 @@ func TestUptime(t *testing.T) {
 	}
 
 	// The test configuration has no community, so the uptime is missing and says why, without asking the BMC.
-	req, out = request(t, address, nil)
+	req, out = request(t, address, caFile, nil)
 
 	output = finish(t, req, out, uptime(t.Context(), req))
 	if !strings.Contains(output, "firmware: 01.74.11\nuptime: not reported: "+action.ErrNoCommunity.Error()+"\n") {
@@ -160,14 +160,17 @@ func TestUptimeText(t *testing.T) {
 }
 
 // passwordRequest is a request whose configuration is a file, which the password function records into.
-func passwordRequest(t *testing.T, address string) (*action.Request, string) {
+func passwordRequest(t *testing.T, address, caFile string) (*action.Request, string) {
 	t.Helper()
 
 	dir := t.TempDir()
 	path := filepath.Join(dir, "netbrida.yaml")
 
-	err := os.WriteFile(path, []byte("global:\n  user: admin\n  password: "+testPassword+"\n  backups: "+
-		filepath.Join(dir, "backups")+"\ndevices:\n  bmc1:\n    address: "+address+"\n    type: bmc\n"), 0o600)
+	text := "global:\n  user: admin\n  password: " + testPassword + "\n  backups: " +
+		filepath.Join(dir, "backups") + "\ndevices:\n  bmc1:\n    address: " + address +
+		"\n    type: bmc\n    tls:\n      ca_file: " + caFile + "\n"
+
+	err := os.WriteFile(path, []byte(text), 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,8 +198,8 @@ func passwordRequest(t *testing.T, address string) (*action.Request, string) {
 func TestPasswordPatchesTheAccountAndRecordsIt(t *testing.T) {
 	t.Parallel()
 
-	fake, address := newFake(t)
-	req, next := passwordRequest(t, address)
+	fake, address, caFile := newFake(t)
+	req, next := passwordRequest(t, address, caFile)
 
 	err := password(t.Context(), req)
 	if err != nil {
@@ -222,8 +225,8 @@ func TestPasswordPatchesTheAccountAndRecordsIt(t *testing.T) {
 func TestPasswordChecksTheLengthAndRefusals(t *testing.T) {
 	t.Parallel()
 
-	fake, address := newFake(t)
-	req, _ := request(t, address, nil)
+	fake, address, caFile := newFake(t)
+	req, _ := request(t, address, caFile, nil)
 	bmcDevice := &device{req: req}
 
 	_, err := bmcDevice.Login(t.Context(), "Wrong456")
@@ -259,9 +262,9 @@ func TestRebootResetsOnlyTheBMC(t *testing.T) {
 		{`["ForceRestart"]`, "ForceRestart"},
 		{`["ForceRestart", "GracefulRestart"]`, "GracefulRestart"},
 	} {
-		fake, address := newFake(t)
+		fake, address, caFile := newFake(t)
 		fake.resetTypes = test.allowed
-		req, out := request(t, address, nil)
+		req, out := request(t, address, caFile, nil)
 		waited := false
 
 		output := finish(t, req, out, resetBMC(t.Context(), req, func(context.Context) error {
@@ -277,9 +280,9 @@ func TestRebootResetsOnlyTheBMC(t *testing.T) {
 		}
 	}
 
-	fake, address := newFake(t)
+	fake, address, caFile := newFake(t)
 	fake.plainReset = true
-	req, out := request(t, address, nil)
+	req, out := request(t, address, caFile, nil)
 
 	output := finish(t, req, out, resetBMC(t.Context(), req, func(context.Context) error { return nil }))
 	if !slices.Equal(fake.changes, []string{
@@ -288,9 +291,9 @@ func TestRebootResetsOnlyTheBMC(t *testing.T) {
 		t.Fatalf("reset without ResetType: changes %q, output %q", fake.changes, output)
 	}
 
-	fake, address = newFake(t)
+	fake, address, caFile = newFake(t)
 	fake.resetTypes = `["PowerCycle"]`
-	req, _ = request(t, address, nil)
+	req, _ = request(t, address, caFile, nil)
 
 	err := resetBMC(t.Context(), req, func(context.Context) error { return nil })
 	if !errors.Is(err, errUnsupported) || len(fake.changes) != 0 {
@@ -301,16 +304,16 @@ func TestRebootResetsOnlyTheBMC(t *testing.T) {
 func TestSNMPShowsAndChangesTheProtocol(t *testing.T) {
 	t.Parallel()
 
-	fake, address := newFake(t)
+	fake, address, caFile := newFake(t)
 
-	req, out := request(t, address, nil)
+	req, out := request(t, address, caFile, nil)
 
 	output := finish(t, req, out, snmp(t.Context(), req))
 	if output != "bmc1: SNMP disabled (UDP port 161)\n" || len(fake.changes) != 0 {
 		t.Fatalf("show output = %q, changes %q", output, fake.changes)
 	}
 
-	req, out = request(t, address, map[string]any{stateArg: uniform.StateEnable})
+	req, out = request(t, address, caFile, map[string]any{stateArg: uniform.StateEnable})
 
 	output = finish(t, req, out, snmp(t.Context(), req))
 	if output != "bmc1: SNMP enabled (UDP port 161)\n" || !fake.snmp ||
@@ -322,10 +325,10 @@ func TestSNMPShowsAndChangesTheProtocol(t *testing.T) {
 	}
 
 	// Already enabled: nothing to send.
-	req, out = request(t, address, map[string]any{stateArg: uniform.StateEnable})
+	req, out = request(t, address, caFile, map[string]any{stateArg: uniform.StateEnable})
 	finish(t, req, out, snmp(t.Context(), req))
 
-	req, _ = request(t, address, map[string]any{stateArg: "toggle"})
+	req, _ = request(t, address, caFile, map[string]any{stateArg: "toggle"})
 
 	err := snmp(t.Context(), req)
 	if !errors.Is(err, action.ErrArguments) || len(fake.changes) != 1 {
@@ -336,9 +339,9 @@ func TestSNMPShowsAndChangesTheProtocol(t *testing.T) {
 func TestSNMPFallsBackToTheSupermicroResource(t *testing.T) {
 	t.Parallel()
 
-	fake, address := newFake(t)
+	fake, address, caFile := newFake(t)
 	fake.snmp, fake.oemSNMP, fake.ignoreSNMP = true, true, true
-	req, out := request(t, address, map[string]any{stateArg: uniform.StateDisable})
+	req, out := request(t, address, caFile, map[string]any{stateArg: uniform.StateDisable})
 
 	output := finish(t, req, out, snmp(t.Context(), req))
 	if output != "bmc1: SNMP disabled (UDP port 161)\n" || fake.snmp || !slices.Equal(fake.changes, []string{
@@ -349,7 +352,7 @@ func TestSNMPFallsBackToTheSupermicroResource(t *testing.T) {
 	}
 
 	fake.noProtocolSNMP, fake.oemSNMP = true, false
-	req, _ = request(t, address, map[string]any{stateArg: uniform.StateEnable})
+	req, _ = request(t, address, caFile, map[string]any{stateArg: uniform.StateEnable})
 
 	err := snmp(t.Context(), req)
 	if !errors.Is(err, errUnsupported) {
@@ -366,9 +369,9 @@ func TestBackupSavesTheConfigurationFile(t *testing.T) {
 		{linkPage, "POST /cgi/op.cgi op=main_saveipmi", "GET save_config.bin"},
 		{framePage, "POST /cgi/save_IPMI_config.cgi time_stamp=", "POST save_config.bin"},
 	} {
-		fake, address := newFake(t)
+		fake, address, caFile := newFake(t)
 		fake.savePage = test.page
-		req, out := request(t, address, nil)
+		req, out := request(t, address, caFile, nil)
 
 		output := finish(t, req, out, backup(t.Context(), req))
 
@@ -393,9 +396,9 @@ func TestBackupSavesTheConfigurationFile(t *testing.T) {
 func TestBackupRefusesUnknownPagesAndAnswers(t *testing.T) {
 	t.Parallel()
 
-	fake, address := newFake(t)
+	fake, address, caFile := newFake(t)
 	fake.savePage = unknownPage
-	req, _ := request(t, address, nil)
+	req, _ := request(t, address, caFile, nil)
 
 	err := backup(t.Context(), req)
 	if !errors.Is(err, errUnsupported) || len(fake.changes) != 0 || fake.logouts != 1 {
@@ -413,10 +416,10 @@ func TestBackupRefusesUnknownPagesAndAnswers(t *testing.T) {
 }
 
 // restoreRequest stores data as a backup of bmc1 and returns a restore request for it.
-func restoreRequest(t *testing.T, address, name, data string) (*action.Request, *bytes.Buffer) {
+func restoreRequest(t *testing.T, address, caFile, name, data string) (*action.Request, *bytes.Buffer) {
 	t.Helper()
 
-	req, out := request(t, address, map[string]any{uniform.ParamFile: name})
+	req, out := request(t, address, caFile, map[string]any{uniform.ParamFile: name})
 
 	err := os.MkdirAll(req.Backups(), 0o700)
 	if err == nil {
@@ -441,9 +444,9 @@ func TestRestoreSendsTheFileAndWaits(t *testing.T) {
 		{linkPage, ""},
 		{framePage, testCSRF},
 	} {
-		fake, address := newFake(t)
+		fake, address, caFile := newFake(t)
 		fake.savePage = test.page
-		req, out := restoreRequest(t, address, name, configData)
+		req, out := restoreRequest(t, address, caFile, name, configData)
 		waited := false
 
 		output := finish(t, req, out, restoreConfig(t.Context(), req, func(context.Context) error {
@@ -462,7 +465,7 @@ func TestRestoreSendsTheFileAndWaits(t *testing.T) {
 func TestRestoreRefusesBadFiles(t *testing.T) {
 	t.Parallel()
 
-	fake, address := newFake(t)
+	fake, address, caFile := newFake(t)
 	fake.savePage = linkPage
 	waited := false
 	wait := func(context.Context) error {
@@ -471,7 +474,7 @@ func TestRestoreRefusesBadFiles(t *testing.T) {
 		return nil
 	}
 
-	req, _ := restoreRequest(t, address, "bmc1.bin", "damaged")
+	req, _ := restoreRequest(t, address, caFile, "bmc1.bin", "damaged")
 
 	err := restoreConfig(t.Context(), req, wait)
 	if !errors.Is(err, errUnexpected) || waited || fake.logouts != 1 {
@@ -482,7 +485,7 @@ func TestRestoreRefusesBadFiles(t *testing.T) {
 		"bmc1.cfg": configData,
 		"big.bin":  strings.Repeat("x", configLimit+1),
 	} {
-		req, _ = restoreRequest(t, address, name, data)
+		req, _ = restoreRequest(t, address, caFile, name, data)
 
 		err = restoreConfig(t.Context(), req, wait)
 		if !errors.Is(err, action.ErrArguments) || len(fake.reloaded) != 1 {
@@ -491,7 +494,7 @@ func TestRestoreRefusesBadFiles(t *testing.T) {
 	}
 
 	fake.savePage = unknownPage
-	req, _ = restoreRequest(t, address, "bmc1.bin", configData)
+	req, _ = restoreRequest(t, address, caFile, "bmc1.bin", configData)
 
 	err = restoreConfig(t.Context(), req, wait)
 	if !errors.Is(err, errUnsupported) || waited {

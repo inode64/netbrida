@@ -3,6 +3,7 @@ package supermicro
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -433,7 +434,7 @@ func write(writer http.ResponseWriter, text string) {
 	_, _ = io.WriteString(writer, text) //nolint:errcheck,gosec // Test server with fixed pages.
 }
 
-func newFake(t *testing.T) (*fakeBMC, string) {
+func newFake(t *testing.T) (*fakeBMC, string, string) {
 	t.Helper()
 
 	fake := new(fakeBMC)
@@ -445,15 +446,23 @@ func newFake(t *testing.T) (*fakeBMC, string) {
 
 	fake.address = strings.TrimPrefix(server.URL, "https://")
 
-	return fake, fake.address
+	caFile := filepath.Join(t.TempDir(), "ca.pem")
+	data := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Headers: nil, Bytes: server.Certificate().Raw})
+
+	err := os.WriteFile(caFile, data, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return fake, fake.address, caFile
 }
 
-func request(t *testing.T, address string, args map[string]any) (*action.Request, *bytes.Buffer) {
+func request(t *testing.T, address, caFile string, args map[string]any) (*action.Request, *bytes.Buffer) {
 	t.Helper()
 
 	cfg, err := config.Parse(
 		[]byte("global:\n  user: admin\n  password: " + testPassword + "\n  backups: " + t.TempDir() +
-			"\ndevices:\n  bmc1:\n    address: " + address + "\n    type: bmc\n"),
+			"\ndevices:\n  bmc1:\n    address: " + address + "\n    type: bmc\n    tls:\n      ca_file: " + caFile + "\n"),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -491,10 +500,10 @@ func finish(t *testing.T, req *action.Request, out *bytes.Buffer, err error) str
 func TestInfoAndRename(t *testing.T) {
 	t.Parallel()
 
-	fake, address := newFake(t)
+	fake, address, caFile := newFake(t)
 	fake.staticKey = true
 
-	req, out := request(t, address, nil)
+	req, out := request(t, address, caFile, nil)
 
 	output := finish(t, req, out, info(t.Context(), req))
 	if !strings.Contains(output, "firmware 01.74.11, name bmc-old, IPv4 "+address+" (Static") {
@@ -536,7 +545,7 @@ func TestRenameRefusesAnotherAddress(t *testing.T) {
 		t.Fatalf("renameBody() for DHCP error = %v; want errUnexpected", err)
 	}
 
-	req, _ := request(t, "192.0.2.20", map[string]any{"name": "bad name"})
+	req, _ := request(t, "192.0.2.20", "", map[string]any{"name": "bad name"})
 
 	err = name(t.Context(), req)
 	if !errors.Is(err, action.ErrArguments) {
@@ -547,8 +556,8 @@ func TestRenameRefusesAnotherAddress(t *testing.T) {
 func TestWebListsReferencesAndLogsOut(t *testing.T) {
 	t.Parallel()
 
-	fake, address := newFake(t)
-	req, out := request(t, address, map[string]any{"paths": []string{"/cgi/url_redirect.cgi?url_name=sys"}})
+	fake, address, caFile := newFake(t)
+	req, out := request(t, address, caFile, map[string]any{"paths": []string{"/cgi/url_redirect.cgi?url_name=sys"}})
 
 	output := finish(t, req, out, webGet(t.Context(), req))
 	if !strings.Contains(output, "csrf: true") ||
@@ -561,9 +570,9 @@ func TestWebListsReferencesAndLogsOut(t *testing.T) {
 func TestFirmwarePhasesKeepTheSession(t *testing.T) {
 	t.Parallel()
 
-	fake, address := newFake(t)
+	fake, address, caFile := newFake(t)
 
-	req, out := request(t, address, map[string]any{phase: "prepare"})
+	req, out := request(t, address, caFile, map[string]any{phase: "prepare"})
 	backups := req.Backups()
 
 	output := finish(t, req, out, firmware(t.Context(), req))
@@ -591,7 +600,7 @@ func TestFirmwarePhasesKeepTheSession(t *testing.T) {
 		{phase: phaseGet, "path": "/cgi/url_redirect.cgi?url_name=main_fw_upload"},
 		{phase: "progress"},
 	} {
-		next, nextOut := request(t, address, args)
+		next, nextOut := request(t, address, caFile, args)
 		next.Config.Global.Backups = backups
 
 		output = finish(t, next, nextOut, firmware(t.Context(), next))
@@ -611,14 +620,14 @@ func TestFirmwarePhasesKeepTheSession(t *testing.T) {
 func TestFirmwareFlashFailsOnAnErrorStatus(t *testing.T) {
 	t.Parallel()
 
-	_, address := newFake(t)
+	_, address, caFile := newFake(t)
 
-	req, out := request(t, address, map[string]any{phase: "prepare"})
+	req, out := request(t, address, caFile, map[string]any{phase: "prepare"})
 	backups := req.Backups()
 	finish(t, req, out, firmware(t.Context(), req))
 
 	// The fake has no oem_firmware_update.cgi and answers it 404.
-	flash, flashOut := request(t, address, map[string]any{phase: "flash", "old_style": true})
+	flash, flashOut := request(t, address, caFile, map[string]any{phase: "flash", "old_style": true})
 	flash.Config.Global.Backups = backups
 
 	err := firmware(t.Context(), flash)
@@ -641,7 +650,7 @@ func TestFirmwareValidatesPhases(t *testing.T) {
 		{phase: "upload", "field": "fw_image"},
 		{phase: phaseGet, "path": "cgi/ipmi.cgi"},
 	} {
-		req, _ := request(t, "192.0.2.30", args)
+		req, _ := request(t, "192.0.2.30", "", args)
 
 		err := firmware(t.Context(), req)
 		if !errors.Is(err, action.ErrArguments) {
@@ -649,7 +658,7 @@ func TestFirmwareValidatesPhases(t *testing.T) {
 		}
 	}
 
-	req, _ := request(t, "192.0.2.30", map[string]any{phase: "progress"})
+	req, _ := request(t, "192.0.2.30", "", map[string]any{phase: "progress"})
 
 	err := firmware(t.Context(), req)
 	if !errors.Is(err, errNoSession) {
@@ -660,9 +669,9 @@ func TestFirmwareValidatesPhases(t *testing.T) {
 func TestCheckAsksRedfishWithTheCredentials(t *testing.T) {
 	t.Parallel()
 
-	fake, address := newFake(t)
+	fake, address, caFile := newFake(t)
 
-	req, out := request(t, address, nil)
+	req, out := request(t, address, caFile, nil)
 	req.Family = bmc.Supermicro
 
 	if output := finish(t, req, out, check(t.Context(), req)); output != "bmc1 (supermicro): web login as admin "+
@@ -677,7 +686,7 @@ func TestCheckAsksRedfishWithTheCredentials(t *testing.T) {
 		t.Fatal("check with a wrong password succeeded")
 	}
 
-	console, _ := request(t, address, map[string]any{uniform.ParamVia: uniform.ViaConsole})
+	console, _ := request(t, address, caFile, map[string]any{uniform.ParamVia: uniform.ViaConsole})
 
 	err = check(t.Context(), console)
 	if !errors.Is(err, action.ErrUnsupported) {

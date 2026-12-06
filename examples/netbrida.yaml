@@ -83,6 +83,10 @@ devices:
     family: supermicro
     user: ADMIN
     password_file: /etc/netbrida/secrets/bmc.pass
+    # Optional: without ca_file, HTTPS uses the system trust store. Verify this PEM file independently.
+    # The certificate must be valid and its subjectAltName must match address.
+    tls:
+      ca_file: /etc/netbrida/certs/bmc.pem
     description: Main server BMC
 
   link-a:

@@ -5,6 +5,7 @@ import (
 	"crypto/md5" //nolint:gosec // The fake cameras check HTTP Digest, which is MD5.
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +14,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -183,7 +186,7 @@ func run(t *testing.T, req *action.Request, out *bytes.Buffer, name string) (str
 	return "", nil
 }
 
-func serve(t *testing.T, handler http.Handler, secure bool) string {
+func serve(t *testing.T, handler http.Handler, secure bool) *httptest.Server {
 	t.Helper()
 
 	server := httptest.NewUnstartedServer(handler)
@@ -195,7 +198,23 @@ func serve(t *testing.T, handler http.Handler, secure bool) string {
 
 	t.Cleanup(server.Close)
 
+	return server
+}
+
+func serverAddress(server *httptest.Server) string {
 	return strings.TrimPrefix(strings.TrimPrefix(server.URL, "http://"), "https://")
+}
+
+func trustServer(t *testing.T, req *action.Request, server *httptest.Server) {
+	t.Helper()
+
+	req.Device.TLS.CAFile = filepath.Join(t.TempDir(), "ca.pem")
+	data := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Headers: nil, Bytes: server.Certificate().Raw})
+
+	err := os.WriteFile(req.Device.TLS.CAFile, data, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestDahuaUptimeAndClock(t *testing.T) {
@@ -209,9 +228,9 @@ func TestDahuaUptimeAndClock(t *testing.T) {
 		dahuaVersion: "version=2.800.0000016.0.R,build:2022-07-28\r\n",
 		dahuaTime:    "result=2000-1-6 8:48:38\r\n",
 	}
-	address := serve(t, &fakeDigest{pages: pages, sets: nil, requests: 0, lock: sync.Mutex{}}, false)
+	endpoint := serve(t, &fakeDigest{pages: pages, sets: nil, requests: 0, lock: sync.Mutex{}}, false)
 
-	req, out := request(t, address, Dahua, rightPassword, nil)
+	req, out := request(t, serverAddress(endpoint), Dahua, rightPassword, nil)
 
 	output, err := run(t, req, out, uniform.Uptime)
 	if err != nil {
@@ -227,14 +246,14 @@ func TestDahuaUptimeAndClock(t *testing.T) {
 	delete(pages, dahuaSerial)
 
 	withoutSerial := serve(t, &fakeDigest{pages: pages, sets: nil, requests: 0, lock: sync.Mutex{}}, false)
-	req, out = request(t, withoutSerial, Dahua, rightPassword, nil)
+	req, out = request(t, serverAddress(withoutSerial), Dahua, rightPassword, nil)
 
 	output, err = run(t, req, out, uniform.Uptime)
 	if err != nil || output != fmt.Sprintf(system, "") {
 		t.Fatalf("uptime without getSerialNo = %q, %v", output, err)
 	}
 
-	req, out = request(t, address, Dahua, rightPassword, nil)
+	req, out = request(t, serverAddress(endpoint), Dahua, rightPassword, nil)
 
 	output, err = run(t, req, out, uniform.Clock)
 	if err != nil {
@@ -267,8 +286,13 @@ func TestDahuaClockComparesTheZoneAndSummerTime(t *testing.T) {
 			"table.Locales.DSTStart.Month=5\r\ntable.Locales.DSTStart.Week=0\r\n" +
 			"table.Locales.DSTStart.Year=2023\r\n",
 	}
-	req, out := request(t, serve(t, &fakeDigest{pages: pages, sets: nil, requests: 0, lock: sync.Mutex{}}, false),
-		Dahua, rightPassword, nil)
+	req, out := request(
+		t,
+		serverAddress(serve(t, &fakeDigest{pages: pages, sets: nil, requests: 0, lock: sync.Mutex{}}, false)),
+		Dahua,
+		rightPassword,
+		nil,
+	)
 
 	output, err := run(t, req, out, uniform.Clock)
 	if err != nil {
@@ -286,7 +310,7 @@ func TestDahuaClockComparesTheZoneAndSummerTime(t *testing.T) {
 func TestHikvisionUptimeAndClock(t *testing.T) {
 	t.Parallel()
 
-	address := serve(t, &fakeDigest{pages: map[string]string{
+	endpoint := serve(t, &fakeDigest{pages: map[string]string{
 		hikvisionInfo: `<?xml version="1.0" encoding="UTF-8"?>
 <DeviceInfo version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
 <deviceName>Muelle 3</deviceName>
@@ -302,7 +326,7 @@ func TestHikvisionUptimeAndClock(t *testing.T) {
 </Time>`,
 	}, sets: nil, requests: 0, lock: sync.Mutex{}}, false)
 
-	req, out := request(t, address, Hikvision, rightPassword, nil)
+	req, out := request(t, serverAddress(endpoint), Hikvision, rightPassword, nil)
 
 	output, err := run(t, req, out, uniform.Uptime)
 	if err != nil {
@@ -315,7 +339,7 @@ func TestHikvisionUptimeAndClock(t *testing.T) {
 		t.Fatalf("uptime output = %q", output)
 	}
 
-	req, out = request(t, address, Hikvision, rightPassword, nil)
+	req, out = request(t, serverAddress(endpoint), Hikvision, rightPassword, nil)
 
 	output, err = run(t, req, out, uniform.Clock)
 	if err != nil {
@@ -332,16 +356,16 @@ func TestCheckTriesAWrongPasswordOnce(t *testing.T) {
 
 	for family, path := range map[string]string{Dahua: dahuaType, Hikvision: hikvisionInfo} {
 		camera := &fakeDigest{pages: map[string]string{path: "ok"}, sets: nil, requests: 0, lock: sync.Mutex{}}
-		address := serve(t, camera, false)
+		endpoint := serve(t, camera, false)
 
-		req, out := request(t, address, family, rightPassword, nil)
+		req, out := request(t, serverAddress(endpoint), family, rightPassword, nil)
 
 		output, err := run(t, req, out, uniform.Check)
 		if err != nil || output != "cam1 ("+family+"): web login as admin accepted\n" {
 			t.Fatalf("%s check = %q, %v", family, output, err)
 		}
 
-		req, out = request(t, address, family, "Wrong-Passw0rd", nil)
+		req, out = request(t, serverAddress(endpoint), family, "Wrong-Passw0rd", nil)
 		before := camera.count()
 
 		_, err = run(t, req, out, uniform.Check)
@@ -350,7 +374,13 @@ func TestCheckTriesAWrongPasswordOnce(t *testing.T) {
 			t.Fatalf("%s check with a wrong password: %v after %d requests", family, err, camera.count()-before)
 		}
 
-		req, out = request(t, address, family, rightPassword, map[string]any{uniform.ParamVia: uniform.ViaConsole})
+		req, out = request(
+			t,
+			serverAddress(endpoint),
+			family,
+			rightPassword,
+			map[string]any{uniform.ParamVia: uniform.ViaConsole},
+		)
 
 		_, err = run(t, req, out, uniform.Check)
 		if !errors.Is(err, action.ErrUnsupported) {
@@ -494,9 +524,10 @@ func TestReolinkLogsInReadsAndLogsOut(t *testing.T) {
 	t.Parallel()
 
 	camera := &fakeReolink{sets: map[string]string{}, detail: "", logouts: 0, tokenLogins: 0, lock: sync.Mutex{}}
-	address := serve(t, camera, true)
+	endpoint := serve(t, camera, true)
 
-	req, out := request(t, address, Reolink, rightPassword, nil)
+	req, out := request(t, serverAddress(endpoint), Reolink, rightPassword, nil)
+	trustServer(t, req, endpoint)
 
 	output, err := run(t, req, out, uniform.Uptime)
 	if err != nil {
@@ -508,7 +539,8 @@ func TestReolinkLogsInReadsAndLogsOut(t *testing.T) {
 		t.Fatalf("uptime output = %q after %d logouts", output, camera.count())
 	}
 
-	req, out = request(t, address, Reolink, rightPassword, nil)
+	req, out = request(t, serverAddress(endpoint), Reolink, rightPassword, nil)
+	trustServer(t, req, endpoint)
 
 	output, err = run(t, req, out, uniform.Clock)
 	if err != nil {
@@ -537,9 +569,10 @@ func TestReolinkTellsARefusedPasswordFromALockout(t *testing.T) {
 			tokenLogins: 0,
 			lock:        sync.Mutex{},
 		}
-		address := serve(t, camera, true)
+		endpoint := serve(t, camera, true)
 
-		req, out := request(t, address, Reolink, "Wrong-Passw0rd", nil)
+		req, out := request(t, serverAddress(endpoint), Reolink, "Wrong-Passw0rd", nil)
+		trustServer(t, req, endpoint)
 
 		_, err := run(t, req, out, uniform.Check)
 		if !errors.Is(err, want) || camera.count() != 0 {
@@ -577,9 +610,9 @@ func TestOnlyARefusedConnectionCountsAsRefused(t *testing.T) {
 		t.Fatalf("a closed port: refused(%v) = false", err)
 	}
 
-	address := serve(t, &fakeDigest{pages: nil, sets: nil, requests: 0, lock: sync.Mutex{}}, false)
+	endpoint := serve(t, &fakeDigest{pages: nil, sets: nil, requests: 0, lock: sync.Mutex{}}, false)
 
-	response, err := web.New(address).Get(t.Context(), hikvisionInfo)
+	response, err := web.New(serverAddress(endpoint)).Get(t.Context(), hikvisionInfo)
 	if err != nil {
 		t.Fatalf("an answering camera: %v (refused: %t)", err, refused(err))
 	}
@@ -599,9 +632,9 @@ func TestDahuaTimeTakesNTPAndSummerTimeAndSetsTheClock(t *testing.T) {
 		dahuaConfig + "getConfig&name=Locales": "table.Locales.DSTEnable=false\r\n",
 		dahuaTime:                              "result=2026-12-6 9:30:00\r\n",
 	}, sets: nil, requests: 0, lock: sync.Mutex{}}
-	address := serve(t, camera, false)
+	endpoint := serve(t, camera, false)
 
-	req, out := request(t, address, Dahua, rightPassword, nil)
+	req, out := request(t, serverAddress(endpoint), Dahua, rightPassword, nil)
 
 	output, err := run(t, req, out, "time")
 	if err != nil {
@@ -675,9 +708,10 @@ func TestReolinkTimeTakesNTPAndSummerTimeAndSetsTheClock(t *testing.T) {
 	t.Parallel()
 
 	camera := &fakeReolink{sets: map[string]string{}, detail: "", logouts: 0, tokenLogins: 0, lock: sync.Mutex{}}
-	address := serve(t, camera, true)
+	endpoint := serve(t, camera, true)
 
-	req, out := request(t, address, Reolink, rightPassword, nil)
+	req, out := request(t, serverAddress(endpoint), Reolink, rightPassword, nil)
+	trustServer(t, req, endpoint)
 
 	output, err := run(t, req, out, "time")
 	if err != nil {

@@ -12,8 +12,8 @@ import (
 func TestSensorsListThePresentReadingsAndTheAlarms(t *testing.T) {
 	t.Parallel()
 
-	_, address := newFake(t)
-	req, out := request(t, address, nil)
+	_, address, caFile := newFake(t)
+	req, out := request(t, address, caFile, nil)
 
 	output := finish(t, req, out, sensors(t.Context(), req))
 
@@ -34,10 +34,10 @@ func TestSensorsListThePresentReadingsAndTheAlarms(t *testing.T) {
 func TestBootShowsAndSetsTheOverrideByTheNamesOfTheBMC(t *testing.T) {
 	t.Parallel()
 
-	fake, address := newFake(t)
+	fake, address, caFile := newFake(t)
 	fake.bootTarget, fake.bootEnabled = "None", "Disabled"
 
-	req, out := request(t, address, nil)
+	req, out := request(t, address, caFile, nil)
 
 	output := finish(t, req, out, boot(t.Context(), req))
 	if output != "bmc1: boot override None, Disabled, mode UEFI (targets: None, Pxe, Hdd, CD/DVD, BiosSetup, "+
@@ -56,7 +56,7 @@ func TestBootShowsAndSetsTheOverrideByTheNamesOfTheBMC(t *testing.T) {
 		{args: map[string]any{paramTarget: "none"}, patch: `{"Boot":{"BootSourceOverrideEnabled":"Disabled",` +
 			`"BootSourceOverrideTarget":"None"}}`, result: "None, Disabled"},
 	} {
-		req, out = request(t, address, test.args)
+		req, out = request(t, address, caFile, test.args)
 
 		output = finish(t, req, out, boot(t.Context(), req))
 		if !strings.HasPrefix(output, "bmc1: boot override "+test.result+",") ||
@@ -65,7 +65,7 @@ func TestBootShowsAndSetsTheOverrideByTheNamesOfTheBMC(t *testing.T) {
 		}
 	}
 
-	req, _ = request(t, address, map[string]any{paramTarget: "floppy"})
+	req, _ = request(t, address, caFile, map[string]any{paramTarget: "floppy"})
 
 	err := boot(t.Context(), req)
 	if !errors.Is(err, action.ErrArguments) {

@@ -141,7 +141,11 @@ func (r *reolink) login(ctx context.Context) error {
 		return err
 	}
 
-	r.session = web.New(r.req.Address())
+	r.session, err = web.NewWithCA(r.req.Address(), r.req.Device.TLS.CAFile)
+	if err != nil {
+		return err
+	}
+
 	r.session.UseHTTPS()
 
 	var answer struct {

@@ -77,8 +77,8 @@ devices:
   `qnap`), `description`, `tags`
   (palabras en minúscula, como un rack, una sede o una función, que `--tag` selecciona en las funciones
   que actúan sobre varios equipos), su propio `user` y `password`/`password_file`, su propio
-  `mcp.access`, `ssh.known_hosts` y los ajustes `telnet.eol` o de algoritmos `ssh` para las consolas que los necesitan.
-  Las impresoras y los NAS solo se leen por SNMP: necesitan la comunidad, no un usuario.
+  `mcp.access`, `ssh.known_hosts`, `tls.ca_file` y los ajustes `telnet.eol` o de algoritmos `ssh` para las
+  consolas que los necesitan. Las impresoras y los NAS solo se leen por SNMP: necesitan la comunidad, no un usuario.
 - **Niveles de acceso**: `none`, `read`, `backup`, `write` y `admin`, en ese orden, y cada uno incluye
   los anteriores. `backup` añade las funciones que copian configuraciones y ficheros del equipo al
   directorio de copias (`backup` y el `download` de las tarjetas de SAI) y el resource `backup://`:
@@ -101,6 +101,16 @@ de confianza, como su consola local. Añade esa clave verificada al fichero `kno
 `ssh-keyscan` permite recoger una clave, pero no la autentica: no confíes en su salida sin comprobar la
 huella por otro canal. Tras un reinicio a fábrica o una rotación de claves, verifica la nueva antes de
 actualizar la entrada. Las instalaciones existentes deben registrar las claves antes de usar SSH o SCP.
+
+HTTPS verifica la cadena de certificados, sus fechas de validez y el `address` configurado frente al
+subjectAltName del certificado. Por defecto utiliza el almacén de confianza del sistema. Para una CA
+privada o un certificado autofirmado del equipo, indica una ruta absoluta a un fichero PEM en
+`tls.ca_file`, como `/etc/netbrida/certs/bmc.pem`. Ese equipo solo confiará en certificados cuya cadena
+termine en ese fichero. Obtén el fichero por un canal de confianza o verifica su huella por otro canal
+antes de utilizarlo. Un fichero ausente o sin certificados utilizables impide crear la sesión; un
+certificado no confiable, caducado o con otro nombre se rechaza antes de enviar credenciales por HTTPS.
+Los certificados caducados o sin el subjectAltName adecuado deben renovarse en el equipo. Las
+instalaciones existentes con certificados autofirmados necesitan configurar esta confianza para usar HTTPS.
 
 ## Línea de órdenes
 
@@ -484,7 +494,15 @@ probado con cámaras simuladas; su respuesta sin credenciales (el desafío Diges
 - Las contraseñas nunca van en la línea de órdenes: netbrida las lee de la configuración o de
   ficheros accesibles solo por su dueño.
 - Las claves SSH se verifican con `known_hosts` antes de autenticarse, también en las copias SCP.
-  No se verifican los certificados HTTPS de los equipos. Usa netbrida solo en redes de gestión de confianza.
+- HTTPS verifica los certificados con el almacén del sistema o el `tls.ca_file` del equipo.
+  Se mantienen las versiones y los cifrados TLS antiguos que requieren algunos firmware. Usa netbrida
+  solo en redes de gestión de confianza.
+- Los cambios de contraseña en airOS conservan su formato MD5-crypt (`$1$`), que es débil para almacenar
+  contraseñas. Las dos alertas de hash de CodeQL corresponden a esa misma compatibilidad.
+  La [guía de automatización de airOS](https://forum.unimus.net/viewtopic.php?t=1372) advierte de que otros
+  formatos pueden impedir el acceso. Un algoritmo más fuerte requiere comprobar el soporte del firmware;
+  netbrida rechaza sustituir por MD5-crypt un hash de otro formato en `system.cfg`. Protege las copias que
+  contienen hashes y utiliza contraseñas aleatorias largas y únicas; esto no convierte MD5-crypt en un algoritmo moderno.
 - En los D-Link DGS-1210 algunos manejadores de formularios modifican el equipo incluso con `GET`, y
   uno dejó un switch sin web hasta reiniciarlo. netbrida solo hace POST a los manejadores; con la
   función `web`, pide solo páginas y los scripts de datos que cargan.

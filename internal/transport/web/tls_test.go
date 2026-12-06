@@ -1,0 +1,146 @@
+package web_test
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"math/big"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/inode64/netbrida/internal/transport/web"
+)
+
+const loopbackIP = "127.0.0.1"
+
+func certificateServer(t *testing.T, template *x509.Certificate) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	der, err := x509.CreateCertificate(rand.Reader, template, template, public, private)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	certificate := new(tls.Certificate)
+	certificate.Certificate = [][]byte{der}
+	certificate.PrivateKey = private
+	requests := new(atomic.Int32)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+	}))
+	server.TLS = new(tls.Config)
+	server.TLS.Certificates = []tls.Certificate{*certificate}
+	server.StartTLS()
+	t.Cleanup(server.Close)
+
+	return server, requests
+}
+
+func TestTLSChecksTrustedCertificateNameAndValidity(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name, address string
+		before, after time.Duration
+		requests      int32
+	}{
+		{"valid", loopbackIP, -time.Hour, time.Hour, 1},
+		{"wrong name", "192.0.2.1", -time.Hour, time.Hour, 0},
+		{"expired", loopbackIP, -time.Hour, -time.Minute, 0},
+		{"not yet valid", loopbackIP, time.Minute, time.Hour, 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			certificate := new(x509.Certificate)
+			certificate.SerialNumber = big.NewInt(1)
+			certificate.NotBefore = time.Now().Add(test.before)
+			certificate.NotAfter = time.Now().Add(test.after)
+			certificate.KeyUsage = x509.KeyUsageDigitalSignature
+			certificate.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
+			certificate.IPAddresses = []net.IP{net.ParseIP(test.address)}
+			server, requests := certificateServer(t, certificate)
+
+			session, err := web.NewWithCA(host(server), caFile(t, server.Certificate()))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			session.UseHTTPS()
+			_, err = session.Post(t.Context(), "/login", web.Values("password", "secret"))
+
+			if requests.Load() != test.requests || (err == nil) != (test.requests == 1) {
+				t.Fatalf("%s certificate: error %v, requests %d; want %d requests",
+					test.name, err, requests.Load(), test.requests)
+			}
+
+			var certificateError *tls.CertificateVerificationError
+
+			if err != nil && !errors.As(err, &certificateError) {
+				t.Fatalf("%s certificate: error %v; want a certificate error", test.name, err)
+			}
+		})
+	}
+}
+
+func TestTLSRejectsInvalidCAFiles(t *testing.T) {
+	t.Parallel()
+
+	file := filepath.Join(t.TempDir(), "ca.pem")
+
+	_, err := web.NewWithCA("device.example", file)
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing CA file: %v", err)
+	}
+
+	err = os.WriteFile(file, []byte("not a certificate"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = web.NewWithCA("device.example", file)
+	if !errors.Is(err, web.ErrCA) {
+		t.Fatalf("invalid CA file: %v", err)
+	}
+}
+
+func TestTLSRejectsCertificateOutsideConfiguredTrustStore(t *testing.T) {
+	t.Parallel()
+
+	trusted := httptest.NewTLSServer(nil)
+	defer trusted.Close()
+
+	certificate := new(x509.Certificate)
+	certificate.SerialNumber = big.NewInt(1)
+	certificate.NotBefore = time.Now().Add(-time.Hour)
+	certificate.NotAfter = time.Now().Add(time.Hour)
+	certificate.IPAddresses = []net.IP{net.ParseIP(loopbackIP)}
+	server, requests := certificateServer(t, certificate)
+
+	session, err := web.NewWithCA(host(server), caFile(t, trusted.Certificate()))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	session.UseHTTPS()
+	_, err = session.Post(t.Context(), "/login", web.Values("password", "secret"))
+
+	var authorityError x509.UnknownAuthorityError
+
+	if !errors.As(err, &authorityError) || requests.Load() != 0 {
+		t.Fatalf("substituted certificate: error %v, requests %d; want rejection before HTTP", err, requests.Load())
+	}
+}

@@ -4,13 +4,17 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/md5" //nolint:gosec // The test server checks HTTP Digest, which is MD5.
+	"crypto/x509"
 	"encoding/hex"
+	"encoding/pem"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/inode64/netbrida/internal/transport/web"
@@ -18,6 +22,42 @@ import (
 
 func host(server *httptest.Server) string {
 	return strings.TrimPrefix(strings.TrimPrefix(server.URL, "http://"), "https://")
+}
+
+func caFile(t *testing.T, certificate *x509.Certificate) string {
+	t.Helper()
+
+	file := filepath.Join(t.TempDir(), "ca.pem")
+	data := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Headers: nil, Bytes: certificate.Raw})
+
+	err := os.WriteFile(file, data, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return file
+}
+
+func TestTLSRejectsUntrustedCertificateBeforeSendingCredentials(t *testing.T) {
+	t.Parallel()
+
+	var requests atomic.Int32
+
+	server := httptest.NewTLSServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+	}))
+	defer server.Close()
+
+	session := web.New(host(server))
+	session.UseHTTPS()
+
+	_, err := session.Post(t.Context(), "/login", web.Values("password", "secret"))
+
+	var authorityError x509.UnknownAuthorityError
+
+	if !errors.As(err, &authorityError) || requests.Load() != 0 {
+		t.Fatalf("untrusted TLS: error %v, requests %d; want rejection before HTTP", err, requests.Load())
+	}
 }
 
 func TestFormsKeepOrderAndRedirectsNeedFollow(t *testing.T) {
@@ -104,10 +144,14 @@ func TestUndeclaredGzipAndLegacyTLS(t *testing.T) {
 	}))
 	defer server.Close()
 
-	session := web.New(host(server))
+	session, err := web.NewWithCA(host(server), caFile(t, server.Certificate()))
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	session.UseHTTPS()
 
-	// The certificate is self-signed, as on devices.
+	// Self-signed certificates must be explicitly trusted, as on devices.
 	response, err := session.Get(t.Context(), "/")
 	if err != nil {
 		t.Fatal(err)

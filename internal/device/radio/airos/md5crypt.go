@@ -14,6 +14,9 @@ const (
 // md5Crypt returns the MD5-crypt hash ("$1$") of password with up to 8 characters of salt, the scheme airOS
 // keeps in users.N.password and /etc/passwd. The radios have no tool that makes one: no mkpasswd, cryptpw
 // or openssl.
+// MD5-crypt is weak password storage, retained only for compatibility with the supported firmware.
+// Changing this format without firmware support can lock out the radio:
+// https://forum.unimus.net/viewtopic.php?t=1372
 //
 //nolint:mnd // The numbers are those of the MD5-crypt algorithm (crypt-md5.c of FreeBSD).
 func md5Crypt(password, salt string) string {
@@ -51,7 +54,7 @@ func md5CryptStart(plain, salt []byte) [md5.Size]byte {
 	return md5.Sum(input)
 }
 
-// md5CryptRounds are the 1000 rounds of MD5-crypt that slow down a search.
+// md5CryptRounds are the fixed 1000 rounds required by the legacy MD5-crypt format.
 //
 //nolint:gosec // The scheme is the one airOS keeps; this package does not choose it.
 func md5CryptRounds(sum [md5.Size]byte, plain, salt []byte) [md5.Size]byte {

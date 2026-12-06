@@ -7,6 +7,7 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -38,6 +39,9 @@ const (
 
 // ErrRedirects reports a redirect chain longer than allowed.
 var ErrRedirects = errors.New("too many redirects")
+
+// ErrCA reports a CA file that contains no usable PEM certificates.
+var ErrCA = errors.New("no CA certificates in PEM file")
 
 // Field is one form field.
 type Field struct {
@@ -124,6 +128,30 @@ type Session struct {
 
 // New starts a session with host over HTTP.
 func New(host string) *Session {
+	return newSession(host, nil)
+}
+
+// NewWithCA starts a session whose HTTPS connections trust only the PEM certificates in caFile.
+// Empty uses the system trust store. Certificate validity and host names are always checked.
+func NewWithCA(host, caFile string) (*Session, error) {
+	if caFile == "" {
+		return New(host), nil
+	}
+
+	data, err := os.ReadFile(caFile) //nolint:gosec // The operator names the CA file in the configuration.
+	if err != nil {
+		return nil, fmt.Errorf("TLS CA file %s: %w", caFile, err)
+	}
+
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(data) {
+		return nil, fmt.Errorf("TLS CA file %s: %w", caFile, ErrCA)
+	}
+
+	return newSession(host, roots), nil
+}
+
+func newSession(host string, roots *x509.CertPool) *Session {
 	session := &Session{client: nil, jar: nil, host: host, scheme: httpScheme}
 
 	dialer := new(net.Dialer)
@@ -133,8 +161,9 @@ func New(host string) *Session {
 	transport := new(http.Transport)
 	transport.DialContext = dialer.DialContext
 	transport.TLSHandshakeTimeout = connectTimeout
-	// Device certificates are self-signed and their firmware often supports only old TLS versions and suites.
+	// Some firmware supports only old TLS versions and suites; certificate verification still applies.
 	transport.TLSClientConfig = legacyTLS()
+	transport.TLSClientConfig.RootCAs = roots
 	// Embedded servers mishandle kept-alive connections; one connection per request, as curl does.
 	transport.DisableKeepAlives = true
 
@@ -157,8 +186,6 @@ func legacyTLS() *tls.Config {
 	}
 
 	config := new(tls.Config)
-	// Switches, UPS cards and BMCs present self-signed certificates.
-	config.InsecureSkipVerify = true
 	config.MinVersion = tls.VersionTLS10
 	config.CipherSuites = suites
 

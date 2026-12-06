@@ -207,7 +207,10 @@ func digestGet(ctx context.Context, req *action.Request, path string) (string, e
 		return "", err
 	}
 
-	session := web.New(req.Address())
+	session, err := web.NewWithCA(req.Address(), req.Device.TLS.CAFile)
+	if err != nil {
+		return "", err
+	}
 
 	response, err := session.Get(ctx, path, web.Digest(req.User(), password))
 	// Some recorders answer only over HTTPS. A refused connection reached nothing, so trying HTTPS costs no

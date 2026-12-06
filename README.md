@@ -77,8 +77,8 @@ devices:
   `qnap`),
   `description`, `tags` (words in lowercase, such as a rack, site or role, that `--tag` selects on the
   functions acting on several devices), its own `user` and `password`/`password_file`, its own
-  `mcp.access`, `ssh.known_hosts`, and `telnet.eol` or `ssh` algorithm overrides for consoles that need them. Printers
-  and NAS are read only by SNMP: they need the community, not a user.
+  `mcp.access`, `ssh.known_hosts`, `tls.ca_file`, and `telnet.eol` or `ssh` algorithm overrides for consoles
+  that need them. Printers and NAS are read only by SNMP: they need the community, not a user.
 - **Access levels** are `none`, `read`, `backup`, `write` and `admin`, in that order, each including
   the ones before it. `backup` adds the functions that copy configurations and files of the device
   into the backups directory (`backup` and the `download` of UPS cards) and the `backup://` resource:
@@ -100,6 +100,16 @@ a trusted channel, such as its local console. Add that verified key to the selec
 `ssh-keyscan` can collect a key, but does not authenticate it: do not trust its output without checking
 the fingerprint independently. After a factory reset or key rotation, verify the replacement before
 updating the entry. Existing installations must register their device keys before using SSH or SCP.
+
+HTTPS verifies the certificate chain, validity dates and the configured `address` against the
+certificate's subjectAltName. By default it uses the system trust store. For a private CA or a
+self-signed device certificate, set `tls.ca_file` on the device to an absolute path to a PEM file,
+such as `/etc/netbrida/certs/bmc.pem`. Only certificates rooted in that file are then trusted for that
+device. Obtain the file through a trusted channel or verify its fingerprint independently before
+using it. Missing or unusable CA files fail the session; untrusted, expired or wrongly named
+certificates fail before HTTPS sends credentials. Renew expired certificates or install certificates
+with the correct subjectAltName on the device. Existing installations using self-signed certificates
+need to configure this trust before HTTPS will work.
 
 ## Command line
 
@@ -469,7 +479,15 @@ answer without credentials (the Digest challenge) comes from a real one.
 - Passwords never appear on a command line: netbrida reads them from the configuration or from
   owner-only files.
 - SSH host keys are verified against `known_hosts` before authentication, including SCP transfers.
-  Device HTTPS certificates are not verified. Use netbrida only on management networks you trust.
+- HTTPS verifies certificates against the system trust store or the device's `tls.ca_file`.
+  Legacy TLS versions and cipher suites remain enabled for older firmware. Use netbrida only on
+  management networks you trust.
+- airOS password changes retain the device's legacy MD5-crypt format (`$1$`), which is weak password
+  storage. The two CodeQL hashing findings refer to this same compatibility requirement, not two
+  independent algorithms. [airOS automation guidance](https://forum.unimus.net/viewtopic.php?t=1372)
+  warns that other hash formats can prevent login. A stronger scheme needs verified firmware support;
+  netbrida refuses to replace a non-MD5-crypt hash in `system.cfg` with MD5-crypt. Protect backups
+  containing hashes and use long, unique random passwords; these measures do not make MD5-crypt modern.
 - On D-Link DGS-1210 switches some form handlers change the device even on `GET`, and one left a
   switch without its web until it rebooted. netbrida only posts to handlers; when using the `web`
   function, request only pages and the data scripts they load.

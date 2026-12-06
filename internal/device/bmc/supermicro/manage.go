@@ -240,11 +240,14 @@ type device struct {
 
 //nolint:ireturn // passwd.Change works with any device type.
 func (d *device) Login(ctx context.Context, password string) (passwd.Session, error) {
-	client := newRedfishAs(d.req, d.req.User(), password)
+	client, err := newRedfishAs(d.req, d.req.User(), password)
+	if err != nil {
+		return nil, err
+	}
 
 	var service struct{ MinPasswordLength, MaxPasswordLength int }
 
-	err := client.get(ctx, accountService, &service)
+	err = client.get(ctx, accountService, &service)
 	if err != nil {
 		return nil, err
 	}

@@ -26,8 +26,8 @@ func quickWait() powerWait {
 func TestEventsReadsEveryPageOldestFirst(t *testing.T) {
 	t.Parallel()
 
-	_, address := newFake(t)
-	req, out := request(t, address, map[string]any{"limit": 2})
+	_, address, caFile := newFake(t)
+	req, out := request(t, address, caFile, map[string]any{"limit": 2})
 
 	output := finish(t, req, out, events(t.Context(), req))
 
@@ -38,7 +38,7 @@ func TestEventsReadsEveryPageOldestFirst(t *testing.T) {
 		t.Fatalf("events output = %q", output)
 	}
 
-	req, out = request(t, address, map[string]any{"limit": 0})
+	req, out = request(t, address, caFile, map[string]any{"limit": 0})
 
 	output = finish(t, req, out, events(t.Context(), req))
 	if !strings.Contains(output, "3 of 3 entries") || !strings.Contains(output, "Chassis Intru") {
@@ -49,17 +49,17 @@ func TestEventsReadsEveryPageOldestFirst(t *testing.T) {
 func TestPowerShowsAndWaitsForTheState(t *testing.T) {
 	t.Parallel()
 
-	fake, address := newFake(t)
+	fake, address, caFile := newFake(t)
 	fake.systemTypes = `["On", "ForceOff", "GracefulShutdown", "ForceRestart"]`
 
-	req, out := request(t, address, nil)
+	req, out := request(t, address, caFile, nil)
 
 	output := finish(t, req, out, powerWith(t.Context(), req, quickWait()))
 	if output != "bmc1: power On (reset types: On, ForceOff, GracefulShutdown, ForceRestart)\n" {
 		t.Fatalf("power show = %q", output)
 	}
 
-	req, out = request(t, address, map[string]any{uniform.ParamState: "on"})
+	req, out = request(t, address, caFile, map[string]any{uniform.ParamState: "on"})
 
 	output = finish(t, req, out, powerWith(t.Context(), req, quickWait()))
 	if !strings.Contains(output, "already on; nothing sent") || len(fake.systemResets) != 0 {
@@ -67,7 +67,7 @@ func TestPowerShowsAndWaitsForTheState(t *testing.T) {
 	}
 
 	// Without PowerCycle, cycle cuts the power and turns it on again.
-	req, out = request(t, address, map[string]any{uniform.ParamState: "cycle"})
+	req, out = request(t, address, caFile, map[string]any{uniform.ParamState: "cycle"})
 
 	output = finish(t, req, out, powerWith(t.Context(), req, quickWait()))
 	if strings.Join(fake.systemResets, " ") != "ForceOff On" || !strings.Contains(output, "power On (") {
@@ -75,21 +75,21 @@ func TestPowerShowsAndWaitsForTheState(t *testing.T) {
 	}
 
 	// The fake ignores GracefulShutdown, as a system that does not shut down.
-	req, _ = request(t, address, map[string]any{uniform.ParamState: "off"})
+	req, _ = request(t, address, caFile, map[string]any{uniform.ParamState: "off"})
 
 	err := powerWith(t.Context(), req, quickWait())
 	if err == nil || !errors.Is(err, errPowerState) || !strings.Contains(err.Error(), "off with force") {
 		t.Fatalf("graceful off error = %v; want errPowerState suggesting force", err)
 	}
 
-	req, out = request(t, address, map[string]any{uniform.ParamState: "off", "force": true})
+	req, out = request(t, address, caFile, map[string]any{uniform.ParamState: "off", "force": true})
 
 	output = finish(t, req, out, powerWith(t.Context(), req, quickWait()))
 	if fake.systemResets[len(fake.systemResets)-1] != "ForceOff" || !strings.Contains(output, "power Off (") {
 		t.Fatalf("forced off sent %v, output %q", fake.systemResets, output)
 	}
 
-	req, _ = request(t, address, map[string]any{uniform.ParamState: "cycle"})
+	req, _ = request(t, address, caFile, map[string]any{uniform.ParamState: "cycle"})
 
 	err = powerWith(t.Context(), req, quickWait())
 	if !errors.Is(err, errPowerState) {
@@ -101,7 +101,7 @@ func TestPowerRefusesBadArguments(t *testing.T) {
 	t.Parallel()
 
 	for _, args := range []map[string]any{{uniform.ParamState: "reset"}, {uniform.ParamState: "on", "force": true}} {
-		req, _ := request(t, "192.0.2.30", args)
+		req, _ := request(t, "192.0.2.30", "", args)
 
 		err := powerWith(t.Context(), req, quickWait())
 		if !errors.Is(err, action.ErrArguments) {
@@ -140,10 +140,10 @@ func TestPowerAndUIDNeedMoreAccessToChange(t *testing.T) {
 func TestUIDBlinksWithTheETag(t *testing.T) {
 	t.Parallel()
 
-	fake, address := newFake(t)
+	fake, address, caFile := newFake(t)
 	fake.led = "Off"
 
-	req, out := request(t, address, map[string]any{uniform.ParamState: "blink"})
+	req, out := request(t, address, caFile, map[string]any{uniform.ParamState: "blink"})
 
 	output := finish(t, req, out, uid(t.Context(), req))
 	if output != "bmc1: UID Blinking ("+systemPath+" IndicatorLED)\n" ||
@@ -152,7 +152,7 @@ func TestUIDBlinksWithTheETag(t *testing.T) {
 	}
 
 	fake.led = ""
-	req, _ = request(t, address, nil)
+	req, _ = request(t, address, caFile, nil)
 
 	err := uid(t.Context(), req)
 	if !errors.Is(err, errUnexpected) && !errors.Is(err, errUnsupported) {
@@ -163,10 +163,10 @@ func TestUIDBlinksWithTheETag(t *testing.T) {
 func TestClockComparesTheManagerTime(t *testing.T) {
 	t.Parallel()
 
-	fake, address := newFake(t)
+	fake, address, caFile := newFake(t)
 	fake.dateTime = time.Now().Add(-90 * time.Second).UTC().Format(time.RFC3339)
 
-	req, out := request(t, address, nil)
+	req, out := request(t, address, caFile, nil)
 
 	output := finish(t, req, out, clock(t.Context(), req))
 	// The device shows whole seconds, so the drift may come out a second either way.
@@ -176,7 +176,7 @@ func TestClockComparesTheManagerTime(t *testing.T) {
 	}
 
 	fake.dateTime = "not a time"
-	req, _ = request(t, address, nil)
+	req, _ = request(t, address, caFile, nil)
 
 	err := clock(t.Context(), req)
 	if !errors.Is(err, errUnsupported) {

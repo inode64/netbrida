@@ -91,6 +91,12 @@ type SSH struct {
 	Ciphers           []string `yaml:"ciphers"`
 }
 
+// TLS selects the trust store for the management web of one device.
+type TLS struct {
+	// CAFile is an absolute path to PEM certificates; empty uses the system trust store.
+	CAFile string `yaml:"ca_file"`
+}
+
 // Telnet overrides the line ending one device expects: lf, crlf or cr.
 type Telnet struct {
 	EOL string `yaml:"eol"`
@@ -123,6 +129,7 @@ type Device struct {
 	// Tags group devices, such as by rack, site or role, for the functions that act on several.
 	Tags   []string `yaml:"tags"`
 	Telnet Telnet   `yaml:"telnet"`
+	TLS    TLS      `yaml:"tls"`
 	SSH    SSH      `yaml:"ssh"`
 }
 
@@ -351,6 +358,10 @@ func validateDevice(name string, device *Device) error {
 
 	if device.SSH.KnownHosts != "" && !filepath.IsAbs(device.SSH.KnownHosts) {
 		return fmt.Errorf("%w: ssh known_hosts %q is not an absolute path", ErrInvalid, device.SSH.KnownHosts)
+	}
+
+	if device.TLS.CAFile != "" && !filepath.IsAbs(device.TLS.CAFile) {
+		return fmt.Errorf("%w: tls ca_file %q is not an absolute path", ErrInvalid, device.TLS.CAFile)
 	}
 
 	if !slices.Contains(Kinds(), device.Type) {

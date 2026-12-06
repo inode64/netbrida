@@ -158,7 +158,10 @@ func restoreConfig(ctx context.Context, req *action.Request, wait func(context.C
 			configLimit)
 	}
 
-	session := newCGI(req)
+	session, err := newCGI(req)
+	if err != nil {
+		return err
+	}
 
 	err = session.login(ctx, req)
 	if err != nil {

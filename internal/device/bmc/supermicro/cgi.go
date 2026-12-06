@@ -39,11 +39,15 @@ type cgi struct {
 	token string
 }
 
-func newCGI(req *action.Request) *cgi {
-	session := web.New(req.Address())
+func newCGI(req *action.Request) (*cgi, error) {
+	session, err := web.NewWithCA(req.Address(), req.Device.TLS.CAFile)
+	if err != nil {
+		return nil, err
+	}
+
 	session.UseHTTPS()
 
-	return &cgi{web: session, token: ""}
+	return &cgi{web: session, token: ""}, nil
 }
 
 // Close logs out, for action.Keep.
@@ -119,9 +123,12 @@ func (c *cgi) logout(ctx context.Context) error {
 // them: firmware 3.78.04 refuses the fifth login within about 20 minutes, logged out or not.
 func withCGI(ctx context.Context, req *action.Request, work func(*cgi) error) error {
 	return action.Keep(ctx, req, "web", func(ctx context.Context) (*cgi, error) {
-		session := newCGI(req)
+		session, err := newCGI(req)
+		if err != nil {
+			return nil, err
+		}
 
-		err := session.login(ctx, req)
+		err = session.login(ctx, req)
 		if err != nil {
 			return nil, err
 		}
@@ -174,9 +181,12 @@ func webGet(ctx context.Context, req *action.Request) error {
 		width = defaultWidth
 	}
 
-	session := newCGI(req)
+	session, err := newCGI(req)
+	if err != nil {
+		return err
+	}
 
-	err := session.login(ctx, req)
+	err = session.login(ctx, req)
 	if err != nil {
 		return err
 	}
@@ -275,7 +285,11 @@ func resume(req *action.Request) (*cgi, error) {
 	req.Masker.Add(saved.SID, "<SID>")
 	req.Masker.Add(saved.Token, "<CSRF>")
 
-	session := newCGI(req)
+	session, err := newCGI(req)
+	if err != nil {
+		return nil, err
+	}
+
 	session.web.SetCookie("SID", saved.SID)
 	session.token = saved.Token
 

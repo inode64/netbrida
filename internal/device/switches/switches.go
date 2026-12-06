@@ -7,6 +7,7 @@ package switches
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net/http"
@@ -101,7 +102,10 @@ func Open(ctx context.Context, req *action.Request, family *Family) (*Conn, erro
 
 // OpenAs is Open with other credentials.
 func OpenAs(ctx context.Context, req *action.Request, family *Family, user, password string) (*Conn, error) {
-	session := web.New(req.Address())
+	session, err := web.NewWithCA(req.Address(), req.Device.TLS.CAFile)
+	if err != nil {
+		return nil, err
+	}
 
 	detected, err := Detect(ctx, session)
 	if err != nil {
@@ -176,7 +180,7 @@ func Detect(ctx context.Context, session *web.Session) (string, error) {
 		}
 	}
 
-	return classify(ctx, session, page), nil
+	return classify(ctx, session, page)
 }
 
 func root(ctx context.Context, session *web.Session) (string, error) {
@@ -188,43 +192,62 @@ func root(ctx context.Context, session *web.Session) (string, error) {
 	return response.Text(), nil
 }
 
-func classify(ctx context.Context, session *web.Session, page string) string {
+func classify(ctx context.Context, session *web.Session, page string) (string, error) {
 	switch {
 	// With a session already open from this address the root serves the frameset, not the login.
 	case containsAny(page, "/logon/LogonRpm.htm", "/userRpm/Menu.htm", `"frames/Menu.htm"`):
-		return TPLinkLegacy
+		return TPLinkLegacy, nil
 	// TP-Link routers and access points share the su.js web of the new switches, but log in through LuCI,
 	// which no switch uses.
 	case strings.Contains(page, "js/su/su.js") && !strings.Contains(page, "/cgi-bin/luci"):
-		// Over HTTP, firmware 3.20.26 answers the login with "sessions full"; HTTPS works.
-		if !session.HTTPS() {
-			secure := web.New(session.Host())
-			secure.UseHTTPS()
-
-			response, err := secure.Get(ctx, "/", web.Timeout(10*time.Second)) //nolint:mnd // A quick probe.
-			if err == nil && strings.Contains(response.Text(), "js/su/su.js") {
-				session.UseHTTPS()
-			}
+		err := preferHTTPS(ctx, session)
+		if err != nil {
+			return "", err
 		}
 
-		return TPLinkNew
+		return TPLinkNew, nil
 	case strings.Contains(page, "login_view.js"):
-		return DGS2000
+		return DGS2000, nil
 	case strings.Contains(page, "encryptedpw"):
-		return DGS1210
+		return DGS1210, nil
 	case strings.Contains(page, "UsernamePassword") && strings.Contains(page, "login.asp"):
-		return FSS3900
+		return FSS3900, nil
 	case strings.Contains(page, "lib/deviceid.js") && strings.Contains(page, "/config/login"):
-		return FSIES3110
+		return FSIES3110, nil
 	}
 
 	// The header carries a version after the name, as in "Management Switch Web Server 0.01".
 	response, err := session.Do(ctx, http.MethodHead, "/", "", nil)
 	if err == nil && strings.HasPrefix(strings.ToLower(response.Header.Get("Server")), "management switch web server") {
-		return DGS1510
+		return DGS1510, nil
 	}
 
-	return Unknown
+	return Unknown, nil
+}
+
+// preferHTTPS probes the TP-Link web: some firmware refuses logins over HTTP.
+// A certificate error must not turn a failed HTTPS probe into a plaintext login.
+func preferHTTPS(ctx context.Context, session *web.Session) error {
+	if session.HTTPS() {
+		return nil
+	}
+
+	// Keep the same transport and trust store when probing HTTPS.
+	secure := *session
+	secure.UseHTTPS()
+
+	response, err := secure.Get(ctx, "/", web.Timeout(10*time.Second)) //nolint:mnd // A quick probe.
+
+	_, invalidCertificate := errors.AsType[*tls.CertificateVerificationError](err)
+	if invalidCertificate {
+		return err
+	}
+
+	if err == nil && strings.Contains(response.Text(), "js/su/su.js") {
+		session.UseHTTPS()
+	}
+
+	return nil
 }
 
 func containsAny(text string, needles ...string) bool {

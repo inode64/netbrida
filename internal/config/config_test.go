@@ -146,6 +146,7 @@ func TestParseRejectsInvalidDefinitions(t *testing.T) {
 		"device mcp log":   "devices:\n  sw: {address: 192.0.2.1, type: switch, user: a, mcp: {log: /x}}\n",
 		"bad eol":          "devices:\n  sw: {address: 192.0.2.1, type: switch, user: a, telnet: {eol: crcr}}\n",
 		"relative keys":    "devices:\n  sw: {address: 192.0.2.1, type: switch, user: a, ssh: {known_hosts: keys}}\n",
+		"relative CA":      "devices:\n  sw: {address: 192.0.2.1, type: switch, user: a, tls: {ca_file: ca.pem}}\n",
 		"bad tag":          "devices:\n  sw: {address: 192.0.2.1, type: switch, user: a, tags: [Rack 1]}\n",
 		"bad management":   "global:\n  management: [gateway]\n",
 		"two documents":    "global: {}\n---\nglobal: {}\n",
