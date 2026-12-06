@@ -140,6 +140,7 @@ netbrida net locate --mac 00:00:5e:00:53:01   # switch port of a MAC, and LLDP n
 netbrida net locate --ip 192.0.2.80      # the same for an IP address, through the ARP tables
 netbrida net arp-audit --strict          # ARP spoofing and changed addresses since the last run
 netbrida net loop-audit --ports          # broadcast storms, loops and spanning tree of the switches
+netbrida net arp-watch --duration 4m     # listen to ARP frames: spoofing, conflicts, own frames back
 netbrida net inventory --tag rack-1      # model, serial, firmware and latest backup
 netbrida net clock --type switch --max-drift 5s
 netbrida net fleet --json --strict       # exit status 3 when the summary finds a problem
@@ -504,6 +505,28 @@ a radio that answers ARP for the hosts behind it. From this host it sees ARP spo
 host, which a man in the middle between the LAN and its router needs, but not poisoning between two other
 hosts, whose frames never reach it. Without switches, or without a community, it reads only this host's
 table.
+
+`arp-watch` listens to the ARP frames that reach this host for `--duration` (one minute by default, 5s to
+30m), on the interfaces of `--interface` (the same default, at most 16). It opens a packet socket per
+interface that only receives, which needs root or `CAP_NET_RAW`, and leaves out the frames this host
+sends. It sees what happens between two runs of `arp-audit`, such as gratuitous ARP, and reports:
+
+- alerts: another MAC address claiming an address of this host (`gateway-claimed`, saying whether by
+  request, reply or gratuitous ARP), a second MAC address claiming an address within a minute
+  (`conflict`) or the first one coming back (`flip-flop`, what ARP spoofing in progress looks like), a
+  frame of this host coming back on the interface that sent it (`own-frames`: a loop, or someone using its
+  MAC address) and an interface taking `--storm` ARP frames in one second (50 by default);
+- warnings: a MAC address claiming several addresses (`multi-ip`), a device probing for an address of this
+  host (`probe`, about to take it) and more than 4096 address and MAC address pairs, after which new ones
+  are not followed (`flood`);
+- info: frames whose Ethernet source is not their ARP sender (`mismatch`, as a radio with ARP NAT sends)
+  and frames of another interface of this host on the same LAN (`shared-lan`).
+
+Each finding appears once, with how many times it happened. At the end what it saw joins the state of
+`arp-audit`, against the earlier runs of both: its alerts and warnings stay as events, so `arp-audit
+--strict` reports them for `--recent`. Monitoring can run `arp-watch` without `--strict` to feed the state
+and leave the alerting to `arp-audit`. Only IPv4 is watched, and the kernel's dropped frames are not
+counted.
 
 `loop-audit` looks for network loops by SNMP, read only: it never turns on the spanning tree or the loop
 detection of a switch, which changes the topology and is left to you. It reads every switch you may read

@@ -107,8 +107,10 @@ type lanScope struct {
 	interfaces map[string]bool
 	own        map[netip.Addr]bool
 	ownMACs    map[string]bool
-	expected   []expectation
-	recent     time.Duration
+	// ifaceMACs is the MAC address of each interface of this host.
+	ifaceMACs map[string]string
+	expected  []expectation
+	recent    time.Duration
 }
 
 // scope reads the interfaces and recent parameters and the expected pairings of the configuration.
@@ -124,13 +126,14 @@ func (f *functions) scope(req *action.Request) (*lanScope, error) {
 	}
 
 	scope := &lanScope{
-		interfaces: map[string]bool{}, own: map[netip.Addr]bool{}, ownMACs: map[string]bool{}, expected: nil,
-		recent: recent,
+		interfaces: map[string]bool{}, own: map[netip.Addr]bool{}, ownMACs: map[string]bool{},
+		ifaceMACs: map[string]string{}, expected: nil, recent: recent,
 	}
 	asked := req.Args.Lines(paramInterface)
 
 	for _, local := range owned {
 		scope.ownMACs[local.mac] = true
+		scope.ifaceMACs[local.name] = local.mac
 
 		for _, addr := range local.addrs {
 			scope.own[addr] = true

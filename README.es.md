@@ -140,6 +140,7 @@ netbrida net locate --mac 00:00:5e:00:53:01   # puerto de switch de una MAC, y v
 netbrida net locate --ip 192.0.2.80      # lo mismo para una IP, por las tablas ARP
 netbrida net arp-audit --strict          # ARP spoofing y direcciones cambiadas desde la pasada anterior
 netbrida net loop-audit --ports          # tormentas de broadcast, bucles y spanning tree de los switches
+netbrida net arp-watch --duration 4m     # escucha tramas ARP: spoofing, conflictos, tramas propias de vuelta
 netbrida net inventory --tag rack-1      # modelo, número de serie, firmware y última copia
 netbrida net clock --type switch --max-drift 5s
 netbrida net fleet --json --strict       # termina con estado 3 si el resumen encuentra un problema
@@ -520,6 +521,29 @@ hipervisor con varias direcciones, una radio que responde ARP por los equipos de
 servidor ve el ARP spoofing que envenena a este servidor, que necesita quien se pone en medio entre la LAN
 y su router, pero no el envenenamiento entre otros dos equipos, cuyas tramas nunca le llegan. Sin switches,
 o sin comunidad, lee solo la tabla de este servidor.
+
+`arp-watch` escucha las tramas ARP que llegan a este servidor durante `--duration` (un minuto por defecto,
+de 5s a 30m), en las interfaces de `--interface` (con el mismo valor por defecto, como mucho 16). Abre por
+interfaz un socket de paquetes que solo recibe, para lo que necesita root o `CAP_NET_RAW`, y deja fuera las
+tramas que envía este servidor. Ve lo que pasa entre dos pasadas de `arp-audit`, como el ARP gratuito, y
+avisa de:
+
+- alertas: otra MAC que reclama una dirección de este servidor (`gateway-claimed`, diciendo si por
+  petición, respuesta o ARP gratuito), una segunda MAC que reclama una dirección en menos de un minuto
+  (`conflict`) o la primera que vuelve (`flip-flop`, que es como se ve un ARP spoofing en marcha), una
+  trama de este servidor que vuelve por la interfaz que la envió (`own-frames`: un bucle, o alguien que usa
+  su MAC) y una interfaz que recibe `--storm` tramas ARP en un segundo (50 por defecto);
+- avisos: una MAC que reclama varias direcciones (`multi-ip`), un equipo que sondea una dirección de este
+  servidor (`probe`, a punto de quedársela) y más de 4096 pares de dirección y MAC, tras los que no sigue
+  los nuevos (`flood`);
+- información: tramas cuyo origen Ethernet no es su emisor ARP (`mismatch`, como las de una radio con ARP
+  NAT) y tramas de otra interfaz de este servidor en la misma LAN (`shared-lan`).
+
+Cada hallazgo sale una vez, con cuántas veces ocurrió. Al terminar, lo que vio se une al estado de
+`arp-audit`, frente a las pasadas anteriores de ambas: sus alertas y avisos quedan como eventos, así que
+`arp-audit --strict` los muestra durante `--recent`. Una vigilancia puede lanzar `arp-watch` sin `--strict`
+para alimentar el estado y dejar los avisos a `arp-audit`. Solo vigila IPv4, y no cuenta las tramas que
+descarta el núcleo.
 
 `loop-audit` busca bucles de red por SNMP, solo leyendo: nunca activa el spanning tree ni la detección de
 bucles de un switch, que cambia la topología y queda a tu cargo. Lee dos veces cada switch que puedes leer,

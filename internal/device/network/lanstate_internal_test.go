@@ -15,10 +15,11 @@ func testScope() *lanScope {
 		interfaces: map[string]bool{
 			testInterface: true,
 		},
-		own:      map[netip.Addr]bool{netip.MustParseAddr(testOwnAddress): true},
-		ownMACs:  map[string]bool{testOwnMAC: true},
-		expected: nil,
-		recent:   time.Hour,
+		own:       map[netip.Addr]bool{netip.MustParseAddr(testOwnAddress): true},
+		ownMACs:   map[string]bool{testOwnMAC: true},
+		ifaceMACs: map[string]string{testInterface: testOwnMAC},
+		expected:  nil,
+		recent:    time.Hour,
 	}
 }
 

@@ -26,6 +26,8 @@ type functions struct {
 	own  func() ([]ownInterface, error)
 	now  func() time.Time
 	wait func(ctx context.Context, wait time.Duration) error
+	// listen opens the ARP capture of an interface.
+	listen func(name string) (frameSource, error)
 	// arp is the ARP table of this host, as /proc/net/arp writes it, and sys the root of sysfs.
 	arp string
 	sys string
@@ -37,7 +39,7 @@ type functions struct {
 func Specs() []*action.Spec {
 	return (&functions{
 		connect: snmpclient.Open, probe: reach.Probe, arp: "/proc/net/arp", vendorFiles: DefaultVendorFiles(),
-		own: ownInterfaces, now: time.Now, wait: sleep.For, sys: "/sys",
+		own: ownInterfaces, now: time.Now, wait: sleep.For, sys: "/sys", listen: listenARP,
 	}).specs()
 }
 
@@ -51,6 +53,7 @@ func (f *functions) specs() []*action.Spec {
 		f.locateSpec(),
 		f.arpAuditSpec(),
 		f.loopAuditSpec(),
+		f.arpWatchSpec(),
 		f.inventorySpec(),
 		f.sadpSpec(),
 		f.sweepSpec(),

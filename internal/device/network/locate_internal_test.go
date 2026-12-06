@@ -143,6 +143,7 @@ func runLocate(t *testing.T, args map[string]any) (string, error) {
 		now:         nil,
 		wait:        nil,
 		sys:         "",
+		listen:      nil,
 	}
 
 	catalog, err := action.NewCatalog(nil, functions.specs())

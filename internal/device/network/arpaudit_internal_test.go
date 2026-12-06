@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -29,16 +31,46 @@ const (
 )
 
 // audit runs one LAN audit as the command line does, at a time the test sets; the interval of loop-audit
-// moves the clock on and runs between.
+// moves the clock on and runs between, and arp-watch plays the frames of each interface.
 type audit struct {
 	clock   time.Time
 	t       *testing.T
 	agents  map[string]*snmpfake.Agent
 	cfg     *config.Config
 	between func()
+	played  map[string][]played
 	arp     string
 	sys     string
+	extra   []ownInterface
 }
+
+// played is a frame an interface takes at a time.
+type played struct {
+	at   time.Time
+	data []byte
+}
+
+// playedFrames is the capture of one interface: it gives its frames, then ends.
+type playedFrames struct {
+	frames []played
+}
+
+func (p *playedFrames) Read() ([]byte, time.Time, error) {
+	if len(p.frames) == 0 {
+		return nil, time.Time{}, io.EOF
+	}
+
+	frame := p.frames[0]
+	p.frames = p.frames[1:]
+
+	return frame.data, frame.at, nil
+}
+
+func (*playedFrames) Close() error {
+	return nil
+}
+
+var errNoCapture = errors.New("operation not permitted")
 
 func newAudit(t *testing.T, configText string) *audit {
 	t.Helper()
@@ -52,7 +84,8 @@ func newAudit(t *testing.T, configText string) *audit {
 
 	return &audit{
 		t: t, agents: locateAgents(), cfg: cfg, arp: filepath.Join(t.TempDir(), "arp"), sys: t.TempDir(),
-		clock: time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC), between: func() {},
+		clock: time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC), between: func() {}, played: map[string][]played{},
+		extra: nil,
 	}
 }
 
@@ -78,9 +111,17 @@ func (a *audit) functions() *functions {
 	return &functions{
 		connect: answering(a.agents), probe: func(context.Context, string, string) bool { return false },
 		arp: a.arp, vendorFiles: nil, own: func() ([]ownInterface, error) {
-			return []ownInterface{{
+			return append([]ownInterface{{
 				name: testInterface, mac: testOwnMAC, addrs: []netip.Addr{netip.MustParseAddr(testOwnAddress)},
-			}}, nil
+			}}, a.extra...), nil
+		},
+		listen: func(name string) (frameSource, error) {
+			frames, known := a.played[name]
+			if !known {
+				return nil, fmt.Errorf("capture ARP on %s: %w", name, errNoCapture)
+			}
+
+			return &playedFrames{frames: frames}, nil
 		},
 		now: func() time.Time { return a.clock }, sys: a.sys,
 		wait: func(_ context.Context, interval time.Duration) error {
@@ -96,6 +137,12 @@ func (a *audit) run(args map[string]any) (string, error) {
 	a.t.Helper()
 
 	return a.function("arp-audit", args)
+}
+
+func (a *audit) watch(args map[string]any) (string, error) {
+	a.t.Helper()
+
+	return a.function("arp-watch", args)
 }
 
 func (a *audit) loops(args map[string]any) (string, error) {

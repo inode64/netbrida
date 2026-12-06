@@ -64,7 +64,7 @@ func runCheck(t *testing.T, args map[string]any) (string, error) {
 			}
 		},
 		probe: func(_ context.Context, host, port string) bool { return host == "192.0.2.22" && port == "443" },
-		arp:   "", vendorFiles: nil, own: nil, now: nil, wait: nil, sys: "",
+		arp:   "", vendorFiles: nil, own: nil, now: nil, wait: nil, sys: "", listen: nil,
 	}
 
 	return runInFleet(t, tested, checkSpecs(), "check", config.LevelRead, args, nil)

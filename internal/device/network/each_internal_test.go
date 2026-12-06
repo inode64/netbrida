@@ -55,7 +55,17 @@ func eachSpecs() []*action.Spec {
 func runEachFunction(t *testing.T, function string, limit config.Level, args map[string]any) (string, error) {
 	t.Helper()
 
-	tested := &functions{connect: nil, probe: nil, arp: "", vendorFiles: nil, own: nil, now: nil, wait: nil, sys: ""}
+	tested := &functions{
+		connect:     nil,
+		probe:       nil,
+		arp:         "",
+		vendorFiles: nil,
+		own:         nil,
+		now:         nil,
+		wait:        nil,
+		sys:         "",
+		listen:      nil,
+	}
 
 	return runInFleet(t, tested, eachSpecs(), function, limit, args, nil)
 }
