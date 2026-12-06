@@ -141,6 +141,33 @@ func TestPoEReadsDLinkWatts(t *testing.T) {
 	}
 }
 
+// DGS-1210 F switches report the ports that deliver power as searching in POWER-ETHERNET-MIB, with an
+// operational state 0 of the supply; their own table has the state, the watts and the class as text.
+func TestPoEPrefersTheDLinkFTable(t *testing.T) {
+	t.Parallel()
+
+	output, err := run(t, snmpfake.Lines(
+		ifType+".1 6", ifType+".2 6", ifName+`.1 "Slot0/1"`, ifName+`.2 "Slot0/2"`,
+		pethAdmin+".1.1 1", pethAdmin+".1.2 1", pethDetection+".1.1 2", pethDetection+".1.2 1",
+		pethClass+".1.1 4", pethClass+".1.2 1",
+		pethPower+".1 65", pethOperStatus+".1 0", pethConsumption+".1 5",
+		dlinkFPortStatus+`.1.1 "POWER ON"`, dlinkFPortStatus+`.1.2 "POWER OFF"`,
+		dlinkFPortWatts+`.1.1 "4.5"`, dlinkFPortWatts+`.1.2 "0.0"`,
+		dlinkFPortClass+`.1.1 "Class 3"`, dlinkFPortClass+`.1.2 "N/A "`,
+	), testCommunity, "poe")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := "PSE 1: state 0 unknown, 5 W used of 65 W\n" +
+		"PSE/PORT  NAME     POE      STATUS      CLASS  WATTS\n" +
+		"1/1       Slot0/1  enabled  delivering  3      4.5\n" +
+		"1/2       Slot0/2  enabled  off         -      0.0\n"
+	if output != want {
+		t.Fatalf("poe output = %q", output)
+	}
+}
+
 func TestOpticsConvertsEachTable(t *testing.T) {
 	t.Parallel()
 

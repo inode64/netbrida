@@ -232,7 +232,9 @@ configuración, así que el agente SNMP del switch debe estar activo:
 
 - `poe`: por puerto, si el PoE está activado, el estado de detección, la clase y los vatios, y el
   presupuesto de potencia. Los vatios por puerto salen de las MIB PoE de TP-Link y D-Link;
-  POWER-ETHERNET-MIB no los tiene.
+  POWER-ETHERNET-MIB no los tiene. En los switches D-Link DGS-1210 F el estado, la clase y los vatios
+  salen de su propia tabla PoE, porque su POWER-ETHERNET-MIB da como «searching» los puertos que dan
+  corriente.
 - `diagnose-port --port IFNAME_O_INDICE [--interval 1s]`: diagnóstico de lectura de un puerto
   Ethernet, también disponible como MCP `switch_diagnose_port`. Reúne estado administrativo y de
   enlace, velocidad, contadores antes/después y crecimiento, VLAN, LLDP, MAC aprendidas, PoE y

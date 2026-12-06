@@ -40,11 +40,24 @@ const (
 // dlinkPortPower is dPoeIfPower of DLINKSW-POE-MIB, in milliwatts, indexed as POWER-ETHERNET-MIB.
 const dlinkPortPower = ".1.3.6.1.4.1.171.14.24.1.3.2.2.1.4"
 
+// The PoE port table of D-Link DGS-1210 F switches (firmware 6.x), indexed by unit and port as
+// POWER-ETHERNET-MIB, all as text: the watts with a decimal, the class ("Class 3", "N/A") and the state
+// ("POWER ON", "POWER OFF"). Their POWER-ETHERNET-MIB reports ports that deliver power as searching and
+// the others as disabled, so this table wins. No MIB of it is published: the columns were read off the
+// switches, whose watts per port add up to the consumption their POWER-ETHERNET-MIB gives.
 const (
-	tenths        = 10
-	milli         = 1000
-	enabledValue  = "enabled"
-	disabledValue = "disabled"
+	dlinkFPortWatts  = ".1.3.6.1.4.1.171.11.153.1000.22.1.1.9"
+	dlinkFPortClass  = ".1.3.6.1.4.1.171.11.153.1000.22.1.1.12"
+	dlinkFPortStatus = ".1.3.6.1.4.1.171.11.153.1000.22.1.1.99"
+)
+
+const (
+	tenths          = 10
+	milli           = 1000
+	enabledValue    = "enabled"
+	disabledValue   = "disabled"
+	deliveringValue = "delivering"
+	offValue        = "off"
 )
 
 // supply is the PoE of one port.
@@ -116,8 +129,14 @@ func readSupplies(ctx context.Context, client snmpclient.Agent) ([]supply, error
 		return nil, err
 	}
 
+	dlinkF, err := walk(ctx, client, dlinkFPortStatus, dlinkFPortWatts, dlinkFPortClass)
+	if err != nil {
+		return nil, err
+	}
+
 	supplies := standardSupplies(standard)
 	tplinkSupplies(supplies, vendor)
+	dlinkFSupplies(supplies, dlinkF)
 	ordered := slices.Collect(maps.Values(supplies))
 	slices.SortFunc(ordered, func(left, right supply) int {
 		return cmp.Or(cmp.Compare(left.group, right.group), cmp.Compare(left.port, right.port))
@@ -164,14 +183,14 @@ func standardSupplies(columns []table) map[[2]int]supply {
 
 func detectionNames() map[string]string {
 	return map[string]string{
-		"1": disabledValue, "2": "searching", "3": "delivering", "4": "fault", "5": "test", "6": "other fault",
+		"1": disabledValue, "2": "searching", "3": deliveringValue, "4": "fault", "5": "test", "6": "other fault",
 	}
 }
 
 // tplinkSupplies adds the TP-Link table, which has the watts and a finer status, to group 1.
 func tplinkSupplies(supplies map[[2]int]supply, columns []table) {
 	statuses := map[string]string{
-		"0": "off", "1": "turning on", "2": "delivering", "3": "overload", "4": "short circuit",
+		"0": offValue, "1": "turning on", "2": deliveringValue, "3": "overload", "4": "short circuit",
 		"5": "nonstandard PD", "6": "voltage high", "7": "voltage low", "8": "hardware fault",
 		"9": "overtemperature",
 	}
@@ -208,13 +227,51 @@ func tplinkSupplies(supplies map[[2]int]supply, columns []table) {
 	}
 }
 
+// dlinkFSupplies adds the PoE table of D-Link DGS-1210 F switches, under the index of POWER-ETHERNET-MIB.
+func dlinkFSupplies(supplies map[[2]int]supply, columns []table) {
+	for index, status := range columns[0] {
+		group, port, ok := groupPort(index)
+		if !ok {
+			continue
+		}
+
+		item, found := supplies[[2]int{group, port}]
+		if !found {
+			item = supply{admin: missing, status: missing, class: missing, watts: missing, group: group, port: port}
+		}
+
+		state := strings.ToLower(strings.TrimSpace(status.Display()))
+		item.status = pick(state, map[string]string{"power on": deliveringValue, "power off": offValue})
+
+		if watts, ok := columns[1][index]; ok {
+			item.watts = scaled(strings.TrimSpace(watts.Display()), 1)
+		}
+
+		if class, ok := columns[2][index]; ok {
+			number, isClass := strings.CutPrefix(strings.TrimSpace(class.Display()), "Class ")
+			item.class = missing
+
+			if isClass {
+				item.class = number
+			}
+		}
+
+		supplies[[2]int{group, port}] = item
+	}
+}
+
 // budgetLines describes the power supplies: POWER-ETHERNET-MIB in watts and the TP-Link totals in tenths.
 func budgetLines(columns []table) []string {
 	var lines []string
 
 	for _, group := range slices.Sorted(maps.Keys(columns[0])) {
-		lines = append(lines, fmt.Sprintf("PSE %s: %s, %s W used of %s W", group,
-			pick(columns[1][group].Value, map[string]string{"1": "on", "2": "off", "3": "faulty"}),
+		// D-Link DGS-1210 F switches give 0, which is no state of the MIB.
+		state := pick(columns[1][group].Value, map[string]string{"1": "on", "2": offValue, "3": "faulty"})
+		if state == columns[1][group].Value {
+			state = "state " + state + " unknown"
+		}
+
+		lines = append(lines, fmt.Sprintf("PSE %s: %s, %s W used of %s W", group, state,
 			valueOr(columns[2][group].Value), valueOr(columns[0][group].Value)))
 	}
 

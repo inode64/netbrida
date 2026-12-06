@@ -225,6 +225,8 @@ switch's SNMP agent must be enabled:
 
 - `poe`: per port, whether PoE is enabled, the detection status, the class and the watts, and the
   power budget. Watts per port come from the TP-Link and D-Link PoE MIBs; POWER-ETHERNET-MIB has none.
+  On D-Link DGS-1210 F switches the state, class and watts come from their own PoE table, as their
+  POWER-ETHERNET-MIB reports the ports that deliver power as searching.
 - `diagnose-port --port IFNAME_OR_INDEX [--interval 1s]`: a read-only diagnosis of one Ethernet
   port, also available as MCP `switch_diagnose_port`. Reports administrative/link state, speed,
   before/after error counters and their growth, VLANs, LLDP, learned MACs, PoE and optics. Use the
