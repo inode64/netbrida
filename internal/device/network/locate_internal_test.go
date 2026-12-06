@@ -13,6 +13,7 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/secret"
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
 	"github.com/inode64/netbrida/internal/transport/snmpclient/snmpfake"
 )
@@ -265,5 +266,43 @@ func TestLocalMACTakesEveryCompleteEntry(t *testing.T) {
 		if got := localMAC(arp, netip.MustParseAddr(address)); got != want {
 			t.Errorf("localMAC(%s) = %q; want %q", address, got, want)
 		}
+	}
+}
+
+// A host in two VLANs, such as a hypervisor with tagged VLANs, is learned once in each: it is still one
+// address, neither a sign of a switch behind the port nor two addresses of the switch.
+func TestLocateCountsAddressesNotEntries(t *testing.T) {
+	t.Parallel()
+
+	found := &bridge{
+		err: nil, ports: map[int]string{3: "gi3"}, interfaces: map[int]int{3: 3}, arp: "", neighbors: nil,
+		macs: []sighting{
+			{mac: "00:00:5e:00:53:10", vlan: "10", port: 3}, {mac: "00:00:5e:00:53:10", vlan: "20", port: 3},
+		},
+	}
+
+	for _, line := range sightingRows("", 0, testSwitchA, found) {
+		if line.note != "" {
+			t.Errorf("row %+v has a note; want none", line)
+		}
+	}
+
+	var out bytes.Buffer
+
+	cfg, err := config.Parse([]byte(locateConfig))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req := action.NewRequest(cfg, "", nil, action.NewArgs(), secret.NewMasker(&out))
+	printNeighbors(req, true, []member{{device: nil, name: testSwitchA}}, []bridge{*found})
+
+	err = req.Masker.Flush()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !strings.Contains(out.String(), testSwitchA+" (1 addresses)") {
+		t.Errorf("neighbors = %q; want 1 address on %s", out.String(), testSwitchA)
 	}
 }

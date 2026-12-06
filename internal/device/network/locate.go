@@ -429,13 +429,29 @@ func (f *functions) printSightings(
 	return printRows(req, rows)
 }
 
-// sightingRows are the rows of the addresses matching query on one switch.
-func sightingRows(query string, switchIndex int, name string, found *bridge) []row {
+// learned counts the MAC addresses a switch learned, in all and by bridge port. A host in several VLANs,
+// such as a hypervisor with tagged VLANs, has an entry in each but is one address.
+func learned(macs []sighting) (int, map[int]int) {
+	all := map[string]bool{}
+	onPort := map[sighting]bool{}
 	counts := map[int]int{}
 
-	for _, seen := range found.macs {
-		counts[seen.port]++
+	for _, seen := range macs {
+		all[seen.mac] = true
+
+		key := sighting{mac: seen.mac, vlan: "", port: seen.port}
+		if !onPort[key] {
+			onPort[key] = true
+			counts[seen.port]++
+		}
 	}
+
+	return len(all), counts
+}
+
+// sightingRows are the rows of the addresses matching query on one switch.
+func sightingRows(query string, switchIndex int, name string, found *bridge) []row {
+	_, counts := learned(found.macs)
 
 	var rows []row
 
@@ -589,8 +605,10 @@ func printNeighbors(req *action.Request, counted bool, switches []member, bridge
 		}
 
 		heading := item.name
+
 		if counted {
-			heading += fmt.Sprintf(" (%d addresses)", len(found.macs))
+			total, _ := learned(found.macs)
+			heading += fmt.Sprintf(" (%d addresses)", total)
 		}
 
 		if len(found.neighbors) == 0 {
