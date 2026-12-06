@@ -58,3 +58,24 @@ func TestConsoleClockReadsTheAnswerAfterTheCommand(t *testing.T) {
 		t.Fatalf("clock of an unknown command error = %v; want ErrNoClock", err)
 	}
 }
+
+// The console of D-Link DGS-1210 6.x switches has no show time: the clock is the System Time line of show
+// switch, day first, next to the running time, which is not a clock.
+func TestConsoleClockReadsTheSystemTimeOfShowSwitch(t *testing.T) {
+	t.Parallel()
+
+	output, err := consoleClock(t, "show switch", "DGS-1210-10P> show switch\n"+
+		"System name                       : SW1\n"+
+		"System up time                    : 5 days, 19 hrs, 43 min, 1 secs\n"+
+		"System Time                       : 16/11/2026 07:54:16\n"+
+		"System firmware version           : 6.33.004\n\nDGS-1210-10P> logout\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, want := range []string{"device: 2026-11-16 07:54:16 ", "shown:  System Time ", "16/11/2026 07:54:16"} {
+		if !strings.Contains(output, want) {
+			t.Errorf("clock output = %q; want %q", output, want)
+		}
+	}
+}

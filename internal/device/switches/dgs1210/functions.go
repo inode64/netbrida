@@ -21,8 +21,8 @@ import (
 const (
 	defaultSyslogLevel = 6
 	settlePause        = 5 * time.Second
-	// showTime shows the clock on the console, with Boot Time and Current Time lines.
-	showTime      = "show time"
+	// showSwitch shows the clock on the console as its System Time line: the 6.x console has no show time.
+	showSwitch    = "show switch"
 	clockPause    = 3 * time.Second
 	webPort       = "80"
 	downLimit     = 180 * time.Second
@@ -45,8 +45,8 @@ func Specs() []*action.Spec {
 		switches.ConfigureSpec(family, configure),
 		switches.TimeSpec(family, setTime),
 		switches.ClockSpec(family, func(ctx context.Context, req *action.Request) error {
-			return switches.ConsoleClock(ctx, req, showTime, func(ctx context.Context) (string, error) {
-				return switches.Transcript(ctx, req, []string{showTime, "logout"}, "", clockPause)
+			return switches.ConsoleClock(ctx, req, showSwitch, func(ctx context.Context) (string, error) {
+				return switches.Transcript(ctx, req, []string{showSwitch, "logout"}, "", clockPause)
 			})
 		}),
 		switches.SecuritySpec(family, security),

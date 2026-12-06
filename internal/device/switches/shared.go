@@ -102,8 +102,8 @@ func PortsSpec(family string, run Run) *action.Spec {
 // ClockSpec compares the switch clock with this host's.
 func ClockSpec(family string, run Run) *action.Spec {
 	return uniform.ClockSpec(config.KindSwitch, []string{family}, " Switches: TP-Link legacy by the time page "+
-		"of the web, the others by the console (show system-time, show clock or show time), so the margin "+
-		"includes the console pauses.", run)
+		"of the web, the others by the console (show system-time, show clock, show time or the System Time "+
+		"of show switch), so the margin includes the console pauses.", run)
 }
 
 // ConsoleClock reads the clock from the answer to command in the console transcript read returns, and shows

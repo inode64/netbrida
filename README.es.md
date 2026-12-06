@@ -222,7 +222,8 @@ este servidor y la diferencia, y la diferencia entre los desfases UTC cuando el 
 equipo que no da desfase se compara como hora local de este servidor; una fecha en la que no se sabe
 el orden de día y mes se lee como la más cercana a hoy, con una nota. Los switches TP-Link legacy se
 leen por la página de hora de la web y los demás por la consola (`show system-time` en TP-Link nuevos,
-`show clock` en DGS-1510, FS S3900 y FS IES3110, `show time` en DGS-1210 y DGS-2000); las tarjetas APC
+`show clock` en DGS-1510, FS S3900 y FS IES3110, `show time` en DGS-2000 y la línea System Time de
+`show switch` en DGS-1210); las tarjetas APC
 con `date`, los BMC Supermicro por el manager de Redfish, las radios airOS con `date` por SSH y las
 cámaras por su API HTTP. `time` pone y guarda la hora; `clock` solo la lee.
 
@@ -397,9 +398,9 @@ equipos simulados, incluidas todas las que cambian un equipo:
 | Familia | Probadas con equipos |
 | --- | --- |
 | `tplink-legacy` | detect, check, backup, interfaces (web y consola del T2600G), uptime, snmp show |
-| `tplink-new` | detect, check, json (load y read), interfaces, uptime, snmp show, backup, poe, vlans |
+| `tplink-new` | detect, check, json (load y read), interfaces, uptime, snmp show, backup, poe, vlans, clock |
 | `dlink-dgs1510` | detect, check, console, interfaces, uptime, snmp show, backup |
-| `dlink-dgs1210` | detect, check, backup, console, web, interfaces, uptime, snmp show, poe, errors |
+| `dlink-dgs1210` | detect, check, backup, console, web, interfaces, uptime, snmp show, poe, errors, clock |
 | `dlink-dgs2000` | detect, check, rpc-get, interfaces, uptime, snmp show, backup |
 | `fs-s3900` | detect, check, interfaces, uptime, snmp show, backup |
 | `apc-nmc` | info (telnet y SSH), files (FTP), download (SCP), uptime, snmp show, backup |
@@ -412,14 +413,14 @@ probados sin problemas son 1.82, 3.89 y 01.74.26. El firmware 3.78.04 además re
 cuatro en unos 20 minutos, aunque cada uno haya cerrado sesión.
 
 De las funciones de red, `locate` (con `--mac` y con `--ip`), `inventory` y `check --json` se han
-probado con switches reales. `clock` falla en un D-Link DGS-1210 F1 (firmware 6.33): el switch responde
-«Invalid input» a `show time`, así que `net clock` lo lista sin lectura.
+probado con switches reales. `clock` se ha leído en un TP-Link SG2210MP 4.20 y en switches D-Link
+DGS-1210 F1 (firmware 6.33, cuya consola no tiene `show time`).
 
 `clock` en las demás familias, `optics`, `events`, `power`, `uid`, `fleet`, `status`, `self-test`,
 `poe-cycle`, fijar `boot`, `time-sync`, la reutilización de sesiones y las notificaciones de progreso
 solo se han probado con equipos simulados. Las respuestas de consola de `show system-time`, `show clock`
-y `show time` las lee un lector genérico de fechas; solo el formato del FS IES3110 viene de un switch
-real, así que `clock` muestra la línea que leyó para poder comprobarla.
+y `show time` las lee un lector genérico de fechas; solo los formatos del FS IES3110, el TP-Link SG2210MP
+y el DGS-1210 vienen de switches reales, así que `clock` muestra la línea que leyó para poder comprobarla.
 
 `status` de impresoras se ha ejecutado en diez impresoras reales, nueve Kyocera y un HP Designjet. Las
 familias de NAS solo se han probado con agentes simulados construidos a partir de sus MIB. Las familias
