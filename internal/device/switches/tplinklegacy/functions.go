@@ -28,6 +28,7 @@ const (
 	descriptionPage = "/userRpm/SystemDescriRpm.htm"
 	syslogPage      = "/userRpm/SyslogServerRpm.htm"
 	timePage        = "/userRpm/SystemTimeRpm.htm"
+	summerPage      = "/userRpm/DstConfigRpm.htm"
 	infoPage        = "/userRpm/SystemInfoRpm.htm"
 )
 
@@ -196,11 +197,28 @@ var (
 	timeSource = regexp.MustCompile(`sIndex=\d`)
 	timeInfo   = regexp.MustCompile(`dateTimeInfo = new Array\(([^)]*)`)
 	timeShown  = regexp.MustCompile(`sIndex=\d|dateTimeInfo = new Array\([^)]*`)
+	summerInfo = regexp.MustCompile(`dstCfgInfo = new Array\(([^)]*)`)
 )
 
+// summerTime is what the summer time page sends to follow the European rule it predefines: on, predefined
+// mode, Europe. The fields of the other modes are disabled in that mode, so the browser does not send them.
+func summerTime() web.Form {
+	return web.Values("sl_dst_status", "1", "dstmode", "1", "dst_pre_mode", "3")
+}
+
+// zoneRule is the time zone and summer time setTime gives, by the fields that set them.
+func zoneRule() web.Form {
+	return append(web.Values("slct_time_zone", "100"), summerTime()...)
+}
+
+// europeanPage tells whether page is the summer time page whose predefined rule 3 is Europe's.
+func europeanPage(page string) bool {
+	return strings.Contains(page, `name="sl_dst_status"`) && strings.Contains(page, `id="t_dst_pre_mode3">Europe<`) &&
+		summerInfo.MatchString(page)
+}
+
 // setTime takes the time by NTP from this host (servers 1 and 2, every 12 hours) with zone 100,
-// UTC+01:00, and sets the name if given. Summer time lives in another page, DstConfigRpm.htm, which this
-// does not touch.
+// UTC+01:00, follows the European summer time rule the switch predefines, and sets the name if given.
 func setTime(ctx context.Context, req *action.Request) error {
 	server, err := req.Server(ctx)
 	if err != nil {
@@ -228,7 +246,12 @@ func (s *Session) setTime(ctx context.Context, req *action.Request, server strin
 		return fmt.Errorf("%w: the forms are not the expected ones; nothing touched", switches.ErrUnexpected)
 	}
 
-	req.Printf("%s: before: %s", req.Name, shownTime(page))
+	summer, err := s.Get(ctx, summerPage, nil)
+	if err != nil {
+		return err
+	}
+
+	req.Printf("%s: before: %s%s", req.Name, shownTime(page), shownSummer(summer))
 
 	// The page also sends the manual date fields: they go with the switch's own values.
 	match := timeInfo.FindStringSubmatch(page)
@@ -245,24 +268,21 @@ func (s *Session) setTime(ctx context.Context, req *action.Request, server strin
 		"bday", date[1], "bhour", date[3], "bminute", date[4], "bsecond", date[5], "slct_time_zone", "100",
 		"txt_ntp_1", server, "txt_ntp_2", server, "txt_ntp_rate", "12", "t_submit", "Apply"))
 	if err == nil {
+		err = s.setSummerTime(ctx, req, summer)
+	}
+
+	if err == nil {
 		err = s.setName(ctx, description, req.Args.String("name"))
 	}
 
 	if err == nil {
-		err = sleep.For(ctx, settlePause)
+		err = s.showTimeAfter(ctx, req)
 	}
 
 	if err == nil {
-		page, err = s.Get(ctx, timePage, nil)
+		err = s.showName(ctx, req)
 	}
 
-	if err != nil {
-		return err
-	}
-
-	req.Printf("%s: after: %s", req.Name, shownTime(page))
-
-	err = s.showName(ctx, req)
 	if err != nil {
 		return err
 	}
@@ -270,11 +290,63 @@ func (s *Session) setTime(ctx context.Context, req *action.Request, server strin
 	return s.save(ctx, req)
 }
 
-// clock reads the date and time of the time page, the local time of the switch without its zone.
+// showTimeAfter waits for the switch to apply the time and shows the time and summer time pages again.
+func (s *Session) showTimeAfter(ctx context.Context, req *action.Request) error {
+	err := sleep.For(ctx, settlePause)
+	if err != nil {
+		return err
+	}
+
+	page, err := s.Get(ctx, timePage, nil)
+	if err != nil {
+		return err
+	}
+
+	summer, err := s.Get(ctx, summerPage, nil)
+	if err != nil {
+		return err
+	}
+
+	req.Printf("%s: after: %s%s", req.Name, shownTime(page), shownSummer(summer))
+
+	return nil
+}
+
+// setSummerTime applies summerTime when page, the summer time page as it was, is the expected one; a page
+// that is not is left as it is.
+func (s *Session) setSummerTime(ctx context.Context, req *action.Request, page string) error {
+	if !europeanPage(page) {
+		req.Printf("%s: summer time: the summer time page is not the expected one; left as it is", req.Name)
+
+		return nil
+	}
+
+	_, err := s.Get(ctx, summerPage, append(summerTime(), web.Values("t_submit", "Apply")...))
+
+	return err
+}
+
+// shownSummer is the state, mode and predefined rule of summer time that dstCfgInfo starts with, to follow
+// the time page.
+func shownSummer(page string) string {
+	values := arrayValues(summerInfo, page)
+	if len(values) < len(summerTime()) {
+		return ""
+	}
+
+	return " dstCfgInfo=" + strings.Join(values[:len(summerTime())], ",")
+}
+
+// clock reads the date and time of the time page, the local time of the switch without its zone, and then
+// compares its time zone and summer time with those setTime gives.
 func clock(ctx context.Context, req *action.Request) error {
 	return with(ctx, req, func(session *Session) error {
+		var page string
+
 		reading, err := uniform.ReadClock(ctx, func(ctx context.Context) (uniform.Answer, error) {
-			page, err := session.Get(ctx, timePage, nil)
+			var err error
+
+			page, err = session.Get(ctx, timePage, nil)
 			if err != nil {
 				return uniform.Answer{}, err
 			}
@@ -285,10 +357,51 @@ func clock(ctx context.Context, req *action.Request) error {
 			return err
 		}
 
+		uniform.ReadRule(ctx, &reading, func(ctx context.Context) (uniform.Rule, error) {
+			summer, err := session.Get(ctx, summerPage, nil)
+			if err != nil {
+				return uniform.Rule{}, err
+			}
+
+			return compareRule(page, summer)
+		})
 		uniform.PrintClock(req, &reading)
 
 		return nil
 	})
+}
+
+// compareRule compares the zone of dateTimeInfo in the time page, its seventh value, and the state, mode and
+// predefined rule dstCfgInfo starts with in the summer time page, with zoneRule.
+func compareRule(page, summer string) (uniform.Rule, error) {
+	const zoneField = 6
+
+	date, rule := arrayValues(timeInfo, page), arrayValues(summerInfo, summer)
+	if len(date) <= zoneField || len(rule) < len(summerTime()) {
+		return uniform.Rule{}, fmt.Errorf("%w: no time zone or summer time in the pages", switches.ErrUnexpected)
+	}
+
+	have := map[string]string{"slct_time_zone": date[zoneField]}
+	for index, field := range summerTime() {
+		have[field.Name] = rule[index]
+	}
+
+	return uniform.CompareRule(zoneRule(), have), nil
+}
+
+// arrayValues are the values of the array pattern captures in page, without spaces or quotes.
+func arrayValues(pattern *regexp.Regexp, page string) []string {
+	match := pattern.FindStringSubmatch(page)
+	if match == nil {
+		return []string{}
+	}
+
+	values := strings.Split(match[1], ",")
+	for index, value := range values {
+		values[index] = strings.Trim(strings.TrimSpace(value), `"'`)
+	}
+
+	return values
 }
 
 // PageClock reads dateTimeInfo of the time page: month, day, year, hour, minute and second first.

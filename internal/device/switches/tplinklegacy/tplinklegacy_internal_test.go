@@ -29,6 +29,8 @@ type fakeSwitch struct {
 	name         string
 	users        string
 	snmp         string
+	zone         string
+	summer       string
 	descriptions []string
 	uploads      []map[string]string
 	loggedIn     bool
@@ -40,7 +42,7 @@ func newFakeSwitch(t *testing.T, users string) (*fakeSwitch, string) {
 	t.Helper()
 
 	fake := &fakeSwitch{
-		queries: map[string][]string{}, name: "SW-OLD", users: users, snmp: "1",
+		queries: map[string][]string{}, name: "SW-OLD", users: users, snmp: "1", zone: "800", summer: "0,0,0",
 		descriptions: []string{"Uplink", "", "", "Old trunk"}, uploads: nil, loggedIn: false, rows: false,
 		mu: sync.Mutex{},
 	}

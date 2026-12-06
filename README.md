@@ -258,7 +258,9 @@ A clock on time says nothing of a wrong summer time until summer time starts or 
 reads them, `clock` adds a `rule` line telling whether the time zone and summer time are the Central
 European ones `time` sets, or which settings differ: on Dahua cameras `NTP.TimeZone` and the `Locales`
 table, on Reolink the `timeZone` and `Dst` of `GetTime`, on DGS-1210 switches the time zone page of the
-web and on TP-Link new switches `show system-time ntp` and `show system-time dst`.
+web, on TP-Link new switches `show system-time ntp` and `show system-time dst`, and on TP-Link legacy
+switches the zone of the web time page and the summer time page (`DstConfigRpm.htm`), whose `time`
+chooses the European rule the switch predefines.
 
 Every switch family also has three read-only SNMP functions. They use the configured community, so the
 switch's SNMP agent must be enabled:
@@ -479,10 +481,12 @@ problems are 1.82, 3.89 and 01.74.26. Firmware 3.78.04 also refuses web logins a
 
 Of the network functions, `locate` (with `--mac` and `--ip`), `inventory` and `check --json` have been
 tested against real switches. `clock` has been read on a TP-Link SG2210MP 4.20 and on D-Link DGS-1210 F1
-switches (firmware 6.33, whose console has no `show time`).
+switches (firmware 6.33, whose console has no `show time`). `time-sync` has set a TP-Link TL-SG5428
+(`tplink-legacy`) seven hours ahead and a TP-Link SG3428 (`tplink-new`) in 2007 on time, and `time` the
+European summer time of the TL-SG5428, after which `clock` read both with their `rule` followed.
 
 `clock` on the other families, `optics`, `events`, `power`, `uid`, `fleet`, `status`, `self-test`,
-`poe-cycle`, setting `boot`, `time-sync`, the reuse of sessions and the progress notifications have
+`poe-cycle`, setting `boot`, the reuse of sessions and the progress notifications have
 only been tested against simulated devices. The console answers of `show system-time`, `show clock` and
 `show time` are read by a generic date reader; only the FS IES3110, TP-Link SG2210MP and DGS-1210 formats
 come from real switches, so

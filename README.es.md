@@ -264,7 +264,9 @@ Un reloj en hora no delata un horario de verano mal puesto hasta que este empiez
 familia los lee, `clock` añade una línea `rule` que dice si la zona horaria y el horario de verano son
 los de Europa central que pone `time`, o qué ajustes difieren: en las cámaras Dahua, `NTP.TimeZone` y
 la tabla `Locales`; en las Reolink, el `timeZone` y el `Dst` de `GetTime`; en los switches DGS-1210, la
-página de zona horaria de la web, y en los TP-Link nuevos, `show system-time ntp` y `show system-time dst`.
+página de zona horaria de la web; en los TP-Link nuevos, `show system-time ntp` y `show system-time dst`, y
+en los TP-Link legacy, la zona de la página de hora de la web y la de horario de verano
+(`DstConfigRpm.htm`), donde `time` elige la regla europea que el switch trae predefinida.
 
 Todas las familias de switch tienen además tres funciones SNMP de solo lectura. Usan la comunidad de la
 configuración, así que el agente SNMP del switch debe estar activo:
@@ -494,10 +496,12 @@ cuatro en unos 20 minutos, aunque cada uno haya cerrado sesión.
 
 De las funciones de red, `locate` (con `--mac` y con `--ip`), `inventory` y `check --json` se han
 probado con switches reales. `clock` se ha leído en un TP-Link SG2210MP 4.20 y en switches D-Link
-DGS-1210 F1 (firmware 6.33, cuya consola no tiene `show time`).
+DGS-1210 F1 (firmware 6.33, cuya consola no tiene `show time`). `time-sync` ha puesto en hora un TP-Link
+TL-SG5428 (`tplink-legacy`) que iba siete horas adelantado y un TP-Link SG3428 (`tplink-new`) en 2007, y
+`time` el horario de verano europeo del TL-SG5428, tras lo que `clock` leyó los dos con su `rule` seguida.
 
 `clock` en las demás familias, `optics`, `events`, `power`, `uid`, `fleet`, `status`, `self-test`,
-`poe-cycle`, fijar `boot`, `time-sync`, la reutilización de sesiones y las notificaciones de progreso
+`poe-cycle`, fijar `boot`, la reutilización de sesiones y las notificaciones de progreso
 solo se han probado con equipos simulados. Las respuestas de consola de `show system-time`, `show clock`
 y `show time` las lee un lector genérico de fechas; solo los formatos del FS IES3110, el TP-Link SG2210MP
 y el DGS-1210 vienen de switches reales, así que `clock` muestra la línea que leyó para poder comprobarla.

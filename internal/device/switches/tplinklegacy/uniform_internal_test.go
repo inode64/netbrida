@@ -6,6 +6,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -35,6 +36,33 @@ func testPage(name string) string {
 	}
 
 	return string(data)
+}
+
+// applyClock keeps what a request to the time or summer time page applies, as fixed text, so the pages echo
+// nothing of the request; the caller holds the lock.
+func (f *fakeSwitch) applyClock(query url.Values) {
+	if query.Has("txt_ntp_1") {
+		f.zone = map[bool]string{true: "100", false: "-1"}[query.Get("slct_time_zone") == "100"]
+	}
+
+	if query.Get("t_submit") == "Apply" {
+		european := query.Get("sl_dst_status") == "1" && query.Get("dstmode") == "1" &&
+			query.Get("dst_pre_mode") == "3"
+		f.summer = map[bool]string{true: "1,1,3", false: "-1,-1,-1"}[european]
+	}
+}
+
+// timePages are the time and summer time pages as the switch holds them; the caller holds the lock.
+func (f *fakeSwitch) timePages() map[string]string {
+	return map[string]string{
+		timePage: `<input name="txt_ntp_1"><select name="slct_time_zone"></select><script>var sIndex=1;` +
+			"var dateTimeInfo = new Array(\r\n12,\r\n6,\r\n2026,\r\n18,\r\n10,\r\n37,\r\n" + f.zone +
+			",\r\n\"192.0.2.1\",\r\n\"192.0.2.1\",\r\n12,\r\n0,0,0 );</script>",
+		summerPage: "<script>var dstCfgInfo = new Array(\r\n" + strings.ReplaceAll(f.summer, ",", ",\r\n") +
+			",\r\n60,\r\n0,0 );</script><select name=\"sl_dst_status\"></select>" +
+			`<input name="dst_pre_mode" type="checkbox" id="check3" value="3">` +
+			`<span class="NORMAL" id="t_dst_pre_mode3">Europe</span>`,
+	}
 }
 
 // uniformPage answers the pages of the uniform functions; the caller holds the lock.
@@ -67,6 +95,10 @@ func (f *fakeSwitch) uniformPage(request *http.Request) string {
 
 		return "var gSNMPv3GloConfInfo = new Array(\r\n\"800000000300005e005301\",\"800000000300005e005301\",\"\"," +
 			f.snmp + ",\r\n0,0 );"
+	case timePage, summerPage:
+		f.applyClock(query)
+
+		return f.timePages()[request.URL.Path]
 	case restorePage:
 		return testPage("restore.htm")
 	case restoreAction:

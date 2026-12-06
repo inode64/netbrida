@@ -86,7 +86,7 @@ func ConfigureSpec(family string, run Run) *action.Spec {
 // TimeSpec takes the time from this host.
 func TimeSpec(family string, run Run) *action.Spec {
 	return shared("time", "Take the time by SNTP from the address the switch reaches this host by, in "+
-		uniform.CentralEuropean+" where the family sets it by this function (not on TP-Link legacy), "+
+		uniform.CentralEuropean+", "+
 		"optionally set the system name where the family supports it, and save the startup configuration.",
 		config.LevelWrite,
 		[]action.Param{{Name: "name", Description: "System name to set too.", Type: action.String, Required: false}},
