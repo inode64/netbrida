@@ -380,7 +380,8 @@ por SNTP de este servidor y guardan. Los equipos cuya familia no tiene `time` se
 hora a mano. `backup` hace la copia de cada equipo pedido, con acceso backup, y lista los fallos y las
 familias sin copia. `inventory` lista modelo, número de serie y firmware por SNMP (la información de
 sistema de TP-Link, PowerNet-MIB, ENTITY-MIB y si no `sysDescr`) y, con acceso backup, la fecha de la
-última copia; admite `--json`.
+última copia; admite `--json`. Un equipo cuyo agente no responde, como una cámara o una radio airOS sin
+SNMP, toma el modelo y el firmware de su `uptime`, que entra en él, unos pocos equipos a la vez.
 
 `locate` responde dónde está una MAC y qué switches son vecinos, por SNMP y sin entrar en ninguno. Lee
 la tabla de reenvío de cada switch configurado (Q-BRIDGE-MIB con la VLAN, si no BRIDGE-MIB) y sus vecinos

@@ -367,6 +367,8 @@ from this host and save. Devices whose family has no `time` are listed to set by
 backup of every device asked for, with backup access, and lists the failures and the families without
 one. `inventory` lists model, serial and firmware by SNMP (the TP-Link system information, PowerNet-MIB,
 ENTITY-MIB, else `sysDescr`) and, with backup access, the date of the latest backup; it takes `--json`.
+A device whose agent does not answer, such as a camera or an airOS radio without SNMP, gets the model and
+firmware of its `uptime`, which logs in to it, a few devices at a time.
 
 `locate` answers where a MAC address is and which switches are neighbors, by SNMP and without logging
 in. It reads the forwarding table of each configured switch (Q-BRIDGE-MIB with the VLAN, else

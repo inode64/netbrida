@@ -13,6 +13,7 @@ import (
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/backups"
 	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/device/uniform"
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
 )
 
@@ -56,7 +57,9 @@ func (f *functions) inventorySpec() *action.Spec {
 		"date of the latest backup in the backups directory (with backup access). Reads the TP-Link system "+
 		"information, PowerNet-MIB of APC cards, the DSM information of Synology NAS, the model of QNAP NAS, "+
 		"the Printer-MIB of printers and the chassis of ENTITY-MIB, else sysDescr; a dash is "+
-		"what the agent does not publish, such as the serial of D-Link DGS-1210 switches.",
+		"what the agent does not publish, such as the serial of D-Link DGS-1210 switches. A device whose agent "+
+		"does not answer, such as a camera or a radio without SNMP, gets the model and firmware its uptime "+
+		"function shows, which logs in to it.",
 		f.inventory,
 		slices.Concat(selection("device", true), []action.Param{
 			fleetParallel().param("Devices asked"),
@@ -111,6 +114,12 @@ func (f *functions) inventory(ctx context.Context, req *action.Request) error {
 		return fmt.Errorf("inventory: %w", ctx.Err())
 	}
 
+	identifyByLogin(ctx, req, members, found, min(workers, eachMost))
+
+	if ctx.Err() != nil {
+		return fmt.Errorf("inventory: %w", ctx.Err())
+	}
+
 	rows := make([][]string, 0, 1+len(found))
 	rows = append(rows, []string{headDevice, headType, "MODEL", "SERIAL", "FIRMWARE", "BACKUP"})
 
@@ -127,6 +136,43 @@ func (f *functions) inventory(ctx context.Context, req *action.Request) error {
 	}
 
 	return printReport(req, map[string]any{paramDevices: found}, rows)
+}
+
+// identifyByLogin takes the model and firmware of the devices whose agent did not answer from what the uptime
+// function of their family shows, a few at a time as it logs in. A device without one, or whose uptime fails,
+// keeps the SNMP error.
+func identifyByLogin(ctx context.Context, req *action.Request, members []member, found []identity, workers int) {
+	silent := make([]member, 0, len(found))
+	places := make([]int, 0, len(found))
+
+	for index, item := range found {
+		if item.Error != "" {
+			silent = append(silent, members[index])
+			places = append(places, index)
+		}
+	}
+
+	if len(silent) == 0 {
+		return
+	}
+
+	for position, outcome := range runEach(ctx, req, silent, workers, uniform.Uptime, action.NewArgs()) {
+		fields := map[string]string{}
+
+		for line := range strings.Lines(outcome.output) {
+			label, value, ok := strings.Cut(strings.TrimSpace(line), ": ")
+			if ok {
+				fields[label] = value
+			}
+		}
+
+		if outcome.err != nil || fields["model"] == "" && fields["firmware"] == "" {
+			continue
+		}
+
+		item := &found[places[position]]
+		item.Model, item.Firmware, item.Error = fields["model"], fields["firmware"], ""
+	}
 }
 
 // latestBackup is the time of the newest backup of the device, for a caller with backup access.

@@ -11,6 +11,7 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/device/uniform"
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
 	"github.com/inode64/netbrida/internal/transport/snmpclient/snmpfake"
 )
@@ -73,7 +74,9 @@ func runInventory(t *testing.T, args map[string]any) (string, error) {
 		"  sw-off:\n    address: 192.0.2.34\n    type: switch\n" +
 		"  imp:\n    address: 192.0.2.35\n    type: printer\n" +
 		"  nas-s:\n    address: 192.0.2.36\n    type: nas\n    family: synology\n" +
-		"  sw-gw:\n    address: 192.0.2.37\n    type: switch\n"))
+		"  sw-gw:\n    address: 192.0.2.37\n    type: switch\n" +
+		"  cam:\n    address: 192.0.2.38\n    type: camera\n    family: dahua\n" +
+		"  cam-off:\n    address: 192.0.2.39\n    type: camera\n    family: dahua\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +89,21 @@ func runInventory(t *testing.T, args map[string]any) (string, error) {
 		probe: func(context.Context, string, string) bool { return false }, arp: "", vendorFiles: nil,
 	}
 
-	catalog, err := action.NewCatalog(nil, functions.specs())
+	// The cameras have no SNMP: the uptime of their family logs in to the one that answers.
+	uptime := uniform.UptimeSpec(config.KindCamera, []string{"dahua"}, "",
+		func(_ context.Context, req *action.Request) error {
+			if req.Name != "cam" {
+				return errFixture
+			}
+
+			uniform.PrintSystem(req, uniform.System{
+				Name: "SN-CAM-1", Model: "IPC-HDBW2431E", Firmware: "2.820.0", Uptime: "",
+			})
+
+			return nil
+		})
+
+	catalog, err := action.NewCatalog(nil, append(functions.specs(), uptime))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,15 +135,17 @@ func TestInventoryReadsTheBestSourceOfEachDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want := "DEVICE  TYPE     MODEL                       SERIAL    FIRMWARE                  BACKUP\n" +
-		"imp     printer  TASKalfa 308ci              SN-PRN-1  -                         none\n" +
-		"nas-s   nas      DS920+                      SN-NAS-1  DSM 7.2.1-69057 Update 5  none\n" +
-		"sw-dl   switch   WS6-DGS-1210-28P/F1         -         6.33.004                  none\n" +
-		"sw-fs   switch   S3900-24T4S                 SN-FS-1   2.2.0D                    none\n" +
-		"sw-gw   switch   Linux gw                    -         5.10                      none\n" +
-		"sw-off  switch   no answer: request timeout  -         -                         none\n" +
-		"sw-tp   switch   SG2210MP                    SN-TP-1   4.20.25 Build 20260509    2026-12-04 03:15\n" +
-		"ups-a   ups      Smart-UPS 1500              SN-APC-1  UPS 09.3                  none\n"
+	want := "DEVICE   TYPE     MODEL                       SERIAL    FIRMWARE                  BACKUP\n" +
+		"cam      camera   IPC-HDBW2431E               -         2.820.0                   none\n" +
+		"cam-off  camera   no answer: request timeout  -         -                         none\n" +
+		"imp      printer  TASKalfa 308ci              SN-PRN-1  -                         none\n" +
+		"nas-s    nas      DS920+                      SN-NAS-1  DSM 7.2.1-69057 Update 5  none\n" +
+		"sw-dl    switch   WS6-DGS-1210-28P/F1         -         6.33.004                  none\n" +
+		"sw-fs    switch   S3900-24T4S                 SN-FS-1   2.2.0D                    none\n" +
+		"sw-gw    switch   Linux gw                    -         5.10                      none\n" +
+		"sw-off   switch   no answer: request timeout  -         -                         none\n" +
+		"sw-tp    switch   SG2210MP                    SN-TP-1   4.20.25 Build 20260509    2026-12-04 03:15\n" +
+		"ups-a    ups      Smart-UPS 1500              SN-APC-1  UPS 09.3                  none\n"
 	if output != want {
 		t.Fatalf("inventory\n%s\nwant\n%s", output, want)
 	}
