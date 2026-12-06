@@ -36,7 +36,7 @@ endef
 .PHONY: check-static check-security tools-go tools-python tools-node
 .PHONY: fmt-check deadcode lint-shell lint-workflows secrets secrets-staged secrets-history vuln-binaries publication-check
 .PHONY: privacy-check
-.PHONY: tools-lab test-snmpsim test-inspector test-toxiproxy test-netem test-mitmproxy fuzz-smoke
+.PHONY: tools-lab test-lab test-snmpsim test-inspector test-toxiproxy test-netem test-mitmproxy fuzz-smoke
 
 check: check-static check-security build test
 
@@ -142,8 +142,11 @@ privacy-check:
 build:
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags '$(LDFLAGS)' -o "$(BUILD_DIR)/netbrida" ./cmd/netbrida
 
-test:
+test: test-lab
 	$(call with_packages,mkdir -p bin && $(GO) test -race -shuffle=on -count=1 -timeout=5m -covermode=atomic -coverpkg=./... -coverprofile=bin/coverage.out ./... && $(GO) tool cover -func=bin/coverage.out)
+
+test-lab:
+	$(PYTHON) -B -m unittest discover -s tools -p 'test_*.py'
 
 test-stress:
 	$(call with_packages,$(GO) test -race -shuffle=on -count=20 -timeout=15m ./...)

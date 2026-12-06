@@ -126,8 +126,16 @@ def inspector(tmp):
         result = subprocess.run(base + [method] + extra + command, cwd=ROOT, check=True,
                                 capture_output=True, text=True, timeout=45)
         data = json.loads(result.stdout)
-        expected = "switch_diagnose_port" if method == "tools/list" else "lab-switch"
-        if expected not in json.dumps(data) or data.get("isError"):
+        payload = data.get("result")
+        if data.get("error") or not isinstance(payload, dict) or payload.get("isError"):
+            raise RuntimeError(f"Inspector {method}: {data}")
+        if method == "tools/list":
+            found = any(tool.get("name") == "switch_diagnose_port" for tool in payload.get("tools", []))
+        else:
+            found = any(block.get("type") == "text" and
+                        any(line.startswith("lab-switch: switch,") for line in block.get("text", "").splitlines())
+                        for block in payload.get("content", []))
+        if not found:
             raise RuntimeError(f"Inspector {method}: {data}")
         print(f"Inspector {method}: OK")
 
