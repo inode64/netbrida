@@ -1,6 +1,8 @@
 //go:build unix
 
-package config
+// Package filelock orders updates of files that are read, changed and written whole, by goroutines and by
+// processes alike.
+package filelock
 
 import (
 	"fmt"
@@ -9,10 +11,10 @@ import (
 	"syscall"
 )
 
-// lockUpdates takes an exclusive lock on the directory of path, held until the returned function runs, so
-// updates by goroutines and by processes come one after another. A lock on path itself would not hold: the
-// update replaces the file by renaming another over it.
-func lockUpdates(path string) (func(), error) {
+// Dir takes an exclusive lock on the directory of path, held until the returned function runs, so updates by
+// goroutines and by processes come one after another. A lock on path itself would not hold where an update
+// replaces the file by renaming another over it.
+func Dir(path string) (func(), error) {
 	dir, err := os.Open(filepath.Dir(path))
 	if err != nil {
 		return nil, fmt.Errorf("lock %s: %w", path, err)

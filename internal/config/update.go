@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/inode64/netbrida/internal/filelock"
 )
 
 const (
@@ -20,7 +22,7 @@ const (
 // included, is kept, and the previous file is copied next to it first. Updates of the same file come one
 // after another: each rewrites the whole file, and would drop what another recorded meanwhile.
 func SetDevicePasswordFile(path, device, file string) error {
-	unlock, err := lockUpdates(path)
+	unlock, err := filelock.Dir(path)
 	if err != nil {
 		return err
 	}

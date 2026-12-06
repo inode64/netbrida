@@ -17,6 +17,7 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/filelock"
 	"github.com/inode64/netbrida/internal/sleep"
 )
 
@@ -281,6 +282,14 @@ func generate(req *action.Request, file string) ([]byte, error) {
 // interrupted run shows which devices may already have the new password.
 func pending(file string, req *action.Request, add bool) error {
 	path := file + pendingSuffix
+
+	// Runs on devices that share the file note their changes at the same time; each rewrites the whole file.
+	unlock, err := filelock.Dir(path)
+	if err != nil {
+		return err
+	}
+
+	defer unlock()
 
 	data, err := os.ReadFile(path) //nolint:gosec // Next to the operator's file.
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
