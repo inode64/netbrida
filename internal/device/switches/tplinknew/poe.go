@@ -2,6 +2,7 @@ package tplinknew
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -107,20 +108,29 @@ func (c *CLI) cycleArgs() (string, string, time.Duration, error) {
 	return name, "interface " + interfaceType(match[1]) + " " + match[2], time.Duration(seconds) * time.Second, nil
 }
 
-// cycle runs the change; once the power is off, a failed or cancelled step still turns it back on.
+// cycle runs the change; once the command that turns the power off was sent, a failed or cancelled step still
+// turns it back on. Only a refusal of that command by the console leaves the power as it was.
 func (c *CLI) cycle(ctx context.Context, session *session, port, name string, off time.Duration) error {
-	for _, command := range []string{commandConfigure, port, commandPoEOff} {
+	for _, command := range []string{commandConfigure, port} {
 		_, err := session.run(ctx, command, promptTimeout)
 		if err != nil {
 			return err
 		}
 	}
 
-	c.req.Printf("%s: %s: PoE off for %s", c.req.Name, name, off)
+	_, err := session.run(ctx, commandPoEOff, promptTimeout)
+	if errors.Is(err, switches.ErrUnexpected) {
+		return err
+	}
 
-	err := sleep.For(ctx, off)
+	if err == nil {
+		c.req.Printf("%s: %s: PoE off for %s", c.req.Name, name, off)
+
+		err = sleep.For(ctx, off)
+	}
+
 	if err != nil {
-		// The run was cancelled, but the device must not stay without power.
+		// The run was cancelled or the answer lost, but the device must not stay without power.
 		var cancel context.CancelFunc
 
 		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), restoreTimeout)

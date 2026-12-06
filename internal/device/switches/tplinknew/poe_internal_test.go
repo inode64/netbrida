@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/device/switches"
@@ -96,5 +98,56 @@ func TestPoECycleTurnsThePowerBackOnWhenCancelled(t *testing.T) {
 	err := cli.PoECycle(ctx)
 	if !errors.Is(err, context.Canceled) || !slices.Contains(console.commands(), commandPoEOn) {
 		t.Fatalf("cancelled poe-cycle = %v after %q", err, console.commands())
+	}
+}
+
+// lostAfter is a console whose answer to one command never comes: the command reaches the switch, but the wait
+// for its prompt ends, as when the run is cancelled or the switch is slow.
+type lostAfter struct {
+	*fakeConsole
+
+	command string
+	lost    bool
+}
+
+func (c *lostAfter) Send(text string) error {
+	c.lost = text == c.command
+
+	return c.fakeConsole.Send(text)
+}
+
+func (c *lostAfter) Expect(ctx context.Context, pattern *regexp.Regexp, timeout time.Duration) (string, error) {
+	if c.lost {
+		c.lost = false
+
+		return "", context.DeadlineExceeded
+	}
+
+	return c.fakeConsole.Expect(ctx, pattern, timeout)
+}
+
+// Once the command that turns the power off was sent, the power may be off whatever became of its answer, so it
+// is turned back on; a command the console refused left it on.
+func TestPoECycleTurnsThePowerBackOnWhenTheOffAnswerIsLost(t *testing.T) {
+	t.Parallel()
+
+	console := poeConsole("Enable")
+	cli, _, _ := consoleRequest(t, poeArgs("Gi1/0/5", 1), console)
+	cli.dial = func(context.Context) (line, error) {
+		return &lostAfter{fakeConsole: console, command: commandPoEOff, lost: false}, nil
+	}
+
+	err := cli.PoECycle(t.Context())
+	if !errors.Is(err, context.DeadlineExceeded) || !slices.Contains(console.commands(), commandPoEOn) {
+		t.Fatalf("poe-cycle without the answer to PoE off = %v after %q", err, console.commands())
+	}
+
+	refusing := poeConsole("Enable")
+	refusing.refused[commandPoEOff] = true
+	cli, _, _ = consoleRequest(t, poeArgs("Gi1/0/5", 1), refusing)
+
+	err = cli.PoECycle(t.Context())
+	if !errors.Is(err, switches.ErrUnexpected) || slices.Contains(refusing.commands(), commandPoEOn) {
+		t.Fatalf("poe-cycle refused by the console = %v after %q", err, refusing.commands())
 	}
 }
