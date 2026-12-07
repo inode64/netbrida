@@ -31,6 +31,7 @@ const (
 	mostInterval      = 5 * time.Minute
 	percent           = 100
 	megabit           = 1e6
+	unknownGrowth     = "growth unknown: counters reset or agent uptime wrapped/restarted during sampling"
 )
 
 func errorsSpec(run func(context.Context, *action.Request) error) *action.Spec {
@@ -38,7 +39,8 @@ func errorsSpec(run func(context.Context, *action.Request) error) *action.Spec {
 		"errors, input and output errors and discards, from IF-MIB and EtherLike-MIB. The counters run since "+
 		"the switch started or they were cleared. With interval, the counters are read twice that far apart "+
 		"and only the ports whose errors or discards grew, or whose traffic in either direction reached "+
-		"saturation of their speed, are shown, with the growth and the traffic of the interval.", run)
+		"saturation of their speed, are shown, with the growth and the traffic of the interval. Counter resets "+
+		"and agent restarts make the growth unknown.", run)
 	counters.Params = []action.Param{
 		{
 			Name: "interval", Type: action.String, Required: false,
@@ -113,9 +115,9 @@ func (f *functions) growth(ctx context.Context, req *action.Request) error {
 
 	indexes := portIndexes(list)
 
-	columns := append(errorColumns(), ifHCInOctets, ifHCOutOctets, ifHighSpeed)
+	columns := []string{ifHCInOctets, ifHCOutOctets, ifHighSpeed}
 
-	before, err := get(ctx, client, indexes, columns...)
+	before, err := sampleErrors(ctx, client, indexes, columns...)
 	if err != nil {
 		return err
 	}
@@ -127,7 +129,7 @@ func (f *functions) growth(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	after, err := get(ctx, client, indexes, columns...)
+	after, err := sampleErrors(ctx, client, indexes, columns...)
 	if err != nil {
 		return err
 	}
@@ -136,20 +138,46 @@ func (f *functions) growth(ctx context.Context, req *action.Request) error {
 	return printGrowth(req, list, before, after, wait, saturation)
 }
 
-func printGrowth(req *action.Request, list []port, before, after []table, wait time.Duration, saturation int) error {
+func printGrowth(
+	req *action.Request,
+	list []port,
+	before, after errorSample,
+	wait time.Duration,
+	saturation int,
+) error {
 	var rows [][]string
 
 	grew, saturated := 0, 0
 
 	for _, item := range list {
 		key := strconv.Itoa(item.index)
-		row, grown := errorGrowth(before, after, key)
+
+		reset, _ := after.resetSince(before, key)
+		if reset {
+			req.Printf("%s: %s: %s", req.Name, item.name, unknownGrowth)
+
+			continue
+		}
+
+		row, grown := errorGrowth(before.counters, after.counters, key)
 		row = append([]string{item.name, item.status}, row...)
 
 		// A missing speed is no speed: the traffic shows without its share.
-		speed, _ := strconv.ParseFloat(after[columnSpeed][key].Value, 64) //nolint:errcheck // See above.
-		inbound, inFull := traffic(before[columnIn][key], after[columnIn][key], wait, speed, saturation)
-		outbound, outFull := traffic(before[columnOut][key], after[columnOut][key], wait, speed, saturation)
+		speed, _ := strconv.ParseFloat(after.counters[columnSpeed][key].Value, 64) //nolint:errcheck // See above.
+		inbound, inFull := traffic(
+			before.counters[columnIn][key],
+			after.counters[columnIn][key],
+			wait,
+			speed,
+			saturation,
+		)
+		outbound, outFull := traffic(
+			before.counters[columnOut][key],
+			after.counters[columnOut][key],
+			wait,
+			speed,
+			saturation,
+		)
 
 		if grown {
 			grew++

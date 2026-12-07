@@ -161,8 +161,24 @@ type errorSample struct {
 	counters []table
 }
 
-func sampleErrors(ctx context.Context, client snmpclient.Agent, index int) (errorSample, error) {
-	values, err := get(ctx, client, []int{index}, append(errorColumns(), ifDiscontinuity)...)
+// resetSince checks the agent uptime and the final column, the discontinuity marker of each interface.
+// The second result says whether both markers were available in both samples.
+func (s errorSample) resetSince(before errorSample, key string) (bool, bool) {
+	first := before.counters[len(before.counters)-1][key].Value
+	second := s.counters[len(s.counters)-1][key].Value
+	startUp, startErr := strconv.ParseUint(before.uptime, 10, 64)
+	endUp, endErr := strconv.ParseUint(s.uptime, 10, 64)
+	markers := first != "" && second != ""
+	uptimes := startErr == nil && endErr == nil
+
+	return (markers && first != second) || (uptimes && endUp < startUp), markers && uptimes
+}
+
+func sampleErrors(ctx context.Context, client snmpclient.Agent, indexes []int, extra ...string) (errorSample, error) {
+	columns := append(errorColumns(), extra...)
+	columns = append(columns, ifDiscontinuity)
+
+	values, err := get(ctx, client, indexes, columns...)
 	if err != nil {
 		return errorSample{}, err
 	}
@@ -187,7 +203,7 @@ func (f *functions) diagnoseErrors(
 	selected port,
 	wait time.Duration,
 ) error {
-	before, err := sampleErrors(ctx, client, selected.index)
+	before, err := sampleErrors(ctx, client, []int{selected.index})
 	if err != nil {
 		return err
 	}
@@ -201,7 +217,7 @@ func (f *functions) diagnoseErrors(
 		return err
 	}
 
-	after, err := sampleErrors(ctx, client, selected.index)
+	after, err := sampleErrors(ctx, client, []int{selected.index})
 	if err != nil {
 		return err
 	}
@@ -215,13 +231,9 @@ func printDiagnosticErrors(
 	key string,
 	elapsed, wait time.Duration,
 ) error {
-	discontinuity := len(errorColumns())
-	first, second := before.counters[discontinuity][key].Value, after.counters[discontinuity][key].Value
-	startUp, startErr := strconv.ParseUint(before.uptime, 10, 64)
-
-	endUp, endErr := strconv.ParseUint(after.uptime, 10, 64)
-	if (first != "" && second != "" && first != second) || (startErr == nil && endErr == nil && endUp < startUp) {
-		req.Printf("errors: growth unknown: counters reset or agent uptime wrapped/restarted during sampling")
+	reset, complete := after.resetSince(before, key)
+	if reset {
+		req.Printf("errors: %s", unknownGrowth)
 
 		return nil
 	}
@@ -232,7 +244,7 @@ func printDiagnosticErrors(
 		wait,
 	)
 
-	if first == "" || second == "" || startErr != nil || endErr != nil {
+	if !complete {
 		req.Printf("errors: reset detection incomplete (uptime or discontinuity marker unavailable)")
 	}
 

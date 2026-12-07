@@ -29,6 +29,75 @@ func matchOutput(t *testing.T, output string, want []string) {
 	}
 }
 
+func resetAgent() *snmpfake.Agent {
+	agent := snmpfake.Lines(
+		ifType+".1 6", ifType+".2 6", ifName+`.1 "Gi1"`, ifName+`.2 "Gi2"`,
+		ifOperStatus+".1 1", ifOperStatus+".2 1",
+		ifDiscontinuity+".1 0", ifDiscontinuity+".2 0", sysUpTime+" 10000",
+		fcsErrors+".2 100", ifHCInOctets+".1 1000", ifHCOutOctets+".1 1000", ifHighSpeed+".1 100",
+	)
+	agent.Variables = append(agent.Variables, snmpclient.Variable{
+		OID: strings.TrimPrefix(fcsErrors, ".") + ".1", Type: snmpclient.TagCounter32, Value: "10",
+	})
+
+	return agent
+}
+
+func TestErrorsWithIntervalRejectsResetSamples(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct{ marker, summary string }{
+		{marker: ifDiscontinuity + ".1", summary: "1 of 2 Ethernet ports grew errors or discards, 0 reached"},
+		{marker: sysUpTime, summary: "0 of 2 Ethernet ports grew errors or discards, 0 reached"},
+	} {
+		t.Run(test.marker, func(t *testing.T) {
+			t.Parallel()
+
+			agent := resetAgent()
+			args := action.NewArgs()
+			args.Set("interval", "10s")
+
+			output, err := runWith(t, agent, testCommunity, "errors", args,
+				func(context.Context, time.Duration) error {
+					agent.Set(test.marker, "1")
+					agent.Set(fcsErrors+".1", "5")
+					agent.Set(fcsErrors+".2", "104")
+					agent.Set(ifHCInOctets+".1", "125001000")
+
+					return nil
+				})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if !strings.Contains(output, "Gi1: growth unknown") || !strings.Contains(output, test.summary) {
+				t.Fatalf("reset sample reported as growth or saturation:\n%s", output)
+			}
+		})
+	}
+}
+
+func TestErrorsWithIntervalKeepsValidCounterWraps(t *testing.T) {
+	t.Parallel()
+
+	agent := resetAgent()
+	agent.Set(fcsErrors+".1", "4294967290")
+
+	args := action.NewArgs()
+	args.Set("interval", "10s")
+
+	output, err := runWith(t, agent, testCommunity, "errors", args,
+		func(context.Context, time.Duration) error {
+			agent.Set(sysUpTime, "11000")
+			agent.Set(fcsErrors+".1", "5")
+
+			return nil
+		})
+	if err != nil || !strings.Contains(output, "+11") || strings.Contains(output, "growth unknown") {
+		t.Fatalf("valid counter wrap = %v:\n%s", err, output)
+	}
+}
+
 func TestErrorsWithIntervalShowsOnlyThePortsThatGrow(t *testing.T) {
 	t.Parallel()
 
