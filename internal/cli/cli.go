@@ -40,14 +40,14 @@ const (
 )
 
 const usageText = `Usage:
-  netbrida [-c FILE] devices [--type TYPE] [--tag TAG]...
+  netbrida [-c FILE] devices [--type TYPE] [--tag TAG]... [--client NAME]
                                              list the configured devices
   netbrida [-c FILE] functions [TYPE]        list the functions and their parameters
   netbrida [-c FILE] DEVICE FUNCTION [--PARAM VALUE]...
                                              run a function on a device
   netbrida [-c FILE] net FUNCTION [--PARAM VALUE]...
                                              run a function on the network
-  netbrida [-c FILE] mcp                     serve the functions over MCP on stdin and stdout
+  netbrida [-c FILE] mcp [--client NAME]     serve the functions over MCP on stdin and stdout
   netbrida completion bash|zsh|fish          print the shell completion script
   netbrida -version                          print the build identity
 
@@ -149,16 +149,27 @@ func (c *command) run(ctx context.Context, flags *flag.FlagSet) error {
 	case commandDevices:
 		return devices(cfg, c.args[1:], c.streams)
 	case commandMCP:
-		if len(c.args) > 1 {
-			return fmt.Errorf("%w: mcp takes no arguments", ErrUsage)
-		}
-
-		return mcpserver.Serve(ctx, cfg, c.catalog, buildinfo.Line())
+		return c.serve(ctx, cfg)
 	case commandNet:
 		return c.invoke(ctx, cfg, "", c.args[1:])
 	default:
 		return c.invoke(ctx, cfg, c.args[0], c.args[1:])
 	}
+}
+
+// serve runs the MCP server, for the client --client names if it does.
+func (c *command) serve(ctx context.Context, cfg *config.Config) error {
+	args, err := parseArgs(mcpParams(), c.args[1:], c.streams.Stdin)
+	if err != nil {
+		return err
+	}
+
+	err = selectClient(cfg, args)
+	if err != nil {
+		return err
+	}
+
+	return mcpserver.Serve(ctx, cfg, c.catalog, buildinfo.Line())
 }
 
 func (c *command) load() (*config.Config, error) {
@@ -353,11 +364,38 @@ func readMissingLines(params []action.Param, args action.Args, stdin io.Reader) 
 	return nil
 }
 
+// clientParam names a client of the configuration, whose access level and call log apply instead.
+func clientParam() action.Param {
+	return action.Param{
+		Name: "client", Description: "The MCP client of the configuration whose access level applies.",
+		Type: action.String, Required: false,
+	}
+}
+
+// mcpParams are the parameters of the mcp command.
+func mcpParams() []action.Param { return []action.Param{clientParam()} }
+
+// selectClient selects the client --client names, if any.
+func selectClient(cfg *config.Config, args action.Args) error {
+	name := args.String("client")
+	if name == "" {
+		return nil
+	}
+
+	err := cfg.Select(name)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrUsage, err)
+	}
+
+	return nil
+}
+
 // deviceFilters are the parameters of the devices command.
 func deviceFilters() []action.Param {
 	return []action.Param{
 		{Name: "type", Description: "Only devices of this type.", Type: action.String, Required: false},
 		{Name: "tag", Description: "Only devices with every one of these tags.", Type: action.Lines, Required: false},
+		clientParam(),
 	}
 }
 
@@ -370,6 +408,11 @@ func devices(cfg *config.Config, words []string, streams IO) error {
 	kind := config.Kind(args.String("type"))
 	if kind != "" && !slices.Contains(config.Kinds(), kind) {
 		return fmt.Errorf("%w: type %q is not one of %v", ErrUsage, kind, config.Kinds())
+	}
+
+	err = selectClient(cfg, args)
+	if err != nil {
+		return err
 	}
 
 	table := tabwriter.NewWriter(streams.Stdout, 0, 0, 2, ' ', 0) //nolint:mnd // Two spaces between columns.

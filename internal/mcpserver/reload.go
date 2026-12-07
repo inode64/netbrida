@@ -71,6 +71,15 @@ func (t *toolset) reload() {
 		return
 	}
 
+	// A file that loads without the client revokes it: Select leaves it no access. The note goes to the log
+	// in use, which may be the client's own.
+	if t.client != "" {
+		err = cfg.Select(t.client)
+		if err != nil {
+			t.record("reload", "", nil, "", fmt.Errorf("%s: %w; no access is left", path, err), started)
+		}
+	}
+
 	t.install(cfg)
 	t.record("reload", "", nil, fmt.Sprintf("%s: %d devices", path, len(cfg.Devices)), nil, started)
 }

@@ -28,6 +28,9 @@ const (
 	writeDevice = "sw-write"
 	showName    = "show"
 	showTool    = "switch_show"
+	listTool    = "list_devices"
+	hidden      = "sw-hidden"
+	failure     = "error"
 )
 
 func testCatalog(t *testing.T) *action.Catalog {
@@ -179,7 +182,7 @@ func TestToolsFollowAccessLevels(t *testing.T) {
 
 	// reboot needs admin, which no device grants; save is fam-b only and sw-read grants only read.
 	want := map[string][]string{
-		"list_devices": nil, showTool: {readDevice, writeDevice}, "network_sweep": nil,
+		listTool: nil, showTool: {readDevice, writeDevice}, "network_sweep": nil,
 		"switch_led": {readDevice, writeDevice},
 	}
 	if len(devices) != len(want) {
@@ -227,7 +230,7 @@ func TestCallsCheckDevicesAndArguments(t *testing.T) {
 	}
 
 	for _, args := range []map[string]any{
-		{deviceKey: "sw-hidden", textParam: "hi"},
+		{deviceKey: hidden, textParam: "hi"},
 		{deviceKey: readDevice},
 		{deviceKey: readDevice, textParam: "hi", "other": 1},
 		{textParam: "hi"},
@@ -243,8 +246,8 @@ func TestCallsCheckDevicesAndArguments(t *testing.T) {
 		t.Fatalf("network_sweep = %q, error %v", text, isError)
 	}
 
-	text, _ = call(t, session, "list_devices", nil)
-	if strings.Contains(text, "sw-hidden") || !strings.Contains(text, "sw-write: switch, family fam-a") ||
+	text, _ = call(t, session, listTool, nil)
+	if strings.Contains(text, hidden) || !strings.Contains(text, "sw-write: switch, family fam-a") ||
 		!strings.Contains(text, "network (no device): access read") {
 		t.Fatalf("list_devices = %q", text)
 	}

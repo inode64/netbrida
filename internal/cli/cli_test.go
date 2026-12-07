@@ -15,7 +15,10 @@ import (
 	"github.com/inode64/netbrida/internal/cli"
 )
 
-const functionsCommand = "functions"
+const (
+	functionsCommand = "functions"
+	mcpCommand       = "mcp"
+)
 
 func run(t *testing.T, stdin string, args ...string) (string, string, error) {
 	t.Helper()
@@ -210,5 +213,37 @@ func TestRequiredListsComeFromStandardInput(t *testing.T) {
 	_, _, err = run(t, "9|Uplink\n", "-c", path, "sw1", "ports")
 	if err == nil || errors.Is(err, action.ErrArguments) || errors.Is(err, cli.ErrUsage) {
 		t.Fatalf("ports with descriptions error = %v; want a login failure", err)
+	}
+}
+
+func TestClientOfTheConfiguration(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "netbrida.yaml")
+	text := "global:\n  user: admin\n  password: Secret123\n  mcp:\n    access: read\n" +
+		"clients:\n  helpdesk:\n    access: admin\n" +
+		"devices:\n  sw1:\n    address: 192.0.2.1\n    type: switch\n    family: dlink-dgs1210\n"
+
+	err := os.WriteFile(path, []byte(text), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	output, _, err := run(t, "", "-c", path, "devices", "--client", "helpdesk")
+	if err != nil || !strings.Contains(output, "admin") || strings.Contains(output, "read") {
+		t.Fatalf("devices --client helpdesk = %q, %v; want admin", output, err)
+	}
+
+	// The MCP server does not start for a client the file does not have, or with other words.
+	for _, args := range [][]string{
+		{"devices", "--client", "nobody"},
+		{mcpCommand, "--client", "nobody"},
+		{mcpCommand, "extra"},
+		{mcpCommand, "--bogus", "1"},
+	} {
+		stdout, _, err := run(t, "", append([]string{"-c", path}, args...)...)
+		if !errors.Is(err, cli.ErrUsage) || stdout != "" {
+			t.Errorf("Run(%q) = %q, %v; want ErrUsage and nothing", args, stdout, err)
+		}
 	}
 }

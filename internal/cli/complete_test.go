@@ -17,7 +17,8 @@ func completionConfig(t *testing.T) string {
 	text := "global:\n  user: admin\n  password: Secret123\ndevices:\n" +
 		"  sw-tp:\n    address: 192.0.2.1\n    type: switch\n    family: tplink-new\n    tags: [core, rack-1]\n" +
 		"  sw-dl:\n    address: 192.0.2.2\n    type: switch\n    family: dlink-dgs1210\n" +
-		"  ups1:\n    address: 192.0.2.3\n    type: ups\n    family: apc-nmc\n    tags: [rack-1]\n"
+		"  ups1:\n    address: 192.0.2.3\n    type: ups\n    family: apc-nmc\n    tags: [rack-1]\n" +
+		"clients:\n  helpdesk: {access: read}\n  auditor: {}\n"
 
 	err := os.WriteFile(path, []byte(text), 0o600)
 	if err != nil {
@@ -41,6 +42,8 @@ func TestCompletionOffersWhatTheConfigurationAndCatalogHold(t *testing.T) {
 		"net inventory --tag ":  "core\nrack-1\n",
 		"net locate --devices ": "sw-dl\nsw-tp\nups1\n",
 		"devices --type u":      "ups\n",
+		"mcp --":                "--client\n",
+		"mcp --client ":         "auditor\nhelpdesk\n",
 		"completion ":           "bash\nfish\nzsh\n",
 		"net clock --json ":     "--devices\n--tag\n--type\n--parallel\n--max-drift\n",
 		"nobody ":               "",

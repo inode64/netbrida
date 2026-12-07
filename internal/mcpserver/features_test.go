@@ -47,13 +47,28 @@ func writeFile(t *testing.T, path, text string) {
 func serveFile(t *testing.T, extra string) (*mcp.ClientSession, string) {
 	t.Helper()
 
+	return serveFileAs(t, extra, "")
+}
+
+// serveFileAs is serveFile for the client of the configuration called client, if not empty; DIR in extra
+// stands for the directory.
+func serveFileAs(t *testing.T, extra, client string) (*mcp.ClientSession, string) {
+	t.Helper()
+
 	dir := t.TempDir()
 	path := filepath.Join(dir, "netbrida.yaml")
-	writeFile(t, path, fileConfig(dir, extra))
+	writeFile(t, path, fileConfig(dir, strings.ReplaceAll(extra, "DIR", dir)))
 
 	cfg, err := config.Load(path)
 	if err != nil {
 		t.Fatal(err)
+	}
+
+	if client != "" {
+		err = cfg.Select(client)
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
@@ -270,7 +285,12 @@ func TestLANProblemNamesTheAudits(t *testing.T) {
 func logLines(t *testing.T, dir string) []map[string]any {
 	t.Helper()
 
-	path := filepath.Join(dir, "calls.log")
+	return logFile(t, filepath.Join(dir, "calls.log"))
+}
+
+// logFile reads the call log at path.
+func logFile(t *testing.T, path string) []map[string]any {
+	t.Helper()
 
 	info, err := os.Stat(path)
 	if err != nil || info.Mode().Perm() != 0o600 {
@@ -306,8 +326,8 @@ func TestCallLogHidesSecrets(t *testing.T) {
 	// show echoes its text without reading the password: only the log knows to hide it.
 	call(t, session, showTool, map[string]any{deviceKey: readDevice, textParam: fixturePassword + " " +
 		fixtureCommunity})
-	call(t, session, "list_devices", nil)
-	call(t, session, showTool, map[string]any{deviceKey: "sw-hidden", textParam: "x"})
+	call(t, session, listTool, nil)
+	call(t, session, showTool, map[string]any{deviceKey: hidden, textParam: "x"})
 
 	data, err := os.ReadFile(filepath.Join(dir, "calls.log")) //nolint:gosec // The test's own directory.
 	if err != nil || strings.Contains(string(data), fixturePassword) ||
@@ -327,7 +347,7 @@ func TestCallLogHidesSecrets(t *testing.T) {
 	}
 
 	refusal, isText := lines[2]["error"].(string)
-	if lines[1]["tool"] != "list_devices" || lines[2]["result"] != "error" || !isText ||
+	if lines[1]["tool"] != listTool || lines[2]["result"] != failure || !isText ||
 		!strings.Contains(refusal, "no switch device called") {
 		t.Fatalf("list_devices and refused lines = %v, %v", lines[1], lines[2])
 	}
@@ -339,13 +359,13 @@ func TestConfigurationChangesWithoutANewSession(t *testing.T) {
 	session, dir := serveFile(t, "")
 	path := filepath.Join(dir, "netbrida.yaml")
 
-	if text, _ := call(t, session, "list_devices", nil); strings.Contains(text, "sw-new") {
+	if text, _ := call(t, session, listTool, nil); strings.Contains(text, "sw-new") {
 		t.Fatalf("list_devices before the change:\n%s", text)
 	}
 
 	writeFile(t, path, fileConfig(dir, "  sw-new:\n    address: 192.0.2.9\n    type: switch\n    family: fam-a\n"))
 
-	if text, _ := call(t, session, "list_devices", nil); !strings.Contains(text, "sw-new: switch, family fam-a") {
+	if text, _ := call(t, session, listTool, nil); !strings.Contains(text, "sw-new: switch, family fam-a") {
 		t.Fatalf("list_devices after adding sw-new:\n%s", text)
 	}
 
@@ -360,7 +380,7 @@ func TestConfigurationChangesWithoutANewSession(t *testing.T) {
 	// A file saved half way leaves the configuration in use.
 	writeFile(t, path, "devices:\n  sw-new: {address: 192.0.2.9, type: router}\n")
 
-	if text, _ := call(t, session, "list_devices", nil); !strings.Contains(text, "sw-new: switch") {
+	if text, _ := call(t, session, listTool, nil); !strings.Contains(text, "sw-new: switch") {
 		t.Fatalf("list_devices after a broken file:\n%s", text)
 	}
 
@@ -377,7 +397,70 @@ func TestConfigurationChangesWithoutANewSession(t *testing.T) {
 		}
 	}
 
-	if !slices.Equal(reloads, []string{"ok", "error"}) {
+	if !slices.Equal(reloads, []string{"ok", failure}) {
 		t.Fatalf("reloads logged = %q", reloads)
+	}
+}
+
+// toolNames lists the tools the server offers.
+func toolNames(t *testing.T, session *mcp.ClientSession) []string {
+	t.Helper()
+
+	tools, err := session.ListTools(t.Context(), new(mcp.ListToolsParams))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	names := make([]string, 0, len(tools.Tools))
+	for _, tool := range tools.Tools {
+		names = append(names, tool.Name)
+	}
+
+	slices.Sort(names)
+
+	return names
+}
+
+func TestClientHasItsLevelAndLogUntilItIsRemoved(t *testing.T) {
+	t.Parallel()
+
+	const client = "helpdesk"
+
+	session, dir := serveFileAs(t, "clients:\n  "+client+":\n    access: admin\n    log: DIR/"+client+".log\n", client)
+	path := filepath.Join(dir, "netbrida.yaml")
+
+	// admin everywhere: reboot is offered, and sw-hidden, which the file hides, can be used.
+	if names := toolNames(t, session); !slices.Contains(names, "switch_reboot") {
+		t.Fatalf("tools of an admin client = %q", names)
+	}
+
+	if text, failed := call(t, session, showTool, map[string]any{deviceKey: hidden, textParam: "x"}); failed {
+		t.Fatalf("show on sw-hidden: %s", text)
+	}
+
+	// The same file without the client: the next request finds nothing left to use.
+	writeFile(t, path, fileConfig(dir, ""))
+
+	if names := toolNames(t, session); !slices.Equal(names, []string{listTool}) {
+		t.Fatalf("tools after removing the client = %q", names)
+	}
+
+	params := new(mcp.CallToolParams)
+	params.Name, params.Arguments = showTool, map[string]any{deviceKey: readDevice, textParam: "x"}
+
+	_, err := session.CallTool(t.Context(), params)
+	if err == nil {
+		t.Fatal("show after removing the client succeeded")
+	}
+
+	lines := logFile(t, filepath.Join(dir, client+".log"))
+	if len(lines) != 2 || lines[0]["client"] != client || lines[0]["tool"] != showTool ||
+		lines[1]["tool"] != "reload" || lines[1]["result"] != failure {
+		t.Fatalf("client log = %v", lines)
+	}
+
+	refusal, isText := lines[1]["error"].(string)
+	if !isText || !strings.Contains(refusal, "no client called") {
+		t.Fatalf("revocation logged as %v", lines[1])
 	}
 }

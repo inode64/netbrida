@@ -141,7 +141,9 @@ func (c *command) candidates(cfg *config.Config, before []string) []string {
 		return onlyFirst(before, append(kindNames(), string(config.KindNetwork)))
 	case commandDevices:
 		return parameters(cfg, deviceFilters(), before[1:])
-	case commandHelp, commandMCP, commandVersion:
+	case commandMCP:
+		return parameters(cfg, mcpParams(), before[1:])
+	case commandHelp, commandVersion:
 		return nil
 	case commandNet:
 		return c.functionWords(cfg, config.KindNetwork, "", before[1:])
@@ -207,6 +209,12 @@ func values(cfg *config.Config, name string) []string {
 		return kindNames()
 	case "devices", "device":
 		return deviceNames(cfg)
+	case "client":
+		if cfg == nil {
+			return nil
+		}
+
+		return slices.Sorted(maps.Keys(cfg.Clients))
 	case "tag":
 		if cfg == nil {
 			return nil

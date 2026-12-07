@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
@@ -74,6 +75,16 @@ type GlobalMCP struct {
 
 	// Log is an absolute path where the MCP server appends one line per call, with secrets hidden; empty
 	// records nothing.
+	Log string `yaml:"log"`
+}
+
+// Client is an MCP client that the server is started for by name, as the forced command of the SSH key
+// of one person: netbrida itself cannot tell who connects.
+type Client struct {
+	// Access is the level of the client on every device and on the network, in place of the global and
+	// device levels; nil keeps those.
+	Access *Level `yaml:"access"`
+	// Log is an absolute path for the call log of the client; empty uses global.mcp.log.
 	Log string `yaml:"log"`
 }
 
@@ -245,9 +256,14 @@ func (d *Device) Tagged(tags []string) bool {
 // Config is a loaded configuration file.
 type Config struct {
 	Devices map[string]*Device `yaml:"devices"`
+	// Clients are the MCP clients that Select chooses from.
+	Clients map[string]*Client `yaml:"clients"`
+	// client is the selected client, named clientName; nil serves every client the levels of the file.
+	client *Client
 	// Path is the file the configuration was read from, which password changes rewrite.
-	Path   string `yaml:"-"`
-	Global Global `yaml:"global"`
+	Path       string `yaml:"-"`
+	clientName string
+	Global     Global `yaml:"global"`
 }
 
 // Load reads and validates the configuration at path, which must not be readable by group or others.
@@ -343,8 +359,45 @@ func (c *Config) Password(device *Device) (string, error) {
 	return secretValue(c.Global.Credentials.Password, c.Global.Credentials.PasswordFile)
 }
 
-// Access is the MCP level of device, else the global one; none when neither sets it.
+// Select serves the configuration to the client called name. An unknown name is an error and leaves the
+// configuration with no access at all, so that a server which reloads a file without its client stops
+// serving it at once instead of keeping the levels it had.
+func (c *Config) Select(name string) error {
+	c.clientName = name
+
+	client, found := c.Clients[name]
+	if found {
+		c.client = client
+
+		return nil
+	}
+
+	none := LevelNone
+	c.client = &Client{Access: &none, Log: ""}
+
+	return fmt.Errorf("%w: no client called %q", ErrInvalid, name)
+}
+
+// ClientName is the name given to Select, empty when none was.
+func (c *Config) ClientName() string { return c.clientName }
+
+// CallLog is the file of the MCP call log: the one of the selected client, else global.mcp.log; empty
+// records nothing.
+func (c *Config) CallLog() string {
+	if c.client != nil && c.client.Log != "" {
+		return c.client.Log
+	}
+
+	return c.Global.MCP.Log
+}
+
+// Access is the MCP level of the selected client, else of device, else the global one; none when none of
+// them sets it.
 func (c *Config) Access(device *Device) Level {
+	if c.client != nil && c.client.Access != nil {
+		return *c.client.Access
+	}
+
 	if device != nil && device.MCP.Access != nil {
 		return *device.MCP.Access
 	}
@@ -412,6 +465,34 @@ func (c *Config) validate() error {
 			return fmt.Errorf("global: %w: lan uplink %q port %q is not a port of a configured switch", ErrInvalid,
 				uplink.Switch, uplink.Port)
 		}
+	}
+
+	return c.validateClients()
+}
+
+func (c *Config) validateClients() error {
+	for _, name := range slices.Sorted(maps.Keys(c.Clients)) {
+		err := validateClient(name, c.Clients[name])
+		if err != nil {
+			return fmt.Errorf("client %s: %w", name, err)
+		}
+	}
+
+	return nil
+}
+
+func validateClient(name string, client *Client) error {
+	if !deviceName.MatchString(name) {
+		return fmt.Errorf("%w: names use lowercase letters, digits, dots, dashes and underscores", ErrInvalid)
+	}
+
+	// A name with nothing after it would grant nothing different, which is not what it reads as.
+	if client == nil {
+		return fmt.Errorf("%w: empty definition", ErrInvalid)
+	}
+
+	if client.Log != "" && !filepath.IsAbs(client.Log) {
+		return fmt.Errorf("%w: log %q is not an absolute path", ErrInvalid, client.Log)
 	}
 
 	return nil

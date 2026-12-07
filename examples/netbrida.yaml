@@ -49,6 +49,16 @@ global:
       - switch: core-switch
         port: '24'
 
+# MCP clients that "netbrida mcp --client NAME" serves, such as the forced command of the SSH key of one
+# person on this host:
+#   restrict,command="/usr/bin/netbrida mcp --client helpdesk" ssh-ed25519 AAAA… helpdesk
+# access, when set, is their level on every device and on the network functions, in place of the global
+# and device levels; log, when set, replaces global.mcp.log.
+clients:
+  helpdesk:
+    access: write
+    log: /var/log/netbrida/mcp-helpdesk.log
+
 devices:
   core-switch:
     address: 192.0.2.1

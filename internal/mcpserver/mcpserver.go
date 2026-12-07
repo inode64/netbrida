@@ -88,8 +88,8 @@ func NewServer(cfg *config.Config, catalog *action.Catalog, version string) *mcp
 	server := mcp.NewServer(implementation, options)
 	tools := &toolset{
 		config: atomic.Pointer[config.Config]{}, secrets: atomic.Pointer[secret.Masker]{}, catalog: catalog,
-		server: server, tools: nil, resources: nil, log: callLog{mu: sync.Mutex{}}, stamp: stampOf(cfg.Path),
-		heartbeat: heartbeat, mu: sync.Mutex{},
+		server: server, client: cfg.ClientName(), tools: nil, resources: nil, log: callLog{mu: sync.Mutex{}},
+		stamp: stampOf(cfg.Path), heartbeat: heartbeat, mu: sync.Mutex{},
 	}
 
 	server.AddTool(tool("list_devices", "List the devices you may use: type, family, address, description, "+
@@ -110,6 +110,8 @@ type toolset struct {
 	secrets atomic.Pointer[secret.Masker]
 	catalog *action.Catalog
 	server  *mcp.Server
+	// client is the client the server was started for, which each reload selects again; empty for none.
+	client string
 	// tools and resources are the names registered for the configuration in use.
 	tools, resources []string
 	log              callLog

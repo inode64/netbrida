@@ -17,8 +17,8 @@ import (
 // logOutput is how much of the output of a call the log keeps: enough to see what it answered, not a walk.
 const logOutput = 4 << 10
 
-// callLog appends one JSON line per call to the file global.mcp.log names. The server runs by SSH on the
-// host that reaches the devices, so the log stays there, owner-only.
+// callLog appends one JSON line per call to the file of the client, else of global.mcp.log. The server
+// runs by SSH on the host that reaches the devices, so the log stays there, owner-only.
 type callLog struct {
 	mu sync.Mutex
 }
@@ -26,6 +26,7 @@ type callLog struct {
 // entry is one line of the call log.
 type entry struct {
 	Time      string  `json:"time"`
+	Client    string  `json:"client,omitempty"`
 	Tool      string  `json:"tool"`
 	Device    string  `json:"device,omitempty"`
 	Arguments any     `json:"arguments,omitempty"`
@@ -67,7 +68,7 @@ func secretsOf(cfg *config.Config) *secret.Masker {
 // record logs a call when the configuration names a log. A log that cannot be written does not fail the
 // call: the server says so on its standard error, which MCP clients keep in their own log.
 func (t *toolset) record(tool, device string, arguments json.RawMessage, output string, err error, started time.Time) {
-	path := t.cfg().Global.MCP.Log
+	path := t.cfg().CallLog()
 	if path == "" {
 		return
 	}
@@ -76,8 +77,8 @@ func (t *toolset) record(tool, device string, arguments json.RawMessage, output 
 	// the arguments too, which are the client's own, before JSON escapes any of them.
 	secrets := t.secrets.Load()
 	line := entry{
-		Time: started.Format(time.RFC3339), Tool: tool, Device: device, Arguments: nil, Result: "ok", Error: "",
-		Output: secrets.Mask(output[:min(len(output), logOutput)]), Bytes: len(output),
+		Time: started.Format(time.RFC3339), Client: t.cfg().ClientName(), Tool: tool, Device: device, Arguments: nil,
+		Result: "ok", Error: "", Output: secrets.Mask(output[:min(len(output), logOutput)]), Bytes: len(output),
 		Seconds: time.Since(started).Round(time.Millisecond).Seconds(),
 	}
 

@@ -65,6 +65,10 @@ devices:
     tags: [core, rack-1]
     mcp:
       access: write
+clients:
+  helpdesk:
+    access: admin
+    log: /var/log/netbrida/mcp-helpdesk.log
 ```
 
 - **`global`** contiene el `user` y la `password` (o `password_file`) por defecto, el `access` MCP
@@ -84,12 +88,17 @@ devices:
   algoritmos `ssh` para las consolas que los necesitan. Las impresoras y los NAS se leen por SNMP con la
   comunidad; una impresora Sharp o un NAS QNAP cuya entrada tiene `password` o `password_file` propios se
   lee en su lugar por su web. La contraseña global, pensada para los demás tipos, nunca se prueba en su web.
+- **`clients`** nombra los clientes MCP que sirve `mcp --client NOMBRE`, como la clave SSH de una
+  persona: su `access`, si lo tiene, es el nivel del cliente en todos los equipos y en las funciones de
+  red, en lugar del global y del de cada equipo, y su `log`, si lo tiene, sustituye al registro de
+  llamadas global. Ver [Servidor MCP](#servidor-mcp).
 - **Niveles de acceso**: `none`, `read`, `backup`, `write` y `admin`, en ese orden, y cada uno incluye
   los anteriores. `backup` añade las funciones que copian configuraciones y ficheros del equipo al
   directorio de copias (`backup` y el `download` de las tarjetas de SAI) y el resource `backup://`:
   esas copias guardan contraseñas y claves que `read` nunca muestra. Un equipo sin `mcp.access` hereda
   el global; sin ninguno de los dos, los clientes MCP no lo ven. Las funciones de red usan el nivel
-  global. La línea de órdenes trabaja siempre con `admin`.
+  global. Un cliente seleccionado con su propio `access` tiene ese nivel en todo. La línea de órdenes
+  trabaja siempre con `admin`.
 
 La configuración y cada fichero de contraseña o comunidad deben tener modo `0600` o `0400`; si no,
 netbrida se niega a leerlos.
@@ -179,6 +188,19 @@ los equipos, directamente o por SSH:
 claude mcp add netbrida -- ssh root@gateway.example.net netbrida mcp
 ```
 
+netbrida no sabe quién se conecta: los niveles son los de la configuración. Para dar otros a una
+persona, se añade en `clients` y su clave SSH del servidor lleva una orden forzada que la nombra:
+
+```text
+restrict,command="/usr/bin/netbrida mcp --client helpdesk" ssh-ed25519 AAAA… helpdesk
+```
+
+La orden que envía su cliente MCP se sustituye, así que su entrada sigue siendo `ssh … netbrida mcp`.
+`restrict` quita la shell, la terminal y los reenvíos: sin él y sin `command`, la clave abre una shell,
+donde la línea de órdenes trabaja con `admin` y se pueden leer los ficheros de contraseñas.
+`devices --client NOMBRE` muestra los niveles que recibe un cliente. Un cliente que se quita del
+fichero pierde todas las herramientas en su siguiente petición.
+
 El servidor ofrece `list_devices` y una herramienta por función, con el nombre `<tipo>_<función>`
 (por ejemplo `switch_backup` o `network_snmp_sweep`). Cada herramienta enumera solo los equipos cuyo
 nivel de acceso alcanza el de la función, y las funciones que ningún equipo permite no se ofrecen.
@@ -213,11 +235,11 @@ que las alimentan) y `lan_problem` (opcional, la interfaz de este servidor: bucl
 direcciones usadas dos veces, con `loop-audit`, `arp-audit`, `arp-watch` y los puertos que señalan) son
 procedimientos cortos de solo lectura que nombran las herramientas a llamar en orden.
 
-Con `global.mcp.log` apuntando a una ruta absoluta, el servidor añade a ese fichero una línea JSON por
-llamada, en el host donde corre: hora, herramienta, equipo, argumentos, resultado o error, los primeros
-4 KiB de la salida, su tamaño y la duración. Todas las contraseñas configuradas y la comunidad se ocultan
-en todos ellos, también en los argumentos, que las ejecuciones no enmascaran. El fichero se crea con
-modo `0600`. También se registran las recargas.
+Con `global.mcp.log` apuntando a una ruta absoluta, o el `log` del cliente, el servidor añade a ese
+fichero una línea JSON por llamada, en el host donde corre: hora, cliente, herramienta, equipo,
+argumentos, resultado o error, los primeros 4 KiB de la salida, su tamaño y la duración. Todas las
+contraseñas configuradas y la comunidad se ocultan en todos ellos, también en los argumentos, que las
+ejecuciones no enmascaran. El fichero se crea con modo `0600`. También se registran las recargas.
 
 El servidor vuelve a leer el fichero de configuración antes de una petición cuando ha cambiado, así que
 un equipo añadido se ofrece sin abrir otra sesión: las listas de herramientas y resources lo siguen, y

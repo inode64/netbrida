@@ -65,6 +65,10 @@ devices:
     tags: [core, rack-1]
     mcp:
       access: write
+clients:
+  helpdesk:
+    access: admin
+    log: /var/log/netbrida/mcp-helpdesk.log
 ```
 
 - **`global`** holds the default `user` and `password` (or `password_file`), the default MCP
@@ -85,12 +89,17 @@ devices:
   printer or a QNAP NAS whose entry has a `password` or `password_file` of its own is read through its web
   instead. The global password, meant for
   the other types, is never tried on their web.
+- **`clients`** names the MCP clients that `mcp --client NAME` serves, such as the SSH key of one
+  person: its `access`, when set, is the level of the client on every device and on the network
+  functions, in place of the global and device levels, and its `log`, when set, replaces the global call
+  log. See [MCP server](#mcp-server).
 - **Access levels** are `none`, `read`, `backup`, `write` and `admin`, in that order, each including
   the ones before it. `backup` adds the functions that copy configurations and files of the device
   into the backups directory (`backup` and the `download` of UPS cards) and the `backup://` resource:
   those copies hold passwords and keys that `read` never shows. A device without `mcp.access` inherits
   the global one; without either, MCP clients cannot see it. Network functions use the global level.
-  The command line always runs with `admin`.
+  A selected client with its own `access` has that level everywhere instead. The command line always
+  runs with `admin`.
 
 The configuration and every password or community file must be mode `0600` or `0400`; netbrida
 refuses to read them otherwise.
@@ -177,6 +186,18 @@ devices, directly or through SSH:
 claude mcp add netbrida -- ssh root@gateway.example.net netbrida mcp
 ```
 
+netbrida cannot tell who connects: the levels are those of the configuration. To give one person other
+levels, add them under `clients` and give their SSH key on the host a forced command that names them:
+
+```text
+restrict,command="/usr/bin/netbrida mcp --client helpdesk" ssh-ed25519 AAAA… helpdesk
+```
+
+The command their MCP client sends is replaced, so its entry stays `ssh … netbrida mcp`. `restrict`
+takes away the shell, the terminal and forwarding: without it and `command`, the key opens a shell,
+where the command line runs with `admin` and the password files can be read. `devices --client NAME`
+shows the levels a client gets. A client removed from the file loses every tool at its next request.
+
 The server offers `list_devices` and one tool per function, named `<type>_<function>` (for example
 `switch_backup` or `network_snmp_sweep`). Each tool lists only the devices whose access level
 reaches the function's level, and functions no device allows are not offered at all. Tool
@@ -210,10 +231,11 @@ ports that feed them) and `lan_problem` (optionally the interface of this host: 
 addresses used twice, with `loop-audit`, `arp-audit`, `arp-watch` and the ports they name) are short
 read-only procedures that name the tools to call in order.
 
-With `global.mcp.log` set to an absolute path, the server appends one JSON line per call to that file,
-on the host it runs on: time, tool, device, arguments, result or error, the first 4 KiB of the output,
-its size and the duration. Every configured password and the community are hidden in all of them, also
-in the arguments, which runs do not mask. The file is created with mode `0600`. Reloads are logged too.
+With `global.mcp.log` set to an absolute path, or the `log` of the client, the server appends one JSON
+line per call to that file, on the host it runs on: time, client, tool, device, arguments, result or
+error, the first 4 KiB of the output, its size and the duration. Every configured password and the
+community are hidden in all of them, also in the arguments, which runs do not mask. The file is created
+with mode `0600`. Reloads are logged too.
 
 The server reads the configuration file again before a request when the file changed, so a device added
 to it is offered without a new session: the lists of tools and resources follow, and the client is told

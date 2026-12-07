@@ -28,7 +28,7 @@ func TestExecutableStdio(t *testing.T) {
 
 	checkDiagnosticTool(ctx, t, session)
 
-	text, failed := call(t, session, "list_devices", map[string]any{})
+	text, failed := call(t, session, listTool, map[string]any{})
 	if failed || !strings.Contains(text, "lab-switch") {
 		t.Fatalf("list_devices: %s, error=%t", text, failed)
 	}

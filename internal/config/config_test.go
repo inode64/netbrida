@@ -96,6 +96,75 @@ func TestLoadResolvesCredentialsAndAccess(t *testing.T) {
 	}
 }
 
+const (
+	clientsText = "global:\n  user: admin\n  mcp: {access: read, log: " + globalLog + "}\n" +
+		"clients:\n  helpdesk: {access: admin, log: /var/log/helpdesk.log}\n  auditor: {}\n" +
+		"devices:\n  sw-core: {address: 192.0.2.10, type: switch, mcp: {access: write}}\n" +
+		"  sw-hidden: {address: 192.0.2.11, type: switch, mcp: {access: none}}\n"
+	globalLog = "/var/log/calls.log"
+)
+
+// clientLevels are the levels of sw-core, sw-hidden and the network in the configuration of clientsText.
+func clientLevels(t *testing.T, cfg *config.Config) string {
+	t.Helper()
+
+	var levels []config.Level
+
+	for _, name := range []string{"sw-core", "sw-hidden"} {
+		device, err := cfg.Device(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		levels = append(levels, cfg.Access(device))
+	}
+
+	return fmt.Sprint(append(levels, cfg.Access(nil)))
+}
+
+func TestClientReplacesTheLevelsAndTheLog(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		client, log, levels string
+	}{
+		{"", globalLog, "[write none read]"},
+		{"helpdesk", "/var/log/helpdesk.log", "[admin admin admin]"},
+		// A client without its own level or log keeps those of the file.
+		{"auditor", globalLog, "[write none read]"},
+	} {
+		cfg, err := config.Parse([]byte(clientsText))
+		if err == nil && test.client != "" {
+			err = cfg.Select(test.client)
+		}
+
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		levels := clientLevels(t, cfg)
+		if levels != test.levels || cfg.CallLog() != test.log || cfg.ClientName() != test.client {
+			t.Errorf("client %q: levels %s, log %q, name %q; want %s and %q", test.client, levels, cfg.CallLog(),
+				cfg.ClientName(), test.levels, test.log)
+		}
+	}
+}
+
+func TestUnknownClientHasNoAccess(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := config.Parse([]byte(clientsText))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Refused and left with nothing: a server that reloads a file without its client revokes it.
+	err = cfg.Select("intruder")
+	if !errors.Is(err, config.ErrInvalid) || clientLevels(t, cfg) != "[none none none]" || cfg.CallLog() != globalLog {
+		t.Fatalf("Select(intruder) = %v; levels %s, log %q", err, clientLevels(t, cfg), cfg.CallLog())
+	}
+}
+
 func TestExpectedReadsPrefixesAndMACs(t *testing.T) {
 	t.Parallel()
 
@@ -180,6 +249,11 @@ func TestParseRejectsInvalidDefinitions(t *testing.T) {
 			"devices:\n  ups: {address: 192.0.2.1, type: ups}\n",
 		"uplink port": "global:\n  user: a\n  lan: {uplinks: [{switch: sw}]}\n" +
 			"devices:\n  sw: {address: 192.0.2.1, type: switch}\n",
+		"client name":          "clients:\n  Help Desk: {access: read}\n",
+		"client empty":         "clients:\n  helpdesk:\n",
+		"client access level":  "clients:\n  helpdesk: {access: root}\n",
+		"client relative log":  "clients:\n  helpdesk: {access: read, log: calls.log}\n",
+		"client unknown field": "clients:\n  helpdesk: {level: read}\n",
 	} {
 		_, err := config.Parse([]byte(text))
 		if err == nil {
