@@ -618,3 +618,35 @@ func TestComposeListsAtMostTwentyNotices(t *testing.T) {
 		t.Errorf("message = %+v", message)
 	}
 }
+
+// A file edited by hand may null what netbrida always writes, or leave out its version.
+func TestLoadStateFillsWhatAFileLeavesOutAndRefusesOneWithoutVersion(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), stateFile)
+
+	err := os.WriteFile(path, []byte(`{"version": 1, "runs": null, "channels": null, "open": [null], "events": null}`),
+		0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	loaded, err := loadState(path, true)
+	if err != nil || loaded.Open == nil || len(loaded.Open) != 0 || loaded.Events == nil {
+		t.Fatalf("nulled state = %+v, %v", loaded, err)
+	}
+
+	// Neither panics on a nil map.
+	loaded.run(auditARPAudit)
+	loaded.channel("slack")
+
+	err = os.WriteFile(path, []byte(`{"events": []}`), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = loadState(path, false)
+	if !errors.Is(err, errState) {
+		t.Errorf("state without version = %v", err)
+	}
+}

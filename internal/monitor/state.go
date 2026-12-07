@@ -137,9 +137,10 @@ func newState() *state {
 // rather than being replaced, as it may belong to a newer netbrida; strict refuses fields it does not know,
 // which a reader that only shows the history may skip.
 func loadState(path string, strict bool) (*state, error) {
-	loaded := newState()
+	// A zero state, unlike newState, has no version for a file without one to keep.
+	var loaded state
 
-	found, err := filelock.ReadJSON(path, stateMaxSize, loaded, strict)
+	found, err := filelock.ReadJSON(path, stateMaxSize, &loaded, strict)
 	if errors.Is(err, filelock.ErrNotJSON) || found && err == nil && loaded.Version != stateVersion {
 		return nil, fmt.Errorf("%w: %s is not a monitor state of version %d, at most %d bytes; move it away to "+
 			"start anew", errState, path, stateVersion, stateMaxSize)
@@ -149,7 +150,34 @@ func loadState(path string, strict bool) (*state, error) {
 		return nil, err
 	}
 
-	return loaded, nil
+	if !found {
+		return newState(), nil
+	}
+
+	loaded.fill()
+
+	return &loaded, nil
+}
+
+// fill gives what a file edited by hand left out or null the empty values a new state starts with, so the
+// monitor never writes to a nil map nor follows a nil problem.
+func (s *state) fill() {
+	if s.Runs == nil {
+		s.Runs = map[string]*run{}
+	}
+
+	if s.Channels == nil {
+		s.Channels = map[string]*channel{}
+	}
+
+	s.Open = slices.DeleteFunc(s.Open, func(item *issue) bool { return item == nil })
+	if s.Open == nil {
+		s.Open = []*issue{}
+	}
+
+	if s.Events == nil {
+		s.Events = []event{}
+	}
 }
 
 // save writes the state whole, so readers never see half of it.
