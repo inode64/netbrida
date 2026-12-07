@@ -30,6 +30,7 @@ import (
 	"github.com/inode64/netbrida/internal/device/switches/tplinknew"
 	"github.com/inode64/netbrida/internal/device/ups"
 	"github.com/inode64/netbrida/internal/device/ups/apcnmc"
+	"github.com/inode64/netbrida/internal/monitor"
 )
 
 // New builds the catalog.
@@ -45,7 +46,7 @@ func New() (*action.Catalog, error) {
 			set.Specs(), snmpports.Specs(), tplinklegacy.Specs(), tplinknew.Specs(), dgs1510.Specs(), dgs1210.Specs(),
 			dgs2000.Specs(), fss3900.Specs(), fsies3110.Specs(), apcnmc.Specs(), supermicro.Specs(), airos.Specs(),
 			camera.Specs(), printermib.Specs(), sharp.Specs(), kyocera.Specs(), synology.Specs(), qnap.Specs(),
-			network.Specs(),
+			network.Specs(), []*action.Spec{monitor.Spec()},
 		),
 	)
 }

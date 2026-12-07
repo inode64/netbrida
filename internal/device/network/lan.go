@@ -56,6 +56,65 @@ type finding struct {
 	Detail    string    `json:"detail,omitempty"`
 }
 
+// reportedFinding is a finding as a LAN audit reports it, with the problem it tells. The state keeps findings
+// without it, so its file keeps its format.
+type reportedFinding struct {
+	finding
+
+	Problem string `json:"problem"`
+}
+
+// settled sorts what a run found, alerts first, names the problem of each finding and counts the alerts and
+// the warnings.
+func settled(found []finding) ([]reportedFinding, int, int) {
+	sortFindings(found)
+	alerts, warnings := tally(found)
+	reported := make([]reportedFinding, 0, len(found))
+
+	for _, item := range found {
+		reported = append(reported, reportedFinding{finding: item, Problem: problem(&item)})
+	}
+
+	return reported, alerts, warnings
+}
+
+// problem names what a finding tells so that the same problem has the same name from run to run, which lets
+// monitoring follow it: it leaves out what changes while the problem lasts, such as which of two MAC
+// addresses claimed an address first, the address a MAC address holding several is listed by, the port a
+// flapping MAC address was last seen on, or the rates of a storm. A loop that moves many MAC addresses, or
+// changes the spanning tree, is one problem of its switch.
+func problem(item *finding) string {
+	parts := []string{item.Kind}
+
+	switch item.Kind {
+	case kindChanged, kindFlipFlop, kindConflict:
+		macs := []string{item.MAC, item.Previous}
+		slices.Sort(macs)
+		parts = append(parts, item.IP, macs[0], macs[1])
+	case kindGateway, kindProbe:
+		parts = append(parts, item.IP, item.MAC)
+	case kindMultiIP:
+		parts = append(parts, item.MAC)
+	case kindOwnFrames, kindFlood, kindHostBridge:
+		parts = append(parts, item.Interface)
+	case kindStorm:
+		// A capture tells an ARP storm on an interface, loop-audit a broadcast storm on a switch port.
+		parts = append(parts, item.Interface, item.Where)
+	case kindReflection, kindSTPBroken:
+		parts = append(parts, item.Where)
+	case kindOwnMAC:
+		parts = append(parts, item.MAC, item.Where)
+	case kindMACFlap, kindTopology, kindSTPOff:
+		// Where starts with the switch name, which holds no space.
+		switchName, _, _ := strings.Cut(item.Where, " ")
+		parts = append(parts, switchName)
+	default:
+		parts = append(parts, item.IP, item.MAC, item.Interface, item.Where)
+	}
+
+	return strings.Join(parts, "|")
+}
+
 // ownInterface is an interface of this host with a MAC address and IPv4 addresses.
 type ownInterface struct {
 	name, mac string
@@ -285,7 +344,7 @@ func lanFindings(req *action.Request, alerts, warnings int) error {
 }
 
 // printFindings writes the findings as a table, newest last within each severity.
-func printFindings(req *action.Request, found []finding) error {
+func printFindings(req *action.Request, found []reportedFinding) error {
 	if len(found) == 0 {
 		req.Printf("no finding")
 

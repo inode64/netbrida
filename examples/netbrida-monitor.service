@@ -1,0 +1,24 @@
+# Example systemd unit for "netbrida monitor". Install it as /etc/systemd/system/netbrida-monitor.service
+# and enable it with "systemctl enable --now netbrida-monitor". It runs as root, which arp-watch needs, and
+# as the MCP server and any other monitoring that read the same state must. The log goes to the journal.
+
+[Unit]
+Description=Run the netbrida LAN audits and notify their problems
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/netbrida -c /etc/netbrida/netbrida.yaml monitor
+Restart=on-failure
+RestartSec=30
+# arp-watch opens packet sockets; nothing else needs privileges.
+CapabilityBoundingSet=CAP_NET_RAW
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+# The state directory of the configuration, default /var/lib/netbrida/state.
+ReadWritePaths=/var/lib/netbrida
+
+[Install]
+WantedBy=multi-user.target

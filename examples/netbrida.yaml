@@ -35,6 +35,31 @@ global:
   #   servers: [192.0.2.53, '2001:db8::53', '192.0.2.54:5353']
   #   timeout: 2s
   #   disabled: false
+  # What "netbrida monitor" runs and where it notifies. Without channels it only keeps the history that
+  # "netbrida net monitor-events" shows.
+  # monitor:
+  #   every: 5m
+  #   # The LAN audits to run, with the parameters of each; all three when unset.
+  #   audits:
+  #     arp-watch: {}
+  #     arp-audit: {}
+  #     loop-audit: {interval: 10s}
+  #   # Lowest severity notified, alert or warning; the history keeps both.
+  #   severity: alert
+  #   # Notify again while a problem lasts; 0 never.
+  #   remind: 6h
+  #   retention: 720h
+  #   slack:
+  #     # A file holding only the incoming webhook URL (mode 0600); "webhook: ..." inline also works.
+  #     webhook_file: /etc/netbrida/secrets/slack.webhook
+  #   email:
+  #     server: smtp.example.net:587
+  #     # starttls (default), tls for port 465, or none for a relay that takes no login.
+  #     security: starttls
+  #     user: netbrida@example.net
+  #     password_file: /etc/netbrida/secrets/smtp.pass
+  #     from: netbrida <netbrida@example.net>
+  #     to: [ops@example.net]
   # Read-only community the security function leaves on switches and SNMP functions use.
   snmp:
     community_file: /etc/netbrida/secrets/snmp.community

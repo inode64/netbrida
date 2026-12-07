@@ -173,11 +173,13 @@ type loopSwitch struct {
 
 // loopReport is the JSON object of loop-audit.
 type loopReport struct {
-	Notes    []string   `json:"notes"`
-	Ports    []loopPort `json:"ports"`
-	Findings []finding  `json:"findings"`
-	Alerts   int        `json:"alerts"`
-	Warnings int        `json:"warnings"`
+	Notes    []string          `json:"notes"`
+	Ports    []loopPort        `json:"ports"`
+	Findings []reportedFinding `json:"findings"`
+	// Unanswered are the switches that did not answer: what they would tell is missing from Findings.
+	Unanswered []string `json:"unanswered,omitempty"`
+	Alerts     int      `json:"alerts"`
+	Warnings   int      `json:"warnings"`
 }
 
 // loopPort is one bridge port with its rates a second; Rates is false when the counters were not read.
@@ -213,27 +215,29 @@ func (f *functions) loopAudit(ctx context.Context, req *action.Request) error {
 	}
 
 	notes := &noter{req: req, notes: []string{}}
-	report := loopReport{Notes: nil, Ports: []loopPort{}, Findings: []finding{}, Alerts: 0, Warnings: 0}
+	report := loopReport{Notes: nil, Ports: []loopPort{}, Findings: nil, Unanswered: nil, Alerts: 0, Warnings: 0}
 	now := f.now()
+	all := []finding{}
 
 	for index := range read {
+		if read[index].found.err != nil {
+			report.Unanswered = append(report.Unanswered, read[index].name)
+		}
+
 		ports, found := read[index].check(&settings, notes, now)
 		report.Ports = append(report.Ports, ports...)
-		report.Findings = append(report.Findings, found...)
+		all = append(all, found...)
 	}
 
 	err = updateState(req.State(), func(state *lanState) {
-		report.Findings = append(report.Findings, ownPortFindings(state, read, scope, req.Config.Global.LAN.Uplinks,
-			now)...)
+		all = append(all, ownPortFindings(state, read, scope, req.Config.Global.LAN.Uplinks, now)...)
 	})
 	if err != nil {
 		return err
 	}
 
-	report.Findings = append(report.Findings, f.hostBridges(now)...)
-	sortFindings(report.Findings)
+	report.Findings, report.Alerts, report.Warnings = settled(append(all, f.hostBridges(now)...))
 	report.Notes = notes.notes
-	report.Alerts, report.Warnings = tally(report.Findings)
 
 	err = printLoopReport(req, &report)
 	if err != nil {

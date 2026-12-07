@@ -52,7 +52,7 @@ var ErrInvalid = errors.New("invalid configuration")
 
 // reservedNames are CLI words that cannot also name a device.
 func reservedNames() []string {
-	return []string{"completion", "devices", "functions", "help", "mcp", "net", "version"}
+	return []string{"completion", "devices", "functions", "help", "mcp", "monitor", "net", "version"}
 }
 
 var deviceName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
@@ -133,6 +133,7 @@ type Global struct {
 	// Management lists the addresses allowed to manage devices, this host first.
 	Management []string `yaml:"management"`
 	DNS        DNS      `yaml:"dns"`
+	Monitor    Monitor  `yaml:"monitor"`
 }
 
 // LAN holds what the LAN audits take as normal on the networks of this host.
@@ -517,19 +518,11 @@ func (g *Global) validate() error {
 		return fmt.Errorf("%w: state %q is not an absolute path", ErrInvalid, g.State)
 	}
 
-	err = g.LAN.validate()
-	if err != nil {
-		return err
-	}
-
-	err = g.DHCP.Validate()
-	if err != nil {
-		return err
-	}
-
-	err = g.DNS.validate()
-	if err != nil {
-		return err
+	for _, section := range []func() error{g.LAN.validate, g.DHCP.Validate, g.DNS.validate, g.Monitor.validate} {
+		err = section()
+		if err != nil {
+			return err
+		}
 	}
 
 	if g.Server != "" && net.ParseIP(g.Server) == nil {

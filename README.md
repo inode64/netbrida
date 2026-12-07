@@ -18,6 +18,7 @@ offered both as a command and as an MCP tool, limited by the access level the co
 - [Building from source](#building-from-source)
 - [Configuration](#configuration)
 - [Command line](#command-line)
+- [Monitor](#monitor)
 - [MCP server](#mcp-server)
 - [Families](#families)
 - [Security](#security)
@@ -77,7 +78,7 @@ clients:
   `/var/lib/netbrida/state`), the SNMP `community` (or `community_file`), the `management` addresses
   allowed after hardening, and under `lan` what the LAN audits take as normal: `expected` lists the
   `macs` that may hold some `ips` (addresses or prefixes), and `uplinks` the `switch` and `port` toward
-  this host.
+  this host, and under `monitor` how [`netbrida monitor`](#monitor) runs the LAN audits and notifies.
 - **`devices`** has one entry per device: `address`, `type` (`switch`, `ups`, `bmc`, `radio`,
   `camera`, `printer` or `nas`), optional `family` (switches are recognized from their login page when it
   is missing; a `camera` needs it, `dahua`, `hikvision` or `reolink`, and so does a `nas`, `synology` or
@@ -154,6 +155,7 @@ netbrida net resolve --regex '(?i)^office-' --local-only  # search IP, MAC and D
 netbrida net arp-audit --strict          # ARP spoofing and changed addresses since the last run
 netbrida net loop-audit --ports          # broadcast storms, loops and spanning tree of the switches
 netbrida net arp-watch --duration 4m     # listen to ARP frames: spoofing, conflicts, own frames back
+netbrida net monitor-events --open       # what netbrida monitor found that still lasts
 netbrida net inventory --tag rack-1      # model, serial, firmware and latest backup
 netbrida net clock --type switch --max-drift 5s
 netbrida net fleet --json --strict       # exit status 3 when the summary finds a problem
@@ -178,6 +180,77 @@ source <(netbrida completion bash)       # ~/.bashrc
 source <(netbrida completion zsh)        # ~/.zshrc, after compinit
 netbrida completion fish | source        # ~/.config/fish/config.fish
 ```
+
+## Monitor
+
+`netbrida monitor` runs the LAN audits on its own, `arp-watch`, `arp-audit` and `loop-audit` one after the
+other, every `global.monitor.every`. It follows the problems they find, notifies them by Slack and mail
+when they start, last and end, and keeps a history in `monitor.json` in the `state` directory, owner-only:
+
+```yaml
+global:
+  monitor:
+    every: 5m                    # default; 1m to 24h
+    audits:                      # without it, the three with their defaults
+      arp-watch: {}
+      arp-audit: {}
+      loop-audit: {interval: 10s}
+    severity: alert              # lowest severity notified: alert (default) or warning
+    remind: 6h                   # notify again while a problem lasts; 0 (default) never
+    retention: 720h              # history kept (default 30 days)
+    slack:
+      webhook_file: /etc/netbrida/secrets/slack.webhook
+    email:
+      server: smtp.example.net:587
+      security: starttls         # default; tls from the first byte; none for a relay without login
+      user: netbrida@example.net
+      password_file: /etc/netbrida/secrets/smtp.pass
+      from: netbrida <netbrida@example.net>
+      to: [ops@example.net]
+```
+
+`audits` gives each audit the parameters of the function, with underscores, as an MCP client would. The
+monitor reads the JSON object and refuses `json`, `strict`, `warnings`, `stations` and `ports`.
+`arp-watch` listens for 80% of the period unless `duration` says otherwise, 30 minutes at most, and
+`arp-audit` runs right after it, so what the capture stored is reported at once. `recent` must be at least
+twice `every`; when it is not given and the period is longer than half an hour, it becomes twice `every`.
+
+An alert or warning of `arp-audit` or `loop-audit` opens a problem, which the monitor follows by its
+`problem` name. What `arp-watch` finds reaches the state of `arp-audit`, which reports it, so only the
+failures of `arp-watch` are followed. A problem is notified when it opens at `severity` or above, when it
+rises above what was notified (an alert that turns into a warning and back, as a spanning tree change
+does, is not notified again), every `remind` while it lasts and, if it was notified, when it ends: after
+three runs in a row of its audit that do not see it. A run where a switch did not answer, which lists it in
+`unanswered`, ends no problem. An audit that fails is notified at its first failure in a row and when it
+works again; a run that a signal cuts short counts as nothing.
+
+`slack` takes an `https` incoming webhook in `webhook` or, owner-only, in `webhook_file`. `email` sends by
+SMTP to `server` (host:port): `starttls` refuses a server that does not offer it, `tls` suits port 465, and
+`none` sends in clear to a relay that takes no login. `user` and `password` (or `password_file`) log in,
+always encrypted. Every cycle each channel receives one message with its notices, at most 20 lines; a
+channel that fails keeps them, up to 500, for the next cycle, and the others do not repeat theirs. The
+webhook and the SMTP password are hidden in the log and the history, as the other passwords are.
+
+```sh
+netbrida monitor                 # until SIGTERM or SIGINT, for supervise-daemon or systemd
+netbrida monitor --once          # one cycle: status 1 if an audit failed, 3 with problems open
+netbrida monitor --test-notify   # a test message on every channel
+```
+
+`netbrida net monitor-events` shows what the monitor keeps, read only, and MCP clients with `read` access
+call it as `network_monitor_events`: how the last run of each audit went, the open problems and the events
+of the last `--since` (24h by default), newest first, `--limit` at most (50). `--audit` and `--severity
+alert` narrow them, `--open` leaves the events out and `--json` prints one object. With `--strict` it
+exits with status 3 when a problem is open, an audit fails, or the monitor has not saved its state for two
+periods, so other monitoring can watch the monitor.
+
+The log goes to standard error, one line per run, failure and delivery. One monitor runs per state
+directory; `--once` takes the lock too. Before each cycle the monitor reads the configuration file again
+if it changed; a file that does not load leaves the one in use, and moving `state` needs a restart.
+`arp-watch` needs root or `CAP_NET_RAW`. The monitor, the MCP server and any other monitoring that runs the
+audits on the same state run together, but as the same user, as the state is owner-only, and with the same
+configuration file and `recent`. `examples/netbrida-monitor.openrc` and `examples/netbrida-monitor.service`
+run it as a service. No device may be named `monitor`.
 
 ## MCP server
 
@@ -230,8 +303,8 @@ password, secret, key, PSK or community; binary files, such as a Supermicro `.bi
 and optionally the MAC address of the server and its UPS: power, events, sensors, switch port and UPS),
 `radio_link_check` (the radios at both ends: the link of each, and the errors and PoE of the switch
 ports that feed them) and `lan_problem` (optionally the interface of this host: loops, ARP spoofing and
-addresses used twice, with `loop-audit`, `arp-audit`, `arp-watch` and the ports they name) are short
-read-only procedures that name the tools to call in order.
+addresses used twice, with `monitor-events`, `loop-audit`, `arp-audit`, `arp-watch` and the ports they
+name) are short read-only procedures that name the tools to call in order.
 
 With `global.mcp.log` set to an absolute path, or the `log` of the client, the server appends one JSON
 line per call to that file, on the host it runs on: time, client, tool, device, arguments, result or
@@ -778,6 +851,12 @@ no MAC flapping check, which the notes tell. Nor does one whose table never name
 up, such as the TP-Link SG3428: it puts the addresses learned there on access ports, so `arp-audit` and
 `locate` leave its table out too, with a note. The rates are a sample of a few seconds: a loop that comes and
 goes may fall between two runs. MSTP instances and the loop detection MIBs of each maker are not read.
+
+In the JSON object of `arp-audit`, `arp-watch` and `loop-audit` each finding has a `problem`: a name that
+stays the same from run to run while the problem lasts, for monitoring to follow it. It leaves out what
+changes meanwhile, such as which of two MAC addresses claimed an address first, the port a flapping MAC
+address was last seen on or the rates of a storm, so a loop that moves many MAC addresses is one problem of
+its switch. `unanswered` lists the switches that did not answer, whose findings are missing.
 
 These functions have been tested against real devices, read-only unless the table says otherwise (the
 switch functions that changed a real device follow it). The rest have only been tested against simulated

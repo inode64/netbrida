@@ -61,7 +61,8 @@ func TestHelpSucceeds(t *testing.T) {
 		t.Fatalf("Run(-h) error = %v", err)
 	}
 
-	if stdout != "" || !strings.Contains(stderr, "-version") || !strings.Contains(stderr, "DEVICE FUNCTION") {
+	if stdout != "" || !strings.Contains(stderr, "-version") || !strings.Contains(stderr, "DEVICE FUNCTION") ||
+		!strings.Contains(stderr, "monitor [--once] [--test-notify]") {
 		t.Fatalf("Run(-h) stdout = %q, stderr = %q; want usage on stderr only", stdout, stderr)
 	}
 }
@@ -240,10 +241,28 @@ func TestClientOfTheConfiguration(t *testing.T) {
 		{mcpCommand, "--client", "nobody"},
 		{mcpCommand, "extra"},
 		{mcpCommand, "--bogus", "1"},
+		{"monitor", "--once", "--test-notify"},
+		{"monitor", "now"},
 	} {
 		stdout, _, err := run(t, "", append([]string{"-c", path}, args...)...)
 		if !errors.Is(err, cli.ErrUsage) || stdout != "" {
 			t.Errorf("Run(%q) = %q, %v; want ErrUsage and nothing", args, stdout, err)
 		}
+	}
+}
+
+func TestMonitorTestNeedsAChannel(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "netbrida.yaml")
+
+	err := os.WriteFile(path, []byte("global:\n  user: admin\n"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, _, err = run(t, "", "-c", path, "monitor", "--test-notify")
+	if err == nil || !strings.Contains(err.Error(), "no notification channel") {
+		t.Fatalf("monitor --test-notify without channels = %v", err)
 	}
 }

@@ -37,30 +37,14 @@ type entry struct {
 	Seconds   float64 `json:"seconds"`
 }
 
-// secretsOf collects the passwords of every device and of global, and the community, which arguments may
-// carry: the output of a run hides only the secrets the run read.
+// secretsOf collects the secrets of the configuration, which arguments may carry: the output of a run hides
+// only the secrets the run read.
 func secretsOf(cfg *config.Config) *secret.Masker {
 	masker := secret.NewMasker(io.Discard)
 
-	add := func(value string, err error, label string) {
-		if err == nil && value != "" {
-			masker.Add(value, label)
-		}
+	for _, value := range cfg.Secrets() {
+		masker.Add(value.Value, value.Label)
 	}
-
-	password, err := cfg.Password(nil)
-	add(password, err, "<PASSWORD>")
-
-	for _, name := range cfg.Names() {
-		device, deviceErr := cfg.Device(name)
-		if deviceErr == nil {
-			password, err = cfg.Password(device)
-			add(password, err, "<PASSWORD>")
-		}
-	}
-
-	community, err := cfg.Community()
-	add(community, err, "<COMMUNITY>")
 
 	return masker
 }

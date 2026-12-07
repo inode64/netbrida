@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"slices"
 	"strconv"
@@ -21,6 +22,7 @@ import (
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/hostlookup"
 	"github.com/inode64/netbrida/internal/mcpserver"
+	"github.com/inode64/netbrida/internal/monitor"
 )
 
 // ErrUsage marks a command line netbrida does not accept.
@@ -37,6 +39,7 @@ const (
 	commandCompletion = "completion"
 	commandDevices    = "devices"
 	commandMCP        = "mcp"
+	commandMonitor    = "monitor"
 	commandNet        = "net"
 )
 
@@ -49,6 +52,8 @@ const usageText = `Usage:
   netbrida [-c FILE] net FUNCTION [--PARAM VALUE]...
                                              run a function on the network
   netbrida [-c FILE] mcp [--client NAME]     serve the functions over MCP on stdin and stdout
+  netbrida [-c FILE] monitor [--once] [--test-notify]
+                                             run the LAN audits every period and notify problems
   netbrida completion bash|zsh|fish          print the shell completion script
   netbrida -version                          print the build identity
 
@@ -151,6 +156,8 @@ func (c *command) run(ctx context.Context, flags *flag.FlagSet) error {
 		return devices(cfg, c.args[1:], c.streams)
 	case commandMCP:
 		return c.serve(ctx, cfg)
+	case commandMonitor:
+		return c.monitor(ctx, cfg)
 	case commandNet:
 		return c.invoke(ctx, cfg, "", c.args[1:])
 	default:
@@ -171,6 +178,26 @@ func (c *command) serve(ctx context.Context, cfg *config.Config) error {
 	}
 
 	return mcpserver.Serve(ctx, cfg, c.catalog, buildinfo.Line())
+}
+
+// monitor runs the LAN audits until ctx ends, once with --once, or sends a test message with --test-notify.
+func (c *command) monitor(ctx context.Context, cfg *config.Config) error {
+	args, err := parseArgs(monitorParams(), c.args[1:], c.streams.Stdin)
+	if err != nil {
+		return err
+	}
+
+	if args.Bool(paramTestNotify) {
+		if args.Bool(paramOnce) {
+			return fmt.Errorf("%w: --once and --test-notify exclude each other", ErrUsage)
+		}
+
+		return monitor.SendTest(ctx, cfg, c.streams.Stdout)
+	}
+
+	options := &monitor.Options{Log: slog.New(slog.NewTextHandler(c.streams.Stderr, nil)), Once: args.Bool(paramOnce)}
+
+	return monitor.Run(ctx, cfg, c.catalog, options)
 }
 
 func (c *command) load() (*config.Config, error) {
@@ -376,6 +403,26 @@ func clientParam() action.Param {
 
 // mcpParams are the parameters of the mcp command.
 func mcpParams() []action.Param { return []action.Param{clientParam()} }
+
+// Parameters of the monitor command.
+const (
+	paramOnce       = "once"
+	paramTestNotify = "test_notify"
+)
+
+// monitorParams are the parameters of the monitor command.
+func monitorParams() []action.Param {
+	return []action.Param{
+		{
+			Name: paramOnce, Description: "Run the audits once, notify and exit; status 3 when problems stay open.",
+			Type: action.Boolean, Required: false,
+		},
+		{
+			Name: paramTestNotify, Description: "Send a test message on every channel and tell how each went.",
+			Type: action.Boolean, Required: false,
+		},
+	}
+}
 
 // selectClient selects the client --client names, if any.
 func selectClient(cfg *config.Config, args action.Args) error {

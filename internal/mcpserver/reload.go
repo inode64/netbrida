@@ -3,7 +3,6 @@ package mcpserver
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -11,25 +10,6 @@ import (
 
 	"github.com/inode64/netbrida/internal/config"
 )
-
-// stamp tells whether the configuration file changed: its modification time and size.
-type stamp struct {
-	modified, size int64
-}
-
-// stampOf stamps the file at path; an empty path, a configuration not read from a file, has none.
-func stampOf(path string) stamp {
-	if path == "" {
-		return stamp{modified: 0, size: 0}
-	}
-
-	info, err := os.Stat(path)
-	if err != nil {
-		return stamp{modified: 0, size: 0}
-	}
-
-	return stamp{modified: info.ModTime().UnixNano(), size: info.Size()}
-}
 
 // reloading reads the configuration again before a request when its file changed since it was read.
 func (t *toolset) reloading(next mcp.MethodHandler) mcp.MethodHandler {
@@ -51,7 +31,7 @@ func (t *toolset) reload() {
 
 	path := t.cfg().Path
 
-	current := stampOf(path)
+	current := config.StampOf(path)
 	if path == "" || current == t.stamp {
 		return
 	}

@@ -42,12 +42,14 @@ const severalAddresses = 2
 // arpReport is the JSON object of arp-audit and arp-watch.
 type arpReport struct {
 	// Frames is absent for an audit, but a capture reports it even when no frames arrived.
-	Frames   *int      `json:"frames,omitempty"`
-	Notes    []string  `json:"notes"`
-	Stations []station `json:"stations"`
-	Findings []finding `json:"findings"`
-	Alerts   int       `json:"alerts"`
-	Warnings int       `json:"warnings"`
+	Frames   *int              `json:"frames,omitempty"`
+	Notes    []string          `json:"notes"`
+	Stations []station         `json:"stations"`
+	Findings []reportedFinding `json:"findings"`
+	// Unanswered are the switches that did not answer: what they would tell is missing from Findings.
+	Unanswered []string `json:"unanswered,omitempty"`
+	Alerts     int      `json:"alerts"`
+	Warnings   int      `json:"warnings"`
 }
 
 // station is an address of the ARP table of this host.
@@ -79,15 +81,19 @@ func (f *functions) arpAudit(ctx context.Context, req *action.Request) error {
 	}
 
 	batch := observations(entries, scope, view)
-	report := arpReport{Notes: nil, Stations: []station{}, Findings: nil, Frames: nil, Alerts: 0, Warnings: 0}
+	report := arpReport{
+		Notes: nil, Stations: []station{}, Findings: nil, Frames: nil, Unanswered: view.unanswered, Alerts: 0,
+		Warnings: 0,
+	}
 	now := f.now()
+
+	var found []finding
 
 	err = updateState(req.State(), func(state *lanState) {
 		baseline := state.Updated.IsZero()
 		fresh := state.merge(batch, scope, now)
 
-		report.Findings = slices.Concat(onlyInfo(fresh), state.recentEvents(now, scope),
-			view.findings(batch, scope, now))
+		found = slices.Concat(onlyInfo(fresh), state.recentEvents(now, scope), view.findings(batch, scope, now))
 		report.Stations = f.stations(state, batch)
 
 		notes.notef("%s: %d stations, %d new", scope.names(), len(batch), countKind(fresh, kindNew))
@@ -100,9 +106,8 @@ func (f *functions) arpAudit(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	sortFindings(report.Findings)
+	report.Findings, report.Alerts, report.Warnings = settled(found)
 	report.Notes = notes.notes
-	report.Alerts, report.Warnings = tally(report.Findings)
 
 	err = printArpReport(req, &report)
 	if err != nil {
@@ -210,6 +215,8 @@ func observations(entries []neighbour, scope *lanScope, view *switchView) []obse
 type switchView struct {
 	where map[string]edge
 	arp   map[netip.Addr][]arpSighting
+	// unanswered are the switches that did not answer.
+	unanswered []string
 }
 
 // edge is a switch port without an LLDP neighbor where a MAC address was learned, with how many addresses
@@ -225,7 +232,7 @@ type arpSighting struct{ mac, device string }
 // readSwitches reads the switches asked for, every one the caller may read by default. Without switches or
 // a community only this host's table is audited.
 func (f *functions) readSwitches(ctx context.Context, req *action.Request, notes *noter) (*switchView, error) {
-	view := &switchView{where: map[string]edge{}, arp: map[netip.Addr][]arpSighting{}}
+	view := &switchView{where: map[string]edge{}, arp: map[netip.Addr][]arpSighting{}, unanswered: nil}
 
 	// Switches are optional unless some were asked for.
 	if !req.Args.Has(paramDevices) && !req.Args.Has(paramTag) && !readableSwitch(req) {
@@ -294,6 +301,7 @@ func (v *switchView) add(name string, found *bridge, table map[netip.Addr]string
 	switch {
 	case found.err != nil:
 		notes.notef("no answer from %s: %v", name, found.err)
+		v.unanswered = append(v.unanswered, name)
 
 		return
 	case found.aggregate != "":

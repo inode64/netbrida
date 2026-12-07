@@ -137,8 +137,11 @@ func (f *functions) watchReport(req *action.Request, scope *lanScope, watch *wat
 	batch := watch.batch()
 	found := slices.Concat(watch.findings(storm), multiAddress(batch, scope, now))
 	report := &arpReport{
-		Notes: nil, Stations: []station{}, Findings: nil, Frames: &watch.frames, Alerts: 0, Warnings: 0,
+		Notes: nil, Stations: []station{}, Findings: nil, Frames: &watch.frames, Unanswered: nil, Alerts: 0,
+		Warnings: 0,
 	}
+
+	var seen []finding
 
 	err := updateState(req.State(), func(state *lanState) {
 		if state.Updated.IsZero() {
@@ -148,15 +151,14 @@ func (f *functions) watchReport(req *action.Request, scope *lanScope, watch *wat
 		state.Events = append(state.Events, slices.DeleteFunc(slices.Clone(found), func(item finding) bool {
 			return item.Severity == severityInfo
 		})...)
-		report.Findings = slices.Concat(found, state.merge(batch, scope, now))
+		seen = slices.Concat(found, state.merge(batch, scope, now))
 		report.Stations = f.stations(state, batch)
 	})
 	if err != nil {
 		return nil, err
 	}
 
-	sortFindings(report.Findings)
-	report.Alerts, report.Warnings = tally(report.Findings)
+	report.Findings, report.Alerts, report.Warnings = settled(seen)
 
 	return report, nil
 }

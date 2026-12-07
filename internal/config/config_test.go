@@ -225,6 +225,7 @@ func TestParseRejectsInvalidDefinitions(t *testing.T) {
 	for name, text := range map[string]string{
 		"unknown field":    "global:\n  usr: admin\n",
 		"reserved name":    "devices:\n  mcp: {address: 192.0.2.1, type: switch, user: a}\n",
+		"monitor name":     "devices:\n  monitor: {address: 192.0.2.1, type: switch, user: a}\n",
 		"unknown type":     "devices:\n  sw: {address: 192.0.2.1, type: router, user: a}\n",
 		"no address":       "devices:\n  sw: {type: switch, user: a}\n",
 		"no user":          "devices:\n  sw: {address: 192.0.2.1, type: switch}\n",

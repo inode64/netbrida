@@ -1,0 +1,41 @@
+package config
+
+// Secret is a value of the configuration that output must hide, and the label shown in its place.
+type Secret struct {
+	Value, Label string
+}
+
+// Secrets lists the passwords of global and of every device, the community, the Slack webhook and the
+// password of the monitor's mail login, which arguments, outputs and errors may carry. A value that cannot
+// be read is left out: whatever reads it fails on its own.
+func (c *Config) Secrets() []Secret {
+	var secrets []Secret
+
+	add := func(value string, err error, label string) {
+		if err == nil && value != "" {
+			secrets = append(secrets, Secret{Value: value, Label: label})
+		}
+	}
+
+	password, err := c.Password(nil)
+	add(password, err, "<PASSWORD>")
+
+	for _, name := range c.Names() {
+		device, deviceErr := c.Device(name)
+		if deviceErr == nil {
+			password, err = c.Password(device)
+			add(password, err, "<PASSWORD>")
+		}
+	}
+
+	community, err := c.Community()
+	add(community, err, "<COMMUNITY>")
+
+	webhook, err := c.Global.Monitor.SlackWebhook()
+	add(webhook, err, "<WEBHOOK>")
+
+	password, err = c.Global.Monitor.Email.Password()
+	add(password, err, "<PASSWORD>")
+
+	return secrets
+}

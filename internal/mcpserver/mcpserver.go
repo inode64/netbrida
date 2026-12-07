@@ -48,7 +48,8 @@ const instructions = "netbrida manages network devices (switches, UPS network ca
 	"backup://NAME/latest (with backup access) give the entry of a device and its latest backup without a " +
 	"call, and the prompts port_down, maintenance_window, ups_review, server_down, radio_link_check and " +
 	"lan_problem are " +
-	"read-only procedures. Passwords, tokens and SNMP " +
+	"read-only procedures. network_monitor_events gives the problems netbrida monitor found on the LAN and " +
+	"its latest events. Passwords, tokens and SNMP " +
 	"communities are hidden in the output. Functions with admin access can lock out management or reboot a " +
 	"device: confirm with the user before running them."
 
@@ -90,7 +91,7 @@ func NewServer(cfg *config.Config, catalog *action.Catalog, version string) *mcp
 	tools := &toolset{
 		config: atomic.Pointer[config.Config]{}, secrets: atomic.Pointer[secret.Masker]{}, catalog: catalog,
 		server: server, client: cfg.ClientName(), tools: nil, resources: nil, log: callLog{mu: sync.Mutex{}},
-		stamp: stampOf(cfg.Path), heartbeat: heartbeat, mu: sync.Mutex{},
+		stamp: config.StampOf(cfg.Path), heartbeat: heartbeat, mu: sync.Mutex{},
 	}
 
 	server.AddTool(tool("list_devices", "List the devices you may use: type, family, address, description, "+
@@ -116,7 +117,7 @@ type toolset struct {
 	// tools and resources are the names registered for the configuration in use.
 	tools, resources []string
 	log              callLog
-	stamp            stamp
+	stamp            config.Stamp
 	heartbeat        time.Duration
 	// mu serializes reloads.
 	mu sync.Mutex

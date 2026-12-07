@@ -275,7 +275,8 @@ func TestLANProblemNamesTheAudits(t *testing.T) {
 	}
 
 	text, isText := result.Messages[0].Content.(*mcp.TextContent)
-	if !isText || !strings.Contains(text.Text, "network_loop_audit with ports true") ||
+	if !isText || !strings.Contains(text.Text, "1. network_monitor_events") ||
+		!strings.Contains(text.Text, "network_loop_audit with ports true") ||
 		!strings.Contains(text.Text, "network_arp_watch with duration 2m, interface br0") {
 		t.Fatalf("lan_problem = %#v", result.Messages[0].Content)
 	}
