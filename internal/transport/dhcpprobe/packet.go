@@ -1,5 +1,6 @@
-// Package dhcpprobe asks the DHCP servers of a LAN for an offer, as a client looking for an address does, to
-// tell which servers answer there. It never requests the address offered, so no lease is taken.
+// Package dhcpprobe asks the DHCP servers of a LAN for an offer, as a client looking for an address does, and
+// its IPv6 routers and DHCPv6 servers, to tell which answer there. It never requests the address offered, so no
+// lease is taken.
 package dhcpprobe
 
 import (

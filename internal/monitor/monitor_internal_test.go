@@ -389,6 +389,8 @@ func TestMonitorLooksForRogueServersWhenTheConfigurationListsThem(t *testing.T) 
 		monitorConfig: "arp-watch,arp-audit,loop-audit,poison-audit",
 		monitorConfig + "  lan:\n    dns_servers: [192.0.2.2]\n": "arp-watch,arp-audit,loop-audit,poison-audit," +
 			"rogue-audit",
+		monitorConfig + "  lan:\n    dhcpv6_servers: []\n": "arp-watch,arp-audit,loop-audit,poison-audit," +
+			"rogue-audit",
 		monitorConfig + "  monitor:\n    audits:\n      rogue-audit: {}\n": "rogue-audit",
 	} {
 		if names := newMonitorTest(t, text).plan.names(); names != want {

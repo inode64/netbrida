@@ -3,6 +3,7 @@ package config_test
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -196,16 +197,50 @@ func TestLANServersAreAddressesOrPrefixes(t *testing.T) {
 	dhcp, dhcpErr := cfg.Global.LAN.AllowedDHCP()
 	dns, dnsErr := cfg.Global.LAN.AllowedDNS()
 
-	if dhcpErr != nil || dnsErr != nil || fmt.Sprint(dhcp) != "[192.0.2.2/32]" ||
-		fmt.Sprint(dns) != "[192.0.2.2/31 198.51.100.53/32]" {
-		t.Fatalf("servers = %v %v, %v %v", dhcp, dhcpErr, dns, dnsErr)
+	if dhcpErr != nil || dnsErr != nil || fmt.Sprint(dhcp.Prefixes) != "[192.0.2.2/32]" || !dhcp.Set ||
+		fmt.Sprint(dns.Prefixes) != "[192.0.2.2/31 198.51.100.53/32]" {
+		t.Fatalf("servers = %+v %v, %+v %v", dhcp, dhcpErr, dns, dnsErr)
 	}
 
-	for _, text := range []string{"dhcp_servers: [dhcp.example.net]", "dns_servers: ['2001:db8::53']"} {
+	for _, text := range []string{
+		"dhcp_servers: [dhcp.example.net]", "dns_servers: ['2001:db8::53']", "ipv6_routers: [192.0.2.1]",
+		"dhcpv6_servers: ['fe80::1%eth0']", "ipv6_routers: [00:00:5e:00:53]",
+	} {
 		_, err = config.Parse([]byte("global:\n  lan:\n    " + text + "\n"))
 		if !errors.Is(err, config.ErrInvalid) {
 			t.Errorf("%s: Parse() = %v; want ErrInvalid", text, err)
 		}
+	}
+}
+
+func TestIPv6ListsTakeMACAndIPv6Addresses(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := config.Parse([]byte("global:\n  lan:\n    ipv6_routers: [00-00-5E-00-53-02, 'fe80::1', " +
+		"'2001:db8::/48']\n    dhcpv6_servers: []\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	lan := &cfg.Global.LAN
+	routers, routersErr := lan.AllowedRouters()
+	servers, serversErr := lan.AllowedDHCPv6()
+	dhcp, dhcpErr := lan.AllowedDHCP()
+
+	if routersErr != nil || serversErr != nil || dhcpErr != nil ||
+		fmt.Sprint(routers.MACs, routers.Prefixes) != "[00:00:5e:00:53:02] [fe80::1/128 2001:db8::/48]" {
+		t.Fatalf("lists = %+v %+v %+v, %v %v %v", routers, servers, dhcp, routersErr, serversErr, dhcpErr)
+	}
+
+	// An empty list allows none; a list that is not set checks nothing.
+	if !servers.Set || servers.Allows(netip.MustParseAddr("fe80::1"), "00:00:5e:00:53:02") || dhcp.Set {
+		t.Errorf("dhcpv6_servers = %+v, dhcp_servers = %+v", servers, dhcp)
+	}
+
+	if !routers.Allows(netip.MustParseAddr("fe80::2"), "00:00:5e:00:53:02") ||
+		!routers.Allows(netip.MustParseAddr("2001:db8:0:1::1"), "") ||
+		routers.Allows(netip.MustParseAddr("fe80::2"), "00:00:5e:00:53:03") {
+		t.Errorf("routers = %+v", routers)
 	}
 }
 

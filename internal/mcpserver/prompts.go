@@ -166,8 +166,8 @@ func lanProblem() prompt {
 	return prompt{
 		name: "lan_problem", title: "LAN problem",
 		description: "Find out, read only, why a LAN is cut or slow: loops and broadcast storms, ARP spoofing, " +
-			"addresses or MAC addresses used twice, DHCP or DNS servers that are not allowed, and hosts that " +
-			"answer for names they do not hold.",
+			"addresses or MAC addresses used twice, DHCP, DNS or DHCPv6 servers and IPv6 routers that are not " +
+			"allowed, and hosts that answer for names they do not hold.",
 		arguments: []*mcp.PromptArgument{
 			argument("interface", "Interface of this host on that LAN (default every one).", false),
 		},
@@ -192,15 +192,17 @@ func lanProblem() prompt {
 				"4. If step 3 found a claimed or changing address, network_arp_watch with duration 2m" + asked +
 				", to see it happen: who sends the frames, gratuitous ARP, this host's frames coming back. " +
 				"It needs root or CAP_NET_RAW; if it fails for that, say so and go on.\n" +
-				"5. network_rogue_audit" + asked + ": DHCP or DNS servers the configuration does not allow, " +
-				"which give hosts a wrong address, gateway or name server. It needs root or CAP_NET_RAW too.\n" +
+				"5. network_rogue_audit" + asked + ": DHCP, DNS or DHCPv6 servers and IPv6 routers the " +
+				"configuration does not allow, which give hosts a wrong address, gateway or name server. It " +
+				"needs root or CAP_NET_RAW too.\n" +
 				"6. network_poison_audit" + asked + ": hosts that answer LLMNR, NBT-NS or mDNS queries for " +
 				"names they do not hold, which sends the hosts that ask, and their logins, to them.\n" +
 				"7. For each port the findings name, switch_diagnose_port with interval 30s; and " +
 				"network_locate with each MAC address involved.\n" +
 				"End with what is happening, the port or device at fault and what to do on site, such as " +
 				"unplugging the cable that closes a loop, turning on STP or loop detection, or finding the " +
-				"device that claims the address, serves DHCP or answers for names: netbrida changes none of that."
+				"device that claims the address, serves DHCP, advertises itself as a router or answers for names: " +
+				"netbrida changes none of that."
 		},
 	}
 }

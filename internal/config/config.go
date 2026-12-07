@@ -145,17 +145,16 @@ type LAN struct {
 	// Hosts are stations whose address and MAC address arp-audit checks on every run.
 	Hosts []Host `yaml:"hosts"`
 	// DHCPServers are the addresses or prefixes of the DHCP servers that may offer addresses: rogue-audit
-	// reports any other that answers.
+	// reports any other that answers. A list that is set but empty allows none; one that is not set checks
+	// nothing.
 	DHCPServers []string `yaml:"dhcp_servers"`
 	// DNSServers are those of the DNS servers that may answer on the LAN and that DHCP may announce.
 	DNSServers []string `yaml:"dns_servers"`
+	// IPv6Routers are the routers that may advertise themselves, and DHCPv6Servers the DHCPv6 servers that may
+	// answer, by MAC address or IPv6 address or prefix.
+	IPv6Routers   []string `yaml:"ipv6_routers"`
+	DHCPv6Servers []string `yaml:"dhcpv6_servers"`
 }
-
-// AllowedDHCP are the networks of DHCPServers.
-func (l *LAN) AllowedDHCP() ([]netip.Prefix, error) { return ipv4Prefixes(l.DHCPServers) }
-
-// AllowedDNS are the networks of DNSServers.
-func (l *LAN) AllowedDNS() ([]netip.Prefix, error) { return ipv4Prefixes(l.DNSServers) }
 
 // Uplink is a port of a configured switch, by its name or number as loop-audit shows it.
 type Uplink struct {
@@ -181,15 +180,8 @@ func ipv4Prefixes(texts []string) ([]netip.Prefix, error) {
 	prefixes := make([]netip.Prefix, 0, len(texts))
 
 	for _, text := range texts {
-		prefix, err := netip.ParsePrefix(text)
-		if !strings.Contains(text, "/") {
-			var addr netip.Addr
-
-			addr, err = netip.ParseAddr(text)
-			prefix = netip.PrefixFrom(addr, addr.BitLen())
-		}
-
-		if err != nil || !prefix.Addr().Is4() {
+		prefix, isPrefix := addressOrPrefix(text)
+		if !isPrefix || !prefix.Addr().Is4() {
 			return nil, fmt.Errorf("%w: %q is not an IPv4 address or prefix", ErrInvalid, text)
 		}
 
@@ -235,14 +227,9 @@ func (l *LAN) validate() error {
 		}
 	}
 
-	_, err := l.AllowedDHCP()
+	err := l.validateAllowed()
 	if err != nil {
-		return fmt.Errorf("lan dhcp_servers: %w", err)
-	}
-
-	_, err = l.AllowedDNS()
-	if err != nil {
-		return fmt.Errorf("lan dns_servers: %w", err)
+		return err
 	}
 
 	return l.validateHosts()

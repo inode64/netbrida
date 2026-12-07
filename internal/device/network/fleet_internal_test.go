@@ -142,6 +142,7 @@ func runFleet(t *testing.T, args map[string]any) (string, []string, error) {
 		dhcp:    nil,
 		dns:     nil,
 		poison:  nil,
+		ipv6:    nil,
 		connect: answering(fleetAgents()),
 		probe:   func(_ context.Context, host, port string) bool { return host == "192.0.2.22" && port == "443" },
 		arp:     "", vendorFiles: nil, own: nil, now: nil, wait: nil, sys: "", listen: nil,

@@ -45,6 +45,10 @@ type audit struct {
 	// answers DNS.
 	offers     map[string][]dhcpprobe.Offer
 	dnsAnswers map[netip.Addr]int
+	// heard6 is what each interface hears from IPv6 routers and DHCPv6 servers, and ipv6Errs how asking them
+	// fails on each.
+	heard6   map[string]*dhcpprobe.Heard
+	ipv6Errs map[string]error
 	// knockErr fails asking by ARP, and dhcpErr a DHCP discover.
 	knockErr error
 	dhcpErr  error
@@ -104,7 +108,7 @@ func newAudit(t *testing.T, configText string) *audit {
 		clock: time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC), between: func() {}, played: map[string][]played{},
 		extra: nil, knocked: nil, answers: nil, knockErr: nil, offers: map[string][]dhcpprobe.Offer{},
 		dnsAnswers: map[netip.Addr]int{}, dhcpErr: nil, asked: nil, probe: &nameProbe{answers: nil, notes: nil},
-		sources: nil,
+		sources: nil, heard6: map[string]*dhcpprobe.Heard{}, ipv6Errs: map[string]error{},
 	}
 }
 
@@ -145,6 +149,14 @@ func (a *audit) functions() *functions {
 		},
 		dhcp: func(_ context.Context, name string, _ time.Duration) ([]dhcpprobe.Offer, error) {
 			return a.offers[name], a.dhcpErr
+		},
+		ipv6: func(_ context.Context, name string, _ time.Duration) (*dhcpprobe.Heard, error) {
+			heard := a.heard6[name]
+			if heard == nil {
+				heard = &dhcpprobe.Heard{Routers: nil, Servers: nil}
+			}
+
+			return heard, a.ipv6Errs[name]
 		},
 		dns: func(_ context.Context, targets []netip.Addr) (map[netip.Addr]int, error) {
 			a.asked = targets

@@ -31,12 +31,13 @@ func audits() []string {
 }
 
 // byDefault tells whether the monitor runs an audit when the configuration lists none. rogue-audit sends a
-// DHCP discover and asks every address for DNS on each run, which is only worth it when the configuration
-// lists the servers it checks.
+// DHCP discover and asks every address for DNS on each run, which is only worth it when the configuration sets
+// a list of the servers it checks, even an empty one.
 func byDefault(cfg *config.Config, name string) bool {
 	lan := &cfg.Global.LAN
 
-	return name != auditRogueAudit || len(lan.DHCPServers) > 0 || len(lan.DNSServers) > 0
+	return name != auditRogueAudit || lan.DHCPServers != nil || lan.DNSServers != nil || lan.IPv6Routers != nil ||
+		lan.DHCPv6Servers != nil
 }
 
 // tracked tells whether the monitor follows the findings of an audit. arp-watch keeps its findings in the

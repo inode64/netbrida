@@ -35,6 +35,8 @@ type functions struct {
 	// dhcp broadcasts a DHCP discover on an interface and returns the offers; dns asks addresses whether they
 	// answer DNS and returns the response code of each that did.
 	dhcp func(ctx context.Context, name string, wait time.Duration) ([]dhcpprobe.Offer, error)
+	// ipv6 asks an interface for its IPv6 routers and DHCPv6 servers.
+	ipv6 func(ctx context.Context, name string, wait time.Duration) (*dhcpprobe.Heard, error)
 	dns  func(ctx context.Context, targets []netip.Addr) (map[netip.Addr]int, error)
 	// poison asks from each source by LLMNR, NBT-NS and mDNS for names no host holds, and returns who answered.
 	poison func(ctx context.Context, sources []nameSource, wait time.Duration) (*nameProbe, error)
@@ -52,7 +54,7 @@ func Specs() []*action.Spec {
 		own: ownInterfaces, now: time.Now, wait: sleep.For, sys: "/sys", listen: listenARP,
 		knock: (&knocker{send: sendByte, run: runIP, wait: sleep.For, now: time.Now}).knock,
 		dhcp:  dhcpprobe.Discover, dns: (&dnsSweeper{wait: sleep.For, settle: dnsSettle, port: dnsPort}).ask,
-		poison: realAsker(sleep.For).ask,
+		poison: realAsker(sleep.For).ask, ipv6: dhcpprobe.Solicit,
 	}).specs()
 }
 

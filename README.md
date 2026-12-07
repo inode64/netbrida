@@ -78,8 +78,8 @@ clients:
   `/var/lib/netbrida/state`), the SNMP `community` (or `community_file`), the `management` addresses
   allowed after hardening, and under `lan` what the LAN audits take as normal: `expected` lists the
   `macs` that may hold some `ips` (addresses or prefixes), and `uplinks` the `switch` and `port` toward
-  this host, `hosts` the stations whose address and MAC address `arp-audit` checks, `dhcp_servers` and
-  `dns_servers` the addresses or prefixes of the servers `rogue-audit` allows, and under `monitor` how
+  this host, `hosts` the stations whose address and MAC address `arp-audit` checks, `dhcp_servers`,
+  `dns_servers`, `ipv6_routers` and `dhcpv6_servers` the servers `rogue-audit` allows, and under `monitor` how
   [`netbrida monitor`](#monitor) runs the LAN audits and notifies.
 - **`devices`** has one entry per device: `address`, `type` (`switch`, `ups`, `bmc`, `radio`,
   `camera`, `printer` or `nas`), optional `family` (switches are recognized from their login page when it
@@ -157,7 +157,7 @@ netbrida net resolve --regex '(?i)^office-' --local-only  # search IP, MAC and D
 netbrida net arp-audit --strict          # ARP spoofing and changed addresses since the last run
 netbrida net loop-audit --ports          # broadcast storms, loops and spanning tree of the switches
 netbrida net arp-watch --duration 4m     # listen to ARP frames: spoofing, conflicts, own frames back
-netbrida net rogue-audit --strict        # DHCP and DNS servers that the configuration does not allow
+netbrida net rogue-audit --strict        # DHCP, DNS and DHCPv6 servers and IPv6 routers not allowed
 netbrida net poison-audit --strict       # hosts that answer LLMNR, NBT-NS or mDNS for any name
 netbrida net monitor-events --open       # what netbrida monitor found that still lasts
 netbrida net inventory --tag rack-1      # model, serial, firmware and latest backup
@@ -188,9 +188,10 @@ netbrida completion fish | source        # ~/.config/fish/config.fish
 ## Monitor
 
 `netbrida monitor` runs the LAN audits on its own, `arp-watch`, `arp-audit`, `loop-audit`, `poison-audit` and,
-when `global.lan.dhcp_servers` or `dns_servers` is set, `rogue-audit` one after the other, every
-`global.monitor.every`. It follows the problems they find, notifies them by Slack and mail when they start,
-last and end, and keeps a history in `monitor.json` in the `state` directory, owner-only:
+when `global.lan.dhcp_servers`, `dns_servers`, `ipv6_routers` or `dhcpv6_servers` is set, even empty,
+`rogue-audit` one after the other, every `global.monitor.every`. It follows the problems they find, notifies
+them by Slack and mail when they start, last and end, and keeps a history in `monitor.json` in the `state`
+directory, owner-only:
 
 ```yaml
 global:
@@ -309,9 +310,10 @@ password, secret, key, PSK or community; binary files, such as a Supermicro `.bi
 and optionally the MAC address of the server and its UPS: power, events, sensors, switch port and UPS),
 `radio_link_check` (the radios at both ends: the link of each, and the errors and PoE of the switch
 ports that feed them) and `lan_problem` (optionally the interface of this host: loops, ARP spoofing and
-addresses used twice, DHCP and DNS servers that are not allowed, hosts that answer for names they do not
-hold, with `monitor-events`, `loop-audit`, `arp-audit`, `arp-watch`, `rogue-audit`, `poison-audit` and the
-ports they name) are short read-only procedures that name the tools to call in order.
+addresses used twice, DHCP, DNS and DHCPv6 servers and IPv6 routers that are not allowed, hosts that
+answer for names they do not hold, with `monitor-events`, `loop-audit`, `arp-audit`, `arp-watch`,
+`rogue-audit`, `poison-audit` and the ports they name) are short read-only procedures that name the tools to
+call in order.
 
 With `global.mcp.log` set to an absolute path, or the `log` of the client, the server appends one JSON
 line per call to that file, on the host it runs on: time, client, tool, device, arguments, result or
@@ -871,26 +873,41 @@ up, such as the TP-Link SG3428: it puts the addresses learned there on access po
 `locate` leave its table out too, with a note. The rates are a sample of a few seconds: a loop that comes and
 goes may fall between two runs. MSTP instances and the loop detection MIBs of each maker are not read.
 
-`rogue-audit` looks for DHCP and DNS servers that `global.lan.dhcp_servers` and `global.lan.dns_servers`
-(addresses or prefixes) do not list. On each interface it audits it broadcasts a DHCP discover from the MAC
-address of the interface, as a client looking for an address does, asking the servers to broadcast their
-offers, and reads them for `--duration` (3s by default, 1s to 30s); it never requests the address offered,
-so no lease is taken, but the servers log the discover. A packet socket sends it and reads the offers,
-which needs root or `CAP_NET_RAW` and tells the MAC address each offer came from: a relay's when the server
-is on another network, whose server identifier is the address checked. The DNS servers the offers announce
-are checked too, and a DNS query (the name servers of the root) goes to every address of the networks of
-those interfaces, about a hundred a second and up to /22 each, to find who answers; an intrusion detector
-may take it for a scan. Its findings are alerts: `rogue-dhcp` for a DHCP server not listed, with what it
-offers, and `rogue-dns` for a DNS server not listed that answers or that an offer announces; one that only
-refuses queries is a warning. Every server heard is listed, with `allowed`, `rogue`, or `unchecked` when
-its list is not set, and its MAC address when the ARP table has it; `netbrida net locate --mac` then finds
-its switch port. Only IPv4: DHCPv6 and router advertisements are not looked at.
+`rogue-audit` looks for DHCP and DNS servers, IPv6 routers and DHCPv6 servers that `global.lan.dhcp_servers`,
+`dns_servers`, `ipv6_routers` and `dhcpv6_servers` do not list. On each interface it audits it broadcasts a DHCP
+discover from the MAC address of the interface, as a client looking for an address does, asking the servers
+to broadcast their offers, and from its IPv6 link-local address a router solicitation and a DHCPv6 solicit,
+and reads the answers for `--duration` (3s by default, 1s to 30s); it never requests the address offered, so
+no lease is taken, but the servers log the discover and the solicit. A packet socket sends them and reads the
+answers, which needs root or `CAP_NET_RAW` and tells the MAC address each came from: a relay's when the
+server is on another network. A DHCP offer is checked by its server identifier, a DHCPv6 answer by the
+address it came from, the relay's when relayed. The DNS servers the offers announce are checked too, and a
+DNS query (the name servers of the root) goes to every address of the networks of those interfaces, about a
+hundred a second and up to /22 each, to find who answers; an intrusion detector may take it for a scan.
+
+Its findings are alerts: `rogue-dhcp` for a DHCP server not listed, with what it offers, `rogue-dns` for a
+DNS server not listed that answers or that an offer announces, `rogue-router` for a router not listed that
+advertises itself, with the route, prefixes and DNS servers it gives hosts, and `rogue-dhcpv6` for a DHCPv6
+server not listed that answers, with the addresses and DNS servers it offers: what mitm6 does to take over
+the name server of Windows hosts, which prefer IPv6. A DNS server that only refuses queries, a router that
+gives hosts no route, prefix or DNS server and a DHCPv6 server that offers nothing are warnings. Every server
+heard is listed, with `allowed`, `rogue`, or `unchecked` when its list is not set, and its MAC address (for a
+DNS server, when the ARP table has it); `netbrida net locate --mac` then finds its switch port.
+
+`dhcp_servers` and `dns_servers` take IPv4 addresses or prefixes; `ipv6_routers` and `dhcpv6_servers` take MAC
+addresses or IPv6 addresses or prefixes, since routers advertise from link-local addresses, which are often
+made from the MAC address. A list that is not set checks nothing; one set but empty allows none, such as
+`dhcpv6_servers: []` on a LAN without DHCPv6. The IPv6 DNS servers a router or a DHCPv6 server announces are
+shown, not checked against `dns_servers`. An interface without an IPv6 link-local address is asked for DHCP
+only, with a note.
 
 ```yaml
 global:
   lan:
     dhcp_servers: [192.0.2.2]
     dns_servers: [192.0.2.2, 192.0.2.3]
+    ipv6_routers: ['00:00:5e:00:53:01']
+    dhcpv6_servers: []
 ```
 
 `poison-audit` looks for hosts that answer LLMNR, NBT-NS or mDNS queries for names no host holds, as poisoners

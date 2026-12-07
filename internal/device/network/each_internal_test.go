@@ -60,6 +60,7 @@ func runEachFunction(t *testing.T, function string, limit config.Level, args map
 		dhcp:        nil,
 		dns:         nil,
 		poison:      nil,
+		ipv6:        nil,
 		connect:     nil,
 		probe:       nil,
 		arp:         "",

@@ -3,6 +3,7 @@ package network
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/netip"
 	"slices"
 	"strings"
@@ -15,18 +16,22 @@ import (
 	"github.com/inode64/netbrida/internal/transport/dhcpprobe"
 )
 
-// The DHCP server and the two resolvers of the LAN.
+// The DHCP server and the two resolvers of the LAN, its IPv6 router and no DHCPv6 server.
 const (
 	serversConfig = `global:
   user: admin
   lan:
     dhcp_servers: [192.0.2.2]
     dns_servers: [192.0.2.2, 192.0.2.3]
+    ipv6_routers: [00:00:5e:00:53:22]
+    dhcpv6_servers: []
 `
 	testDHCP      = "192.0.2.2"
 	testRogue     = "198.51.100.1"
 	testRogueMAC  = "00:00:5e:00:53:66"
 	testRefusing  = "192.0.2.60"
+	testRouterMAC = "00:00:5e:00:53:22"
+	testRogue6    = "fe80::66"
 	rogueAuditFn  = "rogue-audit"
 	dnsNameError  = 3
 	sweepSettling = 200 * time.Millisecond
@@ -42,7 +47,8 @@ func addrList(texts ...string) []netip.Addr {
 }
 
 // rogueLAN is a LAN with its DHCP server, a home router that also gives addresses and resolves, a printer
-// that resolves and a host that refuses queries.
+// that resolves and a host that refuses queries. Over IPv6 its router advertises, the home router too and
+// answers DHCPv6, and another router advertises without giving hosts anything.
 func rogueLAN(t *testing.T, configText string) *audit {
 	t.Helper()
 
@@ -50,7 +56,7 @@ func rogueLAN(t *testing.T, configText string) *audit {
 	audit.table("192.0.2.50 00:00:5e:00:53:01 eth0")
 	audit.offers[testInterface] = []dhcpprobe.Offer{
 		{
-			Server: netip.MustParseAddr(testDHCP), Source: netip.MustParseAddr(testDHCP), MAC: "00:00:5e:00:53:22",
+			Server: netip.MustParseAddr(testDHCP), Source: netip.MustParseAddr(testDHCP), MAC: testRouterMAC,
 			Offered: netip.MustParseAddr("192.0.2.100"), Routers: addrList("192.0.2.254"), DNS: addrList(testDHCP),
 		},
 		{
@@ -61,6 +67,28 @@ func rogueLAN(t *testing.T, configText string) *audit {
 	audit.dnsAnswers = map[netip.Addr]int{
 		netip.MustParseAddr(testDHCP): 0, netip.MustParseAddr("192.0.2.3"): 0,
 		netip.MustParseAddr(testPrinter): dnsNameError, netip.MustParseAddr(testRefusing): dnsRefused,
+	}
+	audit.heard6[testInterface] = &dhcpprobe.Heard{
+		Routers: []dhcpprobe.Router{
+			{
+				Source: netip.MustParseAddr("fe80::1"), MAC: testRouterMAC,
+				Prefixes: []netip.Prefix{netip.MustParsePrefix("2001:db8:1::/64")}, DNS: nil,
+				Lifetime: 30 * time.Minute, Managed: false, Other: false,
+			},
+			{
+				Source: netip.MustParseAddr(testRogue6), MAC: testRogueMAC,
+				Prefixes: []netip.Prefix{netip.MustParsePrefix("2001:db8:66::/64")}, DNS: addrList("2001:db8::66"),
+				Lifetime: 30 * time.Minute, Managed: false, Other: true,
+			},
+			{
+				Source: netip.MustParseAddr("fe80::77"), MAC: "00:00:5e:00:53:77", Prefixes: nil, DNS: nil,
+				Lifetime: 0, Managed: false, Other: false,
+			},
+		},
+		Servers: []dhcpprobe.Advertise{{
+			Source: netip.MustParseAddr(testRogue6), MAC: testRogueMAC, Offered: addrList("2001:db8:66::100"),
+			DNS: addrList("2001:db8::66"),
+		}},
 	}
 
 	return audit
@@ -95,10 +123,15 @@ func TestRogueAuditReportsTheServersTheConfigurationDoesNotList(t *testing.T) {
 	}
 
 	want := []string{
-		"alert rogue-dhcp|198.51.100.1|" + testRogueMAC + "|eth0|", "alert rogue-dns|192.0.2.50",
-		"alert rogue-dns|198.51.100.1", "warning rogue-dns|192.0.2.60",
+		"alert rogue-dhcp|198.51.100.1|" + testRogueMAC + "|eth0|",
+		"alert rogue-dhcpv6|fe80::66|" + testRogueMAC + "|eth0|",
+		"alert rogue-dns|192.0.2.50",
+		"alert rogue-dns|198.51.100.1",
+		"alert rogue-router|fe80::66|" + testRogueMAC + "|eth0|",
+		"warning rogue-dns|192.0.2.60",
+		"warning rogue-router|fe80::77|00:00:5e:00:53:77|eth0|",
 	}
-	if !slices.Equal(problems, want) || report.Alerts != 3 || report.Warnings != 1 {
+	if !slices.Equal(problems, want) || report.Alerts != 5 || report.Warnings != 2 {
 		t.Errorf("problems = %q; want %q\n%s", problems, want, output)
 	}
 
@@ -116,10 +149,27 @@ func TestRogueAuditReportsTheServersTheConfigurationDoesNotList(t *testing.T) {
 
 	output, err = audit.rogue(map[string]any{paramStrict: true})
 	if !errors.Is(err, action.ErrFindings) ||
-		!strings.Contains(output, "dhcp     198.51.100.1  "+testRogueMAC+"  eth0       rogue    offers "+
+		!strings.Contains(output, "dhcp         198.51.100.1  "+testRogueMAC+"  eth0       rogue    offers "+
 			"198.51.100.100; DNS 198.51.100.1") ||
 		!strings.Contains(output, "not in lan.dhcp_servers: offers 198.51.100.100; DNS 198.51.100.1") ||
 		!strings.Contains(output, "not in lan.dns_servers: refuses DNS queries") {
+		t.Fatalf("strict = %v\n%s", err, output)
+	}
+}
+
+func TestRogueAuditReportsTheIPv6RoutersAndDHCPv6ServersNotListed(t *testing.T) {
+	t.Parallel()
+
+	// The router is allowed by its MAC address; dhcpv6_servers is set but empty, so it allows none.
+	output, err := rogueLAN(t, serversConfig).rogue(map[string]any{paramStrict: true})
+	if !errors.Is(err, action.ErrFindings) ||
+		!strings.Contains(output, "eth0: 3 IPv6 router advertisements, 1 DHCPv6 answers") ||
+		!strings.Contains(output, "ipv6-router  fe80::1       "+testRouterMAC+"  eth0       allowed  default router "+
+			"for 30m0s; prefix 2001:db8:1::/64") ||
+		!strings.Contains(output, "not in lan.ipv6_routers: default router for 30m0s; prefix 2001:db8:66::/64; "+
+			"DNS 2001:db8::66; other configuration by DHCPv6") ||
+		!strings.Contains(output, "not in lan.ipv6_routers: no default route") ||
+		!strings.Contains(output, "not in lan.dhcpv6_servers: offers 2001:db8:66::100; DNS 2001:db8::66") {
 		t.Fatalf("strict = %v\n%s", err, output)
 	}
 }
@@ -133,14 +183,19 @@ func TestRogueAuditListsTheServersWithoutAList(t *testing.T) {
 		name: "eth1", mac: "00:00:5e:00:53:fd", addrs: addrList("198.51.0.1"),
 		nets: []netip.Prefix{netip.MustParsePrefix("198.51.0.0/16")},
 	}}
+	audit.ipv6Errs["eth1"] = fmt.Errorf("IPv6 solicit on eth1: %w", dhcpprobe.ErrNoIPv6)
 
 	output, err := audit.rogue(map[string]any{paramStrict: true, paramWarnings: true})
 	if err != nil || strings.Contains(output, statusRogue) || len(audit.asked) != 254 ||
 		!strings.Contains(output, "eth0, eth1: 2 DHCP offers, 254 addresses asked for DNS, 4 answered") ||
+		!strings.Contains(output, "eth0, eth1: 3 IPv6 router advertisements, 1 DHCPv6 answers") ||
+		!strings.Contains(output, "eth1: no IPv6 link-local address, so no IPv6 router or DHCPv6 server is asked") ||
 		!strings.Contains(output, "198.51.0.0/16: larger than /22, its addresses are not asked for DNS") ||
-		!strings.Contains(output, "global.lan.dhcp_servers is not set: those servers are listed, not checked") ||
+		!strings.Contains(output, "global.lan.dhcp_servers is not set: those heard are listed, not checked") ||
 		!strings.Contains(output, "global.lan.dns_servers is not set") ||
-		!strings.Contains(output, "dns      192.0.2.60    -                  -          unchecked  refuses") {
+		!strings.Contains(output, "global.lan.ipv6_routers is not set") ||
+		!strings.Contains(output, "global.lan.dhcpv6_servers is not set") ||
+		!strings.Contains(output, "dns          192.0.2.60    -                  -          unchecked  refuses") {
 		t.Fatalf("without lists = %v, asked %d\n%s", err, len(audit.asked), output)
 	}
 }
@@ -154,6 +209,15 @@ func TestRogueAuditFailsWithoutTheDiscover(t *testing.T) {
 	_, err := audit.rogue(nil)
 	if !errors.Is(err, errNoCapture) || audit.asked != nil {
 		t.Fatalf("rogue-audit = %v, asked %d", err, len(audit.asked))
+	}
+
+	// Asking the IPv6 routers fails the audit too, unless the interface has no IPv6 at all.
+	audit.dhcpErr = nil
+	audit.ipv6Errs[testInterface] = errNoCapture
+
+	_, err = audit.rogue(nil)
+	if !errors.Is(err, errNoCapture) || audit.asked != nil {
+		t.Fatalf("rogue-audit without IPv6 = %v, asked %d", err, len(audit.asked))
 	}
 
 	_, err = audit.rogue(map[string]any{paramDuration: "31s"})

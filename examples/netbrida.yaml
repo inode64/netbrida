@@ -40,7 +40,7 @@ global:
   # monitor:
   #   every: 5m
   #   # The LAN audits to run, with the parameters of each. When unset, every one, but rogue-audit only
-  #   # when lan.dhcp_servers or lan.dns_servers is set.
+  #   # when one of lan.dhcp_servers, dns_servers, ipv6_routers or dhcpv6_servers is set, even empty.
   #   audits:
   #     arp-watch: {}
   #     arp-audit: {}
@@ -94,10 +94,15 @@ global:
         mac: '00:00:5e:00:53:46'
         watch: [mac, offline]
         offline_after: 30m
-    # DHCP and DNS servers rogue-audit allows, as addresses or prefixes: any other that offers an address,
-    # answers DNS or is announced by an offer is an alert. Set, they make netbrida monitor run rogue-audit.
+    # DHCP and DNS servers rogue-audit allows, as IPv4 addresses or prefixes: any other that offers an
+    # address, answers DNS or is announced by an offer is an alert. Set, they make netbrida monitor run
+    # rogue-audit. A list set but empty allows none.
     dhcp_servers: [192.0.2.3]
     dns_servers: [192.0.2.3, 192.0.2.4]
+    # IPv6 routers and DHCPv6 servers rogue-audit allows, by MAC address or IPv6 address or prefix: any
+    # other that advertises itself or answers a DHCPv6 solicit is an alert. None answers DHCPv6 here.
+    ipv6_routers: ['00:00:5e:00:53:03']
+    dhcpv6_servers: []
 
 # MCP clients that "netbrida mcp --client NAME" serves, such as the forced command of the SSH key of one
 # person on this host:
