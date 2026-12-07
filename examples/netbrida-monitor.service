@@ -18,8 +18,11 @@ NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
-# The state directory of the configuration, default /var/lib/netbrida/state.
-ReadWritePaths=/var/lib/netbrida
+# systemd creates /var/lib/netbrida owner-only and lets the service write there, where the default state
+# directory is: ReadWritePaths= would fail the start while the directory does not exist. A state directory
+# elsewhere needs a ReadWritePaths= line of its own.
+StateDirectory=netbrida
+StateDirectoryMode=0700
 
 [Install]
 WantedBy=multi-user.target
