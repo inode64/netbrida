@@ -17,8 +17,8 @@ import (
 	"github.com/inode64/netbrida/internal/transport/arpcap"
 )
 
-// Defaults and bounds of arp-watch. A capture follows at most mostWatched address and MAC address pairs, so
-// a flood of forged ones cannot grow it without end.
+// Defaults and bounds of arp-watch. Both address/MAC pairs and distinct findings are capped at mostWatched:
+// probes and claims of this host's addresses produce findings without adding a station.
 const (
 	paramDuration   = "duration"
 	defaultWatch    = time.Minute
@@ -66,9 +66,9 @@ func (f *functions) arpWatchSpec() *action.Spec {
 		"claiming one address within a minute (conflict) or an address going back to a MAC address it had "+
 		"(flip-flop), this host's own frames coming back (own-frames: a loop, or someone using its MAC "+
 		"address) and an interface taking more than storm ARP frames a second; as warnings a MAC address "+
-		"claiming several addresses, a device probing for an address of this host and more pairs than it "+
-		"follows; and as info frames whose Ethernet source is not their ARP sender, such as those of a radio "+
-		"with ARP NAT, and frames of another interface of this host. What it saw then joins the state of "+
+		"claiming several addresses, a device probing for an address of this host and more pairs or distinct "+
+		"findings than it keeps; and as info frames whose Ethernet source is not their ARP sender, such as "+
+		"those of a radio with ARP NAT, and frames of another interface of this host. What it saw then joins the state of "+
 		"arp-audit, which reports its alerts and warnings for recent. Pairings global.lan.expected lists are "+
 		"no finding.",
 		f.arpWatch,
@@ -267,24 +267,26 @@ type rate struct {
 // watcher is what a capture saw: the claims of each address and the findings, each kept once with how many
 // times it happened.
 type watcher struct {
-	scope   *lanScope
-	claims  map[netip.Addr]*claim
-	rates   map[string]rate
-	found   map[string]finding
-	times   map[string]int
-	order   []string
-	pairs   int
-	frames  int
-	flooded bool
+	scope *lanScope
+	// overflow stays outside found so reaching its cap cannot hide the truncation warning.
+	overflow *finding
+	claims   map[netip.Addr]*claim
+	rates    map[string]rate
+	found    map[string]finding
+	times    map[string]int
+	order    []string
+	pairs    int
+	frames   int
+	flooded  bool
 	// probes, gratuitous and malformed count frames that are no finding.
 	probes, gratuitous, malformed int
 }
 
 func newWatcher(scope *lanScope) *watcher {
 	return &watcher{
-		scope: scope, claims: map[netip.Addr]*claim{}, rates: map[string]rate{}, found: map[string]finding{},
-		times: map[string]int{}, order: nil, pairs: 0, frames: 0, flooded: false, probes: 0, gratuitous: 0,
-		malformed: 0,
+		scope: scope, overflow: nil, claims: map[netip.Addr]*claim{}, rates: map[string]rate{},
+		found: map[string]finding{}, times: map[string]int{}, order: nil, pairs: 0, frames: 0, flooded: false,
+		probes: 0, gratuitous: 0, malformed: 0,
 	}
 }
 
@@ -482,6 +484,27 @@ func (w *watcher) full(frame captured) bool {
 func (w *watcher) note(item *finding, extra string) {
 	key := strings.Join([]string{item.Kind, item.IP, item.MAC, item.Interface, extra}, "|")
 	if _, known := w.found[key]; !known {
+		if len(w.found) >= mostWatched {
+			if w.overflow == nil {
+				w.overflow = &finding{
+					At:        item.At,
+					Severity:  severityWarning,
+					Kind:      kindFlood,
+					IP:        "",
+					MAC:       "",
+					Previous:  "",
+					Interface: item.Interface,
+					Where:     "",
+					Detail: fmt.Sprintf(
+						"more than %d distinct findings: further new findings were not kept",
+						mostWatched,
+					),
+				}
+			}
+
+			return
+		}
+
 		w.found[key] = *item
 		w.order = append(w.order, key)
 	}
@@ -491,7 +514,7 @@ func (w *watcher) note(item *finding, extra string) {
 
 // findings are what the capture noticed, with the storms of storm ARP frames a second or more.
 func (w *watcher) findings(storm int) []finding {
-	found := make([]finding, 0, len(w.order)+len(w.rates))
+	found := make([]finding, 0, len(w.order)+len(w.rates)+1)
 
 	for _, key := range w.order {
 		item := w.found[key]
@@ -500,6 +523,10 @@ func (w *watcher) findings(storm int) []finding {
 		}
 
 		found = append(found, item)
+	}
+
+	if w.overflow != nil {
+		found = append(found, *w.overflow)
 	}
 
 	for _, name := range slices.Sorted(maps.Keys(w.rates)) {

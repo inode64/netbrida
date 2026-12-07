@@ -3,6 +3,7 @@ package network
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -11,6 +12,38 @@ import (
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/transport/arpcap/arpcaptest"
 )
+
+func TestArpWatchBoundsFindingsWithoutLosingRepeatCounts(t *testing.T) {
+	t.Parallel()
+
+	watch := newWatcher(testScope())
+	observed := time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC)
+	first := arpcaptest.Request(testProberMAC, "0.0.0.0", testOwnAddress)
+	watch.see(captured{at: observed, iface: testInterface, data: first})
+
+	for index := range 2 * mostWatched {
+		mac := fmt.Sprintf("02:00:00:%02x:%02x:%02x", byte(index>>16), byte(index>>8), byte(index))
+		watch.see(captured{
+			at: observed, iface: testInterface, data: arpcaptest.Request(mac, "0.0.0.0", testOwnAddress),
+		})
+	}
+
+	watch.see(captured{at: observed, iface: testInterface, data: first})
+
+	if len(watch.found) > mostWatched || len(watch.order) > mostWatched || len(watch.times) > mostWatched {
+		t.Fatalf("unbounded findings: %d stored, %d ordered, %d counted", len(watch.found), len(watch.order),
+			len(watch.times))
+	}
+
+	found := watch.findings(mostRate)
+	if countKind(found, kindFlood) != 1 || !strings.Contains(found[0].Detail, "(2 times)") {
+		t.Fatalf("missing truncation warning or repeated probe count: %d findings, first %v", len(found), found[0])
+	}
+
+	if len(watch.claims) != 0 {
+		t.Fatalf("probes created %d station claims", len(watch.claims))
+	}
+}
 
 // MAC addresses of the captures: a device that claims what is not its own, a radio with ARP NAT and the
 // host behind it, and a device that probes.
