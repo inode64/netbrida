@@ -118,17 +118,27 @@ func arpMAC(ctx context.Context, client snmpclient.Agent, addr netip.Addr) (stri
 // macValue reads a MAC address from an octet string, which the agent gives as text when its bytes happen to
 // be printable.
 func macValue(variable snmpclient.Variable) (string, bool) {
-	data := []byte(variable.Value)
-
-	if variable.Type == snmpclient.TagHexString {
-		decoded, err := hex.DecodeString(variable.Value)
-		if err != nil {
-			return "", false
-		}
-
-		data = decoded
+	data, isOctets := octetsOf(variable)
+	if !isOctets {
+		return "", false
 	}
 
+	return macText(data)
+}
+
+// octetsOf is the bytes of an OCTET STRING, which the client gives in hexadecimal when they are not text.
+func octetsOf(variable snmpclient.Variable) ([]byte, bool) {
+	if variable.Type != snmpclient.TagHexString {
+		return []byte(variable.Value), true
+	}
+
+	decoded, err := hex.DecodeString(variable.Value)
+
+	return decoded, err == nil
+}
+
+// macText writes the six bytes of a MAC address; none for all zeros.
+func macText(data []byte) (string, bool) {
 	if len(data) != macOctets || slices.Equal(data, make([]byte, macOctets)) {
 		return "", false
 	}

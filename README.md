@@ -79,9 +79,10 @@ clients:
   allowed after hardening, and under `lan` what the LAN audits take as normal: `expected` lists the
   `macs` that may hold some `ips` (addresses or prefixes), and `uplinks` the `switch` and `port` toward
   this host, `shared_ports` those where several hosts hang on purpose and `max_port_macs` how many MAC
-  addresses any other access port may hold, `hosts` the stations whose address and MAC address `arp-audit`
-  checks, `dhcp_servers`, `dns_servers`, `ipv6_routers` and `dhcpv6_servers` the servers `rogue-audit`
-  allows, and under `monitor` how [`netbrida monitor`](#monitor) runs the LAN audits and notifies.
+  addresses any other access port may hold, `stp_root` the root of the spanning tree, `hosts` the stations
+  whose address and MAC address `arp-audit` checks, `dhcp_servers`, `dns_servers`, `ipv6_routers` and
+  `dhcpv6_servers` the servers `rogue-audit` allows, and under `monitor` how [`netbrida monitor`](#monitor)
+  runs the LAN audits and notifies.
 - **`devices`** has one entry per device: `address`, `type` (`switch`, `ups`, `bmc`, `radio`,
   `camera`, `printer` or `nas`), optional `family` (switches are recognized from their login page when it
   is missing; a `camera` needs it, `dahua`, `hikvision` or `reolink`, and so does a `nas`, `synology` or
@@ -871,7 +872,8 @@ twice, `--interval` apart (10s by default, 1s to 5m), and reports:
   neighbor that sends back nearly as many broadcasts as it receives, at least `--reflection` a second (10
   by default), which is what a loop behind an access port looks like; a MAC address on two ports in the
   interval (`mac-flap`); a MAC address of this host learned on a port that is not the way toward it
-  (`own-mac`); a change of the spanning tree during the interval; and a broken STP port;
+  (`own-mac`); a change of the spanning tree during the interval; a broken STP port; and a root of the
+  spanning tree other than `global.lan.stp_root` (`stp-root`);
 - warnings: STP off on the ports that are up (a port whose link is down reads disabled anyway, and a
   member of a link aggregation on which STP runs is covered by it, as `ifStackTable` or the LAG column of
   TP-Link tells; a TP-Link SG3428 reads STP off on its members), a change of the spanning tree within
@@ -887,6 +889,21 @@ no MAC flapping check, which the notes tell. Nor does one whose table never name
 up, such as the TP-Link SG3428: it puts the addresses learned there on access ports, so `arp-audit` and
 `locate` leave its table out too, with a note. The rates are a sample of a few seconds: a loop that comes and
 goes may fall between two runs. MSTP instances and the loop detection MIBs of each maker are not read.
+
+Each switch on which STP runs tells the root bridge of its spanning tree, which a note shows with its
+priority and the switches that report it. `global.lan.stp_root` names the one that must be root, a switch of
+the configuration or the MAC address of its bridge; any other root is an alert, `stp-root`, one per root
+whichever switches report it. A host that sends bridge IDs better than the root's, such as yersinia does
+with priority 0, becomes root and draws the traffic between the switches through itself; so does a switch
+plugged in with a lower priority, which cuts links when the tree changes. A switch of `stp_root` that does
+not answer leaves the root unchecked, with a note. Switches with per-VLAN spanning tree give the root of one
+VLAN only.
+
+```yaml
+global:
+  lan:
+    stp_root: core-switch
+```
 
 `rogue-audit` looks for DHCP and DNS servers, IPv6 routers and DHCPv6 servers that `global.lan.dhcp_servers`,
 `dns_servers`, `ipv6_routers` and `dhcpv6_servers` do not list. On each interface it audits it broadcasts a DHCP

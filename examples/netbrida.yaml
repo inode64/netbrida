@@ -89,6 +89,9 @@ global:
       - switch: core-switch
         port: '8'
     max_port_macs: 4
+    # The root of the spanning tree, a switch above or the MAC address of its bridge: loop-audit reports any
+    # other root the switches know as an alert.
+    stp_root: core-switch
     # Stations arp-audit checks on every run, as alerts: another MAC address on the address (mac), the MAC
     # address on another address (ip) and no answer for offline_after, 10m by default (offline). To know who
     # holds each address now, it sends a byte to UDP port 9 of those on the networks of this host.

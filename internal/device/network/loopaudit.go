@@ -103,9 +103,10 @@ func (f *functions) loopAuditSpec() *action.Spec {
 		"neighbor that sends back nearly as many broadcasts as it receives (reflection, the mark of a loop "+
 		"behind it), a MAC address that moved between ports in the interval (mac-flap), a MAC address of this "+
 		"host learned on another port than the way toward it (own-mac: global.lan.uplinks, an LLDP neighbor, "+
-		"or the first port seen), a topology change during the interval and a broken STP port; as warnings STP "+
-		"off on ports that are up, a topology change within recent, and a bridge of this host with STP off and "+
-		"two ports or more.",
+		"or the first port seen), a topology change during the interval, a broken STP port and a spanning tree "+
+		"root other than global.lan.stp_root (stp-root: a switch of the configuration or a MAC address; the "+
+		"root each switch reports is noted); as warnings STP off on ports that are up, a topology change within "+
+		"recent, and a bridge of this host with STP off and two ports or more.",
 		f.loopAudit,
 		slices.Concat(selection("switch", false), []action.Param{
 			param(paramInterval, action.String, false, "Time between the two readings (default 10s, 1s to 5m)."),
@@ -229,6 +230,8 @@ func (f *functions) loopAudit(ctx context.Context, req *action.Request) error {
 		all = append(all, found...)
 	}
 
+	all = append(all, rootFindings(read, &req.Config.Global.LAN, notes, now)...)
+
 	err = updateState(req.State(), func(state *lanState) {
 		all = append(all, ownPortFindings(state, read, scope, req.Config.Global.LAN.Uplinks, now)...)
 	})
@@ -350,8 +353,8 @@ func (f *functions) firstReading(ctx context.Context, client snmpclient.Agent, n
 func (f *functions) sample(ctx context.Context, client snmpclient.Agent, interfaces map[int]int) loopSample {
 	result := loopSample{at: f.now(), values: map[string]snmpclient.Variable{}}
 	counters := loopCounters()
-	oids := make([]string, 0, 3+len(interfaces)*len(counters)) //nolint:mnd // The three below.
-	oids = append(oids, sysUpTime, stpTopChanges, stpSinceChange)
+	oids := make([]string, 0, 5+len(interfaces)*len(counters)) //nolint:mnd // The five below.
+	oids = append(oids, sysUpTime, stpTopChanges, stpSinceChange, stpDesignatedRoot, baseBridgeAddress)
 
 	for _, ifIndex := range slices.Sorted(maps.Values(interfaces)) {
 		for _, root := range counters {

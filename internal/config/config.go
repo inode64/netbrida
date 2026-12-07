@@ -138,6 +138,9 @@ type Global struct {
 
 // LAN holds what the LAN audits take as normal on the networks of this host.
 type LAN struct {
+	// STPRoot is the root bridge of the spanning tree, a switch of the configuration or the MAC address of its
+	// bridge: loop-audit reports any other root the switches know.
+	STPRoot string `yaml:"stp_root"`
 	// Expected lists addresses that share or swap MAC addresses on purpose.
 	Expected []Expected `yaml:"expected"`
 	// Uplinks are the switch ports toward this host, where the switches may learn its MAC addresses.
@@ -464,6 +467,10 @@ func secretValue(inline, file string) (string, error) {
 
 func (c *Config) validate() error {
 	err := c.Global.validate()
+	if err == nil {
+		err = c.validateSwitches()
+	}
+
 	if err != nil {
 		return fmt.Errorf("global: %w", err)
 	}
@@ -485,15 +492,31 @@ func (c *Config) validate() error {
 		}
 	}
 
-	for _, uplink := range slices.Concat(c.Global.LAN.Uplinks, c.Global.LAN.SharedPorts) {
-		device, err := c.Device(uplink.Switch)
-		if err != nil || device.Type != KindSwitch || uplink.Port == "" {
-			return fmt.Errorf("global: %w: lan port %q of switch %q is not a port of a configured switch",
-				ErrInvalid, uplink.Port, uplink.Switch)
+	return c.validateClients()
+}
+
+// validateSwitches checks that the ports and the root of the spanning tree of global.lan name configured
+// switches.
+func (c *Config) validateSwitches() error {
+	if root := c.Global.LAN.STPRoot; root != "" {
+		device, err := c.Device(root)
+		hardware, macErr := net.ParseMAC(root)
+
+		if (err != nil || device.Type != KindSwitch) && (macErr != nil || len(hardware) != macLength) {
+			return fmt.Errorf("%w: lan stp_root %q is neither a configured switch nor a MAC address", ErrInvalid,
+				root)
 		}
 	}
 
-	return c.validateClients()
+	for _, uplink := range slices.Concat(c.Global.LAN.Uplinks, c.Global.LAN.SharedPorts) {
+		device, err := c.Device(uplink.Switch)
+		if err != nil || device.Type != KindSwitch || uplink.Port == "" {
+			return fmt.Errorf("%w: lan port %q of switch %q is not a port of a configured switch", ErrInvalid,
+				uplink.Port, uplink.Switch)
+		}
+	}
+
+	return nil
 }
 
 func (c *Config) validateClients() error {

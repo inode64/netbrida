@@ -184,7 +184,7 @@ func lanProblem() prompt {
 				"to see the LAN now.\n" +
 				"2. network_loop_audit with ports true: broadcast storms, ports that send back what they " +
 				"receive, MAC addresses that move between ports, this host's MAC address on a port that is " +
-				"not the way toward it, and the spanning tree. A storm or a reflection names the port that " +
+				"not the way toward it, and the spanning tree and its root. A storm or a reflection names the port that " +
 				"closes the loop.\n" +
 				"3. network_arp_audit with stations true" + asked + ": an address of this host claimed by " +
 				"another MAC address, addresses whose MAC address changed or flips, the events of the last " +

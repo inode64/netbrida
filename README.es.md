@@ -80,9 +80,10 @@ clients:
   lo que las auditorías de la LAN dan por normal: `expected` lista las `macs` que pueden tener ciertas
   `ips` (direcciones o prefijos), y `uplinks` el `switch` y el `port` hacia este servidor, `shared_ports`
   aquellos de los que cuelgan varios equipos a propósito y `max_port_macs` cuántas MAC puede tener cualquier
-  otro puerto de acceso, `hosts` los equipos cuya dirección y MAC comprueba `arp-audit`, `dhcp_servers`,
-  `dns_servers`, `ipv6_routers` y `dhcpv6_servers` los servidores que permite `rogue-audit`, y en `monitor`
-  cómo [`netbrida monitor`](#monitor) ejecuta las auditorías de la LAN y avisa.
+  otro puerto de acceso, `stp_root` la raíz del spanning tree, `hosts` los equipos cuya dirección y MAC
+  comprueba `arp-audit`, `dhcp_servers`, `dns_servers`, `ipv6_routers` y `dhcpv6_servers` los servidores que
+  permite `rogue-audit`, y en `monitor` cómo [`netbrida monitor`](#monitor) ejecuta las auditorías de la LAN
+  y avisa.
 - **`devices`** tiene una entrada por equipo: `address`, `type` (`switch`, `ups`, `bmc`, `radio`,
   `camera`, `printer` o `nas`), `family` opcional (los switches se reconocen por su página de login si
   falta; una `camera` la necesita, `dahua`, `hikvision` o `reolink`, y también un `nas`, `synology` o
@@ -901,7 +902,8 @@ separadas por `--interval` (10s por defecto, de 1s a 5m), y avisa de:
   vecino LLDP que devuelve casi tantos broadcasts como recibe, al menos `--reflection` por segundo (10 por
   defecto), que es como se ve un bucle detrás de un puerto de acceso; una MAC en dos puertos durante el
   intervalo (`mac-flap`); una MAC de este servidor aprendida en un puerto que no es el camino hacia él
-  (`own-mac`); un cambio del spanning tree durante el intervalo; y un puerto STP roto;
+  (`own-mac`); un cambio del spanning tree durante el intervalo; un puerto STP roto; y una raíz del spanning
+  tree que no es `global.lan.stp_root` (`stp-root`);
 - avisos: STP apagado en los puertos levantados (un puerto sin enlace se lee desactivado de todos modos,
   y a un miembro de un agregado con STP lo cubre el agregado, según `ifStackTable` o la columna LAG de
   TP-Link; un TP-Link SG3428 da el STP apagado en sus miembros), un cambio del spanning tree dentro de
@@ -918,6 +920,21 @@ Tampoco la tiene uno cuya tabla nunca nombra un port-channel levantado, como el 
 direcciones que aprende por él en puertos de acceso, así que `arp-audit` y `locate` dejan también fuera su
 tabla, con una nota. Las tasas son una muestra de unos segundos: un bucle que va y viene puede caer entre
 dos pasadas. No se leen las instancias de MSTP ni las MIB de detección de bucles de cada fabricante.
+
+Cada switch en el que funciona el STP dice cuál es el bridge raíz de su spanning tree, que una nota muestra
+con su prioridad y los switches que lo dan. `global.lan.stp_root` nombra el que debe ser la raíz, un switch
+de la configuración o la MAC de su bridge; cualquier otra raíz es una alerta, `stp-root`, una por raíz
+aunque la den varios switches. Un equipo que envía identificadores de bridge mejores que los de la raíz,
+como hace yersinia con prioridad 0, se convierte en raíz y hace pasar por él el tráfico entre los switches;
+lo mismo pasa con un switch conectado con una prioridad más baja, que corta enlaces al cambiar el árbol. Si
+el switch de `stp_root` no responde, la raíz queda sin comprobar, con una nota. Los switches con un spanning
+tree por VLAN dan la raíz de una sola VLAN.
+
+```yaml
+global:
+  lan:
+    stp_root: core-switch
+```
 
 `rogue-audit` busca servidores DHCP y DNS, routers IPv6 y servidores DHCPv6 que no figuran en
 `global.lan.dhcp_servers`, `dns_servers`, `ipv6_routers` ni `dhcpv6_servers`. En cada interfaz que audita
