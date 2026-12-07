@@ -111,10 +111,7 @@ func (f *functions) growth(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	indexes := make([]int, 0, len(list))
-	for _, item := range list {
-		indexes = append(indexes, item.index)
-	}
+	indexes := portIndexes(list)
 
 	columns := append(errorColumns(), ifHCInOctets, ifHCOutOctets, ifHighSpeed)
 

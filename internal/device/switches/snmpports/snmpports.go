@@ -174,6 +174,15 @@ type port struct {
 	index               int
 }
 
+func portIndexes(list []port) []int {
+	indexes := make([]int, 0, len(list))
+	for _, item := range list {
+		indexes = append(indexes, item.index)
+	}
+
+	return indexes
+}
+
 // ports reads the Ethernet ports: their types by a walk, then names, descriptions and states of those only.
 func ports(ctx context.Context, client snmpclient.Agent) ([]port, error) {
 	types, err := walk(ctx, client, ifType)
@@ -290,12 +299,7 @@ func (f *functions) counters(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	indexes := make([]int, 0, len(list))
-	for _, item := range list {
-		indexes = append(indexes, item.index)
-	}
-
-	counters, err := get(ctx, client, indexes, fcsErrors, ifInErrors, ifInDiscards, ifOutErrors, ifOutDiscard)
+	counters, err := get(ctx, client, portIndexes(list), errorColumns()...)
 	if err != nil {
 		return err
 	}
