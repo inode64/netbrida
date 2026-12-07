@@ -34,14 +34,17 @@ type resolveFunctions struct {
 }
 
 func (r *resolveFunctions) spec() *action.Spec {
-	return spec("resolve", "Look up IP addresses from a MAC address (or a fragment), or MAC addresses "+
-		"from an IP address. Reads Linux routes, neighbors and local addresses, switch neighbor tables, "+
+	return spec("resolve", "Look up IP addresses, MAC addresses and DHCP hostnames by IP, MAC fragment, "+
+		"exact name or regular expression. Reads Linux routes, neighbors and local addresses, switch neighbor tables, "+
 		"local DHCP leases and saved history without sending probes. Shows sources, lease states and timestamps; "+
-		"none proves the device is online. Give either ip or mac.",
+		"none proves the device is online. Give exactly one of ip, mac, name or regex.",
 		r.resolveAddresses,
 		slices.Concat([]action.Param{
-			param("ip", action.String, false, "IP address to look up, instead of mac."),
-			param(paramMAC, action.String, false, "MAC address or fragment, with any separators, instead of ip."),
+			param("ip", action.String, false, "Exact IP address to look up."),
+			param(paramMAC, action.String, false, "MAC address or fragment, with any separators."),
+			param(paramName, action.String, false, "Exact DHCP hostname, case-insensitive; no DNS lookup."),
+			param(paramRegex, action.String, false, "Go regular expression matched against IP, canonical MAC or "+
+				"DHCP hostname; use (?i) for case-insensitive matching and ^/$ to anchor."),
 			param(paramLocalOnly, action.Boolean, false, "Read local Linux data, DHCP and history, without SNMP."),
 			param(paramDHCPType, action.String, false, "DHCP format: auto (default), isc-dhcpd, dnsmasq or none."),
 			param(paramDHCPDB, action.String, false, "Absolute lease database path; requires an explicit DHCP type."),
@@ -68,13 +71,9 @@ type neighborTable struct {
 }
 
 func (r *resolveFunctions) resolveAddresses(ctx context.Context, req *action.Request) error {
-	query, addr, err := locateQuery(req)
+	query, err := parseResolveQuery(req)
 	if err != nil {
 		return err
-	}
-
-	if query == "" && !addr.IsValid() {
-		return fmt.Errorf("%w: give ip or mac", action.ErrArguments)
 	}
 
 	settings, err := resolveDHCPConfig(req)
@@ -82,12 +81,12 @@ func (r *resolveFunctions) resolveAddresses(ctx context.Context, req *action.Req
 		return err
 	}
 
-	report, err := r.network.lookupAddresses(ctx, req, query, addr)
+	report, err := r.network.lookupAddresses(ctx, req, query.mac, query.addr)
 	if err != nil {
 		return err
 	}
 
-	return r.completeLookup(ctx, req, report, settings, query, addr)
+	return r.completeLookup(ctx, req, report, settings, query)
 }
 
 func (f *functions) lookupAddresses(
@@ -197,7 +196,7 @@ func matchingAddresses(entries []neighbour, source, query string, addr netip.Add
 	found := []addressMatch{}
 
 	for _, entry := range entries {
-		if (addr.IsValid() && entry.ip == addr) ||
+		if (query == "" && !addr.IsValid()) || (addr.IsValid() && entry.ip == addr) ||
 			(query != "" && strings.Contains(strings.ReplaceAll(entry.mac, ":", ""), query)) {
 			found = append(found, addressMatch{
 				IP: entry.ip.String(), MAC: entry.mac, Source: source, Interface: entry.device,

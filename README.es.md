@@ -149,6 +149,8 @@ netbrida net locate --mac 00:00:5e:00:53:01   # puerto de switch de una MAC, y v
 netbrida net locate --ip 192.0.2.80      # lo mismo para una IP, por las tablas ARP
 netbrida net resolve --ip 192.0.2.80     # IP a MAC, con la fuente de cada asociación
 netbrida net resolve --mac 00:53:01      # MAC (o fragmento) a todas sus IP conocidas
+netbrida net resolve --name office-pc   # nombre DHCP a sus direcciones IP y MAC
+netbrida net resolve --regex '(?i)^office-' --local-only  # buscar en IP, MAC y nombre DHCP
 netbrida net arp-audit --strict          # ARP spoofing y direcciones cambiadas desde la pasada anterior
 netbrida net loop-audit --ports          # tormentas de broadcast, bucles y spanning tree de los switches
 netbrida net arp-watch --duration 4m     # escucha tramas ARP: spoofing, conflictos, tramas propias de vuelta
@@ -595,8 +597,23 @@ puerto. `--ip` busca la MAC de una dirección IP en la tabla ARP de este servido
 switches, y sigue como `--mac`. Siempre termina con los vecinos de cada switch y los switches que no
 respondieron. El agente SNMP del switch debe estar activo.
 
-`resolve --ip DIRECCIÓN` busca las MAC y `resolve --mac DIRECCIÓN` busca las IP; la MAC también puede ser
-un fragmento, con cualquier separador. Combina los vecinos IPv4/IPv6 y las direcciones locales de Linux
+`resolve` relaciona direcciones IP, MAC y nombres DHCP. Elige exactamente un selector:
+
+| Selector | Busca |
+| --- | --- |
+| `--ip DIRECCIÓN` | Una IPv4 o IPv6 exacta; devuelve sus MAC y los nombres DHCP conocidos |
+| `--mac DIRECCIÓN` | Una MAC o un fragmento, con cualquier separador; devuelve sus IP y nombres DHCP conocidos |
+| `--name NOMBRE` | Un nombre DHCP exacto, sin distinguir mayúsculas; devuelve sus direcciones IP y MAC |
+| `--regex PATRÓN` | Una expresión regular que coincida con cualquier parte de una IP, MAC o nombre DHCP |
+
+Los nombres proceden de las concesiones DHCP y su historial, sin consultas DNS ni nombres deducidos
+para vecinos que no los tienen. La búsqueda por nombre conserva las direcciones múltiples y los nombres
+históricos. Las expresiones usan la sintaxis de Go: `(?i)` ignora mayúsculas y `^`/`$` delimitan el inicio
+y el final. Las IP usan su forma canónica y las MAC, minúsculas separadas por dos puntos, como
+`00:00:5e:00:53:01`. Un nombre vacío no coincide con una expresión. Pon el patrón entre comillas en el
+shell; los patrones vacíos o inválidos se rechazan antes de leer las fuentes.
+
+Combina los vecinos IPv4/IPv6 y las direcciones locales de Linux
 (`ip -j`), la caché ARP IPv4, las tablas de vecinos de los switches por SNMP (IP-MIB), las concesiones DHCP
 locales y el historial guardado. Cada asociación muestra fuente, interfaz, estado, nombre y fechas
 disponibles. Las rutas muestran por separado interfaz, IP de origen y puerta de enlace: la MAC del
@@ -616,13 +633,21 @@ y caducadas siguen siendo consultables. No intenta deducir una MAC de los DUID I
 netbrida net resolve --ip 192.0.2.80 --local-only
 netbrida net resolve --mac 00:53:01 --dhcp-type isc-dhcpd --dhcp-db /var/lib/dhcp/dhcpd.leases
 netbrida net resolve --mac 00:53:01 --dhcp-type dnsmasq --dhcp-db /var/lib/misc/dnsmasq.leases --json
+netbrida net resolve --name office-pc --local-only
+netbrida net resolve --regex '(?i)^office-(pc|laptop)[0-9]+$' --local-only
+netbrida net resolve --regex '^192\.0\.2\.(5[0-9]|60)$' --local-only --json
+netbrida net resolve --regex '^00:00:5e:00:53:' --local-only
 ```
+
+La herramienta MCP `network_resolve` acepta los mismos selectores como argumentos de texto: `ip`,
+`mac`, `name` o `regex`. Por ejemplo, `{"name":"office-pc","local_only":true,"json":true}`.
 
 Guarda asociaciones locales en `global.state/resolve.json` (por defecto `/var/lib/netbrida/state`),
 de forma atómica, con permisos 0600 y límites de 16.384 asociaciones y 16 MiB. También consulta el
 historial de las auditorías LAN sin cambiar su referencia inicial. Los resultados históricos conservan
 sus fechas; repetir la búsqueda no actualiza la última observación. `latest` señala la observación o
 transacción más reciente conocida por IP, o por MAC al buscar una MAC, y conserva los empates.
+Las búsquedas por nombre o expresión regular también agrupan `latest` por IP.
 `last_seen` es la observación de caché o el `cltt` de ISC (en su defecto, `starts`); `observed_at` indica
 cuándo netbrida leyó la fuente. dnsmasq no guarda la última transacción, por lo que esa fecha queda
 vacía. La caducidad no se usa como última observación. Una concesión, vecino o ruta no demuestra que el

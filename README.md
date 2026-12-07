@@ -149,6 +149,8 @@ netbrida net locate --mac 00:00:5e:00:53:01   # switch port of a MAC, and LLDP n
 netbrida net locate --ip 192.0.2.80      # the same for an IP address, through the ARP tables
 netbrida net resolve --ip 192.0.2.80     # IP to MAC, with the source of each association
 netbrida net resolve --mac 00:53:01      # MAC (or fragment) to every known IP address
+netbrida net resolve --name office-pc   # DHCP hostname to IP and MAC addresses
+netbrida net resolve --regex '(?i)^office-' --local-only  # search IP, MAC and DHCP hostname
 netbrida net arp-audit --strict          # ARP spoofing and changed addresses since the last run
 netbrida net loop-audit --ports          # broadcast storms, loops and spanning tree of the switches
 netbrida net arp-watch --duration 4m     # listen to ARP frames: spoofing, conflicts, own frames back
@@ -580,8 +582,22 @@ port. `--ip` finds the MAC address of an IP address in the ARP table of this hos
 switches, and goes on as `--mac`. It always ends with the neighbors of each switch and the switches that
 did not answer. The switch's SNMP agent must be enabled.
 
-`resolve --ip ADDRESS` looks up MAC addresses and `resolve --mac ADDRESS` looks up IP addresses; the MAC
-may also be a fragment, with any separators. It combines Linux IPv4/IPv6 neighbors and local interface
+`resolve` looks up IP addresses, MAC addresses and DHCP hostnames. Choose exactly one selector:
+
+| Selector | Matches |
+| --- | --- |
+| `--ip ADDRESS` | An exact IPv4 or IPv6 address; returns its MAC addresses and known DHCP names |
+| `--mac ADDRESS` | A MAC address or fragment, with any separators; returns its IP addresses and known DHCP names |
+| `--name NAME` | An exact DHCP hostname, case-insensitive; returns its IP and MAC addresses |
+| `--regex PATTERN` | A regular expression matching any part of an IP address, MAC address or DHCP hostname |
+
+Names come from DHCP leases and their saved history, without DNS queries or guessing a name for an
+unnamed neighbor. Name searches preserve multiple addresses and historical names. Regex uses Go's
+regular expression syntax: `(?i)` ignores case and `^`/`$` anchor a match. IPs use their canonical form
+and MACs use lowercase colon-separated form, such as `00:00:5e:00:53:01`. Empty hostname fields do not
+match a regex. Quote patterns in the shell; invalid or empty patterns fail before reading sources.
+
+The command combines Linux IPv4/IPv6 neighbors and local interface
 addresses (`ip -j`), the IPv4 ARP cache, switch neighbor tables by SNMP (IP-MIB), local DHCP leases and
 saved observations. Each match includes its source, interface, status, hostname and available dates.
 Routes show the selected interface, source IP and gateway separately: a gateway's MAC is never assigned
@@ -601,13 +617,21 @@ expired leases remain searchable. dnsmasq IPv6 DUIDs are not guessed to be MAC a
 netbrida net resolve --ip 192.0.2.80 --local-only
 netbrida net resolve --mac 00:53:01 --dhcp-type isc-dhcpd --dhcp-db /var/lib/dhcp/dhcpd.leases
 netbrida net resolve --mac 00:53:01 --dhcp-type dnsmasq --dhcp-db /var/lib/misc/dnsmasq.leases --json
+netbrida net resolve --name office-pc --local-only
+netbrida net resolve --regex '(?i)^office-(pc|laptop)[0-9]+$' --local-only
+netbrida net resolve --regex '^192\.0\.2\.(5[0-9]|60)$' --local-only --json
+netbrida net resolve --regex '^00:00:5e:00:53:' --local-only
 ```
+
+The MCP tool `network_resolve` accepts the same selectors as string arguments: `ip`, `mac`, `name`
+or `regex`. For example, `{"name":"office-pc","local_only":true,"json":true}`.
 
 Local associations are remembered in `global.state/resolve.json` (default `/var/lib/netbrida/state`),
 atomically, mode 0600, capped at 16,384 associations and 16 MiB. Lookups also read the LAN audit history
 without changing its baseline. Historical results retain their original dates; repeated searches do
 not refresh their last-seen time. `latest` marks the newest known observation/transaction per IP (or
-per MAC in a MAC search), preserving ties. `last_seen` is a cache observation time or ISC `cltt`
+per MAC in a MAC search), preserving ties. Name and regex searches also group `latest` by IP.
+`last_seen` is a cache observation time or ISC `cltt`
 (falling back to `starts`); `observed_at` records when netbrida read the source. dnsmasq lacks a last
 transaction time, so that date remains absent. Expiry is not a last-seen time. A lease, cached neighbor
 or route does not prove a host is online; no probes are sent. History cannot recover associations

@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"net/netip"
 	"slices"
 	"strings"
 	"time"
@@ -35,7 +34,7 @@ type resolveReport struct {
 }
 
 func (r *resolveFunctions) completeLookup(
-	ctx context.Context, req *action.Request, base addressReport, settings config.DHCP, query string, addr netip.Addr,
+	ctx context.Context, req *action.Request, base addressReport, settings config.DHCP, query resolveQuery,
 ) error {
 	now := r.now().UTC()
 	notes := &noter{req: req, notes: base.Notes}
@@ -65,10 +64,10 @@ func (r *resolveFunctions) completeLookup(
 		entries = append(entries, resolvedCache(match, now))
 	}
 
-	matches := filterResolved(entries, query, addr)
-	markLatest(matches, addr.IsValid())
+	matches := filterResolved(entries, query)
+	markLatest(matches, query.mac == "")
 
-	routes := r.routes(ctx, addr, matches, notes)
+	routes := r.routes(ctx, query.addr, matches, notes)
 	if ctx.Err() != nil {
 		return fmt.Errorf("resolve: %w", ctx.Err())
 	}
@@ -88,12 +87,11 @@ func resolvedCache(match addressMatch, now time.Time) resolvedAddress {
 	return entry
 }
 
-func filterResolved(entries []resolvedAddress, query string, addr netip.Addr) []resolvedAddress {
+func filterResolved(entries []resolvedAddress, query resolveQuery) []resolvedAddress {
 	matches := []resolvedAddress{}
 
 	for _, entry := range entries {
-		if (addr.IsValid() && entry.IP == addr.String()) ||
-			(query != "" && strings.Contains(strings.ReplaceAll(entry.MAC, ":", ""), query)) {
+		if query.matches(entry) {
 			matches = append(matches, entry)
 		}
 	}
