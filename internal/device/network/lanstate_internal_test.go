@@ -1,6 +1,8 @@
 package network
 
 import (
+	"errors"
+	"io/fs"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -9,6 +11,37 @@ import (
 	"testing"
 	"time"
 )
+
+func TestUpdateStateRefusesTrailingDataWithoutOverwriting(t *testing.T) {
+	t.Parallel()
+
+	for _, tail := range []string{`{}`, `null`, `[]`, `broken`} {
+		t.Run(tail, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			path := filepath.Join(dir, stateFile)
+			original := `{"version":1}` + "\n" + tail
+
+			err := os.WriteFile(path, []byte(original), 0o600)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			changed := false
+
+			err = updateState(dir, func(*lanState) { changed = true })
+			if !errors.Is(err, errState) || changed {
+				t.Fatalf("updateState = %v, callback called = %t; want ErrState before any change", err, changed)
+			}
+
+			data, err := fs.ReadFile(os.DirFS(dir), stateFile)
+			if err != nil || string(data) != original {
+				t.Fatalf("state file = %q, %v; want unchanged %q", data, err, original)
+			}
+		})
+	}
+}
 
 func testScope() *lanScope {
 	return &lanScope{

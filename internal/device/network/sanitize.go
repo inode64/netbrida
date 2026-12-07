@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"regexp"
 	"slices"
@@ -46,6 +47,10 @@ func parseRules(data []byte) (*rules, error) {
 	err := decoder.Decode(parsed)
 	if err != nil {
 		return nil, fmt.Errorf("%w: rules: %w", action.ErrArguments, err)
+	}
+
+	if decoder.Decode(new(any)) != io.EOF {
+		return nil, fmt.Errorf("%w: rules must contain a single JSON document", action.ErrArguments)
 	}
 
 	for _, pair := range parsed.Replace {

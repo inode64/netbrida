@@ -181,6 +181,22 @@ func TestSanitizeAppliesRulesAndRefusesPrivateData(t *testing.T) {
 	}
 }
 
+func TestRulesRequireOneCompleteJSONDocument(t *testing.T) {
+	t.Parallel()
+
+	for _, tail := range []string{`{"forbid":["customer"]}`, `null`, `[]`, `broken`} {
+		_, err := parseRules([]byte("{}\n" + tail))
+		if !errors.Is(err, action.ErrArguments) {
+			t.Errorf("rules followed by %q: %v; want ErrArguments", tail, err)
+		}
+	}
+
+	_, err := parseRules([]byte("{}\n\t "))
+	if err != nil {
+		t.Fatalf("rules followed by whitespace: %v", err)
+	}
+}
+
 func index() oidIndex {
 	return parseIndex([]string{
 		`"system"	"1.3.6.1.2.1.1"`, `"sysDescr"	"1.3.6.1.2.1.1.1"`, `"sysName"	"1.3.6.1.2.1.1.5"`,

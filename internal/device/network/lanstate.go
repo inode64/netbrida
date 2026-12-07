@@ -136,7 +136,7 @@ func loadState(dir string) (lanState, error) {
 	decoder.DisallowUnknownFields()
 
 	err = decoder.Decode(&read)
-	if len(data) > stateLimit || err != nil || read.Version != stateVersion {
+	if len(data) > stateLimit || err != nil || read.Version != stateVersion || decoder.Decode(new(any)) != io.EOF {
 		return state, fmt.Errorf("%w: %s in %s is not a state this netbrida writes; move it away to start a new "+
 			"baseline", errState, stateFile, dir)
 	}
