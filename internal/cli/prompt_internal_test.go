@@ -12,7 +12,7 @@ import (
 func TestContactPrompt(t *testing.T) {
 	t.Parallel()
 
-	spec := kyocera.Specs()[1]
+	spec := kyocera.Specs()[2]
 
 	words, prompt := contactPrompt(spec, []string{"--name", "Existing value", "--prompt"})
 	if !prompt || len(words) != 2 {
@@ -49,11 +49,22 @@ func TestContactPromptRequiresCompleteInput(t *testing.T) {
 	for _, input := range []string{"", "\n", "Name\n"} {
 		var out bytes.Buffer
 
-		err := promptContact(kyocera.Specs()[1].Params, action.NewArgs(), IO{
+		err := promptContact(kyocera.Specs()[2].Params, action.NewArgs(), IO{
 			Stdin: strings.NewReader(input), Stdout: &out, Stderr: &out,
 		})
 		if err == nil {
 			t.Fatalf("accepted incomplete input %q", input)
 		}
+	}
+}
+
+func TestContactParamsUseLiveFields(t *testing.T) {
+	t.Parallel()
+
+	params, err := contactParams(kyocera.Specs()[2], []byte(`{"fields":[
+{"name":"name","description":"Display name","required":true,"max_length":20},
+{"name":"email","description":"Email","required":false,"max_length":256}]}`))
+	if err != nil || len(params) != 2 || !strings.Contains(params[0].Description, "20") || !params[0].Required {
+		t.Fatalf("live parameters: %+v, %v", params, err)
 	}
 }

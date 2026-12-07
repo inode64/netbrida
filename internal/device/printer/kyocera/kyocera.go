@@ -7,20 +7,28 @@ import (
 	"net/mail"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/device/printer"
 )
 
-const nameField = "name"
+const (
+	nameField         = "name"
+	emailField        = "email"
+	hostField         = "host"
+	userField         = "user"
+	pathField         = "path"
+	passwordFileField = "password_file"
+	smbDestination    = "smb"
+)
 
 // Specs exposes the same address book operations to the CLI and MCP.
 func Specs() []*action.Spec {
 	families := []string{printer.Kyocera}
 
 	return []*action.Spec{
+		fieldsSpec(),
 		{
 			Run:      listContacts,
 			Kind:     config.KindPrinter,
@@ -71,29 +79,34 @@ func addParams() []action.Param {
 	return []action.Param{
 		{
 			Name:        nameField,
-			Description: "Contact display name (up to 32 characters).",
+			Description: "Contact display name; query address-book-fields for this printer's length limit.",
 			Type:        action.String,
 			Required:    true,
 		},
 		{
-			Name:        "email",
+			Name:        emailField,
 			Description: "Email destination; optional with an SMB host.",
 			Type:        action.String,
 			Required:    false,
 		},
 		{
-			Name:        "host",
+			Name:        hostField,
 			Description: "SMB server hostname or IP (port 445); optional with email.",
 			Type:        action.String, Required: false,
 		},
 		{
-			Name:        "user",
+			Name:        userField,
 			Description: "SMB username, required with host; not a printer account.",
 			Type:        action.String, Required: false,
 		},
-		{Name: "path", Description: "SMB share and folder, required with host.", Type: action.String, Required: false},
 		{
-			Name:        "password_file",
+			Name:        pathField,
+			Description: "SMB share and folder, required with host.",
+			Type:        action.String,
+			Required:    false,
+		},
+		{
+			Name:        passwordFileField,
 			Description: "Owner-only file containing the SMB password; optional for a passwordless share.",
 			Type:        action.String, Required: false,
 		},
@@ -129,22 +142,29 @@ func output(req *action.Request, value any) error {
 
 func addContact(ctx context.Context, req *action.Request) error {
 	entry := contact{
-		ID: "", Number: "", Kind: "",
-		Name: strings.TrimSpace(req.Args.String(nameField)), Email: strings.TrimSpace(req.Args.String("email")),
-		Host: strings.TrimSpace(req.Args.String("host")), Path: req.Args.String("path"), User: req.Args.String("user"),
+		ID:     "",
+		Number: "",
+		Kind:   "",
+		Name:   strings.TrimSpace(req.Args.String(nameField)),
+		Email:  strings.TrimSpace(req.Args.String(emailField)),
+		Host: strings.TrimSpace(
+			req.Args.String(hostField),
+		),
+		Path: req.Args.String(pathField),
+		User: req.Args.String(userField),
 	}
 
-	err := validateContact(entry, req.Args.String("password_file"))
-	if err != nil {
-		return err
-	}
-
-	password, err := destinationPassword(req)
+	err := validateContact(entry, req.Args.String(passwordFileField))
 	if err != nil {
 		return err
 	}
 
 	return withSession(ctx, req, func(login *session) error {
+		password, prepareErr := login.prepareContact(ctx, req)
+		if prepareErr != nil {
+			return prepareErr
+		}
+
 		added, addErr := login.add(ctx, entry, password)
 		if addErr != nil {
 			return addErr
@@ -155,7 +175,7 @@ func addContact(ctx context.Context, req *action.Request) error {
 }
 
 func destinationPassword(req *action.Request) (string, error) {
-	path := req.Args.String("password_file")
+	path := req.Args.String(passwordFileField)
 	if path == "" {
 		return "", nil
 	}
@@ -176,16 +196,15 @@ func destinationPassword(req *action.Request) (string, error) {
 func validateContact(entry contact, passwordFile string) error {
 	for _, field := range []struct {
 		name, value string
-		maximum     int
 	}{
-		{nameField, entry.Name, 32},
-		{"email", entry.Email, 256},
-		{"host", entry.Host, 256},
-		{"path", entry.Path, 260},
-		{"user", entry.User, 64},
+		{nameField, entry.Name},
+		{emailField, entry.Email},
+		{hostField, entry.Host},
+		{pathField, entry.Path},
+		{userField, entry.User},
 	} {
-		if utf8.RuneCountInString(field.value) > field.maximum || strings.ContainsFunc(field.value, unicode.IsControl) {
-			return fmt.Errorf("%w: %s is too long or contains control characters", action.ErrArguments, field.name)
+		if strings.ContainsFunc(field.value, unicode.IsControl) {
+			return fmt.Errorf("%w: %s contains control characters", action.ErrArguments, field.name)
 		}
 	}
 

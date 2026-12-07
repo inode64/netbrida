@@ -26,6 +26,19 @@ type model struct {
 }
 
 func parseModel(body string) (model, error) {
+	result, err := parseAssignments(body)
+	if err != nil {
+		return result, err
+	}
+
+	if _, exists := result.values["hiddenvalue"]; !exists {
+		return result, fmt.Errorf("%w: missing form token", errModel)
+	}
+
+	return result, nil
+}
+
+func parseAssignments(body string) (model, error) {
 	result := model{values: map[string]string{}, rows: nil}
 	index := -1
 
@@ -59,10 +72,6 @@ func parseModel(body string) (model, error) {
 		}
 
 		target[match[1]] = value
-	}
-
-	if _, exists := result.values["hiddenvalue"]; !exists {
-		return result, fmt.Errorf("%w: missing form token", errModel)
 	}
 
 	return result, nil

@@ -334,7 +334,7 @@ The other functions depend on the family:
 | camera | `reolink` | time |
 | printer | `printer-mib` | status |
 | printer | `sharp` | status, check, uptime |
-| printer | `kyocera` | status, address-book, address-book-add, address-book-delete |
+| printer | `kyocera` | status, address-book-fields, address-book, address-book-add, address-book-delete |
 | nas | `synology` | status |
 | nas | `qnap` | status, check, uptime |
 
@@ -400,7 +400,15 @@ name, email, SMB host, share path and username. Groups are listed without expand
 Passwords are never returned. Creating and deleting contacts require write access; these operations
 do not manage printer login accounts or change authentication settings.
 
+`address-book-fields` reads the selected printer's capabilities and contact form, returning the writable
+fields, types, maximum lengths, required fields and destination dependencies as JSON. It describes only
+fields implemented by netbrida and actually exposed by that device. SMB is omitted when unavailable;
+incomplete or unrecognized forms are refused. `address-book-add` checks this live schema before writing,
+and `--prompt` asks only for the supported fields. MCP clients should query `printer_address_book_fields`
+before creating a contact. Limits follow the form's UTF-16 length counting, including for passwords.
+
 ```sh
+netbrida printer1 address-book-fields
 netbrida printer1 address-book
 netbrida printer1 address-book-add --prompt
 netbrida printer1 address-book-add --name 'Office scans' --email scans@example.invalid \

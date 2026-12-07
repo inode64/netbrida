@@ -2,12 +2,62 @@ package cli
 
 import (
 	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/device/printer"
 )
+
+func (c *command) contactParams(
+	ctx context.Context,
+	cfg *config.Config,
+	device string,
+	spec *action.Spec,
+) ([]action.Param, error) {
+	var out bytes.Buffer
+
+	err := c.catalog.Run(ctx, &action.Invocation{
+		Config: cfg, Device: device, Function: "address-book-fields",
+		Args: action.NewArgs(), Out: &out, Limit: config.LevelRead, Access: nil, Progress: nil,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return contactParams(spec, out.Bytes())
+}
+
+func contactParams(spec *action.Spec, data []byte) ([]action.Param, error) {
+	var fields printer.ContactFields
+
+	err := json.Unmarshal(data, &fields)
+	if err != nil {
+		return nil, fmt.Errorf("decode printer fields: %w", err)
+	}
+
+	params := make([]action.Param, 0, len(fields.Fields))
+	for _, field := range fields.Fields {
+		param, found := findParam(spec.Params, field.Name)
+		if !found {
+			return nil, fmt.Errorf("%w: unknown printer field %s", ErrUsage, field.Name)
+		}
+
+		param.Description = field.Description
+		if field.MaxLength > 0 {
+			param.Description += fmt.Sprintf(" Maximum length: %d.", field.MaxLength)
+		}
+
+		param.Required = field.Required
+		params = append(params, param)
+	}
+
+	return params, nil
+}
 
 func contactPrompt(spec *action.Spec, words []string) ([]string, bool) {
 	if spec.Kind != config.KindPrinter || spec.Name != "address-book-add" {

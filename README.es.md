@@ -344,7 +344,7 @@ Las demás funciones dependen de la familia:
 | camera | `reolink` | time |
 | printer | `printer-mib` | status |
 | printer | `sharp` | status, check, uptime |
-| printer | `kyocera` | status, address-book, address-book-add, address-book-delete |
+| printer | `kyocera` | status, address-book-fields, address-book, address-book-add, address-book-delete |
 | nas | `synology` | status |
 | nas | `qnap` | status, check, uptime |
 
@@ -411,7 +411,16 @@ identificador, número de dirección, nombre, correo, host SMB, carpeta y usuari
 sin desarrollar sus miembros. Nunca se muestran contraseñas. El alta y el borrado requieren acceso
 write; estas operaciones no gestionan cuentas de inicio de sesión ni cambian la autenticación.
 
+`address-book-fields` consulta las capacidades y el formulario de la impresora elegida y devuelve los
+campos que se pueden escribir, sus tipos, límites, obligatoriedad y dependencias de destino en JSON.
+Solo muestra atributos implementados por netbrida y expuestos por ese equipo. Omite SMB cuando no está
+disponible y rechaza formularios incompletos o desconocidos. El alta valida este esquema antes de
+escribir y `--prompt` pregunta solo por los campos disponibles. Desde MCP, consulta
+`printer_address_book_fields` antes de crear un contacto. Los límites cuentan unidades UTF-16 como
+el formulario de la impresora, también para las contraseñas.
+
 ```sh
+netbrida printer1 address-book-fields
 netbrida printer1 address-book
 netbrida printer1 address-book-add --prompt
 netbrida printer1 address-book-add --name 'Escaneos oficina' --email scans@example.invalid \

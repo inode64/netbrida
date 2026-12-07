@@ -31,6 +31,8 @@ const ignoredDelete = "ignored-delete"
 const testToken = "fixture-form-token"
 
 type fakePrinter struct {
+	form          string
+	capabilities  string
 	lastForm      url.Values
 	entries       []contact
 	logins        int
@@ -47,6 +49,14 @@ func newPrinter(t *testing.T) (*fakePrinter, *action.Request, *bytes.Buffer) {
 	t.Helper()
 
 	fake := new(fakePrinter)
+	fake.form = `<input name="arg07_Name" type="text" maxlength="32">
+<input name="arg08_Email" type="text" maxlength="256">
+<input name="arg09_SMBAddress" type="text" maxlength="256">
+<input name="arg10_SMBPathName" type="text" maxlength="260">
+<input name="arg11_SMBLoginName" type="text" maxlength="64">
+<input name="SMBPassword" type="password">`
+	fake.capabilities = literal("f_address_book_support", "1") + literal("f_Machine_Address_book", "1") +
+		literal("f_SMB_Support", "1") + literal("change_password_spec_supported", "1")
 
 	for index := 1; index <= 12; index++ {
 		var entry contact
@@ -161,11 +171,19 @@ func (f *fakePrinter) login(writer http.ResponseWriter, request *http.Request) {
 
 func (f *fakePrinter) book(writer http.ResponseWriter, request *http.Request) {
 	switch request.URL.Path {
+	case deviceModel:
+		writeModel(writer, f.capabilities)
+	case "/basic/AddrBook_Addr_NewCntct_Prpty.htm":
+		writeModel(writer, f.form)
 	case modelPrefix + listModel:
 		f.list(writer, request)
 	case modelPrefix + contactModel:
 		if request.URL.Query().Get("arg4") == "0" {
-			writeModel(writer, literal("emptyMemoryId", "0020/0021/0022"))
+			writeModel(writer, literal("emptyMemoryId", "0020/0021/0022")+literal("name", "")+
+				literal(
+					"emailAddress",
+					"",
+				)+literal("smbHostName", "")+literal("smbLoginName", "")+literal("smbPath", ""))
 
 			return
 		}
@@ -292,10 +310,10 @@ func TestAddDeleteContact(t *testing.T) {
 
 	fake, req, out := newPrinter(t)
 	req.Args.Set("name", "New & 'contact'")
-	req.Args.Set("email", "new@example.invalid")
-	req.Args.Set("host", "files.example.invalid")
-	req.Args.Set("user", `EXAMPLE\scanner`)
-	req.Args.Set("path", `scans\new`)
+	req.Args.Set(emailField, "new@example.invalid")
+	req.Args.Set(hostField, "files.example.invalid")
+	req.Args.Set(userField, `EXAMPLE\scanner`)
+	req.Args.Set(pathField, `scans\new`)
 
 	passwordFile := filepath.Join(t.TempDir(), "smb-password")
 
@@ -304,7 +322,7 @@ func TestAddDeleteContact(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	req.Args.Set("password_file", passwordFile)
+	req.Args.Set(passwordFileField, passwordFile)
 
 	err = addContact(t.Context(), req)
 	if err != nil || fake.writes != 1 || len(fake.entries) != 13 {
@@ -380,7 +398,7 @@ func configureRefusal(
 		req.Device.Credentials.Password = ""
 	case "duplicate", ignoredAdd:
 		req.Args.Set("name", fake.entries[0].Name)
-		req.Args.Set("email", "new@example.invalid")
+		req.Args.Set(emailField, "new@example.invalid")
 
 		if scenario == ignoredAdd {
 			req.Args.Set("name", "New contact")
@@ -434,20 +452,19 @@ func TestInvalidDestinationsDoNotLogIn(t *testing.T) {
 
 	cases := []struct{ field, value string }{
 		{nameField, ""},
-		{nameField, strings.Repeat("a", 33)},
-		{"email", "two@example.invalid,other@example.invalid"},
-		{"host", "https://files.example.invalid"},
-		{"user", ""},
-		{"path", ""},
+		{emailField, "two@example.invalid,other@example.invalid"},
+		{hostField, "https://files.example.invalid"},
+		{userField, ""},
+		{pathField, ""},
 		{nameField, "bad\nname"},
 	}
 	for _, test := range cases {
 		fake, req, _ := newPrinter(t)
 		req.Args.Set(nameField, "Contact")
-		req.Args.Set("email", "scan@example.invalid")
-		req.Args.Set("host", "files.example.invalid")
-		req.Args.Set("user", "scanner")
-		req.Args.Set("path", "scans")
+		req.Args.Set(emailField, "scan@example.invalid")
+		req.Args.Set(hostField, "files.example.invalid")
+		req.Args.Set(userField, "scanner")
+		req.Args.Set(pathField, "scans")
 		req.Args.Set(test.field, test.value)
 
 		err := addContact(t.Context(), req)

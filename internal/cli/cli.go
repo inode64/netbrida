@@ -217,7 +217,12 @@ func (c *command) invoke(ctx context.Context, cfg *config.Config, device string,
 	}
 
 	if prompt {
-		err = promptContact(spec.Params, args, c.streams)
+		params, fieldsErr := c.contactParams(ctx, cfg, device, spec)
+		if fieldsErr != nil {
+			return fieldsErr
+		}
+
+		err = promptContact(params, args, c.streams)
 		if err != nil {
 			return err
 		}
