@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,6 +25,7 @@ const oldPassword = "Old1"
 
 // fake is a device that keeps one password, as a switch does until it is saved.
 type fake struct {
+	saveErr  error
 	password string
 	logins   []string
 	saves    int
@@ -67,7 +69,7 @@ func (s *fakeSession) Save(context.Context) error {
 
 	s.device.saves++
 
-	return nil
+	return s.device.saveErr
 }
 
 func (*fakeSession) Close(context.Context) error { return nil }
@@ -110,7 +112,7 @@ func TestChangeGeneratesChecksAndRecords(t *testing.T) {
 	t.Parallel()
 
 	req, out, newFile := setup(t, oldPassword)
-	device := &fake{password: oldPassword, logins: nil, saves: 0, mu: sync.Mutex{}}
+	device := &fake{saveErr: nil, password: oldPassword, logins: nil, saves: 0, mu: sync.Mutex{}}
 
 	err := passwd.Change(t.Context(), req, device)
 	if err != nil {
@@ -153,6 +155,60 @@ func TestChangeGeneratesChecksAndRecords(t *testing.T) {
 	}
 }
 
+func TestChangeKeepsPendingUntilSaveSucceeds(t *testing.T) {
+	t.Parallel()
+
+	for name, password := range map[string]string{"new": oldPassword, "resumed": retryPassword} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			checkSaveRetry(t, password)
+		})
+	}
+}
+
+const retryPassword = "RetryPass2"
+
+func checkSaveRetry(t *testing.T, password string) {
+	t.Helper()
+
+	req, _, newFile := setup(t, password)
+
+	err := os.WriteFile(newFile, []byte(retryPassword+"\n"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	device := &fake{saveErr: errRefused, password: password, logins: nil, saves: 0, mu: sync.Mutex{}}
+
+	err = passwd.Change(t.Context(), req, device)
+	if !errors.Is(err, errRefused) {
+		t.Fatalf("failed save = %v; want the save error", err)
+	}
+
+	data, err := fs.ReadFile(os.DirFS(filepath.Dir(newFile)), filepath.Base(newFile)+".pending")
+	if err != nil || !strings.Contains(string(data), " ups ") {
+		t.Fatalf("failed save lost its pending note: %q, %v", data, err)
+	}
+
+	recorded, err := config.Load(req.Config.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req.Config, req.Device = recorded, recorded.Devices[req.Name]
+	device.saveErr = nil
+
+	err = passwd.Change(t.Context(), req, device)
+	if err != nil || device.saves != 2 {
+		t.Fatalf("retry = %v, saves = %d; want two save attempts", err, device.saves)
+	}
+
+	_, err = os.Stat(newFile + ".pending")
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("successful retry left its pending note: %v", err)
+	}
+}
+
 // A device that already has the new password, from a run interrupted before recording it, is only recorded.
 func TestChangeRecordsAnEarlierUnrecordedChange(t *testing.T) {
 	t.Parallel()
@@ -164,7 +220,7 @@ func TestChangeRecordsAnEarlierUnrecordedChange(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	device := &fake{password: "New2xyz", logins: nil, saves: 0, mu: sync.Mutex{}}
+	device := &fake{saveErr: nil, password: "New2xyz", logins: nil, saves: 0, mu: sync.Mutex{}}
 
 	err = passwd.Change(t.Context(), req, device)
 	if err != nil {
@@ -186,7 +242,7 @@ func TestChangeRefusesAnOpenNewPasswordFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	device := &fake{password: oldPassword, logins: nil, saves: 0, mu: sync.Mutex{}}
+	device := &fake{saveErr: nil, password: oldPassword, logins: nil, saves: 0, mu: sync.Mutex{}}
 
 	err = passwd.Change(t.Context(), req, device)
 	if !errors.Is(err, config.ErrInvalid) || len(device.logins) != 0 {
@@ -227,7 +283,7 @@ func TestConcurrentChangesShareTheGeneratedPassword(t *testing.T) {
 	var group sync.WaitGroup
 
 	for index := range devices {
-		fakes[index] = &fake{password: oldPassword, logins: nil, saves: 0, mu: sync.Mutex{}}
+		fakes[index] = &fake{saveErr: nil, password: oldPassword, logins: nil, saves: 0, mu: sync.Mutex{}}
 		name := fmt.Sprintf("ups%d", index)
 		args := action.NewArgs()
 		args.Set(passwd.ParamFile, newFile)

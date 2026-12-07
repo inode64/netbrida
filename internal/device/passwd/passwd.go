@@ -89,15 +89,15 @@ func Change(ctx context.Context, req *action.Request, device Device) error {
 		return err
 	}
 
-	if current == next {
-		return record(ctx, req, session, file, "already had the new password")
-	}
-
 	err = pending(file, req, true)
 	if err != nil {
 		_ = session.Close(ctx) //nolint:errcheck // The pending file error is the one to report.
 
 		return err
+	}
+
+	if current == next {
+		return record(ctx, req, session, file, "already had the new password")
 	}
 
 	err = session.Change(ctx, req.User(), current, next)
@@ -178,10 +178,6 @@ func loginEither(ctx context.Context, req *action.Request, device Device, curren
 // record writes the new password file into the configuration, then saves the device and logs out.
 func record(ctx context.Context, req *action.Request, session Session, file, outcome string) error {
 	err := config.SetDevicePasswordFile(req.Config.Path, req.Name, file)
-	if err == nil {
-		err = pending(file, req, false)
-	}
-
 	if err != nil {
 		_ = session.Close(ctx) //nolint:errcheck // The recording error is the one to report.
 
@@ -198,6 +194,13 @@ func record(ctx context.Context, req *action.Request, session Session, file, out
 
 	if logoutErr != nil {
 		req.Printf("%s: logout failed: %v", req.Name, logoutErr)
+	}
+
+	// Recording the credential locally does not make an unsaved device survive a reboot.
+	err = pending(file, req, false)
+	if err != nil {
+		return fmt.Errorf("%s: %s, recorded and saved, but clearing the pending note failed: %w",
+			req.Name, outcome, err)
 	}
 
 	req.Printf("%s (%s): %s, recorded and saved on the device", req.Name, req.Family, outcome)
