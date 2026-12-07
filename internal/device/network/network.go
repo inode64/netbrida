@@ -52,6 +52,7 @@ func (f *functions) specs() []*action.Spec {
 		f.backupSpec(),
 		f.locateSpec(),
 		f.resolveSpec(),
+		f.wakeSpec(),
 		f.arpAuditSpec(),
 		f.loopAuditSpec(),
 		f.arpWatchSpec(),

@@ -18,6 +18,7 @@ import (
 )
 
 const (
+	resolveIP        = "192.0.2.51"
 	resolveSwitchB   = "sw-b"
 	resolveMAC       = "00:00:5e:00:53:02"
 	resolveFragment  = "53:02"
@@ -95,7 +96,7 @@ func TestResolveBothDirectionsPreservesSourcesAndConflicts(t *testing.T) {
 			{IP: testPrinter, MAC: "00:00:5e:00:53:03", Source: resolveSwitchB, Interface: resolveInterface},
 		}},
 		{args: map[string]any{paramMAC: "53-02", paramJSON: true}, want: []addressMatch{
-			{IP: "192.0.2.51", MAC: resolveMAC, Source: resolveSwitchB, Interface: resolveInterface},
+			{IP: resolveIP, MAC: resolveMAC, Source: resolveSwitchB, Interface: resolveInterface},
 			{IP: "192.0.2.61", MAC: resolveMAC, Source: resolveSwitchB, Interface: resolveInterface},
 			{IP: resolveIPv6, MAC: resolveMAC, Source: resolveSwitchB, Interface: resolveInterface},
 		}},

@@ -529,6 +529,26 @@ SNMP community, it searches the local cache only. This is a cache lookup: it sen
 read DHCP or monitoring history, and a cached association does not prove the device is online. If no
 association is present, generate traffic from the device and repeat the lookup.
 
+`wake` sends one standard [Wake-on-LAN magic packet](https://manpages.debian.org/unstable/wakeonlan/wakeonlan.1.en.html),
+independently of `resolve`. Supply either a full unicast MAC or an IP. An IP is resolved using the same
+local ARP and switch neighbor tables as `resolve`; absent or conflicting mappings stop the command.
+Use `--local-only`, `--devices`, `--tag` and `--parallel` to control IP lookup. MAC fragments are refused.
+
+```sh
+netbrida net wake --mac 00:00:5e:00:53:01 --broadcast 192.0.2.255 --dry-run
+netbrida net wake --mac 00:00:5e:00:53:01 --broadcast 192.0.2.255
+netbrida net wake --ip 192.0.2.80 --local-only
+```
+
+The default UDP port is 9; `--port` changes it. With an IP, the default broadcast is computed from the
+most specific matching local interface prefix, never an assumed /24. A nonlocal IP needs `--broadcast`.
+With a MAC alone the default is 255.255.255.255, routed by the operating system; choose the appropriate
+broadcast explicitly on hosts connected to several LANs. `--dry-run` resolves and previews without
+sending a wake packet. `--json` reports the MAC, destination, packet size and whether it was sent.
+Sending requires write access; simulation requires read access. MCP network permissions come from
+`global.mcp.access`. The target must already support and enable Wake-on-LAN in its hardware/OS settings;
+netbrida does not change those settings, and a successful send does not confirm that the PC booted.
+
 `arp-audit` watches the ARP table of this host as arpwatch does, read only. Each run reads the complete
 entries of `/proc/net/arp` on the interfaces given with `--interface` (by default every one that is up
 with a MAC address and an IPv4 address) and, by SNMP, the forwarding table, LLDP neighbors and ARP table

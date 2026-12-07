@@ -544,6 +544,25 @@ Sin switches o comunidad SNMP, solo consulta la caché local. Es una consulta de
 ni lee históricos de DHCP o monitorización, y una asociación guardada no demuestra que el equipo esté
 conectado. Si no hay asociación, genera tráfico desde el equipo y repite la consulta.
 
+`wake` envía un [paquete Wake-on-LAN](https://manpages.debian.org/unstable/wakeonlan/wakeonlan.1.en.html),
+como comando independiente de `resolve`. Indica una MAC unicast completa o una IP. Para una IP reutiliza
+la caché ARP local y las tablas de vecinos de los switches; si falta la asociación o hay MAC contradictorias,
+no envía. `--local-only`, `--devices`, `--tag` y `--parallel` controlan esa consulta. No acepta fragmentos de MAC.
+
+```sh
+netbrida net wake --mac 00:00:5e:00:53:01 --broadcast 192.0.2.255 --dry-run
+netbrida net wake --mac 00:00:5e:00:53:01 --broadcast 192.0.2.255
+netbrida net wake --ip 192.0.2.80 --local-only
+```
+
+Usa UDP al puerto 9 por defecto; `--port` permite cambiarlo. Con una IP calcula el broadcast de la subred
+local más específica que la contiene, sin suponer /24. Para una IP remota hay que indicar `--broadcast`.
+Con solo MAC usa 255.255.255.255 por la ruta que elija el sistema; en servidores conectados a varias LAN,
+indica el broadcast adecuado. `--dry-run` resuelve y muestra el destino sin enviar el paquete de encendido.
+`--json` incluye MAC, destino, tamaño y si se ha enviado. El envío exige acceso write y la simulación read;
+en MCP el permiso de red es `global.mcp.access`. El equipo debe tener Wake-on-LAN habilitado previamente
+en su hardware y sistema operativo. Netbrida no cambia esos ajustes y enviar el paquete no confirma el arranque.
+
 `arp-audit` vigila la tabla ARP de este servidor como arpwatch, solo leyendo. En cada pasada lee las
 entradas completas de `/proc/net/arp` en las interfaces de `--interface` (por defecto todas las levantadas
 con MAC y dirección IPv4) y, por SNMP, la tabla de reenvío, los vecinos LLDP y la tabla ARP (IP-MIB) de los

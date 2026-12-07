@@ -212,7 +212,7 @@ func TestLocateResolvesAnIPAddressByARP(t *testing.T) {
 
 	for address, first := range map[string]string{
 		"192.0.2.50": "192.0.2.50 is 00:00:5e:00:53:01 (ARP table of this host)\n",
-		"192.0.2.51": "192.0.2.51 is 00:00:5e:00:53:02 (ARP table of sw-b)\n",
+		resolveIP:    "192.0.2.51 is 00:00:5e:00:53:02 (ARP table of sw-b)\n",
 		"192.0.2.52": "no ARP table of this host or of the switches holds 192.0.2.52",
 	} {
 		output, err := runLocate(t, map[string]any{"ip": address})

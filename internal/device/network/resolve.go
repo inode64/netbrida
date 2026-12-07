@@ -58,16 +58,37 @@ func (f *functions) resolveAddresses(ctx context.Context, req *action.Request) e
 		return fmt.Errorf("%w: give ip or mac", action.ErrArguments)
 	}
 
-	workers, err := locateParallel().workers(req)
+	report, err := f.lookupAddresses(ctx, req, query, addr)
 	if err != nil {
 		return err
+	}
+
+	rows := make([][]string, 0, len(report.Matches)+1)
+	rows = append(rows, []string{"IP", headMAC, "SOURCE", headInterface})
+
+	for _, entry := range report.Matches {
+		rows = append(rows, []string{entry.IP, entry.MAC, entry.Source, entry.Interface})
+	}
+
+	return printReport(req, report, rows)
+}
+
+func (f *functions) lookupAddresses(
+	ctx context.Context,
+	req *action.Request,
+	query string,
+	addr netip.Addr,
+) (addressReport, error) {
+	workers, err := locateParallel().workers(req)
+	if err != nil {
+		return addressReport{}, err
 	}
 
 	notes := &noter{req: req, notes: []string{}}
 
 	switches, err := resolveSwitches(req, notes)
 	if err != nil {
-		return err
+		return addressReport{}, err
 	}
 
 	local, err := neighbours(f.arp)
@@ -79,7 +100,7 @@ func (f *functions) resolveAddresses(ctx context.Context, req *action.Request) e
 
 	remote, err := f.resolveSwitchAddresses(ctx, req, switches, workers, notes)
 	if err != nil {
-		return err
+		return addressReport{}, err
 	}
 
 	for _, table := range remote {
@@ -87,7 +108,7 @@ func (f *functions) resolveAddresses(ctx context.Context, req *action.Request) e
 	}
 
 	if ctx.Err() != nil {
-		return fmt.Errorf("resolve: %w", ctx.Err())
+		return addressReport{}, fmt.Errorf("resolve: %w", ctx.Err())
 	}
 
 	slices.SortFunc(found, compareAddresses)
@@ -99,14 +120,7 @@ func (f *functions) resolveAddresses(ctx context.Context, req *action.Request) e
 		)
 	}
 
-	rows := make([][]string, 0, len(found)+1)
-	rows = append(rows, []string{"IP", headMAC, "SOURCE", headInterface})
-
-	for _, entry := range found {
-		rows = append(rows, []string{entry.IP, entry.MAC, entry.Source, entry.Interface})
-	}
-
-	return printReport(req, addressReport{Matches: found, Notes: notes.notes}, rows)
+	return addressReport{Matches: found, Notes: notes.notes}, nil
 }
 
 func resolveSwitches(req *action.Request, notes *noter) ([]member, error) {
