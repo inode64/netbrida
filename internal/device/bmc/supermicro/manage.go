@@ -100,7 +100,13 @@ func (p *port) uniform() uniform.Port {
 		parts = append(parts, "IPv4 "+item.Address+" ("+item.AddressOrigin+")")
 	}
 
-	return uniform.Port{Name: p.ID, Status: p.status(), Speed: speed, Description: strings.Join(parts, ", ")}
+	return uniform.Port{
+		Connection:  "",
+		Name:        p.ID,
+		Status:      p.status(),
+		Speed:       speed,
+		Description: strings.Join(parts, ", "),
+	}
 }
 
 // status reads LinkStatus where the firmware reports it; older firmware only tells whether the interface is

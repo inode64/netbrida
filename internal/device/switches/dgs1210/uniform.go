@@ -30,8 +30,9 @@ const (
 var (
 	// Port_Setting rows start with the port, the link (0 to 4 a speed, 7 unknown, 8 down) and the configured
 	// speed, as Port_Status_table.htm reads them.
-	portSettings    = regexp.MustCompile(`(?s)Port_Setting\s*=\s*\[(.*?)\];`)
-	portRow         = regexp.MustCompile(`\[\s*'(\d+)'\s*,\s*'(\d+)'\s*,\s*'(\d+)'`)
+	portSettings = regexp.MustCompile(`(?s)Port_Setting\s*=\s*\[(.*?)\];`)
+	portRow      = regexp.MustCompile(`\[\s*'(\d+)'\s*,\s*'(\d+)'\s*,\s*'(\d+)'` +
+		`(?:\s*,\s*'\d+'\s*,\s*'\d+'\s*,\s*'(\d+)')?`)
 	descriptionList = regexp.MustCompile(`(?s)Port_Description\s*=\s*\[(.*)\];`)
 	descriptionRow  = regexp.MustCompile(`\[\s*'(\d+)'\s*,\s*'([^']*)'\s*\]`)
 	// Switch_Status of Device.js: model, firmware, ..., [uptime as value and unit pairs], hardware version.
@@ -63,7 +64,7 @@ func interfaces(ctx context.Context, req *action.Request) error {
 			return err
 		}
 
-		return uniform.PrintPorts(req, list)
+		return switches.PrintPorts(ctx, req, list)
 	})
 }
 
@@ -95,6 +96,7 @@ func portList(settings, descriptions string) ([]uniform.Port, error) {
 		}
 
 		port := uniform.Port{
+			Connection:  map[string]string{"0": "copper", "1": "copper", "2": "fiber", "3": "fiber"}[row[4]],
 			Name:        strconv.Itoa(number),
 			Status:      uniform.StatusDown,
 			Speed:       "",

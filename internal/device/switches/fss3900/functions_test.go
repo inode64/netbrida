@@ -238,8 +238,9 @@ func TestInterfacesAndUptimeReadThePages(t *testing.T) {
 		t.Fatalf("interfaces: %v\n%s", err, output)
 	}
 
-	contains(t, output, "PORT STATUS SPEED DESCRIPTION", "g0/1 up 1000Mb/s Full Uplink", "g0/2 down Printer",
-		"tg0/25 disabled")
+	contains(t, output, "PORT STATUS SPEED CONNECTION CRC IN-ERRORS IN-DISCARDS OUT-ERRORS OUT-DISCARDS DESCRIPTION",
+		"g0/1 up 1000Mb/s Full - - - - - - Uplink", "g0/2 down - - - - - - - Printer",
+		"tg0/25 disabled - - - - - - - -")
 
 	output, err = run(t, cfg, catalog, "uptime", action.NewArgs())
 	if err != nil {

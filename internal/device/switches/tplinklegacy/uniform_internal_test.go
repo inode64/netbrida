@@ -245,7 +245,8 @@ func TestInterfacesJoinLinkAndPortSettings(t *testing.T) {
 	}
 
 	for _, want := range []string{
-		`(?m)^1 +up +1000M Full +Uplink$`, `(?m)^2 +down *$`, `(?m)^3 +disabled *$`, `(?m)^4 +up +100M Full +Old trunk$`,
+		`(?m)^1 +up +1000M Full(?: +-){6} +Uplink$`, `(?m)^2 +down(?: +-){8}$`,
+		`(?m)^3 +disabled(?: +-){8}$`, `(?m)^4 +up +100M Full(?: +-){6} +Old trunk$`,
 	} {
 		if !regexp.MustCompile(want).MatchString(out.String()) {
 			t.Fatalf("interfaces output %q does not match %s", out, want)

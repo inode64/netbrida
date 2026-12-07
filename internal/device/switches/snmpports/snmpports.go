@@ -172,6 +172,7 @@ func store(tables []table, columns []string, variable snmpclient.Variable) {
 type port struct {
 	name, alias, status string
 	index               int
+	identified          bool
 }
 
 func portIndexes(list []port) []int {
@@ -220,12 +221,18 @@ func ports(ctx context.Context, client snmpclient.Agent) ([]port, error) {
 			name = columns[1][key].Display()
 		}
 
+		identified := name != ""
+
 		if name == "" {
 			name = key
 		}
 
 		list = append(list, port{
-			name: name, alias: columns[2][key].Display(), status: operStatus(columns[3][key].Value), index: index,
+			name:       name,
+			alias:      columns[2][key].Display(),
+			status:     operStatus(columns[3][key].Value),
+			index:      index,
+			identified: identified,
 		})
 	}
 

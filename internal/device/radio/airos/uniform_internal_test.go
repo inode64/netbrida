@@ -307,13 +307,13 @@ func TestParsePortsReadsStatesAndSkipsPseudoDevices(t *testing.T) {
 		"lo|unknown|0x9|1|\nwifi1|unknown|0x1043|1|\nbroken line\n")
 
 	want := []uniform.Port{
-		{Name: "airview1", Status: uniform.StatusUp, Speed: "", Description: ""},
-		{Name: "ath0", Status: uniform.StatusUp, Speed: "", Description: ""},
-		{Name: "br0", Status: uniform.StatusUp, Speed: "", Description: ""},
-		{Name: "eth0", Status: uniform.StatusUp, Speed: "1000Mb/s", Description: ""},
-		{Name: "eth0.2", Status: uniform.StatusDown, Speed: "", Description: ""},
-		{Name: "eth1", Status: uniform.StatusDisabled, Speed: "", Description: ""},
-		{Name: "wifi1", Status: uniform.StatusUp, Speed: "", Description: ""},
+		{Connection: "", Name: "airview1", Status: uniform.StatusUp, Speed: "", Description: ""},
+		{Connection: "", Name: "ath0", Status: uniform.StatusUp, Speed: "", Description: ""},
+		{Connection: "", Name: "br0", Status: uniform.StatusUp, Speed: "", Description: ""},
+		{Connection: "", Name: "eth0", Status: uniform.StatusUp, Speed: "1000Mb/s", Description: ""},
+		{Connection: "", Name: "eth0.2", Status: uniform.StatusDown, Speed: "", Description: ""},
+		{Connection: "", Name: "eth1", Status: uniform.StatusDisabled, Speed: "", Description: ""},
+		{Connection: "", Name: "wifi1", Status: uniform.StatusUp, Speed: "", Description: ""},
 	}
 	if !slices.Equal(ports, want) {
 		t.Fatalf("ports:\n%v\nwant:\n%v", ports, want)

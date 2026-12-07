@@ -83,10 +83,16 @@ func TestPortListJoinsStatusAndDescriptions(t *testing.T) {
 	t.Parallel()
 
 	want := []uniform.Port{
-		{Name: "GigabitEthernet 1/1", Status: uniform.StatusUp, Speed: "1Gfdx", Description: "Uplink"},
-		{Name: "GigabitEthernet 1/2", Status: uniform.StatusDown, Speed: "", Description: "Office printer"},
-		{Name: "GigabitEthernet 1/3", Status: uniform.StatusDisabled, Speed: "", Description: ""},
-		{Name: "2.5GigabitEthernet 1/1", Status: uniform.StatusUp, Speed: "2.5Gfdx", Description: ""},
+		{Connection: "", Name: "GigabitEthernet 1/1", Status: uniform.StatusUp, Speed: "1Gfdx", Description: "Uplink"},
+		{
+			Connection:  "",
+			Name:        "GigabitEthernet 1/2",
+			Status:      uniform.StatusDown,
+			Speed:       "",
+			Description: "Office printer",
+		},
+		{Connection: "", Name: "GigabitEthernet 1/3", Status: uniform.StatusDisabled, Speed: "", Description: ""},
+		{Connection: "", Name: "2.5GigabitEthernet 1/1", Status: uniform.StatusUp, Speed: "2.5Gfdx", Description: ""},
 	}
 
 	got := fsies3110.PortList(statusTranscript)

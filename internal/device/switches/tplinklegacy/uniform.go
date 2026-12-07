@@ -115,7 +115,7 @@ func interfaces(ctx context.Context, req *action.Request) error {
 			return err
 		}
 
-		return uniform.PrintPorts(req, ports)
+		return switches.PrintPorts(ctx, req, ports)
 	}, func(cli *tplinknew.CLI) error { return cli.Interfaces(ctx) })
 }
 
@@ -298,7 +298,13 @@ func (s *Session) interfaces(ctx context.Context, info string) ([]uniform.Port, 
 	ports := make([]uniform.Port, 0, len(rows))
 
 	for _, row := range rows {
-		port := uniform.Port{Name: row.label, Status: uniform.StatusDown, Speed: "", Description: row.description}
+		port := uniform.Port{
+			Connection:  "",
+			Name:        row.label,
+			Status:      uniform.StatusDown,
+			Speed:       "",
+			Description: row.description,
+		}
 		base := (row.row - 1) * statusFields
 
 		switch {

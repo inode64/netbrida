@@ -219,12 +219,12 @@ func TestNamedMatchesTheIndexOrTheOnlyPortNumber(t *testing.T) {
 	const portFive = "Port 5"
 
 	list := []port{
-		{name: "gigabitEthernet 1/0/1", alias: "", status: "", index: 49153},
-		{name: "gigabitEthernet 1/0/11", alias: "", status: "", index: 49163},
-		{name: "gigabitEthernet 2/0/1", alias: "", status: "", index: 49205},
-		{name: portFive, alias: "", status: "", index: 5},
+		{identified: true, name: gigabitPortOne, alias: "", status: "", index: 49153},
+		{identified: true, name: "gigabitEthernet 1/0/11", alias: "", status: "", index: 49163},
+		{identified: true, name: "gigabitEthernet 2/0/1", alias: "", status: "", index: 49205},
+		{identified: true, name: portFive, alias: "", status: "", index: 5},
 		// As a TP-Link SG2210MP, which reports its VLAN interface as Ethernet.
-		{name: "Vlan-interface1", alias: "", status: "", index: 1},
+		{identified: true, name: "Vlan-interface1", alias: "", status: "", index: 1},
 	}
 
 	for _, test := range []struct {
@@ -235,7 +235,7 @@ func TestNamedMatchesTheIndexOrTheOnlyPortNumber(t *testing.T) {
 		{want: portFive, group: 0, number: 5},
 		{want: "Vlan-interface1", group: 0, number: 1},
 		{want: "", group: 0, number: 3},
-		{want: "gigabitEthernet 1/0/1", group: 1, number: 1},
+		{want: gigabitPortOne, group: 1, number: 1},
 		{want: "gigabitEthernet 2/0/1", group: 2, number: 1},
 		{want: portFive, group: 1, number: 5},
 	} {

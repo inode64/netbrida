@@ -21,7 +21,8 @@ const startupConfig = "!DGS-1510-20 Configuration\nsnmp-server name core-1\nsnmp
 var errClosed = errors.New("connection closed")
 
 // The transcripts follow the layout of firmware 1.81.004, with names, addresses and serials replaced.
-//
+const copperPHY = "1000BASE-T"
+
 //nolint:dupword // Duplex and Speed both read auto on a port without link, as on the switch.
 const interfacesTranscript = `switch#terminal length 0
 switch#show interfaces status
@@ -90,10 +91,22 @@ func TestPortsJoinBothTables(t *testing.T) {
 	t.Parallel()
 
 	want := []uniform.Port{
-		{Name: "eth1/0/1", Status: uniform.StatusUp, Speed: "1000M", Description: "Uplink to core"},
-		{Name: "eth1/0/2", Status: uniform.StatusDown, Speed: "", Description: ""},
-		{Name: "eth1/0/3", Status: uniform.StatusDisabled, Speed: "", Description: "Spare"},
-		{Name: "eth1/0/20", Status: uniform.StatusUp, Speed: "10G", Description: "Access point 2"},
+		{
+			Connection:  copperPHY,
+			Name:        "eth1/0/1",
+			Status:      uniform.StatusUp,
+			Speed:       "1000M",
+			Description: "Uplink to core",
+		},
+		{Connection: copperPHY, Name: "eth1/0/2", Status: uniform.StatusDown, Speed: "", Description: ""},
+		{Connection: copperPHY, Name: "eth1/0/3", Status: uniform.StatusDisabled, Speed: "", Description: "Spare"},
+		{
+			Connection:  "10GBASE-R",
+			Name:        "eth1/0/20",
+			Status:      uniform.StatusUp,
+			Speed:       "10G",
+			Description: "Access point 2",
+		},
 	}
 
 	if got := dgs1510.Ports(interfacesTranscript); !slices.Equal(got, want) {

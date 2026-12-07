@@ -91,7 +91,7 @@ type Run func(ctx context.Context, req *action.Request) error
 // Port is one network interface as the interfaces function lists it. Name is how the device calls it and
 // how the ports function of switches takes it back.
 type Port struct {
-	Name, Status, Speed, Description string
+	Name, Status, Speed, Description, Connection string
 }
 
 // System is what the uptime function shows; empty fields are left out.

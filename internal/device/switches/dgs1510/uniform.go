@@ -24,7 +24,8 @@ const (
 	configure   = "configure terminal"
 	showSNMP    = "show snmp-server"
 	// disabledAdmin is the Administrative column of a shut down port.
-	disabledAdmin = "disabled"
+	disabledAdmin    = "disabled"
+	statusTypeColumn = 5
 )
 
 var (
@@ -60,7 +61,7 @@ func interfaces(ctx context.Context, req *action.Request) error {
 		return fmt.Errorf("%w: no ports in show interfaces description", switches.ErrUnexpected)
 	}
 
-	return uniform.PrintPorts(req, ports)
+	return switches.PrintPorts(ctx, req, ports)
 }
 
 // Ports reads the ethernet ports of show interfaces description, whose Description column starts where its
@@ -68,6 +69,7 @@ func interfaces(ctx context.Context, req *action.Request) error {
 // without link.
 func Ports(transcript string) []uniform.Port {
 	speeds := map[string]string{}
+	connections := map[string]string{}
 	column := -1
 
 	var ports []uniform.Port
@@ -84,9 +86,14 @@ func Ports(transcript string) []uniform.Port {
 			// Port, Status, VLAN, Duplex, Speed, Type.
 			if len(fields) > 4 { //nolint:mnd // The speed is the fifth column.
 				speeds[fields[0]] = speed(fields[4])
+				if len(fields) > statusTypeColumn {
+					connections[fields[0]] = fields[statusTypeColumn]
+				}
 			}
 		default:
-			ports = append(ports, describedPort(line, fields, column, speeds))
+			port := describedPort(line, fields, column, speeds)
+			port.Connection = connections[fields[0]]
+			ports = append(ports, port)
 		}
 	}
 
@@ -94,7 +101,7 @@ func Ports(transcript string) []uniform.Port {
 }
 
 func describedPort(line string, fields []string, column int, speeds map[string]string) uniform.Port {
-	port := uniform.Port{Name: fields[0], Status: uniform.StatusDown, Speed: "", Description: ""}
+	port := uniform.Port{Connection: "", Name: fields[0], Status: uniform.StatusDown, Speed: "", Description: ""}
 
 	switch {
 	case fields[2] == disabledAdmin:

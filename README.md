@@ -257,7 +257,7 @@ Every device type shares these functions, on the families that support them:
 
 | Function | Access | What it does |
 | --- | --- | --- |
-| `interfaces` | read | Interfaces with state, speed and description; not on `apc-nmc`. |
+| `interfaces` | read | State, speed, description; switches: connection and counters. Except `apc-nmc`. |
 | `uptime` | read | Name, model, firmware and time since the last start. |
 | `snmp` | admin | Show the SNMP agent state, or enable or disable it and save; `fs-s3900` only shows it. |
 | `ports` | write | Switches: set or clear port descriptions, one `PORT\|text` line per port. |
@@ -326,6 +326,21 @@ switch's SNMP agent must be enabled:
 How the device applies a restored file depends on the family. D-Link DGS-1210 and TP-Link new
 switches reboot to apply it. D-Link DGS-1510, DGS-2000 and FS S3900 switches apply it on their next
 start: reboot them next, without saving. TP-Link legacy switches apply it at once or reboot.
+
+The switch port listing (`netbrida sw1 interfaces`, also `switch_interfaces` in MCP) includes
+`PORT`, `STATUS`, `SPEED`, `CONNECTION`, `CRC`, `IN-ERRORS`, `IN-DISCARDS`, `OUT-ERRORS`,
+`OUT-DISCARDS` and `DESCRIPTION`. Native web/console data supplies the names, administrative/link
+state, description and current speed. Connection type comes from the device's reported medium or PHY
+(such as copper, fiber or 1000BASE-T), with MAU-MIB as a fallback. A speed alone does not identify a
+medium; an SFP port is not assumed to be fiber.
+
+SNMP supplements the listing with cumulative counters since reset and missing descriptions/speeds.
+It uses the configured community, matches unambiguous interface names and never equates a front-panel
+number with `ifIndex`. Combo media sharing an undifferentiated SNMP interface remain unmatched.
+Missing, invalid or ambiguous readings show `-`, distinct from a measured zero. If SNMP fails or is
+not configured, the native listing remains available with a diagnostic note. Supplemental reads have
+a total timeout of 15 seconds. The counters are not error rates or evidence of a current fault;
+use `errors --interval 10s` for growth over an interval.
 
 Control one port with the exact name printed by `interfaces`:
 

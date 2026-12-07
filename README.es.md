@@ -262,7 +262,7 @@ Todos los tipos de equipo comparten estas funciones, en las familias que las adm
 
 | Función | Acceso | Qué hace |
 | --- | --- | --- |
-| `interfaces` | read | Interfaces con su estado, velocidad y descripción; no en `apc-nmc`. |
+| `interfaces` | read | Estado, velocidad y descripción; switches: conexión y contadores. Excepto `apc-nmc`. |
 | `uptime` | read | Nombre, modelo, firmware y tiempo desde el último arranque. |
 | `snmp` | admin | Muestra el estado del agente SNMP, o lo activa o desactiva y guarda; `fs-s3900` solo lo muestra. |
 | `ports` | write | Switches: pone o quita descripciones de puerto, una línea `PUERTO\|texto` por puerto. |
@@ -336,6 +336,21 @@ Cómo aplica el equipo un fichero restaurado depende de la familia. Los switches
 TP-Link nuevos reinician para aplicarlo. Los D-Link DGS-1510, DGS-2000 y FS S3900 lo aplican en el
 siguiente arranque: hay que reiniciarlos después, sin guardar. Los TP-Link legacy lo aplican al
 momento o reinician.
+
+El listado de bocas (`netbrida sw1 interfaces`, también `switch_interfaces` en MCP) incluye
+`PORT`, `STATUS`, `SPEED`, `CONNECTION`, `CRC`, `IN-ERRORS`, `IN-DISCARDS`, `OUT-ERRORS`,
+`OUT-DISCARDS` y `DESCRIPTION`. La web o consola aporta los nombres, estado administrativo y del enlace,
+descripción y velocidad actual. El tipo de conexión procede del medio o PHY que declara el equipo
+(cobre, fibra o 1000BASE-T, por ejemplo), con MAU-MIB como complemento. La velocidad por sí sola no
+identifica el medio; no se presupone que una boca SFP sea fibra.
+
+SNMP completa el listado con contadores acumulados desde el reinicio o puesta a cero y con descripciones
+o velocidades que falten. Usa la comunidad configurada, asocia los nombres de interfaz sin ambigüedad
+y no confunde el número de la boca con `ifIndex`. Los medios combo que comparten una interfaz SNMP
+sin distinguirse quedan sin asociar. Un dato ausente, inválido o ambiguo se muestra como `-`, distinto
+de un cero medido. Si SNMP falla o no está configurado, se conserva el listado web/consola y se indica
+el motivo. Las lecturas complementarias tienen un límite total de 15 segundos. Los contadores no son
+tasas de error ni demuestran un fallo actual; `errors --interval 10s` permite comprobar si aumentan.
 
 Control de una boca con el nombre exacto que muestra `interfaces`:
 

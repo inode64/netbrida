@@ -120,8 +120,8 @@ func TestPrintersAlignAndSkipEmptyFields(t *testing.T) {
 	req, out := request(t, nil)
 
 	err := uniform.PrintPorts(req, []uniform.Port{
-		{Name: "1/0/1", Status: uniform.StatusUp, Speed: "1000M", Description: "Uplink"},
-		{Name: "1/0/10", Status: uniform.StatusDisabled, Speed: "", Description: ""},
+		{Connection: "", Name: "1/0/1", Status: uniform.StatusUp, Speed: "1000M", Description: "Uplink"},
+		{Connection: "", Name: "1/0/10", Status: uniform.StatusDisabled, Speed: "", Description: ""},
 	})
 	if err != nil {
 		t.Fatal(err)

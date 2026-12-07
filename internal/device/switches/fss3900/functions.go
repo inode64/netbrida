@@ -86,7 +86,8 @@ func interfaces(ctx context.Context, req *action.Request) error {
 
 		for index, name := range names {
 			port := uniform.Port{
-				Name: name, Status: uniform.StatusDown, Speed: "",
+				Connection: "",
+				Name:       name, Status: uniform.StatusDown, Speed: "",
 				Description: strings.TrimSpace(cell(table, "description", index)),
 			}
 
@@ -101,7 +102,7 @@ func interfaces(ctx context.Context, req *action.Request) error {
 			list = append(list, port)
 		}
 
-		return uniform.PrintPorts(req, list)
+		return switches.PrintPorts(ctx, req, list)
 	})
 }
 

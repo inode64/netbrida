@@ -159,7 +159,7 @@ func (c *CLI) Interfaces(ctx context.Context) error {
 		return err
 	}
 
-	return uniform.PrintPorts(c.req, ports)
+	return switches.PrintPorts(ctx, c.req, ports)
 }
 
 // SNMP shows the state of the agent and, when asked, enables or disables it and saves.
@@ -729,7 +729,13 @@ func mergePorts(status, configuration []map[string]string) ([]uniform.Port, erro
 	for _, row := range status {
 		setting := settings[row[columnPort]]
 
-		port := uniform.Port{Name: row[columnPort], Status: uniform.StatusDown, Speed: "", Description: row[columnDesc]}
+		port := uniform.Port{
+			Connection:  map[string]string{"Copper": "copper", "Fiber": "fiber"}[row["Active-Medium"]],
+			Name:        row[columnPort],
+			Status:      uniform.StatusDown,
+			Speed:       "",
+			Description: row[columnDesc],
+		}
 		if description, found := setting[columnDesc]; found {
 			port.Description = description
 		}

@@ -104,7 +104,7 @@ func interfaces(ctx context.Context, req *action.Request) error {
 		return fmt.Errorf("%w: no port in show interface * status", switches.ErrUnexpected)
 	}
 
-	return uniform.PrintPorts(req, list)
+	return switches.PrintPorts(ctx, req, list)
 }
 
 func portList(transcript string) []uniform.Port {
@@ -113,7 +113,13 @@ func portList(transcript string) []uniform.Port {
 	list := make([]uniform.Port, 0, len(rows))
 
 	for _, row := range rows {
-		port := uniform.Port{Name: row[1], Status: uniform.StatusDown, Speed: "", Description: texts[row[1]]}
+		port := uniform.Port{
+			Connection:  "",
+			Name:        row[1],
+			Status:      uniform.StatusDown,
+			Speed:       "",
+			Description: texts[row[1]],
+		}
 
 		switch {
 		case row[2] == "disabled":

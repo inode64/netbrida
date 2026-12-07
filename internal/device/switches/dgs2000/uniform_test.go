@@ -58,6 +58,8 @@ func portControls() string {
 	return `{"id":0,"error":{"code":0},"result":[` + strings.Join(rows, ",") + `]}`
 }
 
+const copperMedium = "copper"
+
 func TestPortsJoinControlsAndDescriptions(t *testing.T) {
 	t.Parallel()
 
@@ -67,13 +69,13 @@ func TestPortsJoinControlsAndDescriptions(t *testing.T) {
 	}
 
 	want := []uniform.Port{
-		{Name: "1", Status: uniform.StatusDown, Speed: "", Description: ""},
-		{Name: "2", Status: uniform.StatusUp, Speed: "1000M", Description: "Uplink to core"},
-		{Name: "3", Status: uniform.StatusDisabled, Speed: "", Description: "Spare"},
-		{Name: "4", Status: uniform.StatusDisabled, Speed: "", Description: ""},
-		{Name: "5", Status: uniform.StatusUp, Speed: "10M", Description: ""},
-		{Name: "25(C)", Status: uniform.StatusDown, Speed: "", Description: ""},
-		{Name: "25(F)", Status: uniform.StatusUp, Speed: "1000M", Description: "Fiber uplink"},
+		{Connection: copperMedium, Name: "1", Status: uniform.StatusDown, Speed: "", Description: ""},
+		{Connection: copperMedium, Name: "2", Status: uniform.StatusUp, Speed: "1000M", Description: "Uplink to core"},
+		{Connection: copperMedium, Name: "3", Status: uniform.StatusDisabled, Speed: "", Description: "Spare"},
+		{Connection: copperMedium, Name: "4", Status: uniform.StatusDisabled, Speed: "", Description: ""},
+		{Connection: copperMedium, Name: "5", Status: uniform.StatusUp, Speed: "10M", Description: ""},
+		{Connection: copperMedium, Name: "25(C)", Status: uniform.StatusDown, Speed: "", Description: ""},
+		{Connection: "fiber", Name: "25(F)", Status: uniform.StatusUp, Speed: "1000M", Description: "Fiber uplink"},
 	}
 
 	if !slices.Equal(got, want) {
@@ -200,14 +202,14 @@ func TestReadFunctionsUseCommonGet(t *testing.T) {
 	host := device.start(t)
 
 	for name, want := range map[string]string{
-		uniform.Interfaces: "25(F)  up        1000M  Fiber uplink",
+		uniform.Interfaces: "25(F) up 1000M fiber - - - - - Fiber uplink",
 		uniform.Uptime:     "uptime: 47d 9h 11m 8s",
 		uniform.SNMP:       "sw1: SNMP enabled",
 	} {
 		req, out := switchtest.Request(t, switches.DGS2000, host, t.TempDir(), action.NewArgs())
 
 		err := switchtest.Run(t, dgs2000.Specs(), req, name)
-		if err != nil || !strings.Contains(out.String(), want) {
+		if err != nil || !strings.Contains(strings.Join(strings.Fields(out.String()), " "), want) {
 			t.Fatalf("%s = %v, output %q; want %q", name, err, out, want)
 		}
 	}

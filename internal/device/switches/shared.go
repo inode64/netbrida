@@ -10,6 +10,7 @@ import (
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/device/reach"
+	"github.com/inode64/netbrida/internal/device/switches/snmpports"
 	"github.com/inode64/netbrida/internal/device/uniform"
 )
 
@@ -54,8 +55,14 @@ func RestoreSpec(family string, run Run) *action.Spec {
 
 // InterfacesSpec lists the ports.
 func InterfacesSpec(family string, run Run) *action.Spec {
-	return uniform.InterfacesSpec(config.KindSwitch, []string{family}, " The port names are the ones ports "+
-		"takes.", run)
+	return uniform.InterfacesSpec(
+		config.KindSwitch,
+		[]string{family},
+		" Switches also show connection type and SNMP CRC, input/output errors and discards. "+
+			"Unavailable readings are marked -. Counters are cumulative since reset, not current error rates. "+
+			"Port names are the ones ports and port-state take.",
+		run,
+	)
 }
 
 // UptimeSpec shows how long the switch has been running.
@@ -272,3 +279,8 @@ var newlines = regexp.MustCompile(`[\r\n]+`)
 
 // OneLine joins the lines of text, dropping every line break.
 func OneLine(text string) string { return newlines.ReplaceAllString(text, "") }
+
+// PrintPorts enriches a switch's native port list without making SNMP a prerequisite for listing it.
+func PrintPorts(ctx context.Context, req *action.Request, ports []uniform.Port) error {
+	return snmpports.PrintPorts(ctx, req, ports)
+}

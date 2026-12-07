@@ -278,14 +278,17 @@ func TestConsoleInterfacesJoinStatusAndConfiguration(t *testing.T) {
 		{
 			name: "omada", status: fixture(t, "omada-status.txt"), configuration: fixture(t, "omada-configuration.txt"),
 			want: []string{
-				`(?m)^Gi1/0/1 +up +1000M Full +Uplink A$`, `(?m)^Gi1/0/2 +down +Printer$`,
-				`(?m)^Gi1/0/3 +disabled *$`, `(?m)^Gi1/0/9 +up +100M Half *$`,
+				`(?m)^Gi1/0/1 +up +1000M Full +copper(?: +-){5} +Uplink A$`, `(?m)^Gi1/0/2 +down +- +copper(?: +-){5} +Printer$`,
+				`(?m)^Gi1/0/3 +disabled +- +copper(?: +-){6}$`, `(?m)^Gi1/0/9 +up +100M Half +fiber(?: +-){6}$`,
 			},
 		},
 		{
 			name: "jetstream", status: fixture(t, "jetstream-status.txt"),
 			configuration: fixture(t, "jetstream-configuration.txt"),
-			want:          []string{`(?m)^Gi1/0/1 +down *$`, `(?m)^Gi1/0/2 +up +1000M Full +Wifi AP$`},
+			want: []string{
+				`(?m)^Gi1/0/1 +down +- +copper(?: +-){6}$`,
+				`(?m)^Gi1/0/2 +up +1000M Full +copper(?: +-){5} +Wifi AP$`,
+			},
 		},
 	} {
 		console := newFakeConsole(map[string]string{showStatus: test.status, showConfiguration: test.configuration})

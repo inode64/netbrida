@@ -297,7 +297,10 @@ func parsePorts(output string) []uniform.Port {
 			speed = ""
 		}
 
-		ports = append(ports, uniform.Port{Name: fields[0], Status: status, Speed: speed, Description: ""})
+		ports = append(
+			ports,
+			uniform.Port{Connection: "", Name: fields[0], Status: status, Speed: speed, Description: ""},
+		)
 	}
 
 	return ports

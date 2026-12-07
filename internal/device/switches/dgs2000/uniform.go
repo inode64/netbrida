@@ -89,7 +89,7 @@ func interfaces(ctx context.Context, req *action.Request) error {
 			return err
 		}
 
-		return uniform.PrintPorts(req, ports)
+		return switches.PrintPorts(ctx, req, ports)
 	})
 }
 
@@ -137,7 +137,8 @@ func Ports(controls, descriptions string) ([]uniform.Port, error) {
 		index, medium := row["portCtrlIndex"], row["portCtrlMediumType"]
 		combo := media[index] > 1 || controlMedia[index] > 1
 		port := uniform.Port{
-			Name: portName(string(index), string(medium), combo), Status: uniform.StatusDown, Speed: "",
+			Connection: map[value]string{copper: "copper", fiber: "fiber"}[medium],
+			Name:       portName(string(index), string(medium), combo), Status: uniform.StatusDown, Speed: "",
 			Description: texts[[2]value{index, medium}],
 		}
 
