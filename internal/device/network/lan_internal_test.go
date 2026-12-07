@@ -62,6 +62,11 @@ func TestProblemStaysTheSameWhileTheProblemLasts(t *testing.T) {
 			lanFinding(kindNamePoison, testPrinter, testPrinterMAC, "", testInterface, ""),
 			lanFinding(kindNamePoison, testPrinter, "", "", "eth1", ""),
 		},
+		// A new device that moves to another port and that this host learns the address of.
+		{
+			lanFinding(kindNewDevice, "", testPrinterMAC, "", "", "sw-a gi1"),
+			lanFinding(kindNewDevice, testPrinter, testPrinterMAC, "", testInterface, "sw-a gi2"),
+		},
 		// A capture and arp-audit tell the claim of an address of this host by different means.
 		{
 			lanFinding(kindGateway, testOwnAddress, testClaimingMAC, "", testInterface, ""),
@@ -72,11 +77,19 @@ func TestProblemStaysTheSameWhileTheProblemLasts(t *testing.T) {
 			t.Errorf("problem(%+v) = %q, problem(%+v) = %q; want the same", pair[0], first, pair[1], second)
 		}
 	}
+}
+
+func TestProblemTellsProblemsApart(t *testing.T) {
+	t.Parallel()
 
 	for _, pair := range [][2]finding{
 		// An ARP storm on an interface and a broadcast storm on a switch port are different problems.
 		{lanFinding(kindStorm, "", "", "", testSwitchA, ""), lanFinding(kindStorm, "", "", "", "", testSwitchA)},
 		{lanFinding(kindMACFlap, "", "", "", "", "sw-a gi1"), lanFinding(kindMACFlap, "", "", "", "", "sw-b gi1")},
+		{
+			lanFinding(kindCrowdedPort, "", "", "", "", "sw-a gi2"),
+			lanFinding(kindCrowdedPort, "", "", "", "", "sw-a gi3"),
+		},
 		{
 			lanFinding(kindGateway, testOwnAddress, testClaimingMAC, "", "", ""),
 			lanFinding(kindGateway, testOwnAddress, testPrinterMAC, "", "", ""),

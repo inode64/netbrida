@@ -82,6 +82,13 @@ global:
     uplinks:
       - switch: core-switch
         port: '24'
+    # Switch ports where several hosts hang on purpose, such as an access point: arp-audit reports neither
+    # their new devices nor how many MAC addresses they hold, but a flood of 256 or more. Any other access
+    # port with more than max_port_macs, 4 by default, is a warning.
+    shared_ports:
+      - switch: core-switch
+        port: '8'
+    max_port_macs: 4
     # Stations arp-audit checks on every run, as alerts: another MAC address on the address (mac), the MAC
     # address on another address (ip) and no answer for offline_after, 10m by default (offline). To know who
     # holds each address now, it sends a byte to UDP port 9 of those on the networks of this host.

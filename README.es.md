@@ -78,10 +78,11 @@ clients:
   directorio `state` de las auditorías de la LAN (por defecto `/var/lib/netbrida/state`), la `community`
   SNMP (o `community_file`), las direcciones `management` que quedan autorizadas al endurecer, y en `lan`
   lo que las auditorías de la LAN dan por normal: `expected` lista las `macs` que pueden tener ciertas
-  `ips` (direcciones o prefijos), y `uplinks` el `switch` y el `port` hacia este servidor, `hosts` los
-  equipos cuya dirección y MAC comprueba `arp-audit`, `dhcp_servers`, `dns_servers`, `ipv6_routers` y
-  `dhcpv6_servers` los servidores que permite `rogue-audit`, y en `monitor` cómo
-  [`netbrida monitor`](#monitor) ejecuta las auditorías de la LAN y avisa.
+  `ips` (direcciones o prefijos), y `uplinks` el `switch` y el `port` hacia este servidor, `shared_ports`
+  aquellos de los que cuelgan varios equipos a propósito y `max_port_macs` cuántas MAC puede tener cualquier
+  otro puerto de acceso, `hosts` los equipos cuya dirección y MAC comprueba `arp-audit`, `dhcp_servers`,
+  `dns_servers`, `ipv6_routers` y `dhcpv6_servers` los servidores que permite `rogue-audit`, y en `monitor`
+  cómo [`netbrida monitor`](#monitor) ejecuta las auditorías de la LAN y avisa.
 - **`devices`** tiene una entrada por equipo: `address`, `type` (`switch`, `ups`, `bmc`, `radio`,
   `camera`, `printer` o `nas`), `family` opcional (los switches se reconocen por su página de login si
   falta; una `camera` la necesita, `dahua`, `hikvision` o `reolink`, y también un `nas`, `synology` o
@@ -841,6 +842,21 @@ hipervisor con varias direcciones, una radio que responde ARP por los equipos de
 servidor ve el ARP spoofing que envenena a este servidor, que necesita quien se pone en medio entre la LAN
 y su router, pero no el envenenamiento entre otros dos equipos, cuyas tramas nunca le llegan. Sin switches,
 o sin comunidad, lee solo la tabla de este servidor.
+
+Las tablas de reenvío de los switches dicen además qué equipos hay aunque este servidor nunca hable con ellos.
+Cada MAC cuelga del puerto de acceso que tiene menos, uno sin vecino LLDP y que no está en
+`global.lan.uplinks`, y `arp-audit` guarda las que vio en `lan.json` durante 30 días. La primera pasada que
+lee los switches registra la línea base; después, una MAC aprendida por primera vez es un aviso,
+`new-device`, con su puerto, su fabricante o que es aleatoria o administrada localmente, y su dirección si la
+tiene la tabla ARP de este servidor, que se muestra durante `--recent`. Un puerto de acceso con más MAC que
+`global.lan.max_port_macs` (4 por defecto) es un aviso, `crowded-port`: un switch pequeño, un hub o un
+servidor con máquinas virtuales donde se esperaba un equipo. Uno con 256 o más es una alerta, `mac-flood`:
+una inundación de MAC inventadas, como la que envía macof, llena la tabla de reenvío de un switch, que
+entonces envía cada trama por todos los puertos, donde cualquiera puede escucharla. `global.lan.shared_ports`
+lista los puertos de los que cuelgan varios equipos a propósito, como un punto de acceso: no se avisa de sus
+equipos nuevos ni de cuántas MAC tienen, pero sí de una inundación, y las MAC de un puerto inundado no se
+guardan. Mientras un switch no responde, las MAC de detrás cuelgan del puerto hacia él, así que entonces no se
+cuentan los puertos.
 
 `global.lan.hosts` lista equipos con la dirección y la MAC que deben tener, como una impresora, una cámara o
 un servidor, y cada pasada los comprueba como alertas: otra MAC con la dirección de uno (`host-mac`), salvo

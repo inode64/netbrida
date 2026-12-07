@@ -35,11 +35,15 @@ var errState = errors.New("LAN state")
 // lanState is what the LAN audits saw: each address with the MAC addresses it had, and the alerts and
 // warnings of the last days.
 type lanState struct {
-	Updated  time.Time `json:"updated"`
-	Pairs    []pair    `json:"pairs"`
-	Events   []finding `json:"events"`
-	OwnPorts []ownPort `json:"own_ports"`
-	Version  int       `json:"version"`
+	Updated time.Time `json:"updated"`
+	// DevicesSince is when arp-audit first read the switches, and Devices the MAC addresses they learned on
+	// access ports since then.
+	DevicesSince time.Time    `json:"devices_since,omitzero"`
+	Pairs        []pair       `json:"pairs"`
+	Events       []finding    `json:"events"`
+	OwnPorts     []ownPort    `json:"own_ports"`
+	Devices      []learnedMAC `json:"devices"`
+	Version      int          `json:"version"`
 }
 
 // ownPort is the switch port where loop-audit first found a MAC address of this host: the way toward it.
@@ -104,7 +108,8 @@ func updateState(dir string, change func(*lanState)) error {
 // the file is not one this version writes.
 func loadState(dir string) (lanState, error) {
 	state := lanState{
-		Updated: time.Time{}, Pairs: []pair{}, Events: []finding{}, OwnPorts: []ownPort{}, Version: stateVersion,
+		Updated: time.Time{}, DevicesSince: time.Time{}, Pairs: []pair{}, Events: []finding{}, OwnPorts: []ownPort{},
+		Devices: []learnedMAC{}, Version: stateVersion,
 	}
 
 	root, err := os.OpenRoot(dir)
@@ -144,6 +149,7 @@ func loadState(dir string) (lanState, error) {
 	read.Pairs = orEmpty(read.Pairs)
 	read.Events = orEmpty(read.Events)
 	read.OwnPorts = orEmpty(read.OwnPorts)
+	read.Devices = orEmpty(read.Devices)
 
 	return read, nil
 }
@@ -285,6 +291,13 @@ func (s *lanState) add(seen observation, now time.Time) {
 // address and the events by time.
 func (s *lanState) prune(now time.Time) {
 	s.Pairs = slices.DeleteFunc(s.Pairs, func(item pair) bool { return now.Sub(item.LastSeen) > pairRetention })
+	s.Devices = slices.DeleteFunc(s.Devices, func(item learnedMAC) bool {
+		return now.Sub(item.LastSeen) > pairRetention
+	})
+
+	slices.SortStableFunc(s.Devices, func(left, right learnedMAC) int { return right.LastSeen.Compare(left.LastSeen) })
+	s.Devices = s.Devices[:min(len(s.Devices), mostDevices)]
+	slices.SortFunc(s.Devices, func(left, right learnedMAC) int { return strings.Compare(left.MAC, right.MAC) })
 	s.Events = slices.DeleteFunc(s.Events, func(item finding) bool { return now.Sub(item.At) > eventRetention })
 
 	slices.SortStableFunc(s.Pairs, func(left, right pair) int { return right.LastSeen.Compare(left.LastSeen) })

@@ -728,9 +728,7 @@ func (s *loopSwitch) ownPorts(scope *lanScope, uplinks []config.Uplink) map[stri
 
 	for _, seen := range slices.Concat(s.found.macs, s.later) {
 		name := portName(s.found.ports, seen.port)
-		uplink := slices.ContainsFunc(uplinks, func(entry config.Uplink) bool {
-			return entry.Switch == s.name && (entry.Port == name || entry.Port == strconv.Itoa(seen.port))
-		})
+		uplink := listedPort(uplinks, s.name, name, seen.port)
 
 		if scope.ownMACs[seen.mac] && !uplink && len(peersOn(s.found.neighbors, seen.port, "")) == 0 &&
 			!slices.Contains(ports[seen.mac], name) {

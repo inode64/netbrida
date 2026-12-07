@@ -30,7 +30,10 @@ func (f *functions) arpAuditSpec() *action.Spec {
 		"global.lan.hosts are checked as alerts: another MAC address on the address of one, its MAC address on "+
 		"another address, and one unseen for longer than it may be; to know who holds their addresses now, "+
 		"it sends a byte to the discard port of those on the networks of this host, which makes the kernel ask "+
-		"by ARP.",
+		"by ARP. The forwarding tables also tell, as warnings, a MAC address first learned on an access port "+
+		"(new-device) and an access port with more MAC addresses than global.lan.max_port_macs (crowded-port), "+
+		"and as an alert one with 256 or more (mac-flood); the ports of global.lan.uplinks are left out, and "+
+		"those of global.lan.shared_ports but for a flood.",
 		f.arpAudit,
 		slices.Concat(lanParams(), selection("switch", false), []action.Param{
 			param("stations", action.Boolean, false, "List every station: address, MAC address, maker, "+
@@ -96,6 +99,8 @@ func (f *functions) arpAudit(ctx context.Context, req *action.Request) error {
 	}
 	now := f.now()
 
+	run := &portAudit{lan: &req.Config.Global.LAN, view: view, notes: notes, batch: batch, scope: scope, now: now}
+
 	var found []finding
 
 	err = updateState(req.State(), func(state *lanState) {
@@ -103,7 +108,7 @@ func (f *functions) arpAudit(ctx context.Context, req *action.Request) error {
 		fresh := state.merge(batch, scope, now)
 
 		found = slices.Concat(onlyInfo(fresh), state.recentEvents(now, scope), view.findings(batch, scope, now),
-			watch.findings(batch, view, state, now))
+			watch.findings(batch, view, state, now), f.accessFindings(state, run))
 		report.Stations = f.stations(state, batch)
 
 		notes.notef("%s: %d stations, %d new", scope.names(), len(batch), countKind(fresh, kindNew))
@@ -230,10 +235,10 @@ type switchView struct {
 }
 
 // edge is a switch port without an LLDP neighbor where a MAC address was learned, with how many addresses
-// that port holds: the fewer, the nearer the device.
+// that port holds: the fewer, the nearer the device. Place is the switch name and the port name.
 type edge struct {
-	place string
-	count int
+	place, device, port string
+	number, count       int
 }
 
 // arpSighting is a MAC address the ARP table of a switch gives an address.
@@ -329,7 +334,10 @@ func (v *switchView) add(name string, found *bridge, table map[netip.Addr]string
 
 		known, ok := v.where[seen.mac]
 		if !ok || counts[seen.port] < known.count {
-			v.where[seen.mac] = edge{place: name + " " + portName(found.ports, seen.port), count: counts[seen.port]}
+			port := portName(found.ports, seen.port)
+			v.where[seen.mac] = edge{
+				place: name + " " + port, device: name, port: port, number: seen.port, count: counts[seen.port],
+			}
 		}
 	}
 

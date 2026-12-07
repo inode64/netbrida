@@ -188,7 +188,8 @@ func lanProblem() prompt {
 				"closes the loop.\n" +
 				"3. network_arp_audit with stations true" + asked + ": an address of this host claimed by " +
 				"another MAC address, addresses whose MAC address changed or flips, the events of the last " +
-				"hour and the switch port of each MAC address.\n" +
+				"hour, the switch port of each MAC address, new devices and access ports flooded with MAC " +
+				"addresses.\n" +
 				"4. If step 3 found a claimed or changing address, network_arp_watch with duration 2m" + asked +
 				", to see it happen: who sends the frames, gratuitous ARP, this host's frames coming back. " +
 				"It needs root or CAP_NET_RAW; if it fails for that, say so and go on.\n" +

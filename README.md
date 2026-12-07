@@ -78,9 +78,10 @@ clients:
   `/var/lib/netbrida/state`), the SNMP `community` (or `community_file`), the `management` addresses
   allowed after hardening, and under `lan` what the LAN audits take as normal: `expected` lists the
   `macs` that may hold some `ips` (addresses or prefixes), and `uplinks` the `switch` and `port` toward
-  this host, `hosts` the stations whose address and MAC address `arp-audit` checks, `dhcp_servers`,
-  `dns_servers`, `ipv6_routers` and `dhcpv6_servers` the servers `rogue-audit` allows, and under `monitor` how
-  [`netbrida monitor`](#monitor) runs the LAN audits and notifies.
+  this host, `shared_ports` those where several hosts hang on purpose and `max_port_macs` how many MAC
+  addresses any other access port may hold, `hosts` the stations whose address and MAC address `arp-audit`
+  checks, `dhcp_servers`, `dns_servers`, `ipv6_routers` and `dhcpv6_servers` the servers `rogue-audit`
+  allows, and under `monitor` how [`netbrida monitor`](#monitor) runs the LAN audits and notifies.
 - **`devices`** has one entry per device: `address`, `type` (`switch`, `ups`, `bmc`, `radio`,
   `camera`, `printer` or `nas`), optional `family` (switches are recognized from their login page when it
   is missing; a `camera` needs it, `dahua`, `hikvision` or `reolink`, and so does a `nas`, `synology` or
@@ -813,6 +814,20 @@ a radio that answers ARP for the hosts behind it. From this host it sees ARP spo
 host, which a man in the middle between the LAN and its router needs, but not poisoning between two other
 hosts, whose frames never reach it. Without switches, or without a community, it reads only this host's
 table.
+
+The forwarding tables of the switches also tell the devices this host never talks to. Each MAC address
+hangs from the access port that holds the fewest, one without an LLDP neighbor and not in
+`global.lan.uplinks`, and `arp-audit` keeps those it saw in `lan.json` for 30 days. The first run that reads
+the switches records a baseline; later, a MAC address first learned is a warning, `new-device`, with its
+port, its maker or that it is random or locally administered, and its address when the ARP table of this
+host has it, reported for `--recent`. An access port with more MAC addresses than
+`global.lan.max_port_macs` (4 by default) is a warning, `crowded-port`: a small switch, a hub or a host with
+virtual machines where one host was expected. One with 256 or more is an alert, `mac-flood`: a flood of
+made-up MAC addresses, such as macof sends, fills the forwarding table of a switch, which then sends every
+frame out of every port, where anyone can listen. `global.lan.shared_ports` lists the ports where several
+hosts hang on purpose, such as an access point: their new devices and how many MAC addresses they hold are
+not reported, but a flood is, and the MAC addresses of a flooded port are not kept. While a switch does not
+answer, the MAC addresses behind it hang from the port toward it, so the ports are not counted.
 
 `global.lan.hosts` lists stations with the address and MAC address they must have, such as a printer, a
 camera or a server, and every run checks them as alerts: another MAC address holding the address of one

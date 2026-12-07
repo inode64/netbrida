@@ -93,7 +93,7 @@ func problem(item *finding) string {
 		parts = append(parts, item.IP, macs[0], macs[1])
 	case kindGateway, kindProbe, kindHostOffline:
 		parts = append(parts, item.IP, item.MAC)
-	case kindMultiIP, kindHostIP:
+	case kindMultiIP, kindHostIP, kindNewDevice:
 		parts = append(parts, item.MAC)
 	case kindHostMAC, kindRogueDNS, kindNamePoison:
 		// Any MAC address but the one of the host on its address is the same problem; a DNS server stays one
@@ -105,7 +105,7 @@ func problem(item *finding) string {
 	case kindStorm:
 		// A capture tells an ARP storm on an interface, loop-audit a broadcast storm on a switch port.
 		parts = append(parts, item.Interface, item.Where)
-	case kindReflection, kindSTPBroken:
+	case kindReflection, kindSTPBroken, kindCrowdedPort, kindMACFlood:
 		parts = append(parts, item.Where)
 	case kindOwnMAC:
 		parts = append(parts, item.MAC, item.Where)

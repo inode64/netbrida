@@ -142,6 +142,10 @@ type LAN struct {
 	Expected []Expected `yaml:"expected"`
 	// Uplinks are the switch ports toward this host, where the switches may learn its MAC addresses.
 	Uplinks []Uplink `yaml:"uplinks"`
+	// SharedPorts are the switch ports where several hosts hang on purpose, such as an access point, a small
+	// switch or a host with virtual machines: arp-audit reports neither their new devices nor how many MAC
+	// addresses they hold, but a flood.
+	SharedPorts []Uplink `yaml:"shared_ports"`
 	// Hosts are stations whose address and MAC address arp-audit checks on every run.
 	Hosts []Host `yaml:"hosts"`
 	// DHCPServers are the addresses or prefixes of the DHCP servers that may offer addresses: rogue-audit
@@ -154,6 +158,9 @@ type LAN struct {
 	// answer, by MAC address or IPv6 address or prefix.
 	IPv6Routers   []string `yaml:"ipv6_routers"`
 	DHCPv6Servers []string `yaml:"dhcpv6_servers"`
+	// MaxPortMACs is how many MAC addresses any other access port may hold before arp-audit reports it; 0 is
+	// the default of arp-audit.
+	MaxPortMACs int `yaml:"max_port_macs"`
 }
 
 // Uplink is a port of a configured switch, by its name or number as loop-audit shows it.
@@ -211,6 +218,10 @@ func (e *Expected) MACAddresses() ([]string, error) {
 const macLength = 6
 
 func (l *LAN) validate() error {
+	if l.MaxPortMACs < 0 {
+		return fmt.Errorf("%w: lan max_port_macs %d is negative", ErrInvalid, l.MaxPortMACs)
+	}
+
 	for index := range l.Expected {
 		entry := &l.Expected[index]
 		if len(entry.MACs) == 0 || len(entry.IPs) == 0 {
@@ -474,11 +485,11 @@ func (c *Config) validate() error {
 		}
 	}
 
-	for _, uplink := range c.Global.LAN.Uplinks {
+	for _, uplink := range slices.Concat(c.Global.LAN.Uplinks, c.Global.LAN.SharedPorts) {
 		device, err := c.Device(uplink.Switch)
 		if err != nil || device.Type != KindSwitch || uplink.Port == "" {
-			return fmt.Errorf("global: %w: lan uplink %q port %q is not a port of a configured switch", ErrInvalid,
-				uplink.Switch, uplink.Port)
+			return fmt.Errorf("global: %w: lan port %q of switch %q is not a port of a configured switch",
+				ErrInvalid, uplink.Port, uplink.Switch)
 		}
 	}
 
