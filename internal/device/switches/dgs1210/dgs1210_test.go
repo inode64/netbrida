@@ -34,17 +34,18 @@ const (
 
 // fakeSwitch answers like the web of a DGS-1210: RSA-encrypted login, a Gambit per session and per form.
 type fakeSwitch struct {
-	key        *rsa.PrivateKey
-	forms      map[string][]url.Values
-	reboot     func()
-	password   string
-	snmp       string
-	bootConfig string
-	restored   []byte
-	full       bool
-	logouts    int
-	saves      int
-	mu         sync.Mutex
+	key          *rsa.PrivateKey
+	forms        map[string][]url.Values
+	reboot       func()
+	password     string
+	snmp         string
+	bootConfig   string
+	portSettings string
+	restored     []byte
+	full         bool
+	logouts      int
+	saves        int
+	mu           sync.Mutex
 }
 
 func newFakeSwitch(t *testing.T, password string) (*fakeSwitch, *httptest.Server) {
@@ -66,8 +67,18 @@ func newFake(t *testing.T, password string) *fakeSwitch {
 	}
 
 	return &fakeSwitch{
-		key: key, forms: map[string][]url.Values{}, reboot: nil, password: password, snmp: "1", bootConfig: "1",
-		restored: nil, full: false, logouts: 0, saves: 0, mu: sync.Mutex{},
+		key:          key,
+		forms:        map[string][]url.Values{},
+		reboot:       nil,
+		password:     password,
+		snmp:         "1",
+		bootConfig:   "1",
+		portSettings: portSettingScript + "var PORT_CAPABILITY_ADVERTISE_STATE = [['1',' 10_full 100_full ']];",
+		restored:     nil,
+		full:         false,
+		logouts:      0,
+		saves:        0,
+		mu:           sync.Mutex{},
 	}
 }
 
@@ -116,7 +127,7 @@ func (f *fakeSwitch) script(name string) string {
 		return "var Multi_Image = ['*c1','6.33.004'];\nvar Multi_Image2 = ['2','6.32.008'];\n" +
 			"var Boot_Up_Image = 1;\nvar Boot_Up_Config = " + f.bootConfig + ";\n"
 	case "PortSetting.js":
-		return portSettingScript
+		return f.portSettings
 	case "PortDescSetting.js":
 		return portDescriptionScript
 	case "Device.js":
@@ -140,6 +151,14 @@ func (f *fakeSwitch) post(request *http.Request) string {
 	f.forms[request.URL.Path] = append(f.forms[request.URL.Path], request.PostForm)
 
 	switch request.URL.Path {
+	case "/iss/specific/PortSetting.js":
+		if request.PostFormValue(fieldPortFrom) == "00" && request.PostFormValue(fieldPortTo) == "00" {
+			if request.PostFormValue("speed") == "6" {
+				f.portSettings = strings.Replace(f.portSettings, "['1','0','5'", "['1','0','6'", 1)
+			} else {
+				f.portSettings = strings.Replace(f.portSettings, "['1','0','6'", "['1','0','5'", 1)
+			}
+		}
 	case "/iss/specific/Password.js":
 		if request.PostFormValue("old_pass") == f.password {
 			f.password = request.PostFormValue("new_pass")

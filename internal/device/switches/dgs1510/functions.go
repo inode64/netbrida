@@ -44,6 +44,7 @@ func Specs() []*action.Spec {
 		switches.UptimeSpec(switches.DGS1510, uptime),
 		switches.SNMPSpec(switches.DGS1510, snmp),
 		switches.PortsSpec(switches.DGS1510, ports),
+		switches.PortStateSpec(switches.DGS1510, portState),
 		switches.BackupSpec(switches.DGS1510, backup),
 		switches.RestoreSpec(switches.DGS1510, restore),
 		switches.RebootSpec(switches.DGS1510, reboot),

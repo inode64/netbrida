@@ -25,6 +25,7 @@ const (
 
 // fakeSwitch answers like the web of an older TP-Link: the session belongs to the client, not to a cookie.
 type fakeSwitch struct {
+	portStates   map[int]string
 	queries      map[string][]string
 	name         string
 	users        string
@@ -44,10 +45,19 @@ func newFakeSwitch(t *testing.T, users string) (*fakeSwitch, string) {
 	t.Helper()
 
 	fake := &fakeSwitch{
-		queries: map[string][]string{}, name: "SW-OLD", users: users, snmp: "1", zone: "800", summer: "0,0,0",
-		descriptions: []string{"Uplink", "", "", "Old trunk"}, communities: []string{`"public", 2, "viewDefault"`},
-		uploads: nil, loggedIn: false, rows: false,
-		mu: sync.Mutex{},
+		portStates:   map[int]string{},
+		queries:      map[string][]string{},
+		name:         "SW-OLD",
+		users:        users,
+		snmp:         "1",
+		zone:         "800",
+		summer:       "0,0,0",
+		descriptions: []string{"Uplink", "", "", "Old trunk"},
+		communities:  []string{`"public", 2, "viewDefault"`},
+		uploads:      nil,
+		loggedIn:     false,
+		rows:         false,
+		mu:           sync.Mutex{},
 	}
 	server := httptest.NewServer(fake)
 	t.Cleanup(server.Close)

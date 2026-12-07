@@ -244,6 +244,7 @@ Todos los tipos de equipo comparten estas funciones, en las familias que las adm
 | `uptime` | read | Nombre, modelo, firmware y tiempo desde el último arranque. |
 | `snmp` | admin | Muestra el estado del agente SNMP, o lo activa o desactiva y guarda; `fs-s3900` solo lo muestra. |
 | `ports` | write | Switches: pone o quita descripciones de puerto, una línea `PUERTO\|texto` por puerto. |
+| `port-state` | read / write | Switches: consultar, activar o desactivar una boca; verificar sin guardar. |
 | `password` | admin | Cambia la contraseña por la de un fichero (que genera si no existe), la comprueba y la anota. |
 | `backup` | backup | Descarga la configuración de arranque al directorio de copias. |
 | `restore` | admin | Carga un fichero del directorio de copias; no en `fs-ies3110`. |
@@ -314,9 +315,33 @@ TP-Link nuevos reinician para aplicarlo. Los D-Link DGS-1510, DGS-2000 y FS S390
 siguiente arranque: hay que reiniciarlos después, sin guardar. Los TP-Link legacy lo aplican al
 momento o reinician.
 
+Control de una boca con el nombre exacto que muestra `interfaces`:
+
+```sh
+netbrida sw1 port-state --port Gi1/0/2
+netbrida sw1 port-state --port Gi1/0/2 --state disable
+netbrida sw1 port-state --port Gi1/0/2 --state enable
+netbrida sw1 save
+```
+
+`show` es el valor predeterminado y requiere lectura; `enable` y `disable` requieren escritura en
+MCP (`switch_port_state`). Cambia el estado administrativo, conservando el PoE. Una boca habilitada
+puede estar sin enlace físico. Consulta el estado inicial, evita escrituras si ya coincide y verifica
+el resultado. El cambio es inmediato; `save` es independiente y guarda toda la configuración en
+uso. Deshabilitar el enlace de gestión puede cortar el acceso antes de verificarlo: en ese caso se
+informa de un resultado sin verificar, sin darlo por correcto.
+
+Las siete familias de switches admiten el comando con sus credenciales web/consola existentes.
+TP-Link nuevo y el dialecto T2600G antiguo, DGS-1510 e IES3110 usan telnet; DGS-2000 consulta por
+web y cambia por telnet. TP-Link antiguo de 2015, DGS-1210 y S3900 usan la web. DGS-1210 representa
+Disabled en el ajuste de velocidad: habilitar selecciona negociación Auto y conserva MDI, control
+de flujo y capacidades anunciadas. Se rechazan miembros de LAG de TP-Link antiguo. En DGS-2000,
+si la velocidad está configurada como Disabled, hay que corregirla en el switch antes de usar este
+comando. También se rechazan estados de puerto desconocidos.
+
 Algunas funciones necesitan la consola:
 
-- Los TP-Link nuevos usan telnet para `interfaces`, `uptime`, `snmp` y `ports`. Un switch que solo
+- Los TP-Link nuevos usan telnet para `interfaces`, `uptime`, `snmp`, `ports` y `port-state`. Un switch que solo
   ofrece SSH no puede ejecutarlas.
 - Los TP-Link legacy con la web de 2015 hacen `reboot` por la consola. Ese telnet contesta
   «Password required, but none set» y rechaza todas las sesiones, así que `reboot` falla en ellos.

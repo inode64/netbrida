@@ -15,7 +15,8 @@ import (
 )
 
 const (
-	webPort = "80"
+	webPort   = "80"
+	pagingOff = "terminal length 0"
 	// saveCommand saves; it asks for a y and takes about 10 s, which two empty lines after it wait for.
 	saveCommand = "copy running-config startup-config"
 	logout      = "logout"
@@ -47,7 +48,7 @@ var (
 // status, through the telnet console.
 func interfaces(ctx context.Context, req *action.Request) error {
 	output, err := console(ctx, req, []string{
-		"terminal length 0", "show interfaces status", "show interfaces description", logout,
+		pagingOff, "show interfaces status", "show interfaces description", logout,
 	}, readPause)
 
 	ports := Ports(output)
@@ -128,7 +129,7 @@ func speed(text string) string {
 // snmp-server, through the telnet console.
 func uptime(ctx context.Context, req *action.Request) error {
 	output, err := console(ctx, req, []string{
-		"terminal length 0", "show version", "show unit", showSNMP, logout,
+		pagingOff, "show version", "show unit", showSNMP, logout,
 	}, readPause)
 
 	system := System(output)

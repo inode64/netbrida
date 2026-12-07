@@ -244,7 +244,7 @@ func snmp(ctx context.Context, req *action.Request) error {
 	}
 
 	if state != uniform.StateShow {
-		err = change(ctx, req, []string{state + " snmp", "logout"})
+		err = change(ctx, req, []string{state + " snmp", logoutCommand})
 		if err != nil {
 			return err
 		}
@@ -362,7 +362,7 @@ func PortCommands(lines []string) ([]string, error) {
 		commands = append(commands, "config ports "+found[1]+medium+` description "`+text+`"`)
 	}
 
-	return append(commands, "logout"), nil
+	return append(commands, logoutCommand), nil
 }
 
 // change sends commands that each answer Success to the console, shows the commands and answers, and fails

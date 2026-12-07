@@ -164,8 +164,8 @@ func TestPortsTakesTheNamesOfInterfaces(t *testing.T) {
 		t.Fatalf("forms %v, saves %d", forms, saves)
 	}
 
-	fields(t, forms[0], map[string]string{"port_f": "4", "port_t": "4", "port_description": "Office printer"})
-	fields(t, forms[1], map[string]string{"port_f": "2", "port_t": "2", "port_description": ""})
+	fields(t, forms[0], map[string]string{fieldPortFrom: "4", fieldPortTo: "4", "port_description": "Office printer"})
+	fields(t, forms[1], map[string]string{fieldPortFrom: "2", fieldPortTo: "2", "port_description": ""})
 
 	for _, bad := range []string{"x|Uplink", "1|" + strings.Repeat("a", 33), "1|caf\u00e9", "1"} {
 		args.Set("descriptions", []string{bad})

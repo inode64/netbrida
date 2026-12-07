@@ -46,7 +46,7 @@ func (f *fakeSwitch) applyClock(query url.Values) {
 		f.zone = map[bool]string{true: "100", false: "-1"}[query.Get("slct_time_zone") == "100"]
 	}
 
-	if query.Get("t_submit") == "Apply" {
+	if query.Get("t_submit") == applyButton {
 		european := query.Get("sl_dst_status") == "1" && query.Get("dstmode") == "1" &&
 			query.Get("dst_pre_mode") == "3"
 		f.summer = map[bool]string{true: "1,1,3", false: "-1,-1,-1"}[european]
@@ -99,13 +99,14 @@ func (f *fakeSwitch) uniformPage(request *http.Request) string {
 
 		return testPage("system-info.htm")
 	case portPage:
-		if query.Get("submit") != "Apply" {
+		if query.Get("submit") != applyButton {
 			return f.portPage()
 		}
 
 		for index := range f.descriptions {
 			if query.Get(fmt.Sprintf("chk_%d", index+1)) == "1" {
 				f.descriptions[index] = query.Get("t_port_name")
+				f.portStates[index] = query.Get("state")
 			}
 		}
 
@@ -151,7 +152,12 @@ func (f *fakeSwitch) portPage() string {
 			lag = 1
 		}
 
-		rows = append(rows, fmt.Sprintf("%q,%d,6,1,1,%d", description, state, lag))
+		stateText := strconv.Itoa(state)
+		if value, found := f.portStates[index]; found {
+			stateText = value
+		}
+
+		rows = append(rows, fmt.Sprintf("%q,%s,6,1,1,%d", description, stateText, lag))
 	}
 
 	return "<script>\r\nvar bcInfo = new Array(6,3,1,0,0,0 );\r\nvar bcListInfo = new Array(" +

@@ -79,6 +79,8 @@ func (f *fake) functions(mux *http.ServeMux) {
 		}
 	}
 
+	mux.HandleFunc("/intfconfig.asp", page(f.portConfigPage))
+	mux.HandleFunc("/goform/IntfConfig", page(f.changePortState))
 	mux.HandleFunc("/intfstate.asp", page(func() string { return interfaceState }))
 	mux.HandleFunc("/systemstate.asp", page(func() string { return systemState }))
 	mux.HandleFunc("/nameconfig.asp", page(func() string { return nameConfig }))

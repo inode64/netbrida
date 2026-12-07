@@ -55,6 +55,9 @@ func Specs() []*action.Spec {
 		switches.RebootSpec(family, reboot),
 		switches.TimeSpec(family, setTime),
 		poeCycleSpec(),
+		switches.PortStateSpec(family, func(ctx context.Context, req *action.Request) error {
+			return NewCLI(req).PortState(ctx)
+		}),
 		{
 			Run: sendJSON, Kind: config.KindSwitch, Name: "json", Families: []string{family},
 			Change: nil, Level: config.LevelAdmin,

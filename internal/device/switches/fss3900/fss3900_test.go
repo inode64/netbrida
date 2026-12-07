@@ -26,6 +26,7 @@ type fake struct {
 	failures     string
 	startup      string
 	uploadName   string
+	portStates   []string
 	descriptions []string
 	uploaded     []byte
 	saveOK       bool
@@ -132,9 +133,17 @@ func (f *fake) save(writer http.ResponseWriter, request *http.Request) {
 
 func newFake(failures string) *fake {
 	return &fake{
-		forms: map[string]url.Values{}, reboot: nil, failures: failures, startup: "!\nhostname sw-test\n!\nend\n",
-		uploadName: "", descriptions: []string{"Uplink    ", "Printer    ", ""}, uploaded: nil, saveOK: false,
-		saves: 0, mu: sync.Mutex{},
+		forms:        map[string]url.Values{},
+		reboot:       nil,
+		failures:     failures,
+		startup:      "!\nhostname sw-test\n!\nend\n",
+		uploadName:   "",
+		portStates:   []string{"up", "up", "down"},
+		descriptions: []string{"Uplink    ", "Printer    ", ""},
+		uploaded:     nil,
+		saveOK:       false,
+		saves:        0,
+		mu:           sync.Mutex{},
 	}
 }
 

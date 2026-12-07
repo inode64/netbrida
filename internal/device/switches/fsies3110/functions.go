@@ -57,6 +57,7 @@ func Specs() []*action.Spec {
 		}),
 		switches.SNMPSpec(family, snmp),
 		switches.PortsSpec(family, ports),
+		switches.PortStateSpec(family, portState),
 		switches.RebootSpec(family, reboot),
 	}
 }

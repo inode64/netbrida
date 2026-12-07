@@ -42,6 +42,7 @@ func Specs() []*action.Spec {
 		switches.SNMPSpec(family, snmp),
 		switches.CommunitySpec(family, community),
 		switches.PortsSpec(family, ports),
+		switches.PortStateSpec(family, portState),
 		switches.BackupSpec(family, backup),
 		switches.RestoreSpec(family, restore),
 		switches.RebootSpec(family, reboot),

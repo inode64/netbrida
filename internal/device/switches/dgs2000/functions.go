@@ -38,13 +38,14 @@ func Specs() []*action.Spec {
 		switches.TimeSpec(switches.DGS2000, setTime),
 		switches.ClockSpec(switches.DGS2000, func(ctx context.Context, req *action.Request) error {
 			return switches.ConsoleClock(ctx, req, showTime, func(ctx context.Context) (string, error) {
-				return console(ctx, req, []string{showTime, "logout"})
+				return console(ctx, req, []string{showTime, logoutCommand})
 			})
 		}),
 		switches.InterfacesSpec(switches.DGS2000, interfaces),
 		switches.UptimeSpec(switches.DGS2000, uptime),
 		switches.SNMPSpec(switches.DGS2000, snmp),
 		switches.PortsSpec(switches.DGS2000, ports),
+		switches.PortStateSpec(switches.DGS2000, portState),
 		switches.BackupSpec(switches.DGS2000, backup),
 		switches.RestoreSpec(switches.DGS2000, restore),
 		switches.RebootSpec(switches.DGS2000, reboot),
@@ -148,7 +149,7 @@ func Commands(server, name string) []string {
 		commands = append(commands, "config snmp system_name "+name)
 	}
 
-	return append(commands, "logout")
+	return append(commands, logoutCommand)
 }
 
 // console sends commands with a pause after each and returns the transcript without terminal control codes.
