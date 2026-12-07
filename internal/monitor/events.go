@@ -59,7 +59,7 @@ func (h *history) spec() *action.Spec {
 		Params: []action.Param{
 			param(paramSince, action.String, "How far back events go (default 24h, 1m to 8760h)."),
 			param(paramOpen, action.Boolean, "Show the audits and the open problems, without events."),
-			param(paramAudit, action.String, "Only this audit: arp-watch, arp-audit or loop-audit."),
+			param(paramAudit, action.String, "Only this audit: arp-watch, arp-audit, loop-audit or rogue-audit."),
 			param(paramSeverity, action.String, "Lowest severity of the problems shown: warning (default) or "+
 				"alert. Failures and deliveries always show."),
 			param(paramLimit, action.Integer, "Most events shown, newest first (default 50, at most 500)."),

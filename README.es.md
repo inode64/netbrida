@@ -79,8 +79,9 @@ clients:
   SNMP (o `community_file`), las direcciones `management` que quedan autorizadas al endurecer, y en `lan`
   lo que las auditorías de la LAN dan por normal: `expected` lista las `macs` que pueden tener ciertas
   `ips` (direcciones o prefijos), y `uplinks` el `switch` y el `port` hacia este servidor, `hosts` los
-  equipos cuya dirección y MAC comprueba `arp-audit`, y en `monitor` cómo [`netbrida monitor`](#monitor)
-  ejecuta las auditorías de la LAN y avisa.
+  equipos cuya dirección y MAC comprueba `arp-audit`, `dhcp_servers` y `dns_servers` las direcciones o
+  prefijos de los servidores que permite `rogue-audit`, y en `monitor` cómo
+  [`netbrida monitor`](#monitor) ejecuta las auditorías de la LAN y avisa.
 - **`devices`** tiene una entrada por equipo: `address`, `type` (`switch`, `ups`, `bmc`, `radio`,
   `camera`, `printer` o `nas`), `family` opcional (los switches se reconocen por su página de login si
   falta; una `camera` la necesita, `dahua`, `hikvision` o `reolink`, y también un `nas`, `synology` o
@@ -157,6 +158,7 @@ netbrida net resolve --regex '(?i)^office-' --local-only  # buscar en IP, MAC y 
 netbrida net arp-audit --strict          # ARP spoofing y direcciones cambiadas desde la pasada anterior
 netbrida net loop-audit --ports          # tormentas de broadcast, bucles y spanning tree de los switches
 netbrida net arp-watch --duration 4m     # escucha tramas ARP: spoofing, conflictos, tramas propias de vuelta
+netbrida net rogue-audit --strict        # servidores DHCP y DNS que la configuración no permite
 netbrida net monitor-events --open       # lo que encontró netbrida monitor y sigue abierto
 netbrida net inventory --tag rack-1      # modelo, número de serie, firmware y última copia
 netbrida net clock --type switch --max-drift 5s
@@ -187,8 +189,9 @@ netbrida completion fish | source        # ~/.config/fish/config.fish
 
 ## Monitor
 
-`netbrida monitor` ejecuta por su cuenta las auditorías de la LAN, `arp-watch`, `arp-audit` y `loop-audit`
-una tras otra, cada `global.monitor.every`. Sigue los problemas que encuentran, los avisa por Slack y correo
+`netbrida monitor` ejecuta por su cuenta las auditorías de la LAN, `arp-watch`, `arp-audit`, `loop-audit`
+y, si `global.lan.dhcp_servers` o `dns_servers` están definidos, `rogue-audit`, una tras otra, cada
+`global.monitor.every`. Sigue los problemas que encuentran, los avisa por Slack y correo
 cuando empiezan, cuando duran y cuando terminan, y guarda un historial en `monitor.json` del directorio
 `state`, solo para el propietario:
 
@@ -196,7 +199,7 @@ cuando empiezan, cuando duran y cuando terminan, y guarda un historial en `monit
 global:
   monitor:
     every: 5m                    # por defecto; de 1m a 24h
-    audits:                      # sin él, las tres con sus valores por defecto
+    audits:                      # sin él, las de arriba con sus valores por defecto
       arp-watch: {}
       arp-audit: {}
       loop-audit: {interval: 10s}
@@ -221,7 +224,7 @@ MCP. El monitor lee el objeto JSON y rechaza `json`, `strict`, `warnings`, `stat
 ser al menos el doble de `every`; si no se da y el periodo pasa de media hora, pasa a ser el doble de
 `every`.
 
-Una alerta o un aviso de `arp-audit` o de `loop-audit` abre un problema, que el monitor sigue por su nombre
+Una alerta o un aviso de `arp-audit`, `loop-audit` o `rogue-audit` abre un problema, que el monitor sigue por su nombre
 `problem`. Lo que encuentra `arp-watch` llega al estado de `arp-audit`, que lo informa, así que de
 `arp-watch` solo se siguen sus fallos. Un problema se avisa cuando se abre con `severity` o más, cuando sube
 por encima de lo avisado (una alerta que pasa a aviso y vuelve, como hace un cambio del spanning tree, no se
@@ -254,7 +257,7 @@ monitor lleva dos periodos sin guardar su estado, para que otra vigilancia vigil
 El registro va a la salida de error, una línea por pasada, fallo y entrega. Solo funciona un monitor por
 directorio de estado; `--once` también toma el bloqueo. Antes de cada ciclo el monitor vuelve a leer el
 fichero de configuración si cambió; un fichero que no carga deja el que está en uso, y mover `state` exige
-reiniciarlo. `arp-watch` necesita root o `CAP_NET_RAW`. El monitor, el servidor MCP y cualquier otra
+reiniciarlo. `arp-watch` y `rogue-audit` necesitan root o `CAP_NET_RAW`. El monitor, el servidor MCP y cualquier otra
 vigilancia que ejecute las auditorías sobre el mismo estado funcionan a la vez, pero con el mismo usuario,
 porque el estado es solo del propietario, y con el mismo fichero de configuración y `recent`.
 `examples/netbrida-monitor.openrc` y `examples/netbrida-monitor.service` lo ejecutan como servicio. Ningún
@@ -313,8 +316,9 @@ acceso `read` al equipo y `backup://`, acceso `backup`. Los prompts `port_down` 
 MAC del servidor y su SAI: alimentación, eventos, sensores, puerto de switch y SAI), `radio_link_check`
 (las radios de los dos extremos: el enlace de cada una, y los errores y el PoE de los puertos de switch
 que las alimentan) y `lan_problem` (opcional, la interfaz de este servidor: bucles, ARP spoofing y
-direcciones usadas dos veces, con `monitor-events`, `loop-audit`, `arp-audit`, `arp-watch` y los puertos
-que señalan) son procedimientos cortos de solo lectura que nombran las herramientas a llamar en orden.
+direcciones usadas dos veces, servidores DHCP y DNS no permitidos, con `monitor-events`, `loop-audit`,
+`arp-audit`, `arp-watch`, `rogue-audit` y los puertos que señalan) son procedimientos cortos de solo
+lectura que nombran las herramientas a llamar en orden.
 
 Con `global.mcp.log` apuntando a una ruta absoluta, o el `log` del cliente, el servidor añade a ese
 fichero una línea JSON por llamada, en el host donde corre: hora, cliente, herramienta, equipo,
@@ -896,7 +900,31 @@ direcciones que aprende por él en puertos de acceso, así que `arp-audit` y `lo
 tabla, con una nota. Las tasas son una muestra de unos segundos: un bucle que va y viene puede caer entre
 dos pasadas. No se leen las instancias de MSTP ni las MIB de detección de bucles de cada fabricante.
 
-En el objeto JSON de `arp-audit`, `arp-watch` y `loop-audit` cada hallazgo lleva un `problem`: un nombre
+`rogue-audit` busca servidores DHCP y DNS que no figuran en `global.lan.dhcp_servers` ni en
+`global.lan.dns_servers` (direcciones o prefijos). En cada interfaz que audita difunde un DHCP discover
+desde la MAC de la interfaz, como hace un cliente que busca dirección, pidiendo a los servidores que
+difundan sus ofertas, y las lee durante `--duration` (3s por defecto, de 1s a 30s); nunca pide la dirección
+ofrecida, así que no se toma ninguna concesión, pero los servidores registran el discover. Un socket de
+paquetes lo envía y lee las ofertas, lo que necesita root o `CAP_NET_RAW` y dice la MAC de la que llegó cada
+oferta: la de un relay cuando el servidor está en otra red, cuyo identificador de servidor es la dirección
+que se comprueba. También se comprueban los DNS que anuncian las ofertas, y se envía una consulta DNS (los
+servidores de nombres de la raíz) a cada dirección de las redes de esas interfaces, unas cien por segundo
+y hasta /22 cada una, para ver quién responde; un detector de intrusiones puede tomarlo por un escaneo. Sus
+hallazgos son alertas: `rogue-dhcp` para un servidor DHCP que no figura, con lo que ofrece, y `rogue-dns`
+para un DNS que no figura y responde o que anuncia una oferta; uno que solo rechaza consultas es un aviso.
+Se lista cada servidor oído, con `allowed`, `rogue`, o `unchecked` si su lista no está definida, y su MAC
+cuando la tiene la tabla ARP; `netbrida net locate --mac` encuentra luego su puerto de switch. Solo IPv4:
+no se miran DHCPv6 ni los anuncios de router.
+
+```yaml
+global:
+  lan:
+    dhcp_servers: [192.0.2.2]
+    dns_servers: [192.0.2.2, 192.0.2.3]
+```
+
+En el objeto JSON de `arp-audit`, `arp-watch`, `loop-audit` y `rogue-audit` cada hallazgo lleva un
+`problem`: un nombre
 que se mantiene de una pasada a otra mientras dura el problema, para que una vigilancia lo siga. Deja fuera
 lo que cambia entretanto, como cuál de dos MAC reclamó antes una dirección, el puerto donde se vio por
 última vez una MAC que salta o las tasas de una tormenta, así que un bucle que mueve muchas MAC es un solo

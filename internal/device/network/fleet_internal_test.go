@@ -139,6 +139,8 @@ func runFleet(t *testing.T, args map[string]any) (string, []string, error) {
 
 	tested := &functions{
 		knock:   nil,
+		dhcp:    nil,
+		dns:     nil,
 		connect: answering(fleetAgents()),
 		probe:   func(_ context.Context, host, port string) bool { return host == "192.0.2.22" && port == "443" },
 		arp:     "", vendorFiles: nil, own: nil, now: nil, wait: nil, sys: "", listen: nil,

@@ -353,6 +353,8 @@ func fake() *functions {
 
 	return &functions{
 		knock:   nil,
+		dhcp:    nil,
+		dns:     nil,
 		connect: answering(agents), probe: func(context.Context, string, string) bool { return false },
 		arp: "", vendorFiles: nil, own: nil, now: nil, wait: nil, sys: "", listen: nil,
 	}

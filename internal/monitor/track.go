@@ -9,11 +9,13 @@ import (
 )
 
 // The LAN audits the monitor runs, in the order it runs them: arp-audit right after arp-watch reports what
-// the capture stored.
+// the capture stored, and rogue-audit last, so the addresses it asks for DNS do not crowd the ARP table
+// arp-audit reads.
 const (
-	auditARPWatch  = "arp-watch"
-	auditARPAudit  = "arp-audit"
-	auditLoopAudit = "loop-audit"
+	auditARPWatch   = "arp-watch"
+	auditARPAudit   = "arp-audit"
+	auditLoopAudit  = "loop-audit"
+	auditRogueAudit = "rogue-audit"
 )
 
 // cleanRuns is how many runs in a row must not see a problem before it is resolved: what a sample of a few
@@ -23,7 +25,18 @@ const cleanRuns = 3
 // noLongerRuns tells why a problem closed without being seen to end.
 const noLongerRuns = "the audit no longer runs"
 
-func audits() []string { return []string{auditARPWatch, auditARPAudit, auditLoopAudit} }
+func audits() []string {
+	return []string{auditARPWatch, auditARPAudit, auditLoopAudit, auditRogueAudit}
+}
+
+// byDefault tells whether the monitor runs an audit when the configuration lists none. rogue-audit sends a
+// DHCP discover and asks every address for DNS on each run, which is only worth it when the configuration
+// lists the servers it checks.
+func byDefault(cfg *config.Config, name string) bool {
+	lan := &cfg.Global.LAN
+
+	return name != auditRogueAudit || len(lan.DHCPServers) > 0 || len(lan.DNSServers) > 0
+}
 
 // tracked tells whether the monitor follows the findings of an audit. arp-watch keeps its findings in the
 // LAN state, where arp-audit reports them: following both would notify each one twice.

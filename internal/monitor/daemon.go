@@ -202,7 +202,7 @@ func (d *daemon) plan(cfg *config.Config) (*plan, error) {
 
 	for _, name := range audits() {
 		values, listed := settings.Audits[name]
-		if len(settings.Audits) > 0 && !listed {
+		if len(settings.Audits) > 0 && !listed || len(settings.Audits) == 0 && !byDefault(cfg, name) {
 			continue
 		}
 

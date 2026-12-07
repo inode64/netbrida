@@ -16,6 +16,7 @@ import (
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/device/reach"
 	"github.com/inode64/netbrida/internal/sleep"
+	"github.com/inode64/netbrida/internal/transport/dhcpprobe"
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
 )
 
@@ -31,6 +32,10 @@ type functions struct {
 	listen func(name string) (frameSource, error)
 	// knock asks by ARP who holds each address, and waits for the answers.
 	knock func(ctx context.Context, targets []netip.Addr) error
+	// dhcp broadcasts a DHCP discover on an interface and returns the offers; dns asks addresses whether they
+	// answer DNS and returns the response code of each that did.
+	dhcp func(ctx context.Context, name string, wait time.Duration) ([]dhcpprobe.Offer, error)
+	dns  func(ctx context.Context, targets []netip.Addr) (map[netip.Addr]int, error)
 	// arp is the ARP table of this host, as /proc/net/arp writes it, and sys the root of sysfs.
 	arp string
 	sys string
@@ -44,6 +49,7 @@ func Specs() []*action.Spec {
 		connect: snmpclient.Open, probe: reach.Probe, arp: "/proc/net/arp", vendorFiles: DefaultVendorFiles(),
 		own: ownInterfaces, now: time.Now, wait: sleep.For, sys: "/sys", listen: listenARP,
 		knock: (&knocker{send: sendByte, run: runIP, wait: sleep.For, now: time.Now}).knock,
+		dhcp:  dhcpprobe.Discover, dns: (&dnsSweeper{wait: sleep.For, settle: dnsSettle, port: dnsPort}).ask,
 	}).specs()
 }
 
@@ -60,6 +66,7 @@ func (f *functions) specs() []*action.Spec {
 		f.arpAuditSpec(),
 		f.loopAuditSpec(),
 		f.arpWatchSpec(),
+		f.rogueAuditSpec(),
 		f.inventorySpec(),
 		f.sadpSpec(),
 		f.sweepSpec(),

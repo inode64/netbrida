@@ -78,7 +78,8 @@ clients:
   `/var/lib/netbrida/state`), the SNMP `community` (or `community_file`), the `management` addresses
   allowed after hardening, and under `lan` what the LAN audits take as normal: `expected` lists the
   `macs` that may hold some `ips` (addresses or prefixes), and `uplinks` the `switch` and `port` toward
-  this host, `hosts` the stations whose address and MAC address `arp-audit` checks, and under `monitor` how
+  this host, `hosts` the stations whose address and MAC address `arp-audit` checks, `dhcp_servers` and
+  `dns_servers` the addresses or prefixes of the servers `rogue-audit` allows, and under `monitor` how
   [`netbrida monitor`](#monitor) runs the LAN audits and notifies.
 - **`devices`** has one entry per device: `address`, `type` (`switch`, `ups`, `bmc`, `radio`,
   `camera`, `printer` or `nas`), optional `family` (switches are recognized from their login page when it
@@ -156,6 +157,7 @@ netbrida net resolve --regex '(?i)^office-' --local-only  # search IP, MAC and D
 netbrida net arp-audit --strict          # ARP spoofing and changed addresses since the last run
 netbrida net loop-audit --ports          # broadcast storms, loops and spanning tree of the switches
 netbrida net arp-watch --duration 4m     # listen to ARP frames: spoofing, conflicts, own frames back
+netbrida net rogue-audit --strict        # DHCP and DNS servers that the configuration does not allow
 netbrida net monitor-events --open       # what netbrida monitor found that still lasts
 netbrida net inventory --tag rack-1      # model, serial, firmware and latest backup
 netbrida net clock --type switch --max-drift 5s
@@ -184,15 +186,16 @@ netbrida completion fish | source        # ~/.config/fish/config.fish
 
 ## Monitor
 
-`netbrida monitor` runs the LAN audits on its own, `arp-watch`, `arp-audit` and `loop-audit` one after the
-other, every `global.monitor.every`. It follows the problems they find, notifies them by Slack and mail
+`netbrida monitor` runs the LAN audits on its own, `arp-watch`, `arp-audit`, `loop-audit` and, when
+`global.lan.dhcp_servers` or `dns_servers` is set, `rogue-audit` one after the other, every
+`global.monitor.every`. It follows the problems they find, notifies them by Slack and mail
 when they start, last and end, and keeps a history in `monitor.json` in the `state` directory, owner-only:
 
 ```yaml
 global:
   monitor:
     every: 5m                    # default; 1m to 24h
-    audits:                      # without it, the three with their defaults
+    audits:                      # without it, those above with their defaults
       arp-watch: {}
       arp-audit: {}
       loop-audit: {interval: 10s}
@@ -216,7 +219,7 @@ monitor reads the JSON object and refuses `json`, `strict`, `warnings`, `station
 `arp-audit` runs right after it, so what the capture stored is reported at once. `recent` must be at least
 twice `every`; when it is not given and the period is longer than half an hour, it becomes twice `every`.
 
-An alert or warning of `arp-audit` or `loop-audit` opens a problem, which the monitor follows by its
+An alert or warning of `arp-audit`, `loop-audit` or `rogue-audit` opens a problem, which the monitor follows by its
 `problem` name. What `arp-watch` finds reaches the state of `arp-audit`, which reports it, so only the
 failures of `arp-watch` are followed. A problem is notified when it opens at `severity` or above, when it
 rises above what was notified (an alert that turns into a warning and back, as a spanning tree change
@@ -248,9 +251,9 @@ periods, so other monitoring can watch the monitor.
 The log goes to standard error, one line per run, failure and delivery. One monitor runs per state
 directory; `--once` takes the lock too. Before each cycle the monitor reads the configuration file again
 if it changed; a file that does not load leaves the one in use, and moving `state` needs a restart.
-`arp-watch` needs root or `CAP_NET_RAW`. The monitor, the MCP server and any other monitoring that runs the
-audits on the same state run together, but as the same user, as the state is owner-only, and with the same
-configuration file and `recent`. `examples/netbrida-monitor.openrc` and `examples/netbrida-monitor.service`
+`arp-watch` and `rogue-audit` need root or `CAP_NET_RAW`. The monitor, the MCP server and any other
+monitoring that runs the audits on the same state run together, but as the same user, as the state is
+owner-only, and with the same configuration file and `recent`. `examples/netbrida-monitor.openrc` and `examples/netbrida-monitor.service`
 run it as a service. No device may be named `monitor`.
 
 ## MCP server
@@ -304,8 +307,9 @@ password, secret, key, PSK or community; binary files, such as a Supermicro `.bi
 and optionally the MAC address of the server and its UPS: power, events, sensors, switch port and UPS),
 `radio_link_check` (the radios at both ends: the link of each, and the errors and PoE of the switch
 ports that feed them) and `lan_problem` (optionally the interface of this host: loops, ARP spoofing and
-addresses used twice, with `monitor-events`, `loop-audit`, `arp-audit`, `arp-watch` and the ports they
-name) are short read-only procedures that name the tools to call in order.
+addresses used twice, DHCP and DNS servers that are not allowed, with `monitor-events`, `loop-audit`,
+`arp-audit`, `arp-watch`, `rogue-audit` and the ports they name) are short read-only procedures that name
+the tools to call in order.
 
 With `global.mcp.log` set to an absolute path, or the `log` of the client, the server appends one JSON
 line per call to that file, on the host it runs on: time, client, tool, device, arguments, result or
@@ -865,7 +869,29 @@ up, such as the TP-Link SG3428: it puts the addresses learned there on access po
 `locate` leave its table out too, with a note. The rates are a sample of a few seconds: a loop that comes and
 goes may fall between two runs. MSTP instances and the loop detection MIBs of each maker are not read.
 
-In the JSON object of `arp-audit`, `arp-watch` and `loop-audit` each finding has a `problem`: a name that
+`rogue-audit` looks for DHCP and DNS servers that `global.lan.dhcp_servers` and `global.lan.dns_servers`
+(addresses or prefixes) do not list. On each interface it audits it broadcasts a DHCP discover from the MAC
+address of the interface, as a client looking for an address does, asking the servers to broadcast their
+offers, and reads them for `--duration` (3s by default, 1s to 30s); it never requests the address offered,
+so no lease is taken, but the servers log the discover. A packet socket sends it and reads the offers,
+which needs root or `CAP_NET_RAW` and tells the MAC address each offer came from: a relay's when the server
+is on another network, whose server identifier is the address checked. The DNS servers the offers announce
+are checked too, and a DNS query (the name servers of the root) goes to every address of the networks of
+those interfaces, about a hundred a second and up to /22 each, to find who answers; an intrusion detector
+may take it for a scan. Its findings are alerts: `rogue-dhcp` for a DHCP server not listed, with what it
+offers, and `rogue-dns` for a DNS server not listed that answers or that an offer announces; one that only
+refuses queries is a warning. Every server heard is listed, with `allowed`, `rogue`, or `unchecked` when
+its list is not set, and its MAC address when the ARP table has it; `netbrida net locate --mac` then finds
+its switch port. Only IPv4: DHCPv6 and router advertisements are not looked at.
+
+```yaml
+global:
+  lan:
+    dhcp_servers: [192.0.2.2]
+    dns_servers: [192.0.2.2, 192.0.2.3]
+```
+
+In the JSON object of `arp-audit`, `arp-watch`, `loop-audit` and `rogue-audit` each finding has a `problem`: a name that
 stays the same from run to run while the problem lasts, for monitoring to follow it. It leaves out what
 changes meanwhile, such as which of two MAC addresses claimed an address first, the port a flapping MAC
 address was last seen on or the rates of a storm, so a loop that moves many MAC addresses is one problem of

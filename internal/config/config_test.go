@@ -184,6 +184,31 @@ func TestExpectedReadsPrefixesAndMACs(t *testing.T) {
 	}
 }
 
+func TestLANServersAreAddressesOrPrefixes(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := config.Parse([]byte("global:\n  lan:\n    dhcp_servers: [192.0.2.2]\n" +
+		"    dns_servers: [192.0.2.3/31, 198.51.100.53]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dhcp, dhcpErr := cfg.Global.LAN.AllowedDHCP()
+	dns, dnsErr := cfg.Global.LAN.AllowedDNS()
+
+	if dhcpErr != nil || dnsErr != nil || fmt.Sprint(dhcp) != "[192.0.2.2/32]" ||
+		fmt.Sprint(dns) != "[192.0.2.2/31 198.51.100.53/32]" {
+		t.Fatalf("servers = %v %v, %v %v", dhcp, dhcpErr, dns, dnsErr)
+	}
+
+	for _, text := range []string{"dhcp_servers: [dhcp.example.net]", "dns_servers: ['2001:db8::53']"} {
+		_, err = config.Parse([]byte("global:\n  lan:\n    " + text + "\n"))
+		if !errors.Is(err, config.ErrInvalid) {
+			t.Errorf("%s: Parse() = %v; want ErrInvalid", text, err)
+		}
+	}
+}
+
 func TestTaggedNeedsEveryTag(t *testing.T) {
 	t.Parallel()
 

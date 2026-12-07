@@ -144,7 +144,18 @@ type LAN struct {
 	Uplinks []Uplink `yaml:"uplinks"`
 	// Hosts are stations whose address and MAC address arp-audit checks on every run.
 	Hosts []Host `yaml:"hosts"`
+	// DHCPServers are the addresses or prefixes of the DHCP servers that may offer addresses: rogue-audit
+	// reports any other that answers.
+	DHCPServers []string `yaml:"dhcp_servers"`
+	// DNSServers are those of the DNS servers that may answer on the LAN and that DHCP may announce.
+	DNSServers []string `yaml:"dns_servers"`
 }
+
+// AllowedDHCP are the networks of DHCPServers.
+func (l *LAN) AllowedDHCP() ([]netip.Prefix, error) { return ipv4Prefixes(l.DHCPServers) }
+
+// AllowedDNS are the networks of DNSServers.
+func (l *LAN) AllowedDNS() ([]netip.Prefix, error) { return ipv4Prefixes(l.DNSServers) }
 
 // Uplink is a port of a configured switch, by its name or number as loop-audit shows it.
 type Uplink struct {
@@ -163,10 +174,13 @@ type Expected struct {
 }
 
 // Prefixes are the addresses of IPs, a single address as a full-length prefix.
-func (e *Expected) Prefixes() ([]netip.Prefix, error) {
-	prefixes := make([]netip.Prefix, 0, len(e.IPs))
+func (e *Expected) Prefixes() ([]netip.Prefix, error) { return ipv4Prefixes(e.IPs) }
 
-	for _, text := range e.IPs {
+// ipv4Prefixes reads IPv4 addresses or prefixes, a single address as a full-length prefix.
+func ipv4Prefixes(texts []string) ([]netip.Prefix, error) {
+	prefixes := make([]netip.Prefix, 0, len(texts))
+
+	for _, text := range texts {
 		prefix, err := netip.ParsePrefix(text)
 		if !strings.Contains(text, "/") {
 			var addr netip.Addr
@@ -219,6 +233,16 @@ func (l *LAN) validate() error {
 		if err != nil {
 			return fmt.Errorf("lan expected %d: %w", index+1, err)
 		}
+	}
+
+	_, err := l.AllowedDHCP()
+	if err != nil {
+		return fmt.Errorf("lan dhcp_servers: %w", err)
+	}
+
+	_, err = l.AllowedDNS()
+	if err != nil {
+		return fmt.Errorf("lan dns_servers: %w", err)
 	}
 
 	return l.validateHosts()

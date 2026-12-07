@@ -136,6 +136,8 @@ func runLocate(t *testing.T, args map[string]any) (string, error) {
 	oui, arp := locateFiles(t)
 	functions := &functions{
 		knock:       nil,
+		dhcp:        nil,
+		dns:         nil,
 		connect:     answering(locateAgents()),
 		probe:       func(context.Context, string, string) bool { return false },
 		arp:         arp,

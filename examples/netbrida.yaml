@@ -92,6 +92,10 @@ global:
         mac: '00:00:5e:00:53:46'
         watch: [mac, offline]
         offline_after: 30m
+    # DHCP and DNS servers rogue-audit allows, as addresses or prefixes: any other that offers an address,
+    # answers DNS or is announced by an offer is an alert. Set, they make netbrida monitor run rogue-audit.
+    dhcp_servers: [192.0.2.3]
+    dns_servers: [192.0.2.3, 192.0.2.4]
 
 # MCP clients that "netbrida mcp --client NAME" serves, such as the forced command of the SSH key of one
 # person on this host:

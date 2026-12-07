@@ -16,6 +16,7 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/transport/dhcpprobe"
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
 	"github.com/inode64/netbrida/internal/transport/snmpclient/snmpfake"
 )
@@ -40,14 +41,21 @@ type audit struct {
 	cfg     *config.Config
 	between func()
 	played  map[string][]played
-	// knockErr fails asking by ARP.
+	// offers are the DHCP offers each interface hears, and dnsAnswers the response code of each address that
+	// answers DNS.
+	offers     map[string][]dhcpprobe.Offer
+	dnsAnswers map[netip.Addr]int
+	// knockErr fails asking by ARP, and dhcpErr a DHCP discover.
 	knockErr error
+	dhcpErr  error
 	arp      string
 	sys      string
 	extra    []ownInterface
 	// knocked are the addresses arp-audit asked by ARP; answers, when set, is the ARP table after asking.
 	knocked []netip.Addr
 	answers []string
+	// asked are the addresses rogue-audit asked for DNS.
+	asked []netip.Addr
 }
 
 // played is a frame an interface takes at a time.
@@ -91,7 +99,8 @@ func newAudit(t *testing.T, configText string) *audit {
 	return &audit{
 		t: t, agents: locateAgents(), cfg: cfg, arp: filepath.Join(t.TempDir(), "arp"), sys: t.TempDir(),
 		clock: time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC), between: func() {}, played: map[string][]played{},
-		extra: nil, knocked: nil, answers: nil, knockErr: nil,
+		extra: nil, knocked: nil, answers: nil, knockErr: nil, offers: map[string][]dhcpprobe.Offer{},
+		dnsAnswers: map[netip.Addr]int{}, dhcpErr: nil, asked: nil,
 	}
 }
 
@@ -129,6 +138,14 @@ func (a *audit) functions() *functions {
 			}
 
 			return a.knockErr
+		},
+		dhcp: func(_ context.Context, name string, _ time.Duration) ([]dhcpprobe.Offer, error) {
+			return a.offers[name], a.dhcpErr
+		},
+		dns: func(_ context.Context, targets []netip.Addr) (map[netip.Addr]int, error) {
+			a.asked = targets
+
+			return a.dnsAnswers, nil
 		},
 		listen: func(name string) (frameSource, error) {
 			frames, known := a.played[name]

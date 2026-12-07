@@ -95,8 +95,9 @@ func problem(item *finding) string {
 		parts = append(parts, item.IP, item.MAC)
 	case kindMultiIP, kindHostIP:
 		parts = append(parts, item.MAC)
-	case kindHostMAC:
-		// Any MAC address but the one of the host on its address is the same problem.
+	case kindHostMAC, kindRogueDNS:
+		// Any MAC address but the one of the host on its address is the same problem; a DNS server stays one
+		// whether it answers or an offer announces it, and whether or not the ARP table gives its MAC address.
 		parts = append(parts, item.IP)
 	case kindOwnFrames, kindFlood, kindHostBridge:
 		parts = append(parts, item.Interface)
@@ -302,12 +303,16 @@ func (s *lanScope) names() string {
 
 func lanParams() []action.Param {
 	return []action.Param{
-		param(paramInterface, action.Lines, false, "Interfaces of this host to audit, one per line (default every "+
-			"one that is up with a MAC address and an IPv4 address)."),
+		interfaceParam(),
 		param(paramRecent, action.String, false, "How long an alert stays reported, and how recently an address "+
 			"must have had its MAC address for a change to be an alert rather than a reassignment (default 1h, "+
 			"1m to 168h)."),
 	}
+}
+
+func interfaceParam() action.Param {
+	return param(paramInterface, action.Lines, false, "Interfaces of this host to audit, one per line (default "+
+		"every one that is up with a MAC address and an IPv4 address).")
 }
 
 func warningsParam() action.Param {

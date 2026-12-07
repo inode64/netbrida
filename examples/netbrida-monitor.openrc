@@ -1,7 +1,7 @@
 #!/sbin/openrc-run
 # Example OpenRC service for "netbrida monitor". Install it as /etc/init.d/netbrida-monitor (mode 0755)
-# and add it with "rc-update add netbrida-monitor default". It runs as root, which arp-watch needs, and
-# as the MCP server and any other monitoring that read the same state must.
+# and add it with "rc-update add netbrida-monitor default". It runs as root, which arp-watch and
+# rogue-audit need, and as the MCP server and any other monitoring that read the same state must.
 
 description="Run the netbrida LAN audits and notify their problems"
 supervisor=supervise-daemon
