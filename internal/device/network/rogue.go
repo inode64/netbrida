@@ -31,7 +31,9 @@ const (
 )
 
 const (
-	defaultOffers   = 3 * time.Second
+	// defaultOffers outlasts the 3 seconds dnsmasq, which many routers run, pings an address before it offers
+	// it, answering nothing else meanwhile: neither the offer nor a DHCPv6 answer would come in time.
+	defaultOffers   = 5 * time.Second
 	leastOffers     = time.Second
 	mostOffers      = 30 * time.Second
 	serviceDHCP     = "dhcp"
@@ -57,7 +59,7 @@ func (f *functions) rogueAuditSpec() *action.Spec {
 		f.rogueAudit,
 		slices.Concat([]action.Param{
 			interfaceParam(),
-			param(paramDuration, action.String, false, "How long to wait for DHCP offers (default 3s, 1s to 30s)."),
+			param(paramDuration, action.String, false, "How long to wait for DHCP offers (default 5s, 1s to 30s)."),
 		}, reportParams(), []action.Param{warningsParam()})...,
 	)
 }

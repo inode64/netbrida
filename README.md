@@ -922,7 +922,8 @@ global:
 `dns_servers`, `ipv6_routers` and `dhcpv6_servers` do not list. On each interface it audits it broadcasts a DHCP
 discover from the MAC address of the interface, as a client looking for an address does, asking the servers
 to broadcast their offers, and from its IPv6 link-local address a router solicitation and a DHCPv6 solicit,
-and reads the answers for `--duration` (3s by default, 1s to 30s); it never requests the address offered, so
+and reads the answers for `--duration` (5s by default, 1s to 30s, which leaves room for a server that pings an
+address before offering it, as dnsmasq does for 3s); it never requests the address offered, so
 no lease is taken, but the servers log the discover and the solicit. A packet socket sends them and reads the
 answers, which needs root or `CAP_NET_RAW` and tells the MAC address each came from: a relay's when the
 server is on another network. A DHCP offer is checked by its server identifier, a DHCPv6 answer by the

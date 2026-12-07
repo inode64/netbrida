@@ -954,7 +954,8 @@ global:
 `global.lan.dhcp_servers`, `dns_servers`, `ipv6_routers` ni `dhcpv6_servers`. En cada interfaz que audita
 difunde un DHCP discover desde la MAC de la interfaz, como hace un cliente que busca dirección, pidiendo a los
 servidores que difundan sus ofertas, y desde su dirección IPv6 de enlace local una solicitud de router y un
-DHCPv6 solicit, y lee las respuestas durante `--duration` (3s por defecto, de 1s a 30s); nunca pide la
+DHCPv6 solicit, y lee las respuestas durante `--duration` (5s por defecto, de 1s a 30s, lo que da margen a un
+servidor que hace ping a una dirección antes de ofrecerla, como dnsmasq durante 3s); nunca pide la
 dirección ofrecida, así que no se toma ninguna concesión, pero los servidores registran el discover y el
 solicit. Un socket de paquetes los envía y lee las respuestas, lo que necesita root o `CAP_NET_RAW` y dice la
 MAC de la que llegó cada una: la de un relay cuando el servidor está en otra red. Una oferta DHCP se comprueba
