@@ -92,8 +92,8 @@ func TestMonitorEventsShowsTheHistoryNewestFirst(t *testing.T) {
 	}
 
 	for _, want := range []string{
-		"arp-watch   2026-01-05", "failed 1 time in a row: no switch answered",
-		"loop-audit  2026-01-05", "0 alerts, 1 warning; no answer from sw-b",
+		"arp-watch     2026-01-05", "failed 1 time in a row: no switch answered",
+		"loop-audit    2026-01-05", "0 alerts, 1 warning; no answer from sw-b", "poison-audit  2026-01-05",
 		"alert     arp-audit   gateway-claimed  -     2026-01-05", "warning   loop-audit  topology",
 		"opened  loop-audit  warning   topology", "failed  arp-watch   -         -",
 	} {
@@ -121,9 +121,9 @@ func TestMonitorEventsFiltersTheHistory(t *testing.T) {
 		open, runs int
 	}{
 		{map[string]any{paramAudit: auditLoopAudit}, "opened loop-audit", 1, 1},
-		{map[string]any{paramSeverity: config.SeverityAlert}, "opened arp-audit,failed arp-watch", 1, 3},
-		{map[string]any{paramLimit: 1}, "opened loop-audit", 2, 3},
-		{map[string]any{paramOpen: true}, "", 2, 3},
+		{map[string]any{paramSeverity: config.SeverityAlert}, "opened arp-audit,failed arp-watch", 1, 4},
+		{map[string]any{paramLimit: 1}, "opened loop-audit", 2, 4},
+		{map[string]any{paramOpen: true}, "", 2, 4},
 	} {
 		shown := test.eventsJSON(check.args)
 		if got := strings.Join(types(shown.Events), ","); got != check.events || len(shown.Open) != check.open ||

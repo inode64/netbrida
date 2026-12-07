@@ -45,9 +45,11 @@ func TestMonitorFindsTheLANAudits(t *testing.T) {
 	}
 
 	// Every one prints JSON, and takes the parameter the monitor sets or reads.
+	const listens, recent = "duration", "recent"
+
 	want := map[string]string{
-		"arp-watch": "duration", "arp-audit": "recent", "loop-audit": "recent", "rogue-audit": "duration",
-		"monitor-events": "since",
+		"arp-watch": listens, "arp-audit": recent, "loop-audit": recent, "poison-audit": listens,
+		"rogue-audit": listens, "monitor-events": "since",
 	}
 
 	for _, spec := range functions.Functions(config.KindNetwork) {

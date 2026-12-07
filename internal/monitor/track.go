@@ -12,10 +12,11 @@ import (
 // the capture stored, and rogue-audit last, so the addresses it asks for DNS do not crowd the ARP table
 // arp-audit reads.
 const (
-	auditARPWatch   = "arp-watch"
-	auditARPAudit   = "arp-audit"
-	auditLoopAudit  = "loop-audit"
-	auditRogueAudit = "rogue-audit"
+	auditARPWatch    = "arp-watch"
+	auditARPAudit    = "arp-audit"
+	auditLoopAudit   = "loop-audit"
+	auditPoisonAudit = "poison-audit"
+	auditRogueAudit  = "rogue-audit"
 )
 
 // cleanRuns is how many runs in a row must not see a problem before it is resolved: what a sample of a few
@@ -26,7 +27,7 @@ const cleanRuns = 3
 const noLongerRuns = "the audit no longer runs"
 
 func audits() []string {
-	return []string{auditARPWatch, auditARPAudit, auditLoopAudit, auditRogueAudit}
+	return []string{auditARPWatch, auditARPAudit, auditLoopAudit, auditPoisonAudit, auditRogueAudit}
 }
 
 // byDefault tells whether the monitor runs an audit when the configuration lists none. rogue-audit sends a

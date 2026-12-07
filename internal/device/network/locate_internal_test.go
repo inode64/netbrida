@@ -138,6 +138,7 @@ func runLocate(t *testing.T, args map[string]any) (string, error) {
 		knock:       nil,
 		dhcp:        nil,
 		dns:         nil,
+		poison:      nil,
 		connect:     answering(locateAgents()),
 		probe:       func(context.Context, string, string) bool { return false },
 		arp:         arp,

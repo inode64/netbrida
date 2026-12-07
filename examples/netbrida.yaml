@@ -39,11 +39,13 @@ global:
   # "netbrida net monitor-events" shows.
   # monitor:
   #   every: 5m
-  #   # The LAN audits to run, with the parameters of each; all three when unset.
+  #   # The LAN audits to run, with the parameters of each. When unset, every one, but rogue-audit only
+  #   # when lan.dhcp_servers or lan.dns_servers is set.
   #   audits:
   #     arp-watch: {}
   #     arp-audit: {}
   #     loop-audit: {interval: 10s}
+  #     poison-audit: {}
   #   # Lowest severity notified, alert or warning; the history keeps both.
   #   severity: alert
   #   # Notify again while a problem lasts; 0 never.

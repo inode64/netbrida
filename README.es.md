@@ -159,6 +159,7 @@ netbrida net arp-audit --strict          # ARP spoofing y direcciones cambiadas 
 netbrida net loop-audit --ports          # tormentas de broadcast, bucles y spanning tree de los switches
 netbrida net arp-watch --duration 4m     # escucha tramas ARP: spoofing, conflictos, tramas propias de vuelta
 netbrida net rogue-audit --strict        # servidores DHCP y DNS que la configuración no permite
+netbrida net poison-audit --strict       # equipos que contestan por LLMNR, NBT-NS o mDNS a cualquier nombre
 netbrida net monitor-events --open       # lo que encontró netbrida monitor y sigue abierto
 netbrida net inventory --tag rack-1      # modelo, número de serie, firmware y última copia
 netbrida net clock --type switch --max-drift 5s
@@ -189,11 +190,11 @@ netbrida completion fish | source        # ~/.config/fish/config.fish
 
 ## Monitor
 
-`netbrida monitor` ejecuta por su cuenta las auditorías de la LAN, `arp-watch`, `arp-audit`, `loop-audit`
-y, si `global.lan.dhcp_servers` o `dns_servers` están definidos, `rogue-audit`, una tras otra, cada
-`global.monitor.every`. Sigue los problemas que encuentran, los avisa por Slack y correo
-cuando empiezan, cuando duran y cuando terminan, y guarda un historial en `monitor.json` del directorio
-`state`, solo para el propietario:
+`netbrida monitor` ejecuta por su cuenta las auditorías de la LAN, `arp-watch`, `arp-audit`, `loop-audit`,
+`poison-audit` y, si `global.lan.dhcp_servers` o `dns_servers` están definidos, `rogue-audit`, una tras otra,
+cada `global.monitor.every`. Sigue los problemas que encuentran, los avisa por Slack y correo cuando empiezan,
+cuando duran y cuando terminan, y guarda un historial en `monitor.json` del directorio `state`, solo para el
+propietario:
 
 ```yaml
 global:
@@ -203,6 +204,7 @@ global:
       arp-watch: {}
       arp-audit: {}
       loop-audit: {interval: 10s}
+      poison-audit: {}
     severity: alert              # severidad mínima que se avisa: alert (por defecto) o warning
     remind: 6h                   # volver a avisar mientras dura un problema; 0 (por defecto) nunca
     retention: 720h              # historial que se conserva (por defecto 30 días)
@@ -224,14 +226,14 @@ MCP. El monitor lee el objeto JSON y rechaza `json`, `strict`, `warnings`, `stat
 ser al menos el doble de `every`; si no se da y el periodo pasa de media hora, pasa a ser el doble de
 `every`.
 
-Una alerta o un aviso de `arp-audit`, `loop-audit` o `rogue-audit` abre un problema, que el monitor sigue por su nombre
-`problem`. Lo que encuentra `arp-watch` llega al estado de `arp-audit`, que lo informa, así que de
-`arp-watch` solo se siguen sus fallos. Un problema se avisa cuando se abre con `severity` o más, cuando sube
-por encima de lo avisado (una alerta que pasa a aviso y vuelve, como hace un cambio del spanning tree, no se
-avisa otra vez), cada `remind` mientras dura y, si se avisó, cuando termina: tras tres pasadas seguidas de
-su auditoría que no lo ven. Una pasada en la que un switch no respondió, que lo lista en `unanswered`, no
-termina ningún problema. Una auditoría que falla se avisa en el primer fallo seguido y cuando vuelve a
-funcionar; una pasada que una señal interrumpe no cuenta.
+Una alerta o un aviso de `arp-audit`, `loop-audit`, `poison-audit` o `rogue-audit` abre un problema, que el
+monitor sigue por su nombre `problem`. Lo que encuentra `arp-watch` llega al estado de `arp-audit`, que lo
+informa, así que de `arp-watch` solo se siguen sus fallos. Un problema se avisa cuando se abre con `severity`
+o más, cuando sube por encima de lo avisado (una alerta que pasa a aviso y vuelve, como hace un cambio del
+spanning tree, no se avisa otra vez), cada `remind` mientras dura y, si se avisó, cuando termina: tras tres
+pasadas seguidas de su auditoría que no lo ven. Una pasada en la que un switch no respondió, que lo lista en
+`unanswered`, no termina ningún problema. Una auditoría que falla se avisa en el primer fallo seguido y cuando
+vuelve a funcionar; una pasada que una señal interrumpe no cuenta.
 
 `slack` toma un webhook entrante `https` en `webhook` o, solo para el propietario, en `webhook_file`.
 `email` envía por SMTP a `server` (host:puerto): `starttls` rechaza un servidor que no lo ofrezca, `tls`
@@ -316,9 +318,10 @@ acceso `read` al equipo y `backup://`, acceso `backup`. Los prompts `port_down` 
 MAC del servidor y su SAI: alimentación, eventos, sensores, puerto de switch y SAI), `radio_link_check`
 (las radios de los dos extremos: el enlace de cada una, y los errores y el PoE de los puertos de switch
 que las alimentan) y `lan_problem` (opcional, la interfaz de este servidor: bucles, ARP spoofing y
-direcciones usadas dos veces, servidores DHCP y DNS no permitidos, con `monitor-events`, `loop-audit`,
-`arp-audit`, `arp-watch`, `rogue-audit` y los puertos que señalan) son procedimientos cortos de solo
-lectura que nombran las herramientas a llamar en orden.
+direcciones usadas dos veces, servidores DHCP y DNS no permitidos, equipos que contestan por nombres que no
+tienen, con `monitor-events`, `loop-audit`, `arp-audit`, `arp-watch`, `rogue-audit`, `poison-audit` y los
+puertos que señalan) son procedimientos cortos de solo lectura que nombran las herramientas a llamar en
+orden.
 
 Con `global.mcp.log` apuntando a una ruta absoluta, o el `log` del cliente, el servidor añade a ese
 fichero una línea JSON por llamada, en el host donde corre: hora, cliente, herramienta, equipo,
@@ -923,12 +926,27 @@ global:
     dns_servers: [192.0.2.2, 192.0.2.3]
 ```
 
-En el objeto JSON de `arp-audit`, `arp-watch`, `loop-audit` y `rogue-audit` cada hallazgo lleva un
-`problem`: un nombre
-que se mantiene de una pasada a otra mientras dura el problema, para que una vigilancia lo siga. Deja fuera
-lo que cambia entretanto, como cuál de dos MAC reclamó antes una dirección, el puerto donde se vio por
-última vez una MAC que salta o las tasas de una tormenta, así que un bucle que mueve muchas MAC es un solo
-problema de su switch. `unanswered` lista los switches que no respondieron, cuyos hallazgos faltan.
+`poison-audit` busca equipos que contestan consultas LLMNR, NBT-NS o mDNS por nombres que no tiene ningún
+equipo, como hacen los envenenadores tipo Responder: un Windows que no resuelve un nombre por DNS pregunta a
+la LAN, y el envenenador que contesta se lleva su conexión y las credenciales que envía. Desde la primera
+dirección de cada interfaz que audita pregunta un nombre aleatorio por LLMNR (224.0.0.252), por mDNS
+(224.0.0.251, escuchando también en el grupo, donde contestan algunos envenenadores) y por NBT-NS, en difusión
+en su red (no en una /31 ni /32), y lee las respuestas durante `--duration` (2s por defecto, de 1s a 30s).
+Ningún equipo tiene ese nombre, así que cada respuesta es una alerta, `name-poison`, con los protocolos por
+los que llegó y la MAC del equipo, al que pregunta por ARP si la tabla ARP no la tiene; una respuesta que
+repite la pregunta y contesta con el nombre de su propio equipo, como hacen algunos respondedores mDNS a
+cualquier consulta, no es una respuesta. No necesita privilegios, pero un cortafuegos de este servidor debe
+dejar pasar las respuestas: llegan desde el equipo que contesta, no desde la dirección de multidifusión o
+difusión preguntada. Las respuestas mDNS enviadas al grupo necesitan el puerto 5353, que comparte un
+respondedor mDNS de este servidor como Avahi; si no se puede compartir, una nota dice que esas respuestas no
+se oyen. Solo IPv4.
+
+En el objeto JSON de `arp-audit`, `arp-watch`, `loop-audit`, `poison-audit` y `rogue-audit` cada hallazgo
+lleva un `problem`: un nombre que se mantiene de una pasada a otra mientras dura el problema, para que una
+vigilancia lo siga. Deja fuera lo que cambia entretanto, como cuál de dos MAC reclamó antes una dirección, el
+puerto donde se vio por última vez una MAC que salta o las tasas de una tormenta, así que un bucle que mueve
+muchas MAC es un solo problema de su switch. `unanswered` lista los switches que no respondieron, cuyos
+hallazgos faltan.
 
 Estas funciones se han probado con equipos reales, de lectura salvo que la tabla diga otra cosa (las de
 switch que cambiaron un equipo real van después). El resto solo se ha probado con equipos simulados,

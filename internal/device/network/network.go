@@ -36,6 +36,8 @@ type functions struct {
 	// answer DNS and returns the response code of each that did.
 	dhcp func(ctx context.Context, name string, wait time.Duration) ([]dhcpprobe.Offer, error)
 	dns  func(ctx context.Context, targets []netip.Addr) (map[netip.Addr]int, error)
+	// poison asks from each source by LLMNR, NBT-NS and mDNS for names no host holds, and returns who answered.
+	poison func(ctx context.Context, sources []nameSource, wait time.Duration) (*nameProbe, error)
 	// arp is the ARP table of this host, as /proc/net/arp writes it, and sys the root of sysfs.
 	arp string
 	sys string
@@ -50,6 +52,7 @@ func Specs() []*action.Spec {
 		own: ownInterfaces, now: time.Now, wait: sleep.For, sys: "/sys", listen: listenARP,
 		knock: (&knocker{send: sendByte, run: runIP, wait: sleep.For, now: time.Now}).knock,
 		dhcp:  dhcpprobe.Discover, dns: (&dnsSweeper{wait: sleep.For, settle: dnsSettle, port: dnsPort}).ask,
+		poison: realAsker(sleep.For).ask,
 	}).specs()
 }
 
@@ -66,6 +69,7 @@ func (f *functions) specs() []*action.Spec {
 		f.arpAuditSpec(),
 		f.loopAuditSpec(),
 		f.arpWatchSpec(),
+		f.poisonAuditSpec(),
 		f.rogueAuditSpec(),
 		f.inventorySpec(),
 		f.sadpSpec(),

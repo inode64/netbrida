@@ -60,6 +60,7 @@ func resolveFixture(t *testing.T) (*functions, *config.Config) {
 		knock:   nil,
 		dhcp:    nil,
 		dns:     nil,
+		poison:  nil,
 		connect: answering(agents), arp: arp, probe: nil, own: nil, now: nil, wait: nil, listen: nil,
 		sys: "", vendorFiles: nil,
 	}, cfg

@@ -137,7 +137,8 @@ func newMonitorTest(t *testing.T, configText string) *monitorTest {
 	}
 
 	catalog, err := action.NewCatalog(nil, []*action.Spec{
-		fake.spec(auditARPWatch), fake.spec(auditARPAudit), fake.spec(auditLoopAudit), fake.spec(auditRogueAudit),
+		fake.spec(auditARPWatch), fake.spec(auditARPAudit), fake.spec(auditLoopAudit), fake.spec(auditPoisonAudit),
+		fake.spec(auditRogueAudit),
 		(&history{now: func() time.Time { return test.clock }}).spec(),
 	})
 	if err != nil {
@@ -385,8 +386,9 @@ func TestMonitorLooksForRogueServersWhenTheConfigurationListsThem(t *testing.T) 
 	t.Parallel()
 
 	for text, want := range map[string]string{
-		monitorConfig: "arp-watch,arp-audit,loop-audit",
-		monitorConfig + "  lan:\n    dns_servers: [192.0.2.2]\n":           "arp-watch,arp-audit,loop-audit,rogue-audit",
+		monitorConfig: "arp-watch,arp-audit,loop-audit,poison-audit",
+		monitorConfig + "  lan:\n    dns_servers: [192.0.2.2]\n": "arp-watch,arp-audit,loop-audit,poison-audit," +
+			"rogue-audit",
 		monitorConfig + "  monitor:\n    audits:\n      rogue-audit: {}\n": "rogue-audit",
 	} {
 		if names := newMonitorTest(t, text).plan.names(); names != want {

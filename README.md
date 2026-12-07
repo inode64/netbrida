@@ -158,6 +158,7 @@ netbrida net arp-audit --strict          # ARP spoofing and changed addresses si
 netbrida net loop-audit --ports          # broadcast storms, loops and spanning tree of the switches
 netbrida net arp-watch --duration 4m     # listen to ARP frames: spoofing, conflicts, own frames back
 netbrida net rogue-audit --strict        # DHCP and DNS servers that the configuration does not allow
+netbrida net poison-audit --strict       # hosts that answer LLMNR, NBT-NS or mDNS for any name
 netbrida net monitor-events --open       # what netbrida monitor found that still lasts
 netbrida net inventory --tag rack-1      # model, serial, firmware and latest backup
 netbrida net clock --type switch --max-drift 5s
@@ -186,10 +187,10 @@ netbrida completion fish | source        # ~/.config/fish/config.fish
 
 ## Monitor
 
-`netbrida monitor` runs the LAN audits on its own, `arp-watch`, `arp-audit`, `loop-audit` and, when
-`global.lan.dhcp_servers` or `dns_servers` is set, `rogue-audit` one after the other, every
-`global.monitor.every`. It follows the problems they find, notifies them by Slack and mail
-when they start, last and end, and keeps a history in `monitor.json` in the `state` directory, owner-only:
+`netbrida monitor` runs the LAN audits on its own, `arp-watch`, `arp-audit`, `loop-audit`, `poison-audit` and,
+when `global.lan.dhcp_servers` or `dns_servers` is set, `rogue-audit` one after the other, every
+`global.monitor.every`. It follows the problems they find, notifies them by Slack and mail when they start,
+last and end, and keeps a history in `monitor.json` in the `state` directory, owner-only:
 
 ```yaml
 global:
@@ -199,6 +200,7 @@ global:
       arp-watch: {}
       arp-audit: {}
       loop-audit: {interval: 10s}
+      poison-audit: {}
     severity: alert              # lowest severity notified: alert (default) or warning
     remind: 6h                   # notify again while a problem lasts; 0 (default) never
     retention: 720h              # history kept (default 30 days)
@@ -219,13 +221,13 @@ monitor reads the JSON object and refuses `json`, `strict`, `warnings`, `station
 `arp-audit` runs right after it, so what the capture stored is reported at once. `recent` must be at least
 twice `every`; when it is not given and the period is longer than half an hour, it becomes twice `every`.
 
-An alert or warning of `arp-audit`, `loop-audit` or `rogue-audit` opens a problem, which the monitor follows by its
-`problem` name. What `arp-watch` finds reaches the state of `arp-audit`, which reports it, so only the
-failures of `arp-watch` are followed. A problem is notified when it opens at `severity` or above, when it
-rises above what was notified (an alert that turns into a warning and back, as a spanning tree change
-does, is not notified again), every `remind` while it lasts and, if it was notified, when it ends: after
-three runs in a row of its audit that do not see it. A run where a switch did not answer, which lists it in
-`unanswered`, ends no problem. An audit that fails is notified at its first failure in a row and when it
+An alert or warning of `arp-audit`, `loop-audit`, `poison-audit` or `rogue-audit` opens a problem, which the
+monitor follows by its `problem` name. What `arp-watch` finds reaches the state of `arp-audit`, which reports
+it, so only the failures of `arp-watch` are followed. A problem is notified when it opens at `severity` or
+above, when it rises above what was notified (an alert that turns into a warning and back, as a spanning tree
+change does, is not notified again), every `remind` while it lasts and, if it was notified, when it ends:
+after three runs in a row of its audit that do not see it. A run where a switch did not answer, which lists it
+in `unanswered`, ends no problem. An audit that fails is notified at its first failure in a row and when it
 works again; a run that a signal cuts short counts as nothing.
 
 `slack` takes an `https` incoming webhook in `webhook` or, owner-only, in `webhook_file`. `email` sends by
@@ -307,9 +309,9 @@ password, secret, key, PSK or community; binary files, such as a Supermicro `.bi
 and optionally the MAC address of the server and its UPS: power, events, sensors, switch port and UPS),
 `radio_link_check` (the radios at both ends: the link of each, and the errors and PoE of the switch
 ports that feed them) and `lan_problem` (optionally the interface of this host: loops, ARP spoofing and
-addresses used twice, DHCP and DNS servers that are not allowed, with `monitor-events`, `loop-audit`,
-`arp-audit`, `arp-watch`, `rogue-audit` and the ports they name) are short read-only procedures that name
-the tools to call in order.
+addresses used twice, DHCP and DNS servers that are not allowed, hosts that answer for names they do not
+hold, with `monitor-events`, `loop-audit`, `arp-audit`, `arp-watch`, `rogue-audit`, `poison-audit` and the
+ports they name) are short read-only procedures that name the tools to call in order.
 
 With `global.mcp.log` set to an absolute path, or the `log` of the client, the server appends one JSON
 line per call to that file, on the host it runs on: time, client, tool, device, arguments, result or
@@ -891,11 +893,24 @@ global:
     dns_servers: [192.0.2.2, 192.0.2.3]
 ```
 
-In the JSON object of `arp-audit`, `arp-watch`, `loop-audit` and `rogue-audit` each finding has a `problem`: a name that
-stays the same from run to run while the problem lasts, for monitoring to follow it. It leaves out what
-changes meanwhile, such as which of two MAC addresses claimed an address first, the port a flapping MAC
-address was last seen on or the rates of a storm, so a loop that moves many MAC addresses is one problem of
-its switch. `unanswered` lists the switches that did not answer, whose findings are missing.
+`poison-audit` looks for hosts that answer LLMNR, NBT-NS or mDNS queries for names no host holds, as poisoners
+such as Responder do: a Windows host that cannot resolve a name by DNS asks the LAN, and the poisoner that
+answers draws its connection and the credentials it sends. From the first address of each interface it audits
+it asks a random name by LLMNR (224.0.0.252), by mDNS (224.0.0.251, listening on the group as well, where some
+poisoners answer) and by NBT-NS, broadcast on its network (not on a /31 or /32), and reads the answers for
+`--duration` (2s by default, 1s to 30s). No host holds such a name, so every answer is an alert,
+`name-poison`, with the protocols it came by and the MAC address of the host, asked by ARP when the ARP table
+lacks it; a reply that repeats the question and answers with the name of its own host, as some mDNS responders
+do to any query, is no answer. It needs no privileges, but a firewall on this host must let the answers in:
+they come from the host that answers, not from the multicast or broadcast address asked. mDNS answers sent to
+the group need port 5353, which an mDNS responder of this host such as Avahi shares; when it cannot be shared,
+a note says those answers are not heard. Only IPv4.
+
+In the JSON object of `arp-audit`, `arp-watch`, `loop-audit`, `poison-audit` and `rogue-audit` each finding
+has a `problem`: a name that stays the same from run to run while the problem lasts, for monitoring to follow
+it. It leaves out what changes meanwhile, such as which of two MAC addresses claimed an address first, the
+port a flapping MAC address was last seen on or the rates of a storm, so a loop that moves many MAC addresses
+is one problem of its switch. `unanswered` lists the switches that did not answer, whose findings are missing.
 
 These functions have been tested against real devices, read-only unless the table says otherwise (the
 switch functions that changed a real device follow it). The rest have only been tested against simulated

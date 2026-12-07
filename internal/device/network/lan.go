@@ -95,9 +95,10 @@ func problem(item *finding) string {
 		parts = append(parts, item.IP, item.MAC)
 	case kindMultiIP, kindHostIP:
 		parts = append(parts, item.MAC)
-	case kindHostMAC, kindRogueDNS:
+	case kindHostMAC, kindRogueDNS, kindNamePoison:
 		// Any MAC address but the one of the host on its address is the same problem; a DNS server stays one
-		// whether it answers or an offer announces it, and whether or not the ARP table gives its MAC address.
+		// whether it answers or an offer announces it, and a poisoner whatever protocols it answers by and on
+		// whichever interface; neither changes with whether the ARP table gives its MAC address.
 		parts = append(parts, item.IP)
 	case kindOwnFrames, kindFlood, kindHostBridge:
 		parts = append(parts, item.Interface)

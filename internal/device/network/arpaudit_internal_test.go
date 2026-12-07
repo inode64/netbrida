@@ -56,6 +56,9 @@ type audit struct {
 	answers []string
 	// asked are the addresses rogue-audit asked for DNS.
 	asked []netip.Addr
+	// probe is what poison-audit hears when it asks names, and sources the addresses it asked from.
+	probe   *nameProbe
+	sources []nameSource
 }
 
 // played is a frame an interface takes at a time.
@@ -100,7 +103,8 @@ func newAudit(t *testing.T, configText string) *audit {
 		t: t, agents: locateAgents(), cfg: cfg, arp: filepath.Join(t.TempDir(), "arp"), sys: t.TempDir(),
 		clock: time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC), between: func() {}, played: map[string][]played{},
 		extra: nil, knocked: nil, answers: nil, knockErr: nil, offers: map[string][]dhcpprobe.Offer{},
-		dnsAnswers: map[netip.Addr]int{}, dhcpErr: nil, asked: nil,
+		dnsAnswers: map[netip.Addr]int{}, dhcpErr: nil, asked: nil, probe: &nameProbe{answers: nil, notes: nil},
+		sources: nil,
 	}
 }
 
@@ -146,6 +150,11 @@ func (a *audit) functions() *functions {
 			a.asked = targets
 
 			return a.dnsAnswers, nil
+		},
+		poison: func(_ context.Context, sources []nameSource, _ time.Duration) (*nameProbe, error) {
+			a.sources = sources
+
+			return a.probe, nil
 		},
 		listen: func(name string) (frameSource, error) {
 			frames, known := a.played[name]

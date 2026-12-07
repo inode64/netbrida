@@ -57,6 +57,11 @@ func TestProblemStaysTheSameWhileTheProblemLasts(t *testing.T) {
 			lanFinding(kindHostIP, testSecondAddress, testPrinterMAC, "", "", ""),
 			lanFinding(kindHostIP, "192.0.2.60", testPrinterMAC, "", "", ""),
 		},
+		// A poisoner whose MAC address the ARP table forgot, heard on another interface.
+		{
+			lanFinding(kindNamePoison, testPrinter, testPrinterMAC, "", testInterface, ""),
+			lanFinding(kindNamePoison, testPrinter, "", "", "eth1", ""),
+		},
 		// A capture and arp-audit tell the claim of an address of this host by different means.
 		{
 			lanFinding(kindGateway, testOwnAddress, testClaimingMAC, "", testInterface, ""),
