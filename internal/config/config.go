@@ -161,6 +161,9 @@ type LAN struct {
 	// answer, by MAC address or IPv6 address or prefix.
 	IPv6Routers   []string `yaml:"ipv6_routers"`
 	DHCPv6Servers []string `yaml:"dhcpv6_servers"`
+	// Scanners are the hosts that may ask by ARP for many addresses, such as monitoring, by MAC address or
+	// IPv4 address or prefix: arp-watch reports any other as a scan.
+	Scanners []string `yaml:"scanners"`
 	// MaxPortMACs is how many MAC addresses any other access port may hold before arp-audit reports it; 0 is
 	// the default of arp-audit.
 	MaxPortMACs int `yaml:"max_port_macs"`

@@ -93,7 +93,7 @@ func problem(item *finding) string {
 		parts = append(parts, item.IP, macs[0], macs[1])
 	case kindGateway, kindProbe, kindHostOffline:
 		parts = append(parts, item.IP, item.MAC)
-	case kindMultiIP, kindHostIP, kindNewDevice, kindSTPRoot:
+	case kindMultiIP, kindHostIP, kindNewDevice, kindSTPRoot, kindARPScan:
 		// A root that took over is one problem whichever switches report it.
 		parts = append(parts, item.MAC)
 	case kindHostMAC, kindRogueDNS, kindNamePoison:

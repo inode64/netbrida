@@ -191,7 +191,8 @@ func lanProblem() prompt {
 				"hour, the switch port of each MAC address, new devices and access ports flooded with MAC " +
 				"addresses.\n" +
 				"4. If step 3 found a claimed or changing address, network_arp_watch with duration 2m" + asked +
-				", to see it happen: who sends the frames, gratuitous ARP, this host's frames coming back. " +
+				", to see it happen: who sends the frames, gratuitous ARP, this host's frames coming back, " +
+				"hosts that sweep the LAN by ARP. " +
 				"It needs root or CAP_NET_RAW; if it fails for that, say so and go on.\n" +
 				"5. network_rogue_audit" + asked + ": DHCP, DNS or DHCPv6 servers and IPv6 routers the " +
 				"configuration does not allow, which give hosts a wrong address, gateway or name server. It " +

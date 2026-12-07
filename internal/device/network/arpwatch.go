@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/transport/arpcap"
 )
 
@@ -66,16 +67,19 @@ func (f *functions) arpWatchSpec() *action.Spec {
 		"claiming one address within a minute (conflict) or an address going back to a MAC address it had "+
 		"(flip-flop), this host's own frames coming back (own-frames: a loop, or someone using its MAC "+
 		"address) and an interface taking more than storm ARP frames a second; as warnings a MAC address "+
-		"claiming several addresses, a device probing for an address of this host and more pairs or distinct "+
-		"findings than it keeps; and as info frames whose Ethernet source is not their ARP sender, such as "+
-		"those of a radio with ARP NAT, and frames of another interface of this host. What it saw then joins the state of "+
-		"arp-audit, which reports its alerts and warnings for recent. Pairings global.lan.expected lists are "+
-		"no finding.",
+		"claiming several addresses, a device probing for an address of this host and more pairs, requests or "+
+		"distinct findings than it keeps; and as info frames whose Ethernet source is not their ARP sender, such as "+
+		"those of a radio with ARP NAT, and frames of another interface of this host. A MAC address asking for "+
+		"more than scan addresses within a minute is an alert too (arp-scan), unless global.lan.scanners allows "+
+		"it. What it saw then joins the state of arp-audit, which reports its alerts and warnings for recent. "+
+		"Pairings global.lan.expected lists are no finding.",
 		f.arpWatch,
 		slices.Concat(lanParams(), []action.Param{
 			param(paramDuration, action.String, false, "How long to listen (default 1m, 5s to 30m)."),
 			param(paramStorm, action.Integer, false, "ARP frames a second an interface may take before it is a "+
 				"storm (default 50)."),
+			param(paramScan, action.Integer, false, "Addresses a MAC address may ask for by ARP within a minute "+
+				"before it is a scan (default 100)."),
 			param("stations", action.Boolean, false, "List every address seen: MAC address, maker, interface "+
 				"and since when."),
 		}, reportParams(), []action.Param{warningsParam()})...,
@@ -93,6 +97,16 @@ func (f *functions) arpWatch(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
+	scan, err := bounded(req, paramScan, defaultScan, mostRate)
+	if err != nil {
+		return err
+	}
+
+	scanners, err := req.Config.Global.LAN.AllowedScanners()
+	if err != nil {
+		return err
+	}
+
 	scope, err := f.scope(req)
 	if err != nil {
 		return err
@@ -105,6 +119,7 @@ func (f *functions) arpWatch(ctx context.Context, req *action.Request) error {
 
 	notes := &noter{req: req, notes: []string{}}
 	watch := newWatcher(scope)
+	watch.scan, watch.scanners = scan, scanners
 
 	err = f.capture(ctx, slices.Sorted(maps.Keys(scope.interfaces)), window, watch.see, notes)
 	if err != nil {
@@ -276,9 +291,17 @@ type watcher struct {
 	rates    map[string]rate
 	found    map[string]finding
 	times    map[string]int
+	// sweeps counts the addresses each MAC address asks for, asked the addresses it keeps, forgot when it
+	// last dropped the old ones, and scan how many addresses within a minute make a scan by a host scanners
+	// does not allow.
+	forgot   time.Time
+	sweeps   map[string]*sweep
 	order    []string
+	scanners config.Allowed
 	pairs    int
 	frames   int
+	asked    int
+	scan     int
 	flooded  bool
 	// probes, gratuitous and malformed count frames that are no finding.
 	probes, gratuitous, malformed int
@@ -286,9 +309,24 @@ type watcher struct {
 
 func newWatcher(scope *lanScope) *watcher {
 	return &watcher{
-		scope: scope, overflow: nil, claims: map[netip.Addr]*claim{}, rates: map[string]rate{},
-		found: map[string]finding{}, times: map[string]int{}, order: nil, pairs: 0, frames: 0, flooded: false,
-		probes: 0, gratuitous: 0, malformed: 0,
+		scope:      scope,
+		overflow:   nil,
+		claims:     map[netip.Addr]*claim{},
+		rates:      map[string]rate{},
+		found:      map[string]finding{},
+		times:      map[string]int{},
+		forgot:     time.Time{},
+		sweeps:     map[string]*sweep{},
+		order:      nil,
+		scanners:   config.Allowed{MACs: nil, Prefixes: nil, Set: false},
+		pairs:      0,
+		frames:     0,
+		asked:      0,
+		scan:       defaultScan,
+		flooded:    false,
+		probes:     0,
+		gratuitous: 0,
+		malformed:  0,
 	}
 }
 
@@ -316,6 +354,10 @@ func (w *watcher) see(frame captured) {
 			MAC: packet.SenderMAC, Previous: "", Interface: frame.iface, Where: "",
 			Detail: "sent by " + packet.EtherSource + ", as a radio with ARP NAT or a proxy does",
 		}, packet.EtherSource)
+	}
+
+	if packet.Op == arpcap.OpRequest && packet.SenderIP != packet.TargetIP {
+		w.ask(frame, &packet)
 	}
 
 	switch {
@@ -530,6 +572,8 @@ func (w *watcher) findings(storm int) []finding {
 	if w.overflow != nil {
 		found = append(found, *w.overflow)
 	}
+
+	found = append(found, w.scans()...)
 
 	for _, name := range slices.Sorted(maps.Keys(w.rates)) {
 		if peak := w.rates[name]; peak.peaked >= storm {

@@ -204,7 +204,8 @@ func TestLANServersAreAddressesOrPrefixes(t *testing.T) {
 
 	for _, text := range []string{
 		"dhcp_servers: [dhcp.example.net]", "dns_servers: ['2001:db8::53']", "ipv6_routers: [192.0.2.1]",
-		"dhcpv6_servers: ['fe80::1%eth0']", "ipv6_routers: [00:00:5e:00:53]",
+		"dhcpv6_servers: ['fe80::1%eth0']", "ipv6_routers: [00:00:5e:00:53]", "scanners: ['2001:db8::1']",
+		"scanners: [scanner.example.net]",
 	} {
 		_, err = config.Parse([]byte("global:\n  lan:\n    " + text + "\n"))
 		if !errors.Is(err, config.ErrInvalid) {

@@ -92,6 +92,9 @@ global:
     # The root of the spanning tree, a switch above or the MAC address of its bridge: loop-audit reports any
     # other root the switches know as an alert.
     stp_root: core-switch
+    # Hosts that may ask by ARP for many addresses, such as monitoring, by MAC address or IPv4 address or
+    # prefix: arp-watch reports any other that asks for more than 100 within a minute as a scan.
+    scanners: [192.0.2.5]
     # Stations arp-audit checks on every run, as alerts: another MAC address on the address (mac), the MAC
     # address on another address (ip) and no answer for offline_after, 10m by default (offline). To know who
     # holds each address now, it sends a byte to UDP port 9 of those on the networks of this host.

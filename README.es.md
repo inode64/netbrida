@@ -80,10 +80,10 @@ clients:
   lo que las auditorías de la LAN dan por normal: `expected` lista las `macs` que pueden tener ciertas
   `ips` (direcciones o prefijos), y `uplinks` el `switch` y el `port` hacia este servidor, `shared_ports`
   aquellos de los que cuelgan varios equipos a propósito y `max_port_macs` cuántas MAC puede tener cualquier
-  otro puerto de acceso, `stp_root` la raíz del spanning tree, `hosts` los equipos cuya dirección y MAC
-  comprueba `arp-audit`, `dhcp_servers`, `dns_servers`, `ipv6_routers` y `dhcpv6_servers` los servidores que
-  permite `rogue-audit`, y en `monitor` cómo [`netbrida monitor`](#monitor) ejecuta las auditorías de la LAN
-  y avisa.
+  otro puerto de acceso, `stp_root` la raíz del spanning tree, `scanners` los equipos a los que `arp-watch`
+  deja barrer, `hosts` los equipos cuya dirección y MAC comprueba `arp-audit`, `dhcp_servers`,
+  `dns_servers`, `ipv6_routers` y `dhcpv6_servers` los servidores que permite `rogue-audit`, y en `monitor`
+  cómo [`netbrida monitor`](#monitor) ejecuta las auditorías de la LAN y avisa.
 - **`devices`** tiene una entrada por equipo: `address`, `type` (`switch`, `ups`, `bmc`, `radio`,
   `camera`, `printer` o `nas`), `family` opcional (los switches se reconocen por su página de login si
   falta; una `camera` la necesita, `dahua`, `hikvision` o `reolink`, y también un `nas`, `synology` o
@@ -881,10 +881,11 @@ avisa de:
   petición, respuesta o ARP gratuito), una segunda MAC que reclama una dirección en menos de un minuto
   (`conflict`) o la primera que vuelve (`flip-flop`, que es como se ve un ARP spoofing en marcha), una
   trama de este servidor que vuelve por la interfaz que la envió (`own-frames`: un bucle, o alguien que usa
-  su MAC) y una interfaz que recibe `--storm` tramas ARP en un segundo (50 por defecto);
+  su MAC), una interfaz que recibe `--storm` tramas ARP en un segundo (50 por defecto) y una MAC que pide más
+  de `--scan` direcciones en un minuto (`arp-scan`, 100 por defecto);
 - avisos: una MAC que reclama varias direcciones (`multi-ip`), un equipo que sondea una dirección de este
-  servidor (`probe`, a punto de quedársela) y más de 4096 pares de dirección y MAC, tras los que no sigue
-  los nuevos (`flood`);
+  servidor (`probe`, a punto de quedársela) y más de 4096 pares de dirección y MAC, o más peticiones ARP en
+  un minuto de las que guarda el recuento de barridos, tras los que no sigue los nuevos (`flood`);
 - información: tramas cuyo origen Ethernet no es su emisor ARP (`mismatch`, como las de una radio con ARP
   NAT) y tramas de otra interfaz de este servidor en la misma LAN (`shared-lan`).
 
@@ -893,6 +894,19 @@ Cada hallazgo sale una vez, con cuántas veces ocurrió. Al terminar, lo que vio
 `arp-audit --strict` los muestra durante `--recent`. Una vigilancia puede lanzar `arp-watch` sin `--strict`
 para alimentar el estado y dejar los avisos a `arp-audit`. Solo vigila IPv4, y no cuenta las tramas que
 descarta el núcleo.
+
+Un equipo pide por ARP las pocas direcciones con las que habla; uno que pide muchas en un minuto barre la
+LAN en busca de equipos, como hacen arp-scan, nmap o netdiscover antes de un ataque, con peticiones o con
+sondas sin dirección de origen. `arp-scan` cuenta las direcciones distintas que pide cada MAC en cualquier
+minuto de la captura, así que un barrido más lento pasa sin verse; los equipos que barren a propósito, como
+la monitorización, o un router que pregunta por muchos equipos, van en `global.lan.scanners`, por MAC o por
+dirección o prefijo IPv4:
+
+```yaml
+global:
+  lan:
+    scanners: [192.0.2.5]
+```
 
 `loop-audit` busca bucles de red por SNMP, solo leyendo: nunca activa el spanning tree ni la detección de
 bucles de un switch, que cambia la topología y queda a tu cargo. Lee dos veces cada switch que puedes leer,

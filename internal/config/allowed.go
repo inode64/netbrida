@@ -30,12 +30,21 @@ func (l *LAN) AllowedDHCP() (Allowed, error) { return ipv4Allowed(l.DHCPServers)
 func (l *LAN) AllowedDNS() (Allowed, error) { return ipv4Allowed(l.DNSServers) }
 
 // AllowedRouters is what IPv6Routers allows.
-func (l *LAN) AllowedRouters() (Allowed, error) { return ipv6Allowed(l.IPv6Routers) }
+func (l *LAN) AllowedRouters() (Allowed, error) {
+	return hostsAllowed(l.IPv6Routers, netip.Addr.Is6, "IPv6")
+}
 
 // AllowedDHCPv6 is what DHCPv6Servers allows.
-func (l *LAN) AllowedDHCPv6() (Allowed, error) { return ipv6Allowed(l.DHCPv6Servers) }
+func (l *LAN) AllowedDHCPv6() (Allowed, error) {
+	return hostsAllowed(l.DHCPv6Servers, netip.Addr.Is6, "IPv6")
+}
 
-// validateAllowed reads the lists of the servers rogue-audit allows.
+// AllowedScanners is what Scanners allows.
+func (l *LAN) AllowedScanners() (Allowed, error) {
+	return hostsAllowed(l.Scanners, netip.Addr.Is4, "IPv4")
+}
+
+// validateAllowed reads the lists of the hosts the LAN audits allow.
 func (l *LAN) validateAllowed() error {
 	for _, list := range []struct {
 		read func() (Allowed, error)
@@ -45,6 +54,7 @@ func (l *LAN) validateAllowed() error {
 		{l.AllowedDNS, "dns_servers"},
 		{l.AllowedRouters, "ipv6_routers"},
 		{l.AllowedDHCPv6, "dhcpv6_servers"},
+		{l.AllowedScanners, "scanners"},
 	} {
 		_, err := list.read()
 		if err != nil {
@@ -64,8 +74,8 @@ func ipv4Allowed(texts []string) (Allowed, error) {
 	return Allowed{MACs: nil, Prefixes: prefixes, Set: texts != nil}, nil
 }
 
-// ipv6Allowed reads MAC addresses and IPv6 addresses or prefixes.
-func ipv6Allowed(texts []string) (Allowed, error) {
+// hostsAllowed reads MAC addresses and addresses or prefixes of the IP version family tells, which name names.
+func hostsAllowed(texts []string, family func(netip.Addr) bool, name string) (Allowed, error) {
 	allowed := Allowed{MACs: nil, Prefixes: nil, Set: texts != nil}
 
 	for _, text := range texts {
@@ -77,9 +87,9 @@ func ipv6Allowed(texts []string) (Allowed, error) {
 		}
 
 		prefix, isPrefix := addressOrPrefix(text)
-		if !isPrefix || !prefix.Addr().Is6() || prefix.Addr().Is4In6() {
+		if !isPrefix || !family(prefix.Addr()) || prefix.Addr().Is4In6() {
 			return Allowed{MACs: nil, Prefixes: nil, Set: false}, fmt.Errorf(
-				"%w: %q is not a MAC address or an IPv6 address or prefix", ErrInvalid, text,
+				"%w: %q is not a MAC address or an %s address or prefix", ErrInvalid, text, name,
 			)
 		}
 

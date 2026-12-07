@@ -79,10 +79,10 @@ clients:
   allowed after hardening, and under `lan` what the LAN audits take as normal: `expected` lists the
   `macs` that may hold some `ips` (addresses or prefixes), and `uplinks` the `switch` and `port` toward
   this host, `shared_ports` those where several hosts hang on purpose and `max_port_macs` how many MAC
-  addresses any other access port may hold, `stp_root` the root of the spanning tree, `hosts` the stations
-  whose address and MAC address `arp-audit` checks, `dhcp_servers`, `dns_servers`, `ipv6_routers` and
-  `dhcpv6_servers` the servers `rogue-audit` allows, and under `monitor` how [`netbrida monitor`](#monitor)
-  runs the LAN audits and notifies.
+  addresses any other access port may hold, `stp_root` the root of the spanning tree, `scanners` the hosts
+  `arp-watch` lets scan, `hosts` the stations whose address and MAC address `arp-audit` checks,
+  `dhcp_servers`, `dns_servers`, `ipv6_routers` and `dhcpv6_servers` the servers `rogue-audit` allows, and
+  under `monitor` how [`netbrida monitor`](#monitor) runs the LAN audits and notifies.
 - **`devices`** has one entry per device: `address`, `type` (`switch`, `ups`, `bmc`, `radio`,
   `camera`, `printer` or `nas`), optional `family` (switches are recognized from their login page when it
   is missing; a `camera` needs it, `dahua`, `hikvision` or `reolink`, and so does a `nas`, `synology` or
@@ -851,10 +851,11 @@ sends. It sees what happens between two runs of `arp-audit`, such as gratuitous 
   request, reply or gratuitous ARP), a second MAC address claiming an address within a minute
   (`conflict`) or the first one coming back (`flip-flop`, what ARP spoofing in progress looks like), a
   frame of this host coming back on the interface that sent it (`own-frames`: a loop, or someone using its
-  MAC address) and an interface taking `--storm` ARP frames in one second (50 by default);
+  MAC address), an interface taking `--storm` ARP frames in one second (50 by default) and a MAC address
+  asking for more than `--scan` addresses within a minute (`arp-scan`, 100 by default);
 - warnings: a MAC address claiming several addresses (`multi-ip`), a device probing for an address of this
-  host (`probe`, about to take it) and more than 4096 address and MAC address pairs, after which new ones
-  are not followed (`flood`);
+  host (`probe`, about to take it) and more than 4096 address and MAC address pairs, or more ARP requests
+  within a minute than the count of scans holds, after which new ones are not followed (`flood`);
 - info: frames whose Ethernet source is not their ARP sender (`mismatch`, as a radio with ARP NAT sends)
   and frames of another interface of this host on the same LAN (`shared-lan`).
 
@@ -863,6 +864,18 @@ Each finding appears once, with how many times it happened. At the end what it s
 --strict` reports them for `--recent`. Monitoring can run `arp-watch` without `--strict` to feed the state
 and leave the alerting to `arp-audit`. Only IPv4 is watched, and the kernel's dropped frames are not
 counted.
+
+A host asks by ARP for the few addresses it talks to; one that asks for many within a minute sweeps the
+LAN for hosts, as arp-scan, nmap or netdiscover do before an attack, by requests or by probes without a
+sender address. `arp-scan` counts the distinct addresses each MAC address asks for within any minute of the
+capture, so a slower scan goes unseen; hosts that scan on purpose, such as monitoring, or a router that
+asks for many hosts, go in `global.lan.scanners`, by MAC address or IPv4 address or prefix:
+
+```yaml
+global:
+  lan:
+    scanners: [192.0.2.5]
+```
 
 `loop-audit` looks for network loops by SNMP, read only: it never turns on the spanning tree or the loop
 detection of a switch, which changes the topology and is left to you. It reads every switch you may read
