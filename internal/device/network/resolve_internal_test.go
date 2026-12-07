@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
@@ -36,6 +37,7 @@ func resolveFixture(t *testing.T) (*functions, *config.Config) {
 
 	level := config.LevelRead
 	cfg.Global.MCP.Access = &level
+	cfg.Global.State = t.TempDir()
 
 	_, arp := locateFiles(t)
 	agents := locateAgents()
@@ -62,7 +64,17 @@ func resolveFixture(t *testing.T) (*functions, *config.Config) {
 func runResolve(t *testing.T, tested *functions, cfg *config.Config, args map[string]any) (string, error) {
 	t.Helper()
 
-	catalog, err := action.NewCatalog(nil, tested.specs())
+	resolver := &resolveFunctions{network: tested, run: func(context.Context, ...string) ([]byte, error) {
+		return []byte("[]"), nil
+	}, now: func() time.Time { return time.Date(2026, time.January, 2, 12, 0, 0, 0, time.UTC) }, leaseFiles: nil}
+
+	return runResolver(t, resolver, cfg, args)
+}
+
+func runResolver(t *testing.T, tested *resolveFunctions, cfg *config.Config, args map[string]any) (string, error) {
+	t.Helper()
+
+	catalog, err := action.NewCatalog(nil, []*action.Spec{tested.spec()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +104,7 @@ func TestResolveBothDirectionsPreservesSourcesAndConflicts(t *testing.T) {
 		want []addressMatch
 	}{
 		{args: map[string]any{"ip": testPrinter, paramJSON: true}, want: []addressMatch{
-			{IP: testPrinter, MAC: testPrinterMAC, Source: "local", Interface: "eth0"},
+			{IP: testPrinter, MAC: testPrinterMAC, Source: localARPSource, Interface: "eth0"},
 			{IP: testPrinter, MAC: "00:00:5e:00:53:03", Source: resolveSwitchB, Interface: resolveInterface},
 		}},
 		{args: map[string]any{paramMAC: "53-02", paramJSON: true}, want: []addressMatch{
@@ -104,7 +116,7 @@ func TestResolveBothDirectionsPreservesSourcesAndConflicts(t *testing.T) {
 			{IP: resolveIPv6, MAC: resolveMAC, Source: resolveSwitchB, Interface: resolveInterface},
 		}},
 		{args: map[string]any{paramMAC: "00-00-5E-00-53-01", paramJSON: true}, want: []addressMatch{
-			{IP: testPrinter, MAC: testPrinterMAC, Source: "local", Interface: "eth0"},
+			{IP: testPrinter, MAC: testPrinterMAC, Source: localARPSource, Interface: "eth0"},
 		}},
 	} {
 		output, err := runResolve(t, tested, cfg, test.args)

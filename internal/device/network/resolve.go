@@ -10,23 +10,41 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
 )
 
-const paramLocalOnly = "local_only"
+const (
+	paramLocalOnly = "local_only"
+	localARPSource = "local"
+)
 
 func (f *functions) resolveSpec() *action.Spec {
+	return (&resolveFunctions{network: f, run: runIP, now: time.Now, leaseFiles: defaultLeaseFiles()}).spec()
+}
+
+type resolveFunctions struct {
+	network    *functions
+	run        func(context.Context, ...string) ([]byte, error)
+	now        func() time.Time
+	leaseFiles []config.DHCP
+}
+
+func (r *resolveFunctions) spec() *action.Spec {
 	return spec("resolve", "Look up IP addresses from a MAC address (or a fragment), or MAC addresses "+
-		"from an IP address. Reads this host's IPv4 ARP cache and the IPv4/IPv6 neighbor tables of the "+
-		"configured switches by SNMP, without logging in or sending probes. Reports every matching "+
-		"association and its source; cached entries do not prove the device is online. Give either ip or mac.",
-		f.resolveAddresses,
+		"from an IP address. Reads Linux routes, neighbors and local addresses, switch neighbor tables, "+
+		"local DHCP leases and saved history without sending probes. Shows sources, lease states and timestamps; "+
+		"none proves the device is online. Give either ip or mac.",
+		r.resolveAddresses,
 		slices.Concat([]action.Param{
 			param("ip", action.String, false, "IP address to look up, instead of mac."),
 			param(paramMAC, action.String, false, "MAC address or fragment, with any separators, instead of ip."),
-			param(paramLocalOnly, action.Boolean, false, "Read only this host's IPv4 ARP cache, without SNMP."),
+			param(paramLocalOnly, action.Boolean, false, "Read local Linux data, DHCP and history, without SNMP."),
+			param(paramDHCPType, action.String, false, "DHCP format: auto (default), isc-dhcpd, dnsmasq or none."),
+			param(paramDHCPDB, action.String, false, "Absolute lease database path; requires an explicit DHCP type."),
 		}, selection("switch", false), []action.Param{locateParallel().param("Switches asked"), jsonParam()})...)
 }
 
@@ -38,6 +56,7 @@ type addressMatch struct {
 }
 
 type addressReport struct {
+	local   []neighbour
 	Matches []addressMatch `json:"matches"`
 	Notes   []string       `json:"notes"`
 }
@@ -48,7 +67,7 @@ type neighborTable struct {
 	entries []neighbour
 }
 
-func (f *functions) resolveAddresses(ctx context.Context, req *action.Request) error {
+func (r *resolveFunctions) resolveAddresses(ctx context.Context, req *action.Request) error {
 	query, addr, err := locateQuery(req)
 	if err != nil {
 		return err
@@ -58,19 +77,17 @@ func (f *functions) resolveAddresses(ctx context.Context, req *action.Request) e
 		return fmt.Errorf("%w: give ip or mac", action.ErrArguments)
 	}
 
-	report, err := f.lookupAddresses(ctx, req, query, addr)
+	settings, err := resolveDHCPConfig(req)
 	if err != nil {
 		return err
 	}
 
-	rows := make([][]string, 0, len(report.Matches)+1)
-	rows = append(rows, []string{"IP", headMAC, "SOURCE", headInterface})
-
-	for _, entry := range report.Matches {
-		rows = append(rows, []string{entry.IP, entry.MAC, entry.Source, entry.Interface})
+	report, err := r.network.lookupAddresses(ctx, req, query, addr)
+	if err != nil {
+		return err
 	}
 
-	return printReport(req, report, rows)
+	return r.completeLookup(ctx, req, report, settings, query, addr)
 }
 
 func (f *functions) lookupAddresses(
@@ -96,7 +113,7 @@ func (f *functions) lookupAddresses(
 		notes.notef("local ARP unavailable: %v", err)
 	}
 
-	found := matchingAddresses(local, "local", query, addr)
+	found := matchingAddresses(local, localARPSource, query, addr)
 
 	remote, err := f.resolveSwitchAddresses(ctx, req, switches, workers, notes)
 	if err != nil {
@@ -114,13 +131,7 @@ func (f *functions) lookupAddresses(
 	slices.SortFunc(found, compareAddresses)
 	found = slices.Compact(found)
 
-	if len(found) == 0 {
-		notes.notef(
-			"no matching association in the neighbor tables read; generate traffic from the device and try again",
-		)
-	}
-
-	return addressReport{Matches: found, Notes: notes.notes}, nil
+	return addressReport{local: local, Matches: found, Notes: notes.notes}, nil
 }
 
 func resolveSwitches(req *action.Request, notes *noter) ([]member, error) {
@@ -134,7 +145,7 @@ func resolveSwitches(req *action.Request, notes *noter) ([]member, error) {
 	}
 
 	if !selected && !readableSwitch(req) {
-		notes.notef("no switch to read: only this host's IPv4 ARP cache is searched")
+		notes.notef("no switch to read: SNMP neighbor lookup skipped")
 
 		return nil, nil
 	}
@@ -151,7 +162,7 @@ func (f *functions) resolveSwitchAddresses(
 
 	secret, err := req.SNMPCommunity()
 	if errors.Is(err, action.ErrNoCommunity) {
-		notes.notef("no SNMP community: only this host's IPv4 ARP cache is searched")
+		notes.notef("no SNMP community: SNMP neighbor lookup skipped")
 
 		return nil, nil
 	}

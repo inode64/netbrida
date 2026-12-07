@@ -21,8 +21,13 @@ global:
   # server: 192.0.2.254
   # Where backup functions store configurations (default /var/lib/netbrida/backups).
   backups: /var/lib/netbrida/backups
-  # Where the LAN audits keep what they saw between runs (default /var/lib/netbrida/state).
+  # Where LAN audits and address lookups keep observations (default /var/lib/netbrida/state).
   # state: /var/lib/netbrida/state
+  # Local DHCP lease discovery for net resolve: auto (default), none, isc-dhcpd or dnsmasq.
+  # An explicit db requires isc-dhcpd or dnsmasq. The database is only read, never modified.
+  # dhcp:
+  #   type: isc-dhcpd
+  #   db: /var/lib/dhcp/dhcpd.leases
   # Read-only community the security function leaves on switches and SNMP functions use.
   snmp:
     community_file: /etc/netbrida/secrets/snmp.community

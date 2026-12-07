@@ -18,7 +18,7 @@ import (
 // DefaultBackups is where backups go when the configuration names no directory.
 const DefaultBackups = "/var/lib/netbrida/backups"
 
-// DefaultState is where the LAN audits keep what they saw when the configuration names no directory.
+// DefaultState is where LAN audits and address lookups keep observations when no directory is configured.
 const DefaultState = "/var/lib/netbrida/state"
 
 // Errors returned before a function runs.
@@ -243,7 +243,7 @@ func (r *Request) Backups() string {
 	return DefaultBackups
 }
 
-// State is the directory where the LAN audits keep what they saw between runs.
+// State is the directory where LAN audits and address lookups keep their observations.
 func (r *Request) State() string {
 	if r.Config.Global.State != "" {
 		return r.Config.Global.State

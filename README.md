@@ -519,19 +519,42 @@ switches, and goes on as `--mac`. It always ends with the neighbors of each swit
 did not answer. The switch's SNMP agent must be enabled.
 
 `resolve --ip ADDRESS` looks up MAC addresses and `resolve --mac ADDRESS` looks up IP addresses; the MAC
-may also be a fragment, with any separators. It reads this host's IPv4 ARP cache and the IPv4/IPv6
-neighbor tables of the configured switches by SNMP (IP-MIB), showing IP, MAC, source and interface.
-It preserves multiple addresses and conflicting associations, and deduplicates entries from the same
-source and interface. The SNMP interface is an `ifIndex` of the reporting switch, not the PC's access
-port; use `locate` to find that port. `--local-only` skips SNMP, `--devices` and `--tag` select switches,
-and `--json` returns `matches` and `notes`, including failed or incomplete reads. With no switches or
-SNMP community, it searches the local cache only. This is a cache lookup: it sends no probes, does not
-read DHCP or monitoring history, and a cached association does not prove the device is online. If no
-association is present, generate traffic from the device and repeat the lookup.
+may also be a fragment, with any separators. It combines Linux IPv4/IPv6 neighbors and local interface
+addresses (`ip -j`), the IPv4 ARP cache, switch neighbor tables by SNMP (IP-MIB), local DHCP leases and
+saved observations. Each match includes its source, interface, status, hostname and available dates.
+Routes show the selected interface, source IP and gateway separately: a gateway's MAC is never assigned
+to a remote destination. The SNMP interface is an `ifIndex`, not the PC's access port; use `locate` for that.
+`--local-only` skips SNMP; `--devices` and `--tag` select switches. `--json` returns `matches`, `routes`,
+`dhcp` and `notes`, including unavailable sources. Conflicting associations remain visible.
+
+DHCP defaults to `auto`, inspecting standard ISC DHCP and dnsmasq lease paths. Select the format and
+database with `--dhcp-type isc-dhcpd|dnsmasq --dhcp-db /absolute/path`, or persist them in
+`global.dhcp.type` and `global.dhcp.db`. `--dhcp-type none` excludes DHCP, including its saved history.
+Overriding the configured type clears its database path unless `--dhcp-db` is also given. Only local
+text lease files are supported, not remote servers, SQL or binary databases. The readers never modify
+leases or restart DHCP. ISC journal order determines the current declaration; superseded, free and
+expired leases remain searchable. dnsmasq IPv6 DUIDs are not guessed to be MAC addresses.
+
+```sh
+netbrida net resolve --ip 192.0.2.80 --local-only
+netbrida net resolve --mac 00:53:01 --dhcp-type isc-dhcpd --dhcp-db /var/lib/dhcp/dhcpd.leases
+netbrida net resolve --mac 00:53:01 --dhcp-type dnsmasq --dhcp-db /var/lib/misc/dnsmasq.leases --json
+```
+
+Local associations are remembered in `global.state/resolve.json` (default `/var/lib/netbrida/state`),
+atomically, mode 0600, capped at 16,384 associations and 16 MiB. Lookups also read the LAN audit history
+without changing its baseline. Historical results retain their original dates; repeated searches do
+not refresh their last-seen time. `latest` marks the newest known observation/transaction per IP (or
+per MAC in a MAC search), preserving ties. `last_seen` is a cache observation time or ISC `cltt`
+(falling back to `starts`); `observed_at` records when netbrida read the source. dnsmasq lacks a last
+transaction time, so that date remains absent. Expiry is not a last-seen time. A lease, cached neighbor
+or route does not prove a host is online; no probes are sent. History cannot recover associations
+already missing from every source before netbrida observed them. Route lookups are capped at 32 IPs.
 
 `wake` sends one standard [Wake-on-LAN magic packet](https://manpages.debian.org/unstable/wakeonlan/wakeonlan.1.en.html),
 independently of `resolve`. Supply either a full unicast MAC or an IP. An IP is resolved using the same
-local ARP and switch neighbor tables as `resolve`; absent or conflicting mappings stop the command.
+local ARP and switch neighbor tables; absent or conflicting mappings stop the command. DHCP and saved
+history are not used to select a wake target automatically.
 Use `--local-only`, `--devices`, `--tag` and `--parallel` to control IP lookup. MAC fragments are refused.
 
 ```sh

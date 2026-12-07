@@ -1,0 +1,178 @@
+package network
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"net/netip"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/config"
+)
+
+type resolvedAddress struct {
+	addressMatch
+
+	LastSeen   time.Time `json:"last_seen,omitzero"`
+	ObservedAt time.Time `json:"observed_at,omitzero"`
+	Started    time.Time `json:"started,omitzero"`
+	Expires    time.Time `json:"expires,omitzero"`
+	Status     string    `json:"status"`
+	Hostname   string    `json:"hostname,omitempty"`
+	Database   string    `json:"database,omitempty"`
+	Historical bool      `json:"historical"`
+	Latest     bool      `json:"latest"`
+}
+
+type resolveReport struct {
+	Matches []resolvedAddress `json:"matches"`
+	Routes  []resolveRoute    `json:"routes"`
+	DHCP    []dhcpSource      `json:"dhcp"`
+	Notes   []string          `json:"notes"`
+}
+
+func (r *resolveFunctions) completeLookup(
+	ctx context.Context, req *action.Request, base addressReport, settings config.DHCP, query string, addr netip.Addr,
+) error {
+	now := r.now().UTC()
+	notes := &noter{req: req, notes: base.Notes}
+	entries := r.linuxAddresses(ctx, now, notes)
+
+	for _, neighbor := range base.local {
+		entries = append(entries, resolvedCache(addressMatch{
+			IP: neighbor.ip.String(), MAC: neighbor.mac, Source: localARPSource, Interface: neighbor.device,
+		}, now))
+	}
+
+	leases, sources := readDHCP(settings, r.leaseFiles, now, notes)
+
+	entries = append(entries, leases...)
+	for i := range entries {
+		entries[i].ObservedAt = now
+		entries[i].Historical = strings.HasPrefix(entries[i].Status, "lease-") && entries[i].Status != leaseActive
+	}
+
+	if ctx.Err() != nil {
+		return fmt.Errorf("resolve: %w", ctx.Err())
+	}
+
+	entries = addAddressHistory(req.State(), entries, settings, notes)
+	// Device names can equal local source labels. Persist only the actual local observations above.
+	for _, match := range base.Matches {
+		entries = append(entries, resolvedCache(match, now))
+	}
+
+	matches := filterResolved(entries, query, addr)
+	markLatest(matches, addr.IsValid())
+
+	routes := r.routes(ctx, addr, matches, notes)
+	if ctx.Err() != nil {
+		return fmt.Errorf("resolve: %w", ctx.Err())
+	}
+
+	if len(matches) == 0 {
+		notes.notef("no matching association in the available neighbor tables, DHCP leases or saved history")
+	}
+
+	return printResolved(req, resolveReport{Matches: matches, Routes: routes, DHCP: sources, Notes: notes.notes})
+}
+
+func resolvedCache(match addressMatch, now time.Time) resolvedAddress {
+	var entry resolvedAddress
+
+	entry.addressMatch, entry.Status, entry.LastSeen, entry.ObservedAt = match, "neighbor-cache", now, now
+
+	return entry
+}
+
+func filterResolved(entries []resolvedAddress, query string, addr netip.Addr) []resolvedAddress {
+	matches := []resolvedAddress{}
+
+	for _, entry := range entries {
+		if (addr.IsValid() && entry.IP == addr.String()) ||
+			(query != "" && strings.Contains(strings.ReplaceAll(entry.MAC, ":", ""), query)) {
+			matches = append(matches, entry)
+		}
+	}
+
+	slices.SortFunc(matches, func(a, b resolvedAddress) int {
+		return cmp.Or(b.LastSeen.Compare(a.LastSeen), compareAddresses(a.addressMatch, b.addressMatch),
+			strings.Compare(a.Database, b.Database), strings.Compare(a.Status, b.Status))
+	})
+
+	return slices.Compact(matches)
+}
+
+// A timestamp means an observed cache association or a DHCP transaction, never proof of live connectivity.
+// Ties remain visible: choosing one of two equally recent MACs would hide a conflict.
+func markLatest(entries []resolvedAddress, byIP bool) {
+	latest := map[string]time.Time{}
+
+	for _, entry := range entries {
+		key := latestAddressKey(entry, byIP)
+		if entry.LastSeen.After(latest[key]) {
+			latest[key] = entry.LastSeen
+		}
+	}
+
+	for i := range entries {
+		entries[i].Latest = !entries[i].LastSeen.IsZero() &&
+			entries[i].LastSeen.Equal(latest[latestAddressKey(entries[i], byIP)])
+	}
+}
+
+func latestAddressKey(entry resolvedAddress, byIP bool) string {
+	if byIP {
+		return entry.IP
+	}
+
+	return entry.MAC
+}
+
+func printResolved(req *action.Request, report resolveReport) error {
+	if req.Args.Bool(paramJSON) {
+		return writeJSON(req, report)
+	}
+
+	for _, source := range report.DHCP {
+		req.Printf("DHCP %s: %s (%d lease associations)", source.Type, source.DB, source.Leases)
+	}
+
+	for _, route := range report.Routes {
+		req.Printf("Route %s: interface=%s gateway=%s source=%s type=%s",
+			route.IP, route.Interface, route.Gateway, route.Source, route.Type)
+	}
+
+	rows := [][]string{
+		{"IP", headMAC, "SOURCE", headInterface, headState, "HOSTNAME", "LAST SEEN (UTC)", "EXPIRES (UTC)"},
+	}
+
+	for _, entry := range report.Matches {
+		status := entry.Status
+		if entry.Historical {
+			status += " (history)"
+		}
+
+		if entry.Latest {
+			status += " (latest)"
+		}
+
+		rows = append(rows, []string{
+			entry.IP, entry.MAC, entry.Source, entry.Interface, status,
+			entry.Hostname, addressTime(entry.LastSeen), addressTime(entry.Expires),
+		})
+	}
+
+	return printReport(req, report, rows)
+}
+
+func addressTime(at time.Time) string {
+	if at.IsZero() {
+		return noValue
+	}
+
+	return at.UTC().Format(time.RFC3339)
+}

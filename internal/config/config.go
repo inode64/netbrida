@@ -108,20 +108,19 @@ type Telnet struct {
 
 // Global holds the defaults shared by every device and the settings of the network.
 type Global struct {
-	MCP         GlobalMCP   `yaml:"mcp"`
 	Credentials Credentials `yaml:",inline"`
-
-	// Server is the address devices use to reach this host for syslog, NTP and TFTP;
-	// empty uses the source address of the route to each device.
+	SNMP        SNMP        `yaml:"snmp"`
+	DHCP        DHCP        `yaml:"dhcp"`
+	MCP         GlobalMCP   `yaml:"mcp"`
+	// Server is the address devices use for syslog, NTP and TFTP; empty uses the route source.
 	Server string `yaml:"server"`
 	// Backups is the directory where backup functions store device configurations.
 	Backups string `yaml:"backups"`
-	// State is the directory where the LAN audits keep what they saw between runs.
+	// State is the directory where LAN audits and address lookups keep their observations.
 	State string `yaml:"state"`
-	SNMP  SNMP   `yaml:"snmp"`
+	LAN   LAN    `yaml:"lan"`
 	// Management lists the addresses allowed to manage devices, this host first.
 	Management []string `yaml:"management"`
-	LAN        LAN      `yaml:"lan"`
 }
 
 // LAN holds what the LAN audits take as normal on the networks of this host.
@@ -437,6 +436,11 @@ func (g *Global) validate() error {
 	}
 
 	err = g.LAN.validate()
+	if err != nil {
+		return err
+	}
+
+	err = g.DHCP.Validate()
 	if err != nil {
 		return err
 	}

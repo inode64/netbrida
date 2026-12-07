@@ -534,20 +534,44 @@ switches, y sigue como `--mac`. Siempre termina con los vecinos de cada switch y
 respondieron. El agente SNMP del switch debe estar activo.
 
 `resolve --ip DIRECCIÓN` busca las MAC y `resolve --mac DIRECCIÓN` busca las IP; la MAC también puede ser
-un fragmento, con cualquier separador. Lee la caché ARP IPv4 de este servidor y las tablas de vecinos
-IPv4/IPv6 de los switches configurados por SNMP (IP-MIB), y muestra IP, MAC, fuente e interfaz.
-Conserva las direcciones múltiples y las asociaciones contradictorias, y deduplica las entradas de la
-misma fuente e interfaz. La interfaz SNMP es un `ifIndex` del switch que informa, no la boca del PC;
-para localizar esa boca se usa `locate`. `--local-only` omite SNMP, `--devices` y `--tag` seleccionan
-switches, y `--json` devuelve `matches` y `notes`, incluidos los fallos y las lecturas incompletas.
-Sin switches o comunidad SNMP, solo consulta la caché local. Es una consulta de caché: no envía sondas
-ni lee históricos de DHCP o monitorización, y una asociación guardada no demuestra que el equipo esté
-conectado. Si no hay asociación, genera tráfico desde el equipo y repite la consulta.
+un fragmento, con cualquier separador. Combina los vecinos IPv4/IPv6 y las direcciones locales de Linux
+(`ip -j`), la caché ARP IPv4, las tablas de vecinos de los switches por SNMP (IP-MIB), las concesiones DHCP
+locales y el historial guardado. Cada asociación muestra fuente, interfaz, estado, nombre y fechas
+disponibles. Las rutas muestran por separado interfaz, IP de origen y puerta de enlace: la MAC del
+router nunca se asigna al destino remoto. La interfaz SNMP es un `ifIndex`, no la boca del PC; para eso
+se usa `locate`. `--local-only` omite SNMP; `--devices` y `--tag` seleccionan switches. `--json` devuelve
+`matches`, `routes`, `dhcp` y `notes`, incluidas las fuentes no disponibles. Conserva los conflictos.
+
+DHCP usa `auto` por defecto y busca las rutas habituales de ISC DHCP y dnsmasq. Selecciona formato y
+base con `--dhcp-type isc-dhcpd|dnsmasq --dhcp-db /ruta/absoluta`, o déjalos configurados mediante
+`global.dhcp.type` y `global.dhcp.db`. `--dhcp-type none` excluye DHCP y su historial guardado. Cambiar
+el tipo configurado descarta su ruta, salvo que también se indique `--dhcp-db`. Admite ficheros locales
+de concesiones en texto, no servidores remotos, SQL ni bases binarias. Nunca modifica las concesiones
+ni reinicia DHCP. En ISC manda la última declaración de cada IP; las concesiones reemplazadas, libres
+y caducadas siguen siendo consultables. No intenta deducir una MAC de los DUID IPv6 de dnsmasq.
+
+```sh
+netbrida net resolve --ip 192.0.2.80 --local-only
+netbrida net resolve --mac 00:53:01 --dhcp-type isc-dhcpd --dhcp-db /var/lib/dhcp/dhcpd.leases
+netbrida net resolve --mac 00:53:01 --dhcp-type dnsmasq --dhcp-db /var/lib/misc/dnsmasq.leases --json
+```
+
+Guarda asociaciones locales en `global.state/resolve.json` (por defecto `/var/lib/netbrida/state`),
+de forma atómica, con permisos 0600 y límites de 16.384 asociaciones y 16 MiB. También consulta el
+historial de las auditorías LAN sin cambiar su referencia inicial. Los resultados históricos conservan
+sus fechas; repetir la búsqueda no actualiza la última observación. `latest` señala la observación o
+transacción más reciente conocida por IP, o por MAC al buscar una MAC, y conserva los empates.
+`last_seen` es la observación de caché o el `cltt` de ISC (en su defecto, `starts`); `observed_at` indica
+cuándo netbrida leyó la fuente. dnsmasq no guarda la última transacción, por lo que esa fecha queda
+vacía. La caducidad no se usa como última observación. Una concesión, vecino o ruta no demuestra que el
+equipo esté conectado; no envía sondas. No puede recuperar asociaciones desaparecidas de todas las
+fuentes antes de observarlas. Limita la consulta de rutas a 32 IP.
 
 `wake` envía un [paquete Wake-on-LAN](https://manpages.debian.org/unstable/wakeonlan/wakeonlan.1.en.html),
 como comando independiente de `resolve`. Indica una MAC unicast completa o una IP. Para una IP reutiliza
 la caché ARP local y las tablas de vecinos de los switches; si falta la asociación o hay MAC contradictorias,
-no envía. `--local-only`, `--devices`, `--tag` y `--parallel` controlan esa consulta. No acepta fragmentos de MAC.
+no envía. No utiliza automáticamente DHCP ni el historial para elegir el destino. `--local-only`,
+`--devices`, `--tag` y `--parallel` controlan esa consulta. No acepta fragmentos de MAC.
 
 ```sh
 netbrida net wake --mac 00:00:5e:00:53:01 --broadcast 192.0.2.255 --dry-run

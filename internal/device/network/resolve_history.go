@@ -1,0 +1,196 @@
+package network
+
+import (
+	"bytes"
+	"cmp"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/filelock"
+)
+
+const resolveHistoryFile = "resolve.json"
+
+type addressHistory struct {
+	Entries []resolvedAddress `json:"entries"`
+	Version int               `json:"version"`
+}
+
+type addressKey struct {
+	addressMatch
+
+	Database string
+}
+
+func addAddressHistory(
+	dir string, entries []resolvedAddress, settings config.DHCP, notes *noter,
+) []resolvedAddress {
+	history, err := updateAddressHistory(dir, entries)
+	if err != nil {
+		notes.notef("address history: %v", err)
+	}
+
+	current := map[addressKey]bool{}
+	for _, entry := range entries {
+		current[addressKey{addressMatch: entry.addressMatch, Database: entry.Database}] = true
+	}
+
+	for _, entry := range history {
+		key := addressKey{addressMatch: entry.addressMatch, Database: entry.Database}
+		if !current[key] && historySourceAllowed(entry, settings) {
+			entry.Historical, entry.Latest, entry.Status = true, false, "history"
+			entries = append(entries, entry)
+		}
+	}
+
+	state, err := loadState(dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		notes.notef("LAN audit history: %v", err)
+	}
+
+	for _, pair := range state.Pairs {
+		var entry resolvedAddress
+
+		entry.IP, entry.MAC = canonicalPair(pair.IP, pair.MAC)
+		if entry.IP == "" || entry.MAC == "" {
+			continue
+		}
+
+		entry.Source, entry.Interface, entry.LastSeen = "lan-history", pair.Interface, pair.LastSeen
+		entry.Status, entry.Historical = "history", true
+		entries = append(entries, entry)
+	}
+
+	return entries
+}
+
+func rememberAddress(entry resolvedAddress) bool {
+	ip, mac := canonicalPair(entry.IP, entry.MAC)
+	if ip != entry.IP || mac != entry.MAC || mac == "" {
+		return false
+	}
+
+	// SNMP history is not persisted: device ACLs and selectors may change between calls.
+	return entry.Source == localARPSource || entry.Source == linuxNeighbor || entry.Source == linuxAddress ||
+		strings.HasPrefix(entry.Source, "dhcp:")
+}
+
+func historySourceAllowed(entry resolvedAddress, settings config.DHCP) bool {
+	if !rememberAddress(entry) {
+		return false
+	}
+
+	if !strings.HasPrefix(entry.Source, "dhcp:") {
+		return true
+	}
+
+	if settings.Type == config.DHCPNone || (settings.DB != "" && settings.DB != entry.Database) {
+		return false
+	}
+
+	return settings.Type == "" || settings.Type == config.DHCPAuto || entry.Source == "dhcp:"+settings.Type
+}
+
+func updateAddressHistory(dir string, entries []resolvedAddress) ([]resolvedAddress, error) {
+	path := filepath.Join(dir, resolveHistoryFile)
+
+	err := os.MkdirAll(dir, stateDirMode)
+	if err != nil {
+		return nil, fmt.Errorf("create address history directory: %w", err)
+	}
+
+	unlock, err := filelock.Dir(path)
+	if err != nil {
+		return nil, err
+	}
+
+	defer unlock()
+
+	history, err := readAddressHistory(path)
+	if err != nil {
+		return nil, err
+	}
+
+	merged := mergeAddressHistory(history, entries)
+
+	data, err := json.Marshal(addressHistory{Entries: merged, Version: stateVersion})
+	if err != nil {
+		return history, fmt.Errorf("encode address history: %w", err)
+	}
+
+	if len(data) > stateLimit {
+		return history, fmt.Errorf("%w: address history exceeds %d bytes", errState, stateLimit)
+	}
+
+	return history, filelock.Replace(path, append(data, '\n'))
+}
+
+func readAddressHistory(path string) ([]resolvedAddress, error) {
+	data, err := readAddressFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	var history addressHistory
+
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+
+	err = decoder.Decode(&history)
+	if err != nil || history.Version != stateVersion ||
+		decoder.Decode(new(any)) != io.EOF || len(history.Entries) > mostPairs {
+		return nil, fmt.Errorf("%w: invalid %s; existing file preserved", errState, resolveHistoryFile)
+	}
+
+	for _, entry := range history.Entries {
+		ip, mac := canonicalPair(entry.IP, entry.MAC)
+		if ip == "" || mac == "" || ip != entry.IP || mac != entry.MAC {
+			return nil, fmt.Errorf("%w: invalid address in %s; existing file preserved", errState, resolveHistoryFile)
+		}
+	}
+
+	return history.Entries, nil
+}
+
+func mergeAddressHistory(history, entries []resolvedAddress) []resolvedAddress {
+	byKey := make(map[addressKey]resolvedAddress, len(history)+len(entries))
+	for _, batch := range [][]resolvedAddress{history, entries} {
+		for _, entry := range batch {
+			if !rememberAddress(entry) {
+				continue
+			}
+
+			key := addressKey{addressMatch: entry.addressMatch, Database: entry.Database}
+
+			previous, exists := byKey[key]
+			if !exists || entry.LastSeen.After(previous.LastSeen) ||
+				(entry.LastSeen.Equal(previous.LastSeen) && entry.ObservedAt.After(previous.ObservedAt)) {
+				byKey[key] = entry
+			}
+		}
+	}
+
+	merged := make([]resolvedAddress, 0, len(byKey))
+	for _, entry := range byKey {
+		merged = append(merged, entry)
+	}
+
+	slices.SortFunc(merged, func(a, b resolvedAddress) int {
+		return cmp.Or(b.ObservedAt.Compare(a.ObservedAt), b.LastSeen.Compare(a.LastSeen),
+			compareAddresses(a.addressMatch, b.addressMatch), strings.Compare(a.Database, b.Database))
+	})
+
+	return merged[:min(len(merged), mostPairs)]
+}
