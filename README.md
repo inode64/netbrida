@@ -973,7 +973,8 @@ In the JSON object of `arp-audit`, `arp-watch`, `loop-audit`, `poison-audit` and
 has a `problem`: a name that stays the same from run to run while the problem lasts, for monitoring to follow
 it. It leaves out what changes meanwhile, such as which of two MAC addresses claimed an address first, the
 port a flapping MAC address was last seen on or the rates of a storm, so a loop that moves many MAC addresses
-is one problem of its switch. `unanswered` lists the switches that did not answer, whose findings are missing.
+is one problem of its switch. `unanswered` lists the switches that did not answer, whose findings are missing;
+for `loop-audit`, also one that answered the first reading and not the second.
 
 These functions have been tested against real devices, read-only unless the table says otherwise (the
 switch functions that changed a real device follow it). The rest have only been tested against simulated

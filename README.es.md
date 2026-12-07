@@ -1009,7 +1009,7 @@ lleva un `problem`: un nombre que se mantiene de una pasada a otra mientras dura
 vigilancia lo siga. Deja fuera lo que cambia entretanto, como cuál de dos MAC reclamó antes una dirección, el
 puerto donde se vio por última vez una MAC que salta o las tasas de una tormenta, así que un bucle que mueve
 muchas MAC es un solo problema de su switch. `unanswered` lista los switches que no respondieron, cuyos
-hallazgos faltan.
+hallazgos faltan; en `loop-audit`, también el que respondió a la primera lectura y no a la segunda.
 
 Estas funciones se han probado con equipos reales, de lectura salvo que la tabla diga otra cosa (las de
 switch que cambiaron un equipo real van después). El resto solo se ha probado con equipos simulados,

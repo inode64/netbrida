@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -391,5 +392,22 @@ func TestLoopAuditNotesWhatItCannotMeasure(t *testing.T) {
 		if !errors.Is(err, action.ErrArguments) {
 			t.Errorf("loop-audit %v error = %v; want ErrArguments", args, err)
 		}
+	}
+}
+
+// A switch overloaded by a storm may answer the first reading and not the second: the run must not pass for
+// one that saw nothing, or the monitor would resolve the storm.
+func TestLoopAuditCountsASwitchLostBetweenReadingsAsUnanswered(t *testing.T) {
+	t.Parallel()
+
+	audit, agent := newLoopAudit(t)
+	audit.between = func() { agent.Variables = nil }
+
+	report := audit.loopReport()
+	if !slices.Equal(report.Unanswered, []string{"sw-a", resolveSwitchB}) ||
+		!slices.ContainsFunc(report.Notes, func(note string) bool {
+			return strings.HasPrefix(note, "no answer from sw-a to the second reading")
+		}) {
+		t.Fatalf("unanswered %q, notes %q", report.Unanswered, report.Notes)
 	}
 }

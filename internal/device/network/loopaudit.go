@@ -223,7 +223,7 @@ func (f *functions) loopAudit(ctx context.Context, req *action.Request) error {
 	var unanswered []string
 
 	for index := range read {
-		if read[index].found.err != nil {
+		if read[index].found.err != nil || read[index].lost() {
 			unanswered = append(unanswered, read[index].name)
 		}
 
@@ -377,6 +377,11 @@ func (s *loopSwitch) check(settings *loopSettings, notes *noter, now time.Time) 
 		return nil, nil
 	}
 
+	if s.lost() {
+		notes.notef("no answer from %s to the second reading: its rates, topology changes and spanning tree root "+
+			"are not read", s.name)
+	}
+
 	elapsed, restarted := s.elapsed()
 	if restarted {
 		notes.notef("%s: the agent restarted during the interval: rates not measured", s.name)
@@ -395,6 +400,15 @@ func (s *loopSwitch) check(settings *loopSettings, notes *noter, now time.Time) 
 	found = append(found, s.stpFindings(notes, now)...)
 
 	return ports, append(found, s.topology(settings.recent, now)...)
+}
+
+// lost tells whether the switch answered the first reading but not the second, as one a storm overloads
+// may: what the second tells is missing, so the run must not count as one that saw no problem.
+func (s *loopSwitch) lost() bool {
+	_, first := s.first.values[sysUpTime]
+	_, second := s.second.values[sysUpTime]
+
+	return first && !second
 }
 
 // elapsed is the time between the two readings, and whether the agent restarted between them.
