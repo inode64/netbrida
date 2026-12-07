@@ -3,7 +3,6 @@ package monitor
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"path/filepath"
@@ -93,7 +92,7 @@ func readQuery(args action.Args) (*query, error) {
 		return nil, fmt.Errorf("%w: audit must be one of %s", action.ErrArguments, strings.Join(audits(), ", "))
 	}
 
-	if rank(asked.severity) == 0 {
+	if config.SeverityRank(asked.severity) == 0 {
 		return nil, fmt.Errorf("%w: severity must be alert or warning", action.ErrArguments)
 	}
 
@@ -123,7 +122,7 @@ func (q *query) shows(audit string, found *finding) bool {
 		return false
 	}
 
-	return found == nil || rank(found.Severity) >= rank(q.severity)
+	return found == nil || config.SeverityRank(found.Severity) >= config.SeverityRank(q.severity)
 }
 
 // view is what monitor-events shows, and its JSON object.
@@ -167,7 +166,7 @@ func (h *history) run(_ context.Context, req *action.Request) error {
 	shown := h.choose(kept, asked, path)
 
 	if req.Args.Bool(paramJSON) {
-		err = writeJSON(req, shown)
+		err = uniform.PrintJSON(req, shown)
 	} else {
 		err = printView(req, shown, asked)
 	}
@@ -193,7 +192,7 @@ func (h *history) choose(kept *state, asked *query, path string) *view {
 	case kept.Updated.IsZero():
 		shown.Notes = append(shown.Notes, "netbrida monitor has not run: "+path+" does not exist yet")
 	case shown.Late:
-		shown.Notes = append(shown.Notes, "netbrida monitor last saved its state at "+localTime(kept.Updated)+
+		shown.Notes = append(shown.Notes, "netbrida monitor last saved its state at "+uniform.LocalTime(kept.Updated)+
 			", more than twice its period of "+every.String()+" ago: it may have stopped")
 	}
 
@@ -216,7 +215,10 @@ func (h *history) choose(kept *state, asked *query, path string) *view {
 	}
 
 	slices.SortStableFunc(shown.Open, func(left, right *issue) int {
-		return cmp.Or(rank(right.Finding.Severity)-rank(left.Finding.Severity), left.Opened.Compare(right.Opened))
+		return cmp.Or(
+			config.SeverityRank(right.Finding.Severity)-config.SeverityRank(left.Finding.Severity),
+			left.Opened.Compare(right.Opened),
+		)
 	})
 
 	if !asked.open {
@@ -232,7 +234,7 @@ func (v *view) events(all []event, asked *query, now time.Time) {
 
 	for index := len(all) - 1; index >= 0; index-- {
 		item := &all[index]
-		if item.At.Before(since) || !asked.shows(item.Audit, item.Finding) || item.Audit == "" && asked.audit != "" {
+		if item.At.Before(since) || !asked.shows(item.Audit, item.Finding) {
 			continue
 		}
 
@@ -281,17 +283,6 @@ func (v *view) outcome(strict bool) error {
 	}
 
 	return fmt.Errorf("%w: %s", action.ErrFindings, strings.Join(parts, ", "))
-}
-
-func writeJSON(req *action.Request, value any) error {
-	data, err := json.MarshalIndent(value, "", "  ")
-	if err != nil {
-		return fmt.Errorf("encode JSON: %w", err)
-	}
-
-	_, err = req.Write(append(data, '\n'))
-
-	return err
 }
 
 // printView writes the notes, the audits, the open problems, the events and the channels that wait.
@@ -346,7 +337,7 @@ func printRuns(req *action.Request, shown *view) error {
 		}
 
 		rows = append(rows, []string{
-			name, localTime(last.Started), strconv.FormatFloat(last.Seconds, 'f', 0, 64), outcomeOf(last),
+			name, uniform.LocalTime(last.Started), strconv.FormatFloat(last.Seconds, 'f', 0, 64), outcomeOf(last),
 		})
 	}
 
@@ -379,12 +370,20 @@ func printOpen(req *action.Request, shown *view) error {
 	for _, open := range shown.Open {
 		notified := noValue
 		if !open.Notified.IsZero() {
-			notified = localTime(open.Notified)
+			notified = uniform.LocalTime(open.Notified)
 		}
 
 		rows = append(rows, []string{
-			open.Finding.Severity, open.Audit, open.Finding.Kind, cmp.Or(what(&open.Finding), noValue),
-			localTime(open.Opened), localTime(open.LastSeen), notified, cmp.Or(open.Finding.Detail, noValue),
+			open.Finding.Severity,
+			open.Audit,
+			open.Finding.Kind,
+			cmp.Or(what(&open.Finding), noValue),
+			uniform.LocalTime(
+				open.Opened,
+			),
+			uniform.LocalTime(open.LastSeen),
+			notified,
+			cmp.Or(open.Finding.Detail, noValue),
 		})
 	}
 
@@ -410,7 +409,7 @@ func printEvents(req *action.Request, events []event, since time.Duration) error
 		}
 
 		rows = append(rows, []string{
-			localTime(item.At), item.Type, cmp.Or(item.Audit, noValue), severity, kind, cmp.Or(about, noValue),
+			uniform.LocalTime(item.At), item.Type, cmp.Or(item.Audit, noValue), severity, kind, cmp.Or(about, noValue),
 			cmp.Or(detail, noValue),
 		})
 	}

@@ -116,11 +116,7 @@ func discoverPacket(mac net.HardwareAddr, xid uint32) []byte {
 	copy(packet[offsetTo:], net.IPv4bcast.To4())
 	binary.BigEndian.PutUint16(packet[offsetSum:], checksum(packet))
 
-	segment := binary.BigEndian.AppendUint16(nil, clientPort)
-	segment = binary.BigEndian.AppendUint16(segment, serverPort)
-	segment = binary.BigEndian.AppendUint16(segment, udpHeader+leastBOOTP)
-	segment = binary.BigEndian.AppendUint16(segment, 0)
-	segment = append(segment, message...)
+	segment := udpSegment(clientPort, serverPort, udpHeader+leastBOOTP, message)
 
 	// The UDP checksum covers a pseudo header of the addresses, the protocol and the length.
 	pseudo := append([]byte{}, packet[offsetFrom:ipv4Header]...)
@@ -191,12 +187,12 @@ func parseOffer(packet []byte, xid uint32) (Offer, bool) {
 
 	source := netip.AddrFrom4([ipv4Length]byte(packet[offsetFrom : offsetFrom+ipv4Length]))
 	offer := Offer{
-		Server: source, Source: source, MAC: "", Routers: addresses(options[optionRouter]),
+		Server: source, Source: source, MAC: "", Routers: addresses(options[optionRouter], ipv4Length),
 		Offered: netip.AddrFrom4([ipv4Length]byte(message[offsetYiaddr : offsetYiaddr+ipv4Length])),
-		DNS:     addresses(options[optionDNS]),
+		DNS:     addresses(options[optionDNS], ipv4Length),
 	}
 
-	if servers := addresses(options[optionServerID]); len(servers) > 0 {
+	if servers := addresses(options[optionServerID], ipv4Length); len(servers) > 0 {
 		offer.Server = servers[0]
 	}
 
@@ -227,12 +223,24 @@ func parseOptions(data []byte) map[byte][]byte {
 	return options
 }
 
-// addresses reads a list of IPv4 addresses.
-func addresses(data []byte) []netip.Addr {
-	list := make([]netip.Addr, 0, len(data)/ipv4Length)
+// udpSegment is a UDP segment of length bytes from port from to port to that carries payload, its checksum
+// left at zero for the caller to fill.
+func udpSegment(from, to, length uint16, payload []byte) []byte {
+	segment := binary.BigEndian.AppendUint16(nil, from)
+	segment = binary.BigEndian.AppendUint16(segment, to)
+	segment = binary.BigEndian.AppendUint16(segment, length)
+	segment = binary.BigEndian.AppendUint16(segment, 0)
 
-	for index := 0; index+ipv4Length <= len(data); index += ipv4Length {
-		list = append(list, netip.AddrFrom4([ipv4Length]byte(data[index:index+ipv4Length])))
+	return append(segment, payload...)
+}
+
+// addresses reads a list of addresses of size bytes each, ipv4Length or ipv6AddrLength.
+func addresses(data []byte, size int) []netip.Addr {
+	list := make([]netip.Addr, 0, len(data)/size)
+
+	for index := 0; index+size <= len(data); index += size {
+		addr, _ := netip.AddrFromSlice(data[index : index+size])
+		list = append(list, addr)
 	}
 
 	return list

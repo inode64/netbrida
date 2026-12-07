@@ -2,7 +2,6 @@ package config
 
 import (
 	"fmt"
-	"net"
 	"net/netip"
 	"slices"
 	"strings"
@@ -23,20 +22,40 @@ func (a *Allowed) Allows(addr netip.Addr, mac string) bool {
 		slices.ContainsFunc(a.Prefixes, func(prefix netip.Prefix) bool { return prefix.Contains(addr) })
 }
 
-// AllowedDHCP is what DHCPServers allows.
-func (l *LAN) AllowedDHCP() (Allowed, error) { return ipv4Allowed(l.DHCPServers) }
-
-// AllowedDNS is what DNSServers allows.
-func (l *LAN) AllowedDNS() (Allowed, error) { return ipv4Allowed(l.DNSServers) }
-
-// AllowedRouters is what IPv6Routers allows.
-func (l *LAN) AllowedRouters() (Allowed, error) {
-	return hostsAllowed(l.IPv6Routers, netip.Addr.Is6, "IPv6")
+// ServerLists are what the lists of the servers rogue-audit checks allow, and the names under global.lan of
+// those that are not set.
+type ServerLists struct {
+	Unset                      []string
+	DHCP, DNS, Routers, DHCPv6 Allowed
 }
 
-// AllowedDHCPv6 is what DHCPv6Servers allows.
-func (l *LAN) AllowedDHCPv6() (Allowed, error) {
-	return hostsAllowed(l.DHCPv6Servers, netip.Addr.Is6, "IPv6")
+// Servers reads the lists of the servers rogue-audit checks.
+func (l *LAN) Servers() (*ServerLists, error) {
+	var lists ServerLists
+
+	for _, list := range []struct {
+		into  *Allowed
+		read  func([]string) (Allowed, error)
+		name  string
+		texts []string
+	}{
+		{&lists.DHCP, ipv4Allowed, "dhcp_servers", l.DHCPServers},
+		{&lists.DNS, ipv4Allowed, "dns_servers", l.DNSServers},
+		{&lists.Routers, ipv6Allowed, "ipv6_routers", l.IPv6Routers},
+		{&lists.DHCPv6, ipv6Allowed, "dhcpv6_servers", l.DHCPv6Servers},
+	} {
+		allowed, err := list.read(list.texts)
+		if err != nil {
+			return nil, fmt.Errorf("lan %s: %w", list.name, err)
+		}
+
+		*list.into = allowed
+		if !allowed.Set {
+			lists.Unset = append(lists.Unset, list.name)
+		}
+	}
+
+	return &lists, nil
 }
 
 // AllowedScanners is what Scanners allows.
@@ -46,20 +65,14 @@ func (l *LAN) AllowedScanners() (Allowed, error) {
 
 // validateAllowed reads the lists of the hosts the LAN audits allow.
 func (l *LAN) validateAllowed() error {
-	for _, list := range []struct {
-		read func() (Allowed, error)
-		name string
-	}{
-		{l.AllowedDHCP, "dhcp_servers"},
-		{l.AllowedDNS, "dns_servers"},
-		{l.AllowedRouters, "ipv6_routers"},
-		{l.AllowedDHCPv6, "dhcpv6_servers"},
-		{l.AllowedScanners, "scanners"},
-	} {
-		_, err := list.read()
-		if err != nil {
-			return fmt.Errorf("lan %s: %w", list.name, err)
-		}
+	_, err := l.Servers()
+	if err != nil {
+		return err
+	}
+
+	_, err = l.AllowedScanners()
+	if err != nil {
+		return fmt.Errorf("lan scanners: %w", err)
 	}
 
 	return nil
@@ -74,14 +87,15 @@ func ipv4Allowed(texts []string) (Allowed, error) {
 	return Allowed{MACs: nil, Prefixes: prefixes, Set: texts != nil}, nil
 }
 
+func ipv6Allowed(texts []string) (Allowed, error) { return hostsAllowed(texts, netip.Addr.Is6, "IPv6") }
+
 // hostsAllowed reads MAC addresses and addresses or prefixes of the IP version family tells, which name names.
 func hostsAllowed(texts []string, family func(netip.Addr) bool, name string) (Allowed, error) {
 	allowed := Allowed{MACs: nil, Prefixes: nil, Set: texts != nil}
 
 	for _, text := range texts {
-		hardware, err := net.ParseMAC(text)
-		if err == nil && len(hardware) == macLength {
-			allowed.MACs = append(allowed.MACs, hardware.String())
+		if mac, isMAC := EthernetMAC(text); isMAC {
+			allowed.MACs = append(allowed.MACs, mac)
 
 			continue
 		}

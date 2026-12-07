@@ -134,14 +134,7 @@ func (f *functions) arpWatch(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	report.Notes = notes.notes
-
-	err = printArpReport(req, report)
-	if err != nil {
-		return err
-	}
-
-	return lanFindings(req, report.Alerts, report.Warnings)
+	return report.finish(req, notes)
 }
 
 // watchReport merges what the capture saw into the state, whose events keep its alerts and warnings.
@@ -151,10 +144,7 @@ func (f *functions) watchReport(req *action.Request, scope *lanScope, watch *wat
 	now := f.now()
 	batch := watch.batch()
 	found := slices.Concat(watch.findings(storm), multiAddress(batch, scope, now))
-	report := &arpReport{
-		Notes: nil, Stations: []station{}, Findings: nil, Frames: &watch.frames, Unanswered: nil, Alerts: 0,
-		Warnings: 0,
-	}
+	stations := []station{}
 
 	var seen []finding
 
@@ -167,15 +157,13 @@ func (f *functions) watchReport(req *action.Request, scope *lanScope, watch *wat
 			return item.Severity == severityInfo
 		})...)
 		seen = slices.Concat(found, state.merge(batch, scope, now))
-		report.Stations = f.stations(state, batch)
+		stations = f.stations(state, batch)
 	})
 	if err != nil {
 		return nil, err
 	}
 
-	report.Findings, report.Alerts, report.Warnings = settled(seen)
-
-	return report, nil
+	return &arpReport{Frames: &watch.frames, Stations: stations, lanReport: settled(seen, nil)}, nil
 }
 
 // captured is a frame as it came in on an interface.

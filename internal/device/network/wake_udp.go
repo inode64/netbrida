@@ -12,17 +12,28 @@ import (
 	"github.com/inode64/netbrida/internal/action"
 )
 
-const wakeTimeout = 3 * time.Second
+// sendTimeout bounds sending one UDP datagram.
+const sendTimeout = 3 * time.Second
 
 func sendMagicPacket(ctx context.Context, destination netip.AddrPort, packet []byte) error {
-	ctx, cancel := context.WithTimeout(ctx, wakeTimeout)
+	err := sendUDP(ctx, destination, packet)
+	if err != nil {
+		return fmt.Errorf("Wake-on-LAN: %w", err)
+	}
+
+	return nil
+}
+
+// sendUDP sends packet in one datagram to destination.
+func sendUDP(ctx context.Context, destination netip.AddrPort, packet []byte) error {
+	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
 	defer cancel()
 
 	var dialer net.Dialer
 
 	conn, err := dialer.DialContext(ctx, "udp4", destination.String())
 	if err != nil {
-		return fmt.Errorf("open Wake-on-LAN UDP socket: %w", err)
+		return fmt.Errorf("open a UDP socket: %w", err)
 	}
 
 	closeOnCancel := func() {
@@ -46,7 +57,7 @@ func sendMagicPacket(ctx context.Context, destination netip.AddrPort, packet []b
 
 	err = errors.Join(err, conn.Close(), ctx.Err())
 	if err != nil {
-		return fmt.Errorf("send Wake-on-LAN packet: %w", err)
+		return fmt.Errorf("send UDP: %w", err)
 	}
 
 	return nil

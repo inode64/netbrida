@@ -135,12 +135,7 @@ func (e *Email) Send(ctx context.Context, message *Message) error {
 
 	defer client.Close() //nolint:errcheck // Quit reports what matters.
 
-	err = e.deliver(client, message)
-	if err != nil {
-		return err
-	}
-
-	return nil
+	return e.deliver(client, message)
 }
 
 // connect opens the session, encrypted as the configuration says, and logs in. The connection closes when

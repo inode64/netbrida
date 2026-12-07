@@ -624,7 +624,7 @@ func printFleet(req *action.Request, notes *noter, members []member, summaries [
 // printReport writes report as JSON, or rows as a table.
 func printReport(req *action.Request, report any, rows [][]string) error {
 	if req.Args.Bool(paramJSON) {
-		return writeJSON(req, report)
+		return uniform.PrintJSON(req, report)
 	}
 
 	return uniform.PrintTable(req, rows)

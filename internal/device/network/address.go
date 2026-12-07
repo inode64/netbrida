@@ -271,6 +271,20 @@ func prefixOf(mac string) (string, bool) {
 	return digits[:6], true
 }
 
+// makers reads the maker of the globally assigned MAC addresses of macs, by prefix, in one pass over the OUI
+// files.
+func (f *functions) makers(macs []string) map[string]string {
+	prefixes := make([]string, 0, len(macs))
+
+	for _, mac := range macs {
+		if prefix, assigned := prefixOf(mac); assigned && !slices.Contains(prefixes, prefix) {
+			prefixes = append(prefixes, prefix)
+		}
+	}
+
+	return vendors(f.vendorFiles, prefixes)
+}
+
 // vendorOf names the maker of mac, cut to fit a table.
 func vendorOf(names map[string]string, mac string) string {
 	prefix, assigned := prefixOf(mac)

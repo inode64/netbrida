@@ -5,12 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"sync"
 	"time"
 
-	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/secret"
 )
 
@@ -35,18 +33,6 @@ type entry struct {
 	Output    string  `json:"output,omitempty"`
 	Bytes     int     `json:"output_bytes"`
 	Seconds   float64 `json:"seconds"`
-}
-
-// secretsOf collects the secrets of the configuration, which arguments may carry: the output of a run hides
-// only the secrets the run read.
-func secretsOf(cfg *config.Config) *secret.Masker {
-	masker := secret.NewMasker(io.Discard)
-
-	for _, value := range cfg.Secrets() {
-		masker.Add(value.Value, value.Label)
-	}
-
-	return masker
 }
 
 // record logs a call when the configuration names a log. A log that cannot be written does not fail the

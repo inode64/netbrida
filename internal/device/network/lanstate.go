@@ -1,12 +1,8 @@
 package network
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"io/fs"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -96,12 +92,7 @@ func updateState(dir string, change func(*lanState)) error {
 
 	change(&state)
 
-	data, err := json.MarshalIndent(state, "", "  ")
-	if err != nil {
-		return fmt.Errorf("encode %s: %w", path, err)
-	}
-
-	return filelock.Replace(path, append(data, '\n'))
+	return filelock.WriteJSON(path, state)
 }
 
 // loadState reads the state in dir: empty when there is none yet, and an error, never a fresh baseline, when
@@ -112,38 +103,16 @@ func loadState(dir string) (lanState, error) {
 		Devices: []learnedMAC{}, Version: stateVersion,
 	}
 
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return state, fmt.Errorf("open the state directory: %w", err)
-	}
-
-	defer func() { _ = root.Close() }() //nolint:errcheck // Read only.
-
-	file, err := root.Open(stateFile)
-	if errors.Is(err, fs.ErrNotExist) {
-		return state, nil
-	}
-
-	if err != nil {
-		return state, fmt.Errorf("open %s: %w", stateFile, err)
-	}
-
-	defer func() { _ = file.Close() }() //nolint:errcheck // Read only.
-
-	data, err := io.ReadAll(io.LimitReader(file, stateLimit+1))
-	if err != nil {
-		return state, fmt.Errorf("read %s: %w", stateFile, err)
-	}
-
 	var read lanState
 
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-
-	err = decoder.Decode(&read)
-	if len(data) > stateLimit || err != nil || read.Version != stateVersion || decoder.Decode(new(any)) != io.EOF {
+	found, err := filelock.ReadJSON(filepath.Join(dir, stateFile), stateLimit, &read, true)
+	if errors.Is(err, filelock.ErrNotJSON) || found && err == nil && read.Version != stateVersion {
 		return state, fmt.Errorf("%w: %s in %s is not a state this netbrida writes; move it away to start a new "+
 			"baseline", errState, stateFile, dir)
+	}
+
+	if err != nil || !found {
+		return state, err
 	}
 
 	read.Pairs = orEmpty(read.Pairs)

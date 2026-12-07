@@ -11,6 +11,7 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/device/uniform"
 	"github.com/inode64/netbrida/internal/hostlookup"
 )
 
@@ -217,7 +218,7 @@ func magicPacket(hardware net.HardwareAddr) []byte {
 
 func printWake(req *action.Request, report wakeReport) error {
 	if req.Args.Bool(paramJSON) {
-		return writeJSON(req, report)
+		return uniform.PrintJSON(req, report)
 	}
 
 	if report.Sent {

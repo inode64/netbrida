@@ -1,7 +1,6 @@
 package network
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"github.com/inode64/netbrida/internal/action"
@@ -18,17 +17,6 @@ func reportParams() []action.Param {
 
 func jsonParam() action.Param {
 	return param(paramJSON, action.Boolean, false, "Print one JSON object instead of the table.")
-}
-
-func writeJSON(req *action.Request, value any) error {
-	data, err := json.MarshalIndent(value, "", "  ")
-	if err != nil {
-		return fmt.Errorf("encode JSON: %w", err)
-	}
-
-	_, err = req.Write(append(data, '\n'))
-
-	return err
 }
 
 // findings is the error a strict run ends with when it found count problems.

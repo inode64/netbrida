@@ -209,12 +209,12 @@ func (e *Expected) MACAddresses() ([]string, error) {
 	macs := make([]string, 0, len(e.MACs))
 
 	for _, text := range e.MACs {
-		hardware, err := net.ParseMAC(text)
-		if err != nil || len(hardware) != macLength {
+		mac, valid := EthernetMAC(text)
+		if !valid {
 			return nil, fmt.Errorf("%w: %q is not a MAC address", ErrInvalid, text)
 		}
 
-		macs = append(macs, hardware.String())
+		macs = append(macs, mac)
 	}
 
 	return macs, nil
@@ -222,6 +222,17 @@ func (e *Expected) MACAddresses() ([]string, error) {
 
 // macLength is the length of an Ethernet MAC address; net.ParseMAC also reads longer ones.
 const macLength = 6
+
+// EthernetMAC reads an Ethernet MAC address in any notation net.ParseMAC reads and writes it as
+// net.HardwareAddr does, lower case with colons, so that any two notations of one address compare equal.
+func EthernetMAC(text string) (string, bool) {
+	hardware, err := net.ParseMAC(text)
+	if err != nil || len(hardware) != macLength {
+		return "", false
+	}
+
+	return hardware.String(), true
+}
 
 func (l *LAN) validate() error {
 	if l.MaxPortMACs < 0 {
@@ -503,9 +514,9 @@ func (c *Config) validate() error {
 func (c *Config) validateSwitches() error {
 	if root := c.Global.LAN.STPRoot; root != "" {
 		device, err := c.Device(root)
-		hardware, macErr := net.ParseMAC(root)
+		_, isMAC := EthernetMAC(root)
 
-		if (err != nil || device.Type != KindSwitch) && (macErr != nil || len(hardware) != macLength) {
+		if (err != nil || device.Type != KindSwitch) && !isMAC {
 			return fmt.Errorf("%w: lan stp_root %q is neither a configured switch nor a MAC address", ErrInvalid,
 				root)
 		}

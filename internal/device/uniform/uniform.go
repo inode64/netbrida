@@ -5,6 +5,7 @@ package uniform
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -219,6 +220,24 @@ func PrintPorts(req *action.Request, ports []Port) error {
 	}
 
 	return PrintTable(req, rows)
+}
+
+// PrintJSON writes value as one indented JSON object, in one masked write.
+func PrintJSON(req *action.Request, value any) error {
+	data, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode JSON: %w", err)
+	}
+
+	_, err = req.Write(append(data, '\n'))
+
+	return err
+}
+
+// LocalTime writes a time as people read it here.
+func LocalTime(at time.Time) string {
+	//nolint:gosmopolitan // Operators read the times of the audits and the monitor in the zone of this host.
+	return at.In(time.Local).Format(time.DateTime)
 }
 
 // trailingSpaces is the padding tabwriter leaves after a cell when the last column of its row is empty.

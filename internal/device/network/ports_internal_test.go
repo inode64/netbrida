@@ -97,17 +97,25 @@ func (a *audit) report(args map[string]any) arpReport {
 
 	var report arpReport
 
-	err = json.Unmarshal([]byte(output), &report)
-	if err != nil {
-		a.t.Fatalf("%v\n%s", err, output)
-	}
+	decode(a.t, output, &report)
 
 	return report
 }
 
-func problemsOf(report *arpReport) []string {
-	problems := make([]string, 0, len(report.Findings))
-	for _, item := range report.Findings {
+// decode reads the JSON object a run printed into value.
+func decode(t *testing.T, output string, value any) {
+	t.Helper()
+
+	err := json.Unmarshal([]byte(output), value)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, output)
+	}
+}
+
+// problemsOf are the severity and the problem of each finding.
+func problemsOf(found []reportedFinding) []string {
+	problems := make([]string, 0, len(found))
+	for _, item := range found {
 		problems = append(problems, item.Severity+" "+item.Problem)
 	}
 
@@ -125,14 +133,14 @@ func TestArpAuditReportsCrowdedAndFloodedAccessPorts(t *testing.T) {
 	report := audit.report(map[string]any{paramJSON: true})
 	want := []string{"alert mac-flood|sw-a gi3", "warning crowded-port|sw-a gi2"}
 
-	if !slices.Equal(problemsOf(&report), want) ||
+	if !slices.Equal(problemsOf(report.Findings), want) ||
 		report.Findings[0].Detail != "holds 256 MAC addresses, 256 random or locally administered: "+
 			"02:00:00:00:00:00, 02:00:00:00:00:01, 02:00:00:00:00:02, 02:00:00:00:00:03, 02:00:00:00:00:04, "+
 			"02:00:00:00:00:05, 02:00:00:00:00:06, 02:00:00:00:00:07 and 248 more" ||
 		!strings.HasPrefix(report.Findings[1].Detail, "holds 6 MAC addresses: 00:00:5e:00:53:20, ") ||
 		!slices.Contains(report.Notes, "switches: 269 MAC addresses on 4 access ports") ||
 		!slices.Contains(report.Notes, "first run that reads the switches: baseline of 7 MAC addresses recorded") {
-		t.Fatalf("problems = %q; want %q\n%+v", problemsOf(&report), want, report)
+		t.Fatalf("problems = %q; want %q\n%+v", problemsOf(report.Findings), want, report)
 	}
 
 	// One MAC address fewer is no flood, but still crowded; and lan.max_port_macs allows the small switch.
@@ -141,8 +149,8 @@ func TestArpAuditReportsCrowdedAndFloodedAccessPorts(t *testing.T) {
 	audit.table()
 
 	report = audit.report(map[string]any{paramJSON: true})
-	if want = []string{"warning crowded-port|sw-a gi3"}; !slices.Equal(problemsOf(&report), want) {
-		t.Errorf("max_port_macs 6 = %q; want %q", problemsOf(&report), want)
+	if want = []string{"warning crowded-port|sw-a gi3"}; !slices.Equal(problemsOf(report.Findings), want) {
+		t.Errorf("max_port_macs 6 = %q; want %q", problemsOf(report.Findings), want)
 	}
 
 	// Without an answer from every switch the MAC addresses behind one could hang from the port toward it.
@@ -164,7 +172,7 @@ func TestArpAuditReportsNewDevicesOnAccessPorts(t *testing.T) {
 
 	report := audit.report(map[string]any{paramJSON: true})
 	if slices.ContainsFunc(report.Findings, func(item reportedFinding) bool { return item.Kind == kindNewDevice }) {
-		t.Fatalf("baseline = %q", problemsOf(&report))
+		t.Fatalf("baseline = %q", problemsOf(report.Findings))
 	}
 
 	// Ten minutes later a host joins the printer's port, a random MAC address the small switch, a client the
@@ -200,7 +208,7 @@ func TestArpAuditReportsNewDevicesOnAccessPorts(t *testing.T) {
 
 	report = audit.report(map[string]any{paramJSON: true})
 	if slices.ContainsFunc(report.Findings, func(item reportedFinding) bool { return item.Kind == kindNewDevice }) {
-		t.Errorf("an hour later = %q", problemsOf(&report))
+		t.Errorf("an hour later = %q", problemsOf(report.Findings))
 	}
 }
 

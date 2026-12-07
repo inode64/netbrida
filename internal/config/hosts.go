@@ -1,8 +1,8 @@
 package config
 
 import (
+	"cmp"
 	"fmt"
-	"net"
 	"net/netip"
 	"slices"
 	"time"
@@ -46,12 +46,9 @@ func (h *Host) Addr() netip.Addr {
 
 // HardwareAddr is the MAC address of the host in the form net.HardwareAddr writes, lower case with colons.
 func (h *Host) HardwareAddr() string {
-	hardware, err := net.ParseMAC(h.MAC)
-	if err != nil {
-		return ""
-	}
+	mac, _ := EthernetMAC(h.MAC)
 
-	return hardware.String()
+	return mac
 }
 
 // Watches reports whether arp-audit reports what, one of WatchIP, WatchMAC and WatchOffline.
@@ -60,13 +57,7 @@ func (h *Host) Watches(what string) bool {
 }
 
 // Unseen is how long the host may go unseen before it is offline.
-func (h *Host) Unseen() time.Duration {
-	if h.OfflineAfter == 0 {
-		return defaultOfflineAfter
-	}
-
-	return h.OfflineAfter
-}
+func (h *Host) Unseen() time.Duration { return cmp.Or(h.OfflineAfter, defaultOfflineAfter) }
 
 // Name is the description of the host with its address, or its address alone.
 func (h *Host) Name() string {
@@ -83,8 +74,7 @@ func (h *Host) validate() error {
 		return fmt.Errorf("%w: ip %q is not an IPv4 address", ErrInvalid, h.IP)
 	}
 
-	hardware, err := net.ParseMAC(h.MAC)
-	if err != nil || len(hardware) != macLength {
+	if _, valid := EthernetMAC(h.MAC); !valid {
 		return fmt.Errorf("%w: mac %q is not a MAC address", ErrInvalid, h.MAC)
 	}
 

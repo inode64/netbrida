@@ -1,7 +1,6 @@
 package network
 
 import (
-	"encoding/json"
 	"slices"
 	"testing"
 	"time"
@@ -115,10 +114,7 @@ func decodeReport(t *testing.T, output string) *reportJSON {
 
 	var report reportJSON
 
-	err := json.Unmarshal([]byte(output), &report)
-	if err != nil {
-		t.Fatalf("JSON = %v\n%s", err, output)
-	}
+	decode(t, output, &report)
 
 	return &report
 }

@@ -129,7 +129,7 @@ func (t *toolset) cfg() *config.Config { return t.config.Load() }
 // does; the server tells clients that the lists changed.
 func (t *toolset) install(cfg *config.Config) {
 	t.config.Store(cfg)
-	t.secrets.Store(secretsOf(cfg))
+	t.secrets.Store(cfg.Masker())
 
 	var tools []string
 

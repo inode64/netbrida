@@ -72,7 +72,7 @@ func TestArpWatchReportsAScanOfTheLAN(t *testing.T) {
 	audit.table()
 
 	report := audit.report(map[string]any{paramJSON: true})
-	if problems := problemsOf(&report); len(problems) != 1 || problems[0] != "alert arp-scan|"+testIntruderMAC {
+	if problems := problemsOf(report.Findings); len(problems) != 1 || problems[0] != "alert arp-scan|"+testIntruderMAC {
 		t.Errorf("arp-audit after arp-watch = %q", problems)
 	}
 

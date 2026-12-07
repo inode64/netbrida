@@ -33,14 +33,6 @@ func (f *functions) poisonAuditSpec() *action.Spec {
 	)
 }
 
-// poisonReport is the JSON object of poison-audit.
-type poisonReport struct {
-	Notes    []string          `json:"notes"`
-	Findings []reportedFinding `json:"findings"`
-	Alerts   int               `json:"alerts"`
-	Warnings int               `json:"warnings"`
-}
-
 // nameHost is an address that answered on an interface.
 type nameHost struct {
 	addr  netip.Addr
@@ -88,16 +80,9 @@ func (f *functions) poisonAudit(ctx context.Context, req *action.Request) error 
 		return err
 	}
 
-	report := &poisonReport{Notes: nil, Findings: nil, Alerts: 0, Warnings: 0}
-	report.Findings, report.Alerts, report.Warnings = settled(found)
-	report.Notes = notes.notes
+	report := settled(found, nil)
 
-	err = printPoisonReport(req, report)
-	if err != nil {
-		return err
-	}
-
-	return lanFindings(req, report.Alerts, report.Warnings)
+	return report.finish(req, &report, notes, nil, false)
 }
 
 // nameSources are the first address of each interface audited and the broadcast address of its network.
@@ -159,7 +144,7 @@ func (f *functions) poisoners(
 	}) {
 		protocols := slices.Compact(slices.Sorted(slices.Values(byHost[host])))
 		found = append(found, finding{
-			At: now, Severity: severityAlert, Kind: kindNamePoison, IP: host.addr.String(), MAC: held[host.addr],
+			At: now, Severity: severityAlert, Kind: kindNamePoison, IP: host.addr.String(), MAC: held[host.addr].mac,
 			Previous: "", Interface: host.iface, Where: "",
 			Detail: "answers " + listed(protocols) + " queries for names no host holds",
 		})
@@ -172,14 +157,16 @@ func (f *functions) poisoners(
 // lacks are asked by ARP first: an answer sent to a group leaves no entry.
 func (f *functions) macsOf(
 	ctx context.Context, addrs []netip.Addr, scope *lanScope, notes *noter,
-) (map[netip.Addr]string, error) {
-	held, err := heldMACs(f.arp)
+) (map[netip.Addr]neighbour, error) {
+	held, err := heldBy(f.arp)
 	if err != nil {
 		return nil, err
 	}
 
 	missing := slices.Compact(slices.SortedFunc(slices.Values(addrs), netip.Addr.Compare))
-	missing = slices.DeleteFunc(missing, func(addr netip.Addr) bool { return held[addr] != "" || !scope.local(addr) })
+	missing = slices.DeleteFunc(missing, func(addr netip.Addr) bool {
+		return held[addr].mac != "" || !scope.local(addr)
+	})
 
 	if len(missing) == 0 {
 		return held, nil
@@ -190,19 +177,19 @@ func (f *functions) macsOf(
 		notes.notef("asking by ARP who answered: %v", err)
 	}
 
-	return heldMACs(f.arp)
+	return heldBy(f.arp)
 }
 
-// heldMACs reads the MAC address of each address of the ARP table.
-func heldMACs(path string) (map[netip.Addr]string, error) {
+// heldBy reads the entry of each address of the ARP table.
+func heldBy(path string) (map[netip.Addr]neighbour, error) {
 	entries, err := neighbours(path)
 	if err != nil {
 		return nil, err
 	}
 
-	held := make(map[netip.Addr]string, len(entries))
+	held := make(map[netip.Addr]neighbour, len(entries))
 	for _, entry := range entries {
-		held[entry.ip] = entry.mac
+		held[entry.ip] = entry
 	}
 
 	return held, nil
@@ -216,19 +203,4 @@ func listed(words []string) string {
 	}
 
 	return strings.Join(words[:last], ", ") + " and " + words[last]
-}
-
-func printPoisonReport(req *action.Request, report *poisonReport) error {
-	if req.Args.Bool(paramJSON) {
-		return writeJSON(req, report)
-	}
-
-	err := printFindings(req, report.Findings)
-	if err != nil {
-		return err
-	}
-
-	req.Printf("%d alerts, %d warnings", report.Alerts, report.Warnings)
-
-	return nil
 }

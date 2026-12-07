@@ -12,18 +12,15 @@ import (
 	"net/netip"
 	"syscall"
 	"time"
+
+	"github.com/inode64/netbrida/internal/transport/packetsock"
 )
 
 const (
 	etherIPv4 = 0x0800
 	etherIPv6 = 0x86dd
-	// receiveTimeout bounds each read, so a discover notices the end of its wait.
-	receiveTimeout = 250 * time.Millisecond
 	// packetBuffer holds the IP packet of an Ethernet frame; an offer or an advertisement is far shorter.
 	packetBuffer = 1500
-	// packetIgnoreOutgoing (PACKET_IGNORE_OUTGOING, Linux 4.20) keeps the packets this host sends off the
-	// socket, which syscall does not name; older kernels refuse it and the read skips them.
-	packetIgnoreOutgoing = 23
 )
 
 // Discover broadcasts a DHCP discover on the interface name from its MAC address and returns the offers that
@@ -35,18 +32,14 @@ func Discover(ctx context.Context, name string, wait time.Duration) ([]Offer, er
 		return nil, fmt.Errorf("DHCP discover on %s: %w", name, err)
 	}
 
-	var random [4]byte
-
-	_, err = rand.Read(random[:])
-	if err != nil {
-		return nil, fmt.Errorf("DHCP discover on %s: %w", name, err)
-	}
-
 	socket, err := open(iface, etherIPv4)
 	if err != nil {
 		return nil, fmt.Errorf("DHCP discover on %s (it needs root or CAP_NET_RAW): %w", name, err)
 	}
 
+	var random [4]byte
+
+	_, _ = rand.Read(random[:]) //nolint:errcheck // crypto/rand does not fail.
 	xid := binary.BigEndian.Uint32(random[:])
 	seen := map[string]bool{}
 
@@ -54,11 +47,14 @@ func Discover(ctx context.Context, name string, wait time.Duration) ([]Offer, er
 
 	err = socket.send(discoverPacket(iface.HardwareAddr, xid), net.HardwareAddr{0xff, 0xff, 0xff, 0xff, 0xff, 0xff})
 	if err == nil {
-		err = socket.receive(ctx, wait, func(packet []byte, mac string) {
+		err = socket.receive(ctx, wait, func(packet []byte, from net.HardwareAddr) {
 			offer, isOffer := parseOffer(packet, xid)
-			offer.MAC = mac
+			if !isOffer {
+				return
+			}
 
-			if key := offer.Server.String() + " " + mac; isOffer && !seen[key] {
+			offer.MAC = from.String()
+			if key := offer.Server.String() + " " + offer.MAC; !seen[key] {
 				seen[key] = true
 
 				offers = append(offers, offer)
@@ -89,17 +85,14 @@ func Solicit(ctx context.Context, name string, wait time.Duration) (*Heard, erro
 		return nil, fmt.Errorf("IPv6 solicit on %s: %w", name, err)
 	}
 
-	var xid [xidLength]byte
-
-	_, err = rand.Read(xid[:])
-	if err != nil {
-		return nil, fmt.Errorf("IPv6 solicit on %s: %w", name, err)
-	}
-
 	socket, err := open(iface, etherIPv6)
 	if err != nil {
 		return nil, fmt.Errorf("IPv6 solicit on %s (it needs root or CAP_NET_RAW): %w", name, err)
 	}
+
+	var xid [xidLength]byte
+
+	_, _ = rand.Read(xid[:]) //nolint:errcheck // crypto/rand does not fail.
 
 	heard := &Heard{Routers: nil, Servers: nil}
 
@@ -109,7 +102,7 @@ func Solicit(ctx context.Context, name string, wait time.Duration) (*Heard, erro
 	}
 
 	if err == nil {
-		err = socket.receive(ctx, wait, func(packet []byte, mac string) { heard.add(packet, mac, xid) })
+		err = socket.receive(ctx, wait, func(packet []byte, from net.HardwareAddr) { heard.add(packet, from, xid) })
 	}
 
 	err = errors.Join(err, socket.close())
@@ -164,34 +157,12 @@ type packetSocket struct {
 }
 
 func open(iface *net.Interface, etherType uint16) (*packetSocket, error) {
-	// Protocol 0 receives nothing until the bind below picks the protocol on this interface.
-	fd, err := syscall.Socket(syscall.AF_PACKET, syscall.SOCK_DGRAM|syscall.SOCK_CLOEXEC, 0)
+	fd, err := packetsock.Open(syscall.SOCK_DGRAM, iface.Index, etherType)
 	if err != nil {
-		return nil, fmt.Errorf("open a packet socket: %w", err)
+		return nil, err
 	}
 
-	socket := &packetSocket{
-		fd: fd, ifindex: iface.Index,
-		protocol: binary.NativeEndian.Uint16(binary.BigEndian.AppendUint16(nil, etherType)),
-	}
-	timeout := syscall.NsecToTimeval(receiveTimeout.Nanoseconds())
-
-	err = syscall.Bind(fd, &syscall.SockaddrLinklayer{
-		Protocol: socket.protocol, Ifindex: iface.Index, Hatype: 0, Pkttype: 0, Halen: 0, Addr: [8]byte{},
-	})
-	if err == nil {
-		err = syscall.SetsockoptTimeval(fd, syscall.SOL_SOCKET, syscall.SO_RCVTIMEO, &timeout)
-	}
-
-	if err != nil {
-		_ = syscall.Close(fd) //nolint:errcheck // The bind error tells more.
-
-		return nil, fmt.Errorf("bind the packet socket: %w", err)
-	}
-
-	_ = syscall.SetsockoptInt(fd, syscall.SOL_PACKET, packetIgnoreOutgoing, 1) //nolint:errcheck // Optional.
-
-	return socket, nil
+	return &packetSocket{fd: fd, ifindex: iface.Index, protocol: packetsock.Protocol(etherType)}, nil
 }
 
 // send sends packet in a frame to the MAC address to.
@@ -211,7 +182,9 @@ func (s *packetSocket) send(packet []byte, to net.HardwareAddr) error {
 
 // receive reads the packets that come in until wait ends, and hands each to take with the MAC address it came
 // from.
-func (s *packetSocket) receive(ctx context.Context, wait time.Duration, take func(packet []byte, mac string)) error {
+func (s *packetSocket) receive(
+	ctx context.Context, wait time.Duration, take func(packet []byte, from net.HardwareAddr),
+) error {
 	deadline := time.Now().Add(wait)
 	buffer := make([]byte, packetBuffer)
 
@@ -231,7 +204,7 @@ func (s *packetSocket) receive(ctx context.Context, wait time.Duration, take fun
 
 		link, linked := from.(*syscall.SockaddrLinklayer)
 		if linked && link.Pkttype != syscall.PACKET_OUTGOING && int(link.Halen) == macLength {
-			take(buffer[:size], net.HardwareAddr(link.Addr[:macLength]).String())
+			take(buffer[:size], net.HardwareAddr(link.Addr[:macLength]))
 		}
 	}
 

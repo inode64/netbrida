@@ -112,6 +112,11 @@ func (s *sweep) expire(now time.Time) int {
 
 	s.queue = s.queue[dropped:]
 
+	// Go maps never shrink: a sender that asked for nothing for a minute lets go of what its peak took.
+	if dropped > 0 && len(s.queue) == 0 {
+		s.asked, s.queue = map[netip.Addr]bool{}, nil
+	}
+
 	return dropped
 }
 

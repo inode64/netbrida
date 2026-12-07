@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -48,15 +47,26 @@ const severalAddresses = 2
 
 // arpReport is the JSON object of arp-audit and arp-watch.
 type arpReport struct {
+	arpSeen
+	lanReport
+}
+
+// arpSeen is what arp-audit and arp-watch report besides their findings.
+type arpSeen struct {
 	// Frames is absent for an audit, but a capture reports it even when no frames arrived.
-	Frames   *int              `json:"frames,omitempty"`
-	Notes    []string          `json:"notes"`
-	Stations []station         `json:"stations"`
-	Findings []reportedFinding `json:"findings"`
-	// Unanswered are the switches that did not answer: what they would tell is missing from Findings.
-	Unanswered []string `json:"unanswered,omitempty"`
-	Alerts     int      `json:"alerts"`
-	Warnings   int      `json:"warnings"`
+	Frames   *int      `json:"frames,omitempty"`
+	Stations []station `json:"stations"`
+}
+
+// finish writes the report, with the stations when asked.
+func (r *arpReport) finish(req *action.Request, notes *noter) error {
+	return r.lanReport.finish(req, r, notes, func() error {
+		if !req.Args.Bool("stations") {
+			return nil
+		}
+
+		return printStations(req, r.Stations)
+	}, true)
 }
 
 // station is an address of the ARP table of this host.
@@ -93,10 +103,7 @@ func (f *functions) arpAudit(ctx context.Context, req *action.Request) error {
 	}
 
 	batch := observations(entries, scope, view)
-	report := arpReport{
-		Notes: nil, Stations: []station{}, Findings: nil, Frames: nil, Unanswered: view.unanswered, Alerts: 0,
-		Warnings: 0,
-	}
+	stations := []station{}
 	now := f.now()
 
 	run := &portAudit{lan: &req.Config.Global.LAN, view: view, notes: notes, batch: batch, scope: scope, now: now}
@@ -109,7 +116,7 @@ func (f *functions) arpAudit(ctx context.Context, req *action.Request) error {
 
 		found = slices.Concat(onlyInfo(fresh), state.recentEvents(now, scope), view.findings(batch, scope, now),
 			watch.findings(batch, view, state, now), f.accessFindings(state, run))
-		report.Stations = f.stations(state, batch)
+		stations = f.stations(state, batch)
 
 		notes.notef("%s: %d stations, %d new", scope.names(), len(batch), countKind(fresh, kindNew))
 
@@ -121,37 +128,9 @@ func (f *functions) arpAudit(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	report.Findings, report.Alerts, report.Warnings = settled(found)
-	report.Notes = notes.notes
+	report := &arpReport{Frames: nil, Stations: stations, lanReport: settled(found, view.unanswered)}
 
-	err = printArpReport(req, &report)
-	if err != nil {
-		return err
-	}
-
-	return lanFindings(req, report.Alerts, report.Warnings)
-}
-
-func printArpReport(req *action.Request, report *arpReport) error {
-	if req.Args.Bool(paramJSON) {
-		return writeJSON(req, report)
-	}
-
-	if req.Args.Bool("stations") {
-		err := printStations(req, report.Stations)
-		if err != nil {
-			return err
-		}
-	}
-
-	err := printFindings(req, report.Findings)
-	if err != nil {
-		return err
-	}
-
-	counted(req, report.Alerts, report.Warnings, filepath.Join(req.State(), stateFile))
-
-	return nil
+	return report.finish(req, notes)
 }
 
 func printStations(req *action.Request, stations []station) error {
@@ -160,7 +139,12 @@ func printStations(req *action.Request, stations []station) error {
 
 	for _, item := range stations {
 		rows = append(rows, []string{
-			item.IP, item.MAC, item.Vendor, item.Interface, cmp.Or(item.Where, noValue), localTime(item.FirstSeen),
+			item.IP,
+			item.MAC,
+			item.Vendor,
+			item.Interface,
+			cmp.Or(item.Where, noValue),
+			uniform.LocalTime(item.FirstSeen),
 		})
 	}
 
@@ -186,15 +170,12 @@ func countKind(found []finding, kind string) int {
 
 // stations lists the addresses of batch with their maker and since when they have their MAC address.
 func (f *functions) stations(state *lanState, batch []observation) []station {
-	prefixes := make([]string, 0, len(batch))
-
+	macs := make([]string, 0, len(batch))
 	for _, seen := range batch {
-		if prefix, assigned := prefixOf(seen.mac); assigned {
-			prefixes = append(prefixes, prefix)
-		}
+		macs = append(macs, seen.mac)
 	}
 
-	names := vendors(f.vendorFiles, prefixes)
+	names := f.makers(macs)
 	list := make([]station, 0, len(batch))
 
 	for _, seen := range batch {

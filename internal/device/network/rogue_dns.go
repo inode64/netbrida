@@ -18,8 +18,6 @@ const (
 	dnsPause = 100 * time.Millisecond
 	// dnsSettle is how long the answers to the last queries may take.
 	dnsSettle = 2 * time.Second
-	// dnsLongest is the longest DNS message over UDP without EDNS.
-	dnsLongest = 512
 )
 
 // The DNS messages of the sweep, RFC 1035: a recursive query for the name servers of the root.
@@ -44,23 +42,17 @@ type dnsSweeper struct {
 
 // ask sends a query to every target and returns the response code of each address that answered.
 func (s *dnsSweeper) ask(ctx context.Context, targets []netip.Addr) (map[netip.Addr]int, error) {
-	var random [2]byte
-
-	_, err := rand.Read(random[:])
-	if err != nil {
-		return nil, fmt.Errorf("ask DNS: %w", err)
-	}
-
 	conn, err := new(net.ListenConfig).ListenPacket(ctx, "udp4", ":0")
 	if err != nil {
 		return nil, fmt.Errorf("ask DNS: %w", err)
 	}
 
+	identifier := queryID()
 	answers := make(chan map[netip.Addr]int, 1)
 
-	go func() { answers <- readAnswers(conn, binary.BigEndian.Uint16(random[:])) }()
+	go func() { answers <- readAnswers(conn, identifier) }()
 
-	err = s.send(ctx, conn, dnsQuery(random), targets)
+	err = s.send(ctx, conn, dnsQuery(identifier), targets)
 	if err == nil {
 		err = s.wait(ctx, s.settle)
 	}
@@ -111,36 +103,31 @@ func (s *dnsSweeper) send(ctx context.Context, conn net.PacketConn, query []byte
 }
 
 // dnsQuery asks recursively for the name servers of the root, which every resolver knows.
-func dnsQuery(queryID [2]byte) []byte {
-	query := append([]byte{}, queryID[:]...)
-	query = binary.BigEndian.AppendUint16(query, dnsRecursion)
-	query = binary.BigEndian.AppendUint16(query, dnsQuestions)
-	query = append(query, make([]byte, dnsHeader-len(query))...)
-	query = append(query, 0)
+func dnsQuery(identifier uint16) []byte {
+	query := append(nameHeader(identifier, dnsRecursion), 0)
 	query = binary.BigEndian.AppendUint16(query, dnsTypeNS)
 
 	return binary.BigEndian.AppendUint16(query, dnsClassIN)
 }
 
-// readAnswers reads the answers to query queryID until the socket closes, by the address each came from.
-func readAnswers(conn net.PacketConn, queryID uint16) map[netip.Addr]int {
+// readAnswers reads the answers to query identifier until the socket closes, by the address each came from.
+func readAnswers(conn net.PacketConn, identifier uint16) map[netip.Addr]int {
 	codes := map[netip.Addr]int{}
-	buffer := make([]byte, dnsLongest)
 
-	for {
-		size, from, err := conn.ReadFrom(buffer)
-		if err != nil {
-			return codes
-		}
-
-		peer, isUDP := from.(*net.UDPAddr)
-		if !isUDP || size < dnsHeader || binary.BigEndian.Uint16(buffer) != queryID {
-			continue
-		}
-
-		flags := binary.BigEndian.Uint16(buffer[offsetDNSFlag:])
-		if flags&dnsResponse != 0 {
-			codes[peer.AddrPort().Addr().Unmap()] = int(flags & dnsCodeMask)
+	for _, reply := range readReplies(conn) {
+		if binary.BigEndian.Uint16(reply.message) == identifier {
+			codes[reply.from] = int(binary.BigEndian.Uint16(reply.message[offsetDNSFlag:]) & dnsCodeMask)
 		}
 	}
+
+	return codes
+}
+
+// queryID draws the identifier of queries, so that answers to the queries of other hosts are left out.
+func queryID() uint16 {
+	var random [2]byte
+
+	_, _ = rand.Read(random[:]) //nolint:errcheck // crypto/rand does not fail.
+
+	return binary.BigEndian.Uint16(random[:])
 }

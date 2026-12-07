@@ -175,11 +175,7 @@ func dhcpv6Solicit(source netip.Addr, mac net.HardwareAddr, xid [xidLength]byte)
 	message = binary.BigEndian.AppendUint16(message, optionDNS6)
 	message = binary.BigEndian.AppendUint16(message, optionDomains6)
 
-	segment := binary.BigEndian.AppendUint16(nil, dhcpv6Client)
-	segment = binary.BigEndian.AppendUint16(segment, dhcpv6Server)
-	segment = binary.BigEndian.AppendUint16(segment, solicitUDPLength)
-	segment = binary.BigEndian.AppendUint16(segment, 0)
-	segment = append(segment, message...)
+	segment := udpSegment(dhcpv6Client, dhcpv6Server, solicitUDPLength, message)
 
 	return ipv6Packet(source, allDHCPv6(), protocolUDP, dhcpv6Hops, solicitUDPLength, segment, offsetUDPChecksum)
 }
@@ -191,23 +187,25 @@ func option6(message []byte, code, length uint16) []byte {
 	return binary.BigEndian.AppendUint16(message, length)
 }
 
-// add keeps packet when it is an advertisement of a router or an answer to transaction xid, once per address
-// and MAC address.
-func (h *Heard) add(packet []byte, mac string, xid [xidLength]byte) {
-	router, isRouter := parseAdvertisement(packet)
-	if isRouter && !slices.ContainsFunc(h.Routers, func(known Router) bool {
-		return known.Source == router.Source && known.MAC == mac
-	}) {
-		router.MAC = mac
-		h.Routers = append(h.Routers, router)
+// add keeps packet, which came from the MAC address from, when it is an advertisement of a router or an answer
+// to transaction xid, once per address and MAC address.
+func (h *Heard) add(packet []byte, from net.HardwareAddr, xid [xidLength]byte) {
+	if router, isRouter := parseAdvertisement(packet); isRouter {
+		router.MAC = from.String()
+		if !slices.ContainsFunc(h.Routers, func(known Router) bool {
+			return known.Source == router.Source && known.MAC == router.MAC
+		}) {
+			h.Routers = append(h.Routers, router)
+		}
 	}
 
-	server, isServer := parseAdvertise(packet, xid)
-	if isServer && !slices.ContainsFunc(h.Servers, func(known Advertise) bool {
-		return known.Source == server.Source && known.MAC == mac
-	}) {
-		server.MAC = mac
-		h.Servers = append(h.Servers, server)
+	if server, isServer := parseAdvertise(packet, xid); isServer {
+		server.MAC = from.String()
+		if !slices.ContainsFunc(h.Servers, func(known Advertise) bool {
+			return known.Source == server.Source && known.MAC == server.MAC
+		}) {
+			h.Servers = append(h.Servers, server)
+		}
 	}
 }
 
@@ -269,7 +267,7 @@ func (r *Router) read(kind byte, option []byte) {
 			r.Prefixes = append(r.Prefixes, prefix.Masked())
 		}
 	case kind == optionRDNSS && binary.BigEndian.Uint32(option[offsetRDNSSLifetime:]) != 0:
-		r.DNS = append(r.DNS, addresses6(option[offsetRDNSS:])...)
+		r.DNS = append(r.DNS, addresses(option[offsetRDNSS:], ipv6AddrLength)...)
 	}
 }
 
@@ -296,7 +294,7 @@ func parseAdvertise(packet []byte, xid [xidLength]byte) (Advertise, bool) {
 		case optionIANA:
 			server.Offered = append(server.Offered, offered(value)...)
 		case optionDNS6:
-			server.DNS = append(server.DNS, addresses6(value)...)
+			server.DNS = append(server.DNS, addresses(value, ipv6AddrLength)...)
 		}
 	}
 
@@ -313,7 +311,7 @@ func offered(association []byte) []netip.Addr {
 
 	for code, value := range options6(association[offsetIAOptions:]) {
 		if code == optionIAAddr && len(value) >= ipv6AddrLength {
-			list = append(list, addresses6(value[:ipv6AddrLength])...)
+			list = append(list, addresses(value[:ipv6AddrLength], ipv6AddrLength)...)
 		}
 	}
 
@@ -332,15 +330,4 @@ func options6(data []byte) iter.Seq2[uint16, []byte] {
 			data = data[end:]
 		}
 	}
-}
-
-// addresses6 reads a list of IPv6 addresses.
-func addresses6(data []byte) []netip.Addr {
-	list := make([]netip.Addr, 0, len(data)/ipv6AddrLength)
-
-	for index := 0; index+ipv6AddrLength <= len(data); index += ipv6AddrLength {
-		list = append(list, netip.AddrFrom16([ipv6AddrLength]byte(data[index:index+ipv6AddrLength])))
-	}
-
-	return list
 }

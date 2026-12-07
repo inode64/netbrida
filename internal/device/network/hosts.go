@@ -2,15 +2,14 @@ package network
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"net/netip"
 	"slices"
 	"time"
 
 	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/device/uniform"
 )
 
 // Kinds of the findings about the hosts of lan.hosts.
@@ -77,37 +76,25 @@ func (k *knocker) knock(ctx context.Context, targets []netip.Addr) error {
 
 // unsettled reports whether the kernel still asks who holds one of the targets.
 func unsettled(data []byte, targets []netip.Addr) (bool, error) {
-	var rows []linuxNeighborRow
-
-	err := json.Unmarshal(data, &rows)
+	rows, err := decodeNeighbors(data)
 	if err != nil {
-		return false, fmt.Errorf("decode neighbors: %w", err)
+		return false, err
 	}
+
+	asking := unsettledStates()
 
 	return slices.ContainsFunc(rows, func(row linuxNeighborRow) bool {
 		addr, parseErr := netip.ParseAddr(row.IP)
 
 		return parseErr == nil && slices.Contains(targets, addr) &&
-			slices.ContainsFunc(row.State, func(state string) bool { return slices.Contains(unsettledStates(), state) })
+			slices.ContainsFunc(row.State, func(state string) bool { return slices.Contains(asking, state) })
 	}), nil
 }
 
 // sendByte sends one byte to the discard port of addr. The kernel queues it while it asks by ARP who holds the
 // address, and drops it if nobody answers.
 func sendByte(ctx context.Context, addr netip.Addr) error {
-	conn, err := new(net.Dialer).DialContext(ctx, "udp4", netip.AddrPortFrom(addr, discardPort).String())
-	if err != nil {
-		return fmt.Errorf("open UDP: %w", err)
-	}
-
-	_, err = conn.Write([]byte{0})
-
-	err = errors.Join(err, conn.Close())
-	if err != nil {
-		return fmt.Errorf("send UDP: %w", err)
-	}
-
-	return nil
+	return sendUDP(ctx, netip.AddrPortFrom(addr, discardPort), []byte{0})
 }
 
 // hostWatch checks the hosts of lan.hosts: the addresses it asked by ARP before the ARP table was read are those
@@ -333,7 +320,7 @@ func (w *hostWatch) offline(
 
 	detail := host.Name() + " has not been seen"
 	if !last.IsZero() {
-		detail += " since " + localTime(last)
+		detail += " since " + uniform.LocalTime(last)
 	}
 
 	return []finding{{

@@ -1,10 +1,14 @@
 package filelock
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 )
+
+// ErrHeld tells that another process holds a lock that TryLock wanted.
+var ErrHeld = errors.New("held by another process")
 
 // Replace replaces path atomically with an owner-only file, so a reader never sees half of it.
 func Replace(path string, data []byte) error {

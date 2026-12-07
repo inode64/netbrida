@@ -10,6 +10,7 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/device/uniform"
 	"github.com/inode64/netbrida/internal/hostlookup"
 	"github.com/inode64/netbrida/internal/leases"
 )
@@ -147,7 +148,7 @@ func latestAddressKey(entry resolvedAddress, byIP bool) string {
 
 func printResolved(req *action.Request, report resolveReport) error {
 	if req.Args.Bool(paramJSON) {
-		return writeJSON(req, report)
+		return uniform.PrintJSON(req, report)
 	}
 
 	for _, source := range report.DHCP {

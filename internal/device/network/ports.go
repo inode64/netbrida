@@ -243,15 +243,12 @@ func (f *functions) describeDevices(found []finding, batch []observation) {
 		return
 	}
 
-	prefixes := make([]string, 0, len(found))
-
+	macs := make([]string, 0, len(found))
 	for _, item := range found {
-		if prefix, assigned := prefixOf(item.MAC); assigned {
-			prefixes = append(prefixes, prefix)
-		}
+		macs = append(macs, item.MAC)
 	}
 
-	names := vendors(f.vendorFiles, prefixes)
+	names := f.makers(macs)
 
 	for index := range found {
 		item := &found[index]

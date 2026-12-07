@@ -3,7 +3,6 @@ package network
 import (
 	"bytes"
 	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"net"
 	"net/netip"
@@ -51,12 +50,9 @@ func TestPoisonAuditReportsHostsThatAnswerForAnyName(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var report poisonReport
+	var report lanReport
 
-	err = json.Unmarshal([]byte(output), &report)
-	if err != nil {
-		t.Fatalf("%v\n%s", err, output)
-	}
+	decode(t, output, &report)
 
 	findings := make([]string, 0, len(report.Findings))
 	for _, item := range report.Findings {

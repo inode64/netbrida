@@ -174,13 +174,13 @@ type loopSwitch struct {
 
 // loopReport is the JSON object of loop-audit.
 type loopReport struct {
-	Notes    []string          `json:"notes"`
-	Ports    []loopPort        `json:"ports"`
-	Findings []reportedFinding `json:"findings"`
-	// Unanswered are the switches that did not answer: what they would tell is missing from Findings.
-	Unanswered []string `json:"unanswered,omitempty"`
-	Alerts     int      `json:"alerts"`
-	Warnings   int      `json:"warnings"`
+	loopPorts
+	lanReport
+}
+
+// loopPorts are the ports loop-audit read.
+type loopPorts struct {
+	Ports []loopPort `json:"ports"`
 }
 
 // loopPort is one bridge port with its rates a second; Rates is false when the counters were not read.
@@ -216,17 +216,19 @@ func (f *functions) loopAudit(ctx context.Context, req *action.Request) error {
 	}
 
 	notes := &noter{req: req, notes: []string{}}
-	report := loopReport{Notes: nil, Ports: []loopPort{}, Findings: nil, Unanswered: nil, Alerts: 0, Warnings: 0}
 	now := f.now()
 	all := []finding{}
+	ports := []loopPort{}
+
+	var unanswered []string
 
 	for index := range read {
 		if read[index].found.err != nil {
-			report.Unanswered = append(report.Unanswered, read[index].name)
+			unanswered = append(unanswered, read[index].name)
 		}
 
-		ports, found := read[index].check(&settings, notes, now)
-		report.Ports = append(report.Ports, ports...)
+		checked, found := read[index].check(&settings, notes, now)
+		ports = append(ports, checked...)
 		all = append(all, found...)
 	}
 
@@ -239,15 +241,9 @@ func (f *functions) loopAudit(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	report.Findings, report.Alerts, report.Warnings = settled(append(all, f.hostBridges(now)...))
-	report.Notes = notes.notes
+	report := &loopReport{Ports: ports, lanReport: settled(append(all, f.hostBridges(now)...), unanswered)}
 
-	err = printLoopReport(req, &report)
-	if err != nil {
-		return err
-	}
-
-	return lanFindings(req, report.Alerts, report.Warnings)
+	return report.finish(req, report, notes, func() error { return printPorts(req, report.Ports) }, true)
 }
 
 // readLoops reads every switch twice, interval apart. A switch that does not answer the first reading is
@@ -782,38 +778,24 @@ func (f *functions) hostBridges(now time.Time) []finding {
 	return found
 }
 
-func printLoopReport(req *action.Request, report *loopReport) error {
-	if req.Args.Bool(paramJSON) {
-		return writeJSON(req, report)
+// printPorts lists the ports with their rates, when asked.
+func printPorts(req *action.Request, ports []loopPort) error {
+	if !req.Args.Bool("ports") {
+		return nil
 	}
 
-	if req.Args.Bool("ports") {
-		rows := make([][]string, 0, 1+len(report.Ports))
-		rows = append(rows, []string{
-			"SWITCH", "PORT", headState, "STP", "BCAST IN/S", "BCAST OUT/S", "MCAST IN/S",
-			"MCAST OUT/S", "NEIGHBOR",
-		})
+	rows := make([][]string, 0, 1+len(ports))
+	rows = append(rows, []string{
+		"SWITCH", "PORT", headState, "STP", "BCAST IN/S", "BCAST OUT/S", "MCAST IN/S", "MCAST OUT/S", "NEIGHBOR",
+	})
 
-		for _, port := range report.Ports {
-			rows = append(rows, append([]string{port.Switch, port.Port, port.State, port.STP}, slices.Concat(
-				rateCells(port), []string{cmp.Or(port.Neighbor, noValue)},
-			)...))
-		}
-
-		err := uniform.PrintTable(req, rows)
-		if err != nil {
-			return err
-		}
+	for _, port := range ports {
+		rows = append(rows, append([]string{port.Switch, port.Port, port.State, port.STP}, slices.Concat(
+			rateCells(port), []string{cmp.Or(port.Neighbor, noValue)},
+		)...))
 	}
 
-	err := printFindings(req, report.Findings)
-	if err != nil {
-		return err
-	}
-
-	counted(req, report.Alerts, report.Warnings, path.Join(req.State(), stateFile))
-
-	return nil
+	return uniform.PrintTable(req, rows)
 }
 
 func rateCells(port loopPort) []string {

@@ -1,7 +1,6 @@
 package network
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -112,15 +111,9 @@ func TestRogueAuditReportsTheServersTheConfigurationDoesNotList(t *testing.T) {
 
 	var report rogueReport
 
-	err = json.Unmarshal([]byte(output), &report)
-	if err != nil {
-		t.Fatalf("%v\n%s", err, output)
-	}
+	decode(t, output, &report)
 
-	problems := make([]string, 0, len(report.Findings))
-	for _, item := range report.Findings {
-		problems = append(problems, item.Severity+" "+item.Problem)
-	}
+	problems := problemsOf(report.Findings)
 
 	want := []string{
 		"alert rogue-dhcp|198.51.100.1|" + testRogueMAC + "|eth0|",

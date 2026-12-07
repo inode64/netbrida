@@ -194,12 +194,11 @@ func TestLANServersAreAddressesOrPrefixes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	dhcp, dhcpErr := cfg.Global.LAN.AllowedDHCP()
-	dns, dnsErr := cfg.Global.LAN.AllowedDNS()
-
-	if dhcpErr != nil || dnsErr != nil || fmt.Sprint(dhcp.Prefixes) != "[192.0.2.2/32]" || !dhcp.Set ||
-		fmt.Sprint(dns.Prefixes) != "[192.0.2.2/31 198.51.100.53/32]" {
-		t.Fatalf("servers = %+v %v, %+v %v", dhcp, dhcpErr, dns, dnsErr)
+	lists, err := cfg.Global.LAN.Servers()
+	if err != nil || fmt.Sprint(lists.DHCP.Prefixes) != "[192.0.2.2/32]" || !lists.DHCP.Set ||
+		fmt.Sprint(lists.DNS.Prefixes) != "[192.0.2.2/31 198.51.100.53/32]" ||
+		fmt.Sprint(lists.Unset) != "[ipv6_routers dhcpv6_servers]" {
+		t.Fatalf("servers = %+v, %v", lists, err)
 	}
 
 	for _, text := range []string{
@@ -223,14 +222,14 @@ func TestIPv6ListsTakeMACAndIPv6Addresses(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	lan := &cfg.Global.LAN
-	routers, routersErr := lan.AllowedRouters()
-	servers, serversErr := lan.AllowedDHCPv6()
-	dhcp, dhcpErr := lan.AllowedDHCP()
+	lists, err := cfg.Global.LAN.Servers()
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	if routersErr != nil || serversErr != nil || dhcpErr != nil ||
-		fmt.Sprint(routers.MACs, routers.Prefixes) != "[00:00:5e:00:53:02] [fe80::1/128 2001:db8::/48]" {
-		t.Fatalf("lists = %+v %+v %+v, %v %v %v", routers, servers, dhcp, routersErr, serversErr, dhcpErr)
+	routers, servers, dhcp := &lists.Routers, &lists.DHCPv6, &lists.DHCP
+	if fmt.Sprint(routers.MACs, routers.Prefixes) != "[00:00:5e:00:53:02] [fe80::1/128 2001:db8::/48]" {
+		t.Fatalf("routers = %+v", routers)
 	}
 
 	// An empty list allows none; a list that is not set checks nothing.

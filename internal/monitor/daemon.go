@@ -5,6 +5,7 @@ package monitor
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -27,7 +28,7 @@ import (
 
 // Parameters the monitor sets itself, which the configuration may not give an audit: it reads the JSON
 // object, and keeps lists and failures to itself.
-func ownParams() []string { return []string{"json", "strict", "warnings", "stations", "ports"} }
+func ownParams() []string { return []string{paramJSON, paramStrict, "warnings", "stations", "ports"} }
 
 // Parameters of the audits the monitor reads in the configuration.
 const (
@@ -103,32 +104,22 @@ func Run(ctx context.Context, cfg *config.Config, catalog *action.Catalog, optio
 }
 
 func newDaemon(cfg *config.Config, catalog *action.Catalog, log *slog.Logger) *daemon {
+	return &daemon{
+		catalog: catalog, cfg: cfg, masker: cfg.Masker(), state: nil, log: log, now: time.Now, wait: sleep.For,
+		senders: channels, dir: stateDir(cfg), host: hostname(), stamp: config.StampOf(cfg.Path),
+	}
+}
+
+func stateDir(cfg *config.Config) string { return cmp.Or(cfg.Global.State, action.DefaultState) }
+
+// hostname names this host in the notices; one without a name still sends them.
+func hostname() string {
 	host, err := os.Hostname()
 	if err != nil {
-		host = "localhost"
+		return "localhost"
 	}
 
-	return &daemon{
-		catalog: catalog, cfg: cfg, masker: masker(cfg), state: nil, log: log, now: time.Now, wait: sleep.For,
-		senders: channels, dir: stateDir(cfg), host: host, stamp: config.StampOf(cfg.Path),
-	}
-}
-
-func stateDir(cfg *config.Config) string {
-	if cfg.Global.State != "" {
-		return cfg.Global.State
-	}
-
-	return action.DefaultState
-}
-
-func masker(cfg *config.Config) *secret.Masker {
-	hidden := secret.NewMasker(io.Discard)
-	for _, value := range cfg.Secrets() {
-		hidden.Add(value.Value, value.Label)
-	}
-
-	return hidden
+	return host
 }
 
 // serve takes the state directory for this monitor alone and runs the audits every period.
@@ -364,7 +355,7 @@ func (d *daemon) reload(current *plan) *plan {
 		return current
 	}
 
-	d.cfg, d.masker = cfg, masker(cfg)
+	d.cfg, d.masker = cfg, cfg.Masker()
 	d.log.Info("configuration reloaded", "path", path, "audits", next.names())
 
 	return next
@@ -405,7 +396,7 @@ func (d *daemon) cycle(ctx context.Context, current *plan) {
 // audit runs one audit and reads its JSON object.
 func (d *daemon) audit(ctx context.Context, item audit) (report, error) {
 	args := item.args.Clone()
-	args.Set("json", true)
+	args.Set(paramJSON, true)
 
 	var out bytes.Buffer
 
@@ -536,22 +527,18 @@ func SendTest(ctx context.Context, cfg *config.Config, out io.Writer) error {
 		return errNoChannel
 	}
 
-	host, err := os.Hostname()
-	if err != nil {
-		host = "localhost"
-	}
-
+	host := hostname()
 	message := &notify.Message{
 		Subject: "netbrida " + host + ": test message",
 		Body:    "This message tests the notifications of netbrida monitor on " + host + ".",
 	}
-	hidden := masker(cfg)
+	hidden := cfg.Masker()
 	failed := []string{}
 
 	for _, channel := range senders {
 		result := "sent"
 
-		err = channel.Send(ctx, message)
+		err := channel.Send(ctx, message)
 		if err != nil {
 			result = "failed: " + hidden.Mask(err.Error())
 

@@ -32,9 +32,6 @@ func Dir(path string) (func(), error) {
 	return func() { _ = dir.Close() }, nil //nolint:errcheck // Nothing was written through it.
 }
 
-// ErrHeld tells that another process holds a lock that TryLock wanted.
-var ErrHeld = errors.New("held by another process")
-
 // TryLock takes an exclusive lock on the file at path, created owner-only if missing, held until the
 // returned function runs or the process ends; another holder makes it fail at once with ErrHeld. The file
 // is never replaced, so a lock on it holds, and other files of its directory stay free for Dir.

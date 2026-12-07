@@ -51,14 +51,9 @@ type policy struct {
 	remind    time.Duration
 }
 
-// rank orders severities: alert above warning, and anything else below.
-func rank(severity string) int {
-	return slices.Index([]string{config.SeverityWarning, config.SeverityAlert}, severity) + 1
-}
-
 // notifies tells whether the policy notifies a severity.
 func (p *policy) notifies(severity string) bool {
-	return rank(severity) > 0 && rank(severity) >= rank(p.threshold)
+	return config.SeverityRank(severity) > 0 && config.SeverityRank(severity) >= config.SeverityRank(p.threshold)
 }
 
 // note adds an event to the history, and to the notices of every channel when it is to be notified.
@@ -164,13 +159,13 @@ func problems(found []finding) map[string]finding {
 	seen := map[string]finding{}
 
 	for _, item := range found {
-		if rank(item.Severity) == 0 || item.Problem == "" {
+		if config.SeverityRank(item.Severity) == 0 || item.Problem == "" {
 			continue
 		}
 
 		known, ok := seen[item.Problem]
-		if !ok || rank(item.Severity) > rank(known.Severity) ||
-			(rank(item.Severity) == rank(known.Severity) && item.At.After(known.At)) {
+		if !ok || config.SeverityRank(item.Severity) > config.SeverityRank(known.Severity) ||
+			(config.SeverityRank(item.Severity) == config.SeverityRank(known.Severity) && item.At.After(known.At)) {
 			seen[item.Problem] = item
 		}
 	}
@@ -206,7 +201,7 @@ func (s *state) see(audit string, item finding, now time.Time, rules *policy) {
 
 	switch {
 	// A severity that goes down and up again, as the spanning tree changing now and a while ago, was told.
-	case rules.notifies(item.Severity) && rank(item.Severity) > rank(open.NotifiedSeverity):
+	case rules.notifies(item.Severity) && config.SeverityRank(item.Severity) > config.SeverityRank(open.NotifiedSeverity):
 		open.Notified, open.NotifiedSeverity = now, item.Severity
 		s.note(open.event(eventEscalated, now), rules, true)
 	case rules.remind > 0 && open.NotifiedSeverity != "" && now.Sub(open.Notified) >= rules.remind:

@@ -147,12 +147,24 @@ func TestAdvertisementsTellTheRouterItsPrefixesAndDNS(t *testing.T) {
 	if found, isAdvertisement := parseAdvertisement(zero); !isAdvertisement || found.Prefixes != nil {
 		t.Errorf("zero-length option = %+v, %t", found, isAdvertisement)
 	}
+}
 
-	// The same router heard twice is listed once; another MAC address claiming its address is another.
+// The same router heard twice is listed once; another MAC address claiming its address is another.
+func TestHeardKeepsEachRouterOnce(t *testing.T) {
+	t.Parallel()
+
+	packet := advertisement(testRouter6, neighborHops, flagOther, prefixOption(testPrefix6, flagAutonomous))
 	heard := &Heard{Routers: nil, Servers: nil}
-	heard.add(packet, testRouterMAC, testXID6())
-	heard.add(packet, testRouterMAC, testXID6())
-	heard.add(packet, "00:00:5e:00:53:66", testXID6())
+	routerMAC, err := net.ParseMAC(testRouterMAC)
+	otherMAC, otherErr := net.ParseMAC("00:00:5e:00:53:66")
+
+	if err != nil || otherErr != nil {
+		t.Fatal(err, otherErr)
+	}
+
+	heard.add(packet, routerMAC, testXID6())
+	heard.add(packet, routerMAC, testXID6())
+	heard.add(packet, otherMAC, testXID6())
 
 	if len(heard.Routers) != 2 || heard.Routers[0].MAC != testRouterMAC || heard.Servers != nil {
 		t.Errorf("heard = %+v", heard)

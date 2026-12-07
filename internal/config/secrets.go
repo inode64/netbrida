@@ -1,5 +1,11 @@
 package config
 
+import (
+	"io"
+
+	"github.com/inode64/netbrida/internal/secret"
+)
+
 // Secret is a value of the configuration that output must hide, and the label shown in its place.
 type Secret struct {
 	Value, Label string
@@ -38,4 +44,16 @@ func (c *Config) Secrets() []Secret {
 	add(password, err, "<PASSWORD>")
 
 	return secrets
+}
+
+// Masker hides the secrets of the configuration, which arguments may carry: the output of a run hides only
+// the secrets the run read.
+func (c *Config) Masker() *secret.Masker {
+	masker := secret.NewMasker(io.Discard)
+
+	for _, value := range c.Secrets() {
+		masker.Add(value.Value, value.Label)
+	}
+
+	return masker
 }

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"net/netip"
 	"slices"
@@ -63,11 +64,13 @@ func (f *functions) rogueAuditSpec() *action.Spec {
 
 // rogueReport is the JSON object of rogue-audit.
 type rogueReport struct {
-	Notes    []string          `json:"notes"`
-	Servers  []server          `json:"servers"`
-	Findings []reportedFinding `json:"findings"`
-	Alerts   int               `json:"alerts"`
-	Warnings int               `json:"warnings"`
+	rogueServers
+	lanReport
+}
+
+// rogueServers are the servers rogue-audit heard.
+type rogueServers struct {
+	Servers []server `json:"servers"`
 }
 
 // server is a DHCP or DNS server rogue-audit heard.
@@ -93,9 +96,6 @@ type heardIPv6 struct {
 	iface string
 }
 
-// allowedServers are the servers the configuration allows.
-type allowedServers struct{ dhcp, dns, routers, dhcpv6 config.Allowed }
-
 func (f *functions) rogueAudit(ctx context.Context, req *action.Request) error {
 	scope, err := f.scope(req)
 	if err != nil {
@@ -107,46 +107,24 @@ func (f *functions) rogueAudit(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	lists, err := allowed(&req.Config.Global.LAN)
+	lists, err := req.Config.Global.LAN.Servers()
 	if err != nil {
 		return err
 	}
 
 	notes := &noter{req: req, notes: []string{}}
 
-	offers, ipv6, err := f.offers(ctx, scope, wait, notes)
+	heard, err := f.offers(ctx, scope, wait, notes)
 	if err != nil {
 		return err
 	}
 
-	report, err := f.servers(ctx, scope, lists, &heardAnswers{offers: offers, ipv6: ipv6}, notes)
+	report, err := f.servers(ctx, scope, lists, heard, notes)
 	if err != nil {
 		return err
 	}
 
-	report.Notes = notes.notes
-
-	err = printRogueReport(req, report)
-	if err != nil {
-		return err
-	}
-
-	return lanFindings(req, report.Alerts, report.Warnings)
-}
-
-// allowed reads the lists of the servers the configuration allows, which it already validated.
-func allowed(lan *config.LAN) (*allowedServers, error) {
-	dhcp, dhcpErr := lan.AllowedDHCP()
-	dns, dnsErr := lan.AllowedDNS()
-	routers, routersErr := lan.AllowedRouters()
-	dhcpv6, dhcpv6Err := lan.AllowedDHCPv6()
-
-	err := errors.Join(dhcpErr, dnsErr, routersErr, dhcpv6Err)
-	if err != nil {
-		return nil, err
-	}
-
-	return &allowedServers{dhcp: dhcp, dns: dns, routers: routers, dhcpv6: dhcpv6}, nil
+	return report.finish(req, report, notes, func() error { return printServers(req, report.Servers) }, false)
 }
 
 // status tells whether list allows the server of address addr and MAC address mac.
@@ -165,7 +143,7 @@ func status(list *config.Allowed, addr netip.Addr, mac string) string {
 // once, and returns what each heard. An interface without an IPv6 link-local address is asked for DHCP only.
 func (f *functions) offers(
 	ctx context.Context, scope *lanScope, wait time.Duration, notes *noter,
-) ([]heardOffer, []heardIPv6, error) {
+) (*heardAnswers, error) {
 	names := slices.Sorted(maps.Keys(scope.interfaces))
 	heard := make([][]dhcpprobe.Offer, len(names))
 	heard6 := make([]*dhcpprobe.Heard, len(names))
@@ -180,10 +158,7 @@ func (f *functions) offers(
 
 	group.Wait()
 
-	var (
-		offers []heardOffer
-		ipv6   []heardIPv6
-	)
+	answers := &heardAnswers{offers: nil, ipv6: nil}
 
 	for index, name := range names {
 		if errors.Is(failures6[index], dhcpprobe.ErrNoIPv6) {
@@ -191,20 +166,20 @@ func (f *functions) offers(
 
 			failures6[index] = nil
 		} else if failures6[index] == nil {
-			ipv6 = append(ipv6, heardIPv6{heard: heard6[index], iface: name})
+			answers.ipv6 = append(answers.ipv6, heardIPv6{heard: heard6[index], iface: name})
 		}
 
 		for _, offer := range heard[index] {
-			offers = append(offers, heardOffer{offer: offer, iface: name})
+			answers.offers = append(answers.offers, heardOffer{offer: offer, iface: name})
 		}
 	}
 
 	err := errors.Join(slices.Concat(failures, failures6)...)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
-	return offers, ipv6, nil
+	return answers, nil
 }
 
 // heardAnswers is what the interfaces heard.
@@ -215,7 +190,7 @@ type heardAnswers struct {
 
 // servers asks the networks audited for DNS and sorts the servers heard into those allowed and the others.
 func (f *functions) servers(
-	ctx context.Context, scope *lanScope, lists *allowedServers, heard *heardAnswers, notes *noter,
+	ctx context.Context, scope *lanScope, lists *config.ServerLists, heard *heardAnswers, notes *noter,
 ) (*rogueReport, error) {
 	targets := dnsTargets(scope, notes)
 
@@ -225,43 +200,29 @@ func (f *functions) servers(
 	}
 
 	// The ARP table now holds the MAC address of each address that answered on the networks of this host.
-	entries, err := neighbours(f.arp)
+	held, err := heldBy(f.arp)
 	if err != nil {
 		return nil, err
 	}
 
 	now := f.now()
-	dhcpServers, dhcpFound := dhcpFindings(&lists.dhcp, heard.offers, now)
-	dnsServers, dnsFound := dnsFindings(&lists.dns, heard.offers, answers, entries, now)
-	routers, routersFound := routerFindings(&lists.routers, heard.ipv6, now)
-	dhcpv6, dhcpv6Found := dhcpv6Findings(&lists.dhcpv6, heard.ipv6, now)
+	dhcpServers, dhcpFound := dhcpFindings(&lists.DHCP, heard.offers, now)
+	dnsServers, dnsFound := dnsFindings(&lists.DNS, heard.offers, answers, held, now)
+	routers, routersFound := routerFindings(&lists.Routers, heard.ipv6, now)
+	dhcpv6, dhcpv6Found := dhcpv6Findings(&lists.DHCPv6, heard.ipv6, now)
 
 	notes.notef("%s: %d DHCP offers, %d addresses asked for DNS, %d answered", scope.names(), len(heard.offers),
 		len(targets), len(answers))
 	notes.notef("%s: %d IPv6 router advertisements, %d DHCPv6 answers", scope.names(), len(routers), len(dhcpv6))
 
-	for _, list := range []struct {
-		name string
-		set  bool
-	}{
-		{"dhcp_servers", lists.dhcp.Set},
-		{"dns_servers", lists.dns.Set},
-		{"ipv6_routers", lists.routers.Set},
-		{"dhcpv6_servers", lists.dhcpv6.Set},
-	} {
-		if !list.set {
-			notes.notef("global.lan.%s is not set: those heard are listed, not checked", list.name)
-		}
+	for _, name := range lists.Unset {
+		notes.notef("global.lan.%s is not set: those heard are listed, not checked", name)
 	}
 
-	report := &rogueReport{
-		Notes: nil, Servers: slices.Concat(dhcpServers, dnsServers, routers, dhcpv6), Findings: nil, Alerts: 0,
-		Warnings: 0,
-	}
-	report.Findings, report.Alerts, report.Warnings = settled(slices.Concat(dhcpFound, dnsFound, routersFound,
-		dhcpv6Found))
-
-	return report, nil
+	return &rogueReport{
+		Servers:   slices.Concat(dhcpServers, dnsServers, routers, dhcpv6),
+		lanReport: settled(slices.Concat(dhcpFound, dnsFound, routersFound, dhcpv6Found), nil),
+	}, nil
 }
 
 // dnsTargets are the addresses of the networks audited: not of those larger than /22, which a note names, and
@@ -307,10 +268,7 @@ func dhcpFindings(list *config.Allowed, offers []heardOffer, now time.Time) ([]s
 		servers = append(servers, item)
 
 		if item.Status == statusRogue {
-			found = append(found, finding{
-				At: now, Severity: severityAlert, Kind: kindRogueDHCP, IP: item.IP, MAC: item.MAC, Previous: "",
-				Interface: item.Interface, Where: "", Detail: "not in lan.dhcp_servers: " + item.Detail,
-			})
+			found = append(found, rogueFinding(kindRogueDHCP, &item, now, "not in lan.dhcp_servers: ", true))
 		}
 	}
 
@@ -322,11 +280,11 @@ func describeOffer(offer *dhcpprobe.Offer) string {
 	parts := []string{"offers " + offer.Offered.String()}
 
 	if len(offer.Routers) > 0 {
-		parts = append(parts, "router "+joinAddrs(offer.Routers))
+		parts = append(parts, "router "+joined(offer.Routers))
 	}
 
 	if len(offer.DNS) > 0 {
-		parts = append(parts, "DNS "+joinAddrs(offer.DNS))
+		parts = append(parts, "DNS "+joined(offer.DNS))
 	}
 
 	if offer.Source != offer.Server {
@@ -336,10 +294,11 @@ func describeOffer(offer *dhcpprobe.Offer) string {
 	return strings.Join(parts, "; ")
 }
 
-func joinAddrs(list []netip.Addr) string {
+// joined lists addresses or prefixes, separated by commas.
+func joined[T fmt.Stringer](list []T) string {
 	texts := make([]string, 0, len(list))
-	for _, addr := range list {
-		texts = append(texts, addr.String())
+	for _, item := range list {
+		texts = append(texts, item.String())
 	}
 
 	return strings.Join(texts, ", ")
@@ -348,7 +307,8 @@ func joinAddrs(list []netip.Addr) string {
 // dnsFindings lists the DNS servers that answered or that an offer announces, and reports those list does not
 // allow: as an alert when it answers or clients are told to use it, as a warning when it only refuses.
 func dnsFindings(
-	list *config.Allowed, offers []heardOffer, answers map[netip.Addr]int, entries []neighbour, now time.Time,
+	list *config.Allowed, offers []heardOffer, answers map[netip.Addr]int, held map[netip.Addr]neighbour,
+	now time.Time,
 ) ([]server, []finding) {
 	announced := map[netip.Addr][]string{}
 
@@ -357,11 +317,6 @@ func dnsFindings(
 			announced[addr] = append(announced[addr], "announced by DHCP server "+heard.offer.Server.String()+
 				" on "+heard.iface)
 		}
-	}
-
-	held := map[netip.Addr]neighbour{}
-	for _, entry := range entries {
-		held[entry.ip] = entry
 	}
 
 	addrs := slices.Concat(slices.Collect(maps.Keys(answers)), slices.Collect(maps.Keys(announced)))
@@ -381,19 +336,11 @@ func dnsFindings(
 		}
 		servers = append(servers, item)
 
-		if item.Status != statusRogue {
-			continue
+		// A server that only refuses gives clients nothing, unless an offer tells them to use it.
+		if item.Status == statusRogue {
+			found = append(found, rogueFinding(kindRogueDNS, &item, now, "not in lan.dns_servers: ",
+				code != dnsRefused || len(told) > 0))
 		}
-
-		severity := severityAlert
-		if code == dnsRefused && len(told) == 0 {
-			severity = severityWarning
-		}
-
-		found = append(found, finding{
-			At: now, Severity: severity, Kind: kindRogueDNS, IP: item.IP, MAC: item.MAC, Previous: "",
-			Interface: item.Interface, Where: "", Detail: "not in lan.dns_servers: " + item.Detail,
-		})
 	}
 
 	return servers, found
@@ -472,16 +419,11 @@ func describeRouter(router *dhcpprobe.Router) string {
 	}
 
 	if len(router.Prefixes) > 0 {
-		texts := make([]string, 0, len(router.Prefixes))
-		for _, prefix := range router.Prefixes {
-			texts = append(texts, prefix.String())
-		}
-
-		parts = append(parts, "prefix "+strings.Join(texts, ", "))
+		parts = append(parts, "prefix "+joined(router.Prefixes))
 	}
 
 	if len(router.DNS) > 0 {
-		parts = append(parts, "DNS "+joinAddrs(router.DNS))
+		parts = append(parts, "DNS "+joined(router.DNS))
 	}
 
 	switch {
@@ -496,10 +438,10 @@ func describeRouter(router *dhcpprobe.Router) string {
 
 // describeAdvertise tells what a DHCPv6 server offers.
 func describeAdvertise(answer *dhcpprobe.Advertise) string {
-	parts := []string{"offers " + cmp.Or(joinAddrs(answer.Offered), "no address")}
+	parts := []string{"offers " + cmp.Or(joined(answer.Offered), "no address")}
 
 	if len(answer.DNS) > 0 {
-		parts = append(parts, "DNS "+joinAddrs(answer.DNS))
+		parts = append(parts, "DNS "+joined(answer.DNS))
 	}
 
 	return strings.Join(parts, "; ")
@@ -517,36 +459,22 @@ func answer(answered bool, code int) []string {
 	}
 }
 
-func printRogueReport(req *action.Request, report *rogueReport) error {
-	if req.Args.Bool(paramJSON) {
-		return writeJSON(req, report)
-	}
-
-	if len(report.Servers) == 0 {
+func printServers(req *action.Request, servers []server) error {
+	if len(servers) == 0 {
 		req.Printf("no DHCP or DNS server answered")
-	} else {
-		rows := make([][]string, 0, 1+len(report.Servers))
-		rows = append(rows, []string{"SERVICE", "IP", headMAC, headInterface, "STATUS", "DETAIL"})
 
-		for _, item := range report.Servers {
-			rows = append(rows, []string{
-				item.Service, item.IP, cmp.Or(item.MAC, noValue), cmp.Or(item.Interface, noValue), item.Status,
-				cmp.Or(item.Detail, noValue),
-			})
-		}
-
-		err := uniform.PrintTable(req, rows)
-		if err != nil {
-			return err
-		}
+		return nil
 	}
 
-	err := printFindings(req, report.Findings)
-	if err != nil {
-		return err
+	rows := make([][]string, 0, 1+len(servers))
+	rows = append(rows, []string{"SERVICE", "IP", headMAC, headInterface, "STATUS", "DETAIL"})
+
+	for _, item := range servers {
+		rows = append(rows, []string{
+			item.Service, item.IP, cmp.Or(item.MAC, noValue), cmp.Or(item.Interface, noValue), item.Status,
+			cmp.Or(item.Detail, noValue),
+		})
 	}
 
-	req.Printf("%d alerts, %d warnings", report.Alerts, report.Warnings)
-
-	return nil
+	return uniform.PrintTable(req, rows)
 }

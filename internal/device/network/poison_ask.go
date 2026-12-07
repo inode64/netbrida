@@ -214,19 +214,12 @@ func closeAll(conns []net.PacketConn) error {
 
 // send asks from each source names of its own, one by protocol, so that a reply tells what it answers.
 func (a *nameAsker) send(senders []net.PacketConn, sources []nameSource) ([]askedName, error) {
-	var random [2]byte
-
-	_, err := rand.Read(random[:])
-	if err != nil {
-		return nil, fmt.Errorf("query identifier: %w", err)
-	}
-
-	queryID := binary.BigEndian.Uint16(random[:])
+	identifier := queryID()
 	asked := make([]askedName, 0, len(sources))
 
 	for index, source := range sources {
-		for _, query := range a.queries(source, queryID) {
-			_, err = senders[index].WriteTo(query.message, net.UDPAddrFromAddrPort(query.to))
+		for _, query := range a.queries(source, identifier) {
+			_, err := senders[index].WriteTo(query.message, net.UDPAddrFromAddrPort(query.to))
 			if err != nil {
 				return nil, fmt.Errorf("%s: send %s query: %w", source.iface, query.asked.protocol, err)
 			}

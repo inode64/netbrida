@@ -1,12 +1,8 @@
 package monitor
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -141,37 +137,16 @@ func newState() *state {
 // rather than being replaced, as it may belong to a newer netbrida; strict refuses fields it does not know,
 // which a reader that only shows the history may skip.
 func loadState(path string, strict bool) (*state, error) {
-	file, err := os.Open(path) //nolint:gosec // The state directory the configuration names.
-	if errors.Is(err, fs.ErrNotExist) {
-		return newState(), nil
-	}
-
-	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", path, err)
-	}
-
-	defer file.Close() //nolint:errcheck // Read only.
-
-	data, err := io.ReadAll(io.LimitReader(file, stateMaxSize+1))
-	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", path, err)
-	}
-
-	if len(data) > stateMaxSize {
-		return nil, fmt.Errorf("%w: %s is larger than %d bytes", errState, path, stateMaxSize)
-	}
-
 	loaded := newState()
-	decoder := json.NewDecoder(bytes.NewReader(data))
 
-	if strict {
-		decoder.DisallowUnknownFields()
+	found, err := filelock.ReadJSON(path, stateMaxSize, loaded, strict)
+	if errors.Is(err, filelock.ErrNotJSON) || found && err == nil && loaded.Version != stateVersion {
+		return nil, fmt.Errorf("%w: %s is not a monitor state of version %d, at most %d bytes; move it away to "+
+			"start anew", errState, path, stateVersion, stateMaxSize)
 	}
 
-	err = decoder.Decode(loaded)
-	if err != nil || loaded.Version != stateVersion {
-		return nil, fmt.Errorf("%w: %s is not a monitor state of version %d; move it away to start anew",
-			errState, path, stateVersion)
+	if err != nil {
+		return nil, err
 	}
 
 	return loaded, nil
@@ -186,12 +161,7 @@ func (s *state) save(dir string, now time.Time) error {
 
 	s.Updated = now
 
-	data, err := json.MarshalIndent(s, "", "  ")
-	if err != nil {
-		return fmt.Errorf("encode monitor state: %w", err)
-	}
-
-	err = filelock.Replace(filepath.Join(dir, stateFile), append(data, '\n'))
+	err = filelock.WriteJSON(filepath.Join(dir, stateFile), s)
 	if err != nil {
 		return fmt.Errorf("write monitor state: %w", err)
 	}

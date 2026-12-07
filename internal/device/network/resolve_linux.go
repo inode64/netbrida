@@ -139,11 +139,9 @@ func parseLinuxAddresses(data []byte, command string) ([]resolvedAddress, error)
 }
 
 func parseLinuxNeighbors(data []byte) ([]resolvedAddress, error) {
-	var rows []linuxNeighborRow
-
-	err := json.Unmarshal(data, &rows)
+	rows, err := decodeNeighbors(data)
 	if err != nil {
-		return nil, fmt.Errorf("decode neighbors: %w", err)
+		return nil, err
 	}
 
 	entries := make([]resolvedAddress, 0, len(rows))
@@ -159,6 +157,18 @@ func parseLinuxNeighbors(data []byte) ([]resolvedAddress, error) {
 	}
 
 	return entries, nil
+}
+
+// decodeNeighbors reads the JSON of ip -j neigh show.
+func decodeNeighbors(data []byte) ([]linuxNeighborRow, error) {
+	var rows []linuxNeighborRow
+
+	err := json.Unmarshal(data, &rows)
+	if err != nil {
+		return nil, fmt.Errorf("decode neighbors: %w", err)
+	}
+
+	return rows, nil
 }
 
 func linuxAssociation(ip, mac, iface, source, status string) resolvedAddress {

@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"maps"
-	"net"
 	"slices"
 	"strings"
 	"time"
@@ -73,12 +72,12 @@ func rootFindings(read []loopSwitch, lan *config.LAN, notes *noter, now time.Tim
 		notes.notef("spanning tree root %s, priority %d: %s", root.mac, root.priority, strings.Join(roots[root], ", "))
 	}
 
-	expected, known := expectedRoot(read, lan.STPRoot)
-
-	switch {
-	case lan.STPRoot == "":
+	if lan.STPRoot == "" {
 		return nil
-	case !known:
+	}
+
+	expected, known := expectedRoot(read, lan.STPRoot)
+	if !known {
 		notes.notef("global.lan.stp_root %s was not read: the root of the spanning tree is not checked", lan.STPRoot)
 
 		return nil
@@ -108,10 +107,5 @@ func expectedRoot(read []loopSwitch, root string) (string, bool) {
 		return macValue(read[at].second.values[baseBridgeAddress])
 	}
 
-	hardware, err := net.ParseMAC(root)
-	if err != nil || len(hardware) != macOctets {
-		return "", false
-	}
-
-	return hardware.String(), true
+	return config.EthernetMAC(root)
 }

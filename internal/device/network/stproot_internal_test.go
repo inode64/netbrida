@@ -1,7 +1,6 @@
 package network
 
 import (
-	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -48,10 +47,7 @@ func (a *audit) loopReport() loopReport {
 
 	var report loopReport
 
-	err = json.Unmarshal([]byte(output), &report)
-	if err != nil {
-		a.t.Fatalf("%v\n%s", err, output)
-	}
+	decode(a.t, output, &report)
 
 	return report
 }

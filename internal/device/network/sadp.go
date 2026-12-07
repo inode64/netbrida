@@ -178,31 +178,16 @@ func interfaces(addresses []string) ([]localInterface, error) {
 // pick returns the address of iface to ask from: one of wanted, or with none wanted its first IPv4
 // address when it is not a loopback.
 func pick(iface *net.Interface, wanted []string) (string, bool) {
-	for _, address := range ipv4Addresses(iface) {
-		if slices.Contains(wanted, address) || (len(wanted) == 0 && iface.Flags&net.FlagLoopback == 0) {
+	addrs, _ := ipv4Networks(iface)
+
+	for _, addr := range addrs {
+		if address := addr.String(); slices.Contains(wanted, address) ||
+			(len(wanted) == 0 && iface.Flags&net.FlagLoopback == 0) {
 			return address, true
 		}
 	}
 
 	return "", false
-}
-
-func ipv4Addresses(iface *net.Interface) []string {
-	addresses, err := iface.Addrs()
-	if err != nil {
-		return nil
-	}
-
-	var list []string
-
-	for _, address := range addresses {
-		network, isIP := address.(*net.IPNet)
-		if isIP && network.IP.To4() != nil {
-			list = append(list, network.IP.String())
-		}
-	}
-
-	return list
 }
 
 // discover sends the inquiry through one interface and collects the answers until wait passes. The socket

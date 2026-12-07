@@ -5,19 +5,21 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/device/uniform"
 )
 
 // Severities of the findings of the LAN audits: an alert counts for strict, a warning only with warnings too,
 // and info never.
 const (
-	severityAlert   = "alert"
-	severityWarning = "warning"
+	severityAlert   = config.SeverityAlert
+	severityWarning = config.SeverityWarning
 	severityInfo    = "info"
 )
 
@@ -64,9 +66,20 @@ type reportedFinding struct {
 	Problem string `json:"problem"`
 }
 
+// lanReport starts the JSON object of every LAN audit: its notes, its findings, alerts first, the switches
+// that did not answer and how many alerts and warnings it found.
+type lanReport struct {
+	Notes    []string          `json:"notes"`
+	Findings []reportedFinding `json:"findings"`
+	// Unanswered are the switches that did not answer: what they would tell is missing from Findings.
+	Unanswered []string `json:"unanswered,omitempty"`
+	Alerts     int      `json:"alerts"`
+	Warnings   int      `json:"warnings"`
+}
+
 // settled sorts what a run found, alerts first, names the problem of each finding and counts the alerts and
 // the warnings.
-func settled(found []finding) ([]reportedFinding, int, int) {
+func settled(found []finding, unanswered []string) lanReport {
 	sortFindings(found)
 	alerts, warnings := tally(found)
 	reported := make([]reportedFinding, 0, len(found))
@@ -75,7 +88,44 @@ func settled(found []finding) ([]reportedFinding, int, int) {
 		reported = append(reported, reportedFinding{finding: item, Problem: problem(&item)})
 	}
 
-	return reported, alerts, warnings
+	return lanReport{Notes: nil, Findings: reported, Unanswered: unanswered, Alerts: alerts, Warnings: warnings}
+}
+
+// finish writes whole, the report of an audit that starts with r, with the notes of the run: as JSON, or the
+// tables of the audit, the findings and the totals, which name the state file when kept tells the audit keeps
+// one. A strict run that found problems then fails.
+func (r *lanReport) finish(req *action.Request, whole any, notes *noter, tables func() error, kept bool) error {
+	r.Notes = notes.notes
+
+	if req.Args.Bool(paramJSON) {
+		err := uniform.PrintJSON(req, whole)
+		if err != nil {
+			return err
+		}
+
+		return lanFindings(req, r.Alerts, r.Warnings)
+	}
+
+	var err error
+	if tables != nil {
+		err = tables()
+	}
+
+	if err == nil {
+		err = printFindings(req, r.Findings)
+	}
+
+	if err != nil {
+		return err
+	}
+
+	if kept {
+		req.Printf("%d alerts, %d warnings; state %s", r.Alerts, r.Warnings, filepath.Join(req.State(), stateFile))
+	} else {
+		req.Printf("%d alerts, %d warnings", r.Alerts, r.Warnings)
+	}
+
+	return lanFindings(req, r.Alerts, r.Warnings)
 }
 
 // problem names what a finding tells so that the same problem has the same name from run to run, which lets
@@ -336,14 +386,10 @@ func duration(req *action.Request, name string, fallback, low, high time.Duratio
 	return value, nil
 }
 
-// severityRank orders findings with the alerts first.
-func severityRank(severity string) int {
-	return slices.Index([]string{severityAlert, severityWarning, severityInfo}, severity)
-}
-
+// sortFindings orders findings with the alerts first, then by when.
 func sortFindings(found []finding) {
 	slices.SortStableFunc(found, func(left, right finding) int {
-		return cmp.Or(severityRank(left.Severity)-severityRank(right.Severity), left.At.Compare(right.At),
+		return cmp.Or(config.SeverityRank(right.Severity)-config.SeverityRank(left.Severity), left.At.Compare(right.At),
 			strings.Compare(left.Kind, right.Kind), addrOrder(left.IP, right.IP), strings.Compare(left.MAC, right.MAC),
 			strings.Compare(left.Where, right.Where))
 	})
@@ -405,20 +451,9 @@ func printFindings(req *action.Request, found []reportedFinding) error {
 		rows = append(rows, []string{
 			item.Severity, item.Kind, cmp.Or(item.IP, noValue), cmp.Or(item.MAC, noValue),
 			cmp.Or(item.Previous, noValue), cmp.Or(item.Interface, noValue), cmp.Or(item.Where, noValue),
-			localTime(item.At), cmp.Or(item.Detail, noValue),
+			uniform.LocalTime(item.At), cmp.Or(item.Detail, noValue),
 		})
 	}
 
 	return uniform.PrintTable(req, rows)
-}
-
-// localTime writes a time as people read it here.
-func localTime(at time.Time) string {
-	//nolint:gosmopolitan // Operators read the times of the audits in the zone of this host.
-	return at.In(time.Local).Format(time.DateTime)
-}
-
-// counted writes the closing line of a LAN audit.
-func counted(req *action.Request, alerts, warnings int, where string) {
-	req.Printf("%d alerts, %d warnings; state %s", alerts, warnings, where)
 }

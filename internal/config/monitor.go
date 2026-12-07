@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"fmt"
 	"net"
 	"net/mail"
@@ -17,6 +18,12 @@ const (
 	SecurityTLS      = "tls"
 	SecurityNone     = "none"
 )
+
+// SeverityRank orders the severities of findings: alert above warning, and anything else, such as info, below
+// both at 0.
+func SeverityRank(severity string) int {
+	return slices.Index([]string{SeverityWarning, SeverityAlert}, severity) + 1
+}
 
 // Defaults and bounds of the monitor.
 const (
@@ -65,31 +72,13 @@ type Email struct {
 }
 
 // Period is how often the audits run.
-func (m *Monitor) Period() time.Duration {
-	if m.Every == 0 {
-		return defaultEvery
-	}
-
-	return m.Every
-}
+func (m *Monitor) Period() time.Duration { return cmp.Or(m.Every, defaultEvery) }
 
 // Kept is how long the history keeps an event.
-func (m *Monitor) Kept() time.Duration {
-	if m.Retention == 0 {
-		return defaultRetention
-	}
-
-	return m.Retention
-}
+func (m *Monitor) Kept() time.Duration { return cmp.Or(m.Retention, defaultRetention) }
 
 // Threshold is the lowest severity notified.
-func (m *Monitor) Threshold() string {
-	if m.Severity == "" {
-		return SeverityAlert
-	}
-
-	return m.Severity
-}
+func (m *Monitor) Threshold() string { return cmp.Or(m.Severity, SeverityAlert) }
 
 // SlackWebhook reads the webhook URL, empty when Slack is not configured.
 func (m *Monitor) SlackWebhook() (string, error) {

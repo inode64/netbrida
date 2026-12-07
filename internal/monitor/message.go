@@ -3,9 +3,9 @@ package monitor
 import (
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/device/uniform"
 	"github.com/inode64/netbrida/internal/notify"
 )
 
@@ -120,10 +120,14 @@ func describe(item *event) string {
 	}
 
 	if item.Type == eventResolved {
-		return line + " (open since " + localTime(item.Opened) + ", last seen " + localTime(item.Finding.At) + ")"
+		return line + " (open since " + uniform.LocalTime(
+			item.Opened,
+		) + ", last seen " + uniform.LocalTime(
+			item.Finding.At,
+		) + ")"
 	}
 
-	return line + " (since " + localTime(item.Opened) + ")"
+	return line + " (since " + uniform.LocalTime(item.Opened) + ")"
 }
 
 // what names what a finding is about: its address, MAC addresses, interface and switch port.
@@ -145,10 +149,4 @@ func plural(count int, word string) string {
 	}
 
 	return strconv.Itoa(count) + " " + word + "s"
-}
-
-// localTime writes a time as people read it on this host.
-func localTime(at time.Time) string {
-	//nolint:gosmopolitan // Operators read the times in the zone of this host.
-	return at.In(time.Local).Format(time.DateTime)
 }

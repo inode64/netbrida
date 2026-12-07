@@ -555,21 +555,18 @@ func sightingRows(query string, switchIndex int, name string, found *bridge) []r
 // describeRows adds what tells what is connected without asking interfaces: the maker of each address and
 // the state, speed and description of each port.
 func (f *functions) describeRows(ctx context.Context, rows []row, switches []member, options *snmpclient.Options) {
-	var prefixes []string
-
+	macs := make([]string, 0, len(rows))
 	asked := map[int][]int{}
 
 	for _, line := range rows {
-		if prefix, assigned := prefixOf(line.mac); assigned && !slices.Contains(prefixes, prefix) {
-			prefixes = append(prefixes, prefix)
-		}
+		macs = append(macs, line.mac)
 
 		if line.ifIndex > 0 && !slices.Contains(asked[line.switchIndex], line.ifIndex) {
 			asked[line.switchIndex] = append(asked[line.switchIndex], line.ifIndex)
 		}
 	}
 
-	names := vendors(f.vendorFiles, prefixes)
+	names := f.makers(macs)
 	contexts := map[[2]int][3]string{}
 
 	for switchIndex, indexes := range asked {
