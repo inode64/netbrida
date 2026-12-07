@@ -121,6 +121,43 @@ func TestSanitizeRefusesPrivateDataInHexadecimalValues(t *testing.T) {
 	}
 }
 
+func TestSanitizeNormalizesInputOIDsBeforeApplyingRules(t *testing.T) {
+	t.Parallel()
+
+	for _, keep := range []string{"", `"keep": [".1.3.6.1.2.1"],`} {
+		parsed, err := parseRules([]byte(`{` + keep + `
+			"drop": [".1.3.6.1.2.1.4.22"],
+			"set": {".1.3.6.1.2.1.1.5.0": "switch"}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		text, count, err := sanitize([]string{
+			".1.3.6.1.2.1.1.5.0|4|private-name",
+			".1.3.6.1.2.1.4.22.1.2.1.192.0.2.10|4x|001a2b000001",
+		}, parsed)
+		if err != nil || count != 1 || text != "1.3.6.1.2.1.1.5.0|4|switch\n" {
+			t.Fatalf("rules with %q kept %d lines, %v:\n%s", keep, count, err, text)
+		}
+	}
+}
+
+func TestSanitizeRejectsInvalidInputOIDs(t *testing.T) {
+	t.Parallel()
+
+	parsed, err := parseRules([]byte(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, oid := range []string{"..1.3.6", "sysName.0", "1.3..6"} {
+		text, count, err := sanitize([]string{oid + "|4|private-name"}, parsed)
+		if !errors.Is(err, action.ErrArguments) || text != "" || count != 0 {
+			t.Errorf("invalid OID %q produced %q, %d, %v", oid, text, count, err)
+		}
+	}
+}
+
 func TestSanitizeAppliesRulesAndRefusesPrivateData(t *testing.T) {
 	t.Parallel()
 

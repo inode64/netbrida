@@ -125,7 +125,14 @@ func sanitize(lines []string, rules *rules) (string, int, error) {
 			return "", 0, fmt.Errorf("%w: line %d is not OID|type|value", action.ErrArguments, number+1)
 		}
 
-		oid, tag, value := fields[0], fields[1], fields[2]
+		oid, err := checkOID(fields[0])
+		if err != nil {
+			return "", 0, fmt.Errorf("line %d: %w", number+1, err)
+		}
+
+		oid = strings.TrimPrefix(oid, ".")
+		tag, value := fields[1], fields[2]
+
 		if (len(rules.Keep) > 0 && !under(oid, rules.Keep)) || under(oid, rules.Drop) {
 			continue
 		}
