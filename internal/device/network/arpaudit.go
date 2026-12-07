@@ -86,7 +86,7 @@ func (f *functions) arpAudit(ctx context.Context, req *action.Request) error {
 		baseline := state.Updated.IsZero()
 		fresh := state.merge(batch, scope, now)
 
-		report.Findings = slices.Concat(onlyInfo(fresh), state.recentEvents(now, scope.recent),
+		report.Findings = slices.Concat(onlyInfo(fresh), state.recentEvents(now, scope),
 			view.findings(batch, scope, now))
 		report.Stations = f.stations(state, batch)
 

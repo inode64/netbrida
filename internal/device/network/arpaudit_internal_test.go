@@ -327,6 +327,49 @@ func TestArpAuditWithoutSwitchesReadsThisHostOnly(t *testing.T) {
 	}
 }
 
+func TestArpAuditFiltersStoredEventsByInterface(t *testing.T) {
+	t.Parallel()
+
+	const otherInterface = "eth1"
+
+	audit := newAudit(t, "global:\n  user: admin\n")
+	audit.extra = []ownInterface{{
+		name: otherInterface, mac: testOtherMAC, addrs: []netip.Addr{netip.MustParseAddr("192.0.2.2")},
+	}}
+	audit.table("192.0.2.50 00:00:5e:00:53:01 eth1")
+
+	args := map[string]any{paramInterface: []string{otherInterface}, paramStrict: true}
+
+	_, err := audit.run(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	audit.clock = audit.clock.Add(time.Minute)
+	audit.table("192.0.2.50 00:00:5e:00:53:09 eth1")
+
+	_, err = audit.run(args)
+	if !errors.Is(err, action.ErrFindings) {
+		t.Fatalf("changed address on eth1 = %v; want ErrFindings", err)
+	}
+
+	audit.table()
+
+	args[paramInterface] = []string{testInterface}
+
+	output, err := audit.run(args)
+	if err != nil || !strings.Contains(output, "no finding\n0 alerts, 0 warnings") {
+		t.Fatalf("eth1 event leaked into the eth0 audit: %v\n%s", err, output)
+	}
+
+	args[paramInterface] = []string{otherInterface}
+
+	output, err = audit.run(args)
+	if !errors.Is(err, action.ErrFindings) || !strings.Contains(output, "1 alerts, 0 warnings") {
+		t.Fatalf("eth1 lost its recent event: %v\n%s", err, output)
+	}
+}
+
 func TestArpAuditRefusesBadArgumentsAndAStrangeState(t *testing.T) {
 	t.Parallel()
 

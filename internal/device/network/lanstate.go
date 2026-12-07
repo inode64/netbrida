@@ -303,12 +303,12 @@ func (s *lanState) prune(now time.Time) {
 	})
 }
 
-// recentEvents are the events of the last window.
-func (s *lanState) recentEvents(now time.Time, window time.Duration) []finding {
+// recentEvents are the events still recent on the interfaces this run audits.
+func (s *lanState) recentEvents(now time.Time, scope *lanScope) []finding {
 	found := []finding{}
 
 	for _, item := range s.Events {
-		if now.Sub(item.At) <= window {
+		if scope.interfaces[item.Interface] && now.Sub(item.At) <= scope.recent {
 			found = append(found, item)
 		}
 	}
