@@ -289,3 +289,16 @@ func TestRogueAuditFindsAnOfferThatTakesTheIdentifierOfAnAllowedServer(t *testin
 		}
 	}
 }
+
+// A LAN where nobody answers lists no server, as an empty list rather than null, for clients that iterate it.
+func TestRogueAuditListsNoServerAsAnEmptyList(t *testing.T) {
+	t.Parallel()
+
+	audit := newAudit(t, serversConfig)
+	audit.table("192.0.2.50 00:00:5e:00:53:01 eth0")
+
+	output, err := audit.rogue(map[string]any{paramJSON: true})
+	if err != nil || !strings.Contains(output, `"servers": []`) {
+		t.Fatalf("nobody answering = %v\n%s", err, output)
+	}
+}

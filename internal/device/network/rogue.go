@@ -222,7 +222,7 @@ func (f *functions) servers(
 	}
 
 	return &rogueReport{
-		Servers:   slices.Concat(dhcpServers, dnsServers, routers, dhcpv6),
+		Servers:   orEmpty(slices.Concat(dhcpServers, dnsServers, routers, dhcpv6)),
 		lanReport: settled(slices.Concat(dhcpFound, dnsFound, routersFound, dhcpv6Found), nil),
 	}, nil
 }
