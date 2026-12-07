@@ -26,7 +26,11 @@ func (f *functions) arpAuditSpec() *action.Spec {
 		"hangs (forwarding table and LLDP-MIB) and their ARP tables (IP-MIB); without switches only this host's "+
 		"table is read. What it sees stays in the state directory: the first run records a baseline, and "+
 		"alerts stay reported for recent, also those arp-watch recorded. Pairings global.lan.expected lists, "+
-		"such as VRRP or a radio answering for the hosts behind it, are no finding.",
+		"such as VRRP or a radio answering for the hosts behind it, are no finding. The hosts of "+
+		"global.lan.hosts are checked as alerts: another MAC address on the address of one, its MAC address on "+
+		"another address, and one unseen for longer than it may be; to know who holds their addresses now, "+
+		"it sends a byte to the discard port of those on the networks of this host, which makes the kernel ask "+
+		"by ARP.",
 		f.arpAudit,
 		slices.Concat(lanParams(), selection("switch", false), []action.Param{
 			param("stations", action.Boolean, false, "List every station: address, MAC address, maker, "+
@@ -68,14 +72,19 @@ func (f *functions) arpAudit(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	entries, err := neighbours(f.arp)
+	notes := &noter{req: req, notes: []string{}}
+
+	view, err := f.readSwitches(ctx, req, notes)
 	if err != nil {
 		return err
 	}
 
-	notes := &noter{req: req, notes: []string{}}
+	watch, err := f.watchHosts(ctx, req.Config.Global.LAN.Hosts, scope, view, notes)
+	if err != nil {
+		return err
+	}
 
-	view, err := f.readSwitches(ctx, req, notes)
+	entries, err := neighbours(f.arp)
 	if err != nil {
 		return err
 	}
@@ -93,7 +102,8 @@ func (f *functions) arpAudit(ctx context.Context, req *action.Request) error {
 		baseline := state.Updated.IsZero()
 		fresh := state.merge(batch, scope, now)
 
-		found = slices.Concat(onlyInfo(fresh), state.recentEvents(now, scope), view.findings(batch, scope, now))
+		found = slices.Concat(onlyInfo(fresh), state.recentEvents(now, scope), view.findings(batch, scope, now),
+			watch.findings(batch, view, state, now))
 		report.Stations = f.stations(state, batch)
 
 		notes.notef("%s: %d stations, %d new", scope.names(), len(batch), countKind(fresh, kindNew))

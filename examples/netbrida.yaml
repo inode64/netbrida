@@ -80,6 +80,18 @@ global:
     uplinks:
       - switch: core-switch
         port: '24'
+    # Stations arp-audit checks on every run, as alerts: another MAC address on the address (mac), the MAC
+    # address on another address (ip) and no answer for offline_after, 10m by default (offline). To know who
+    # holds each address now, it sends a byte to UDP port 9 of those on the networks of this host.
+    hosts:
+      - description: Office printer
+        ip: 192.0.2.45
+        mac: '00:00:5e:00:53:45'
+      - description: Door camera
+        ip: 192.0.2.46
+        mac: '00:00:5e:00:53:46'
+        watch: [mac, offline]
+        offline_after: 30m
 
 # MCP clients that "netbrida mcp --client NAME" serves, such as the forced command of the SSH key of one
 # person on this host:

@@ -78,8 +78,9 @@ clients:
   directorio `state` de las auditorías de la LAN (por defecto `/var/lib/netbrida/state`), la `community`
   SNMP (o `community_file`), las direcciones `management` que quedan autorizadas al endurecer, y en `lan`
   lo que las auditorías de la LAN dan por normal: `expected` lista las `macs` que pueden tener ciertas
-  `ips` (direcciones o prefijos), y `uplinks` el `switch` y el `port` hacia este servidor, y en `monitor`
-  cómo [`netbrida monitor`](#monitor) ejecuta las auditorías de la LAN y avisa.
+  `ips` (direcciones o prefijos), y `uplinks` el `switch` y el `port` hacia este servidor, `hosts` los
+  equipos cuya dirección y MAC comprueba `arp-audit`, y en `monitor` cómo [`netbrida monitor`](#monitor)
+  ejecuta las auditorías de la LAN y avisa.
 - **`devices`** tiene una entrada por equipo: `address`, `type` (`switch`, `ups`, `bmc`, `radio`,
   `camera`, `printer` o `nas`), `family` opcional (los switches se reconocen por su página de login si
   falta; una `camera` la necesita, `dahua`, `hikvision` o `reolink`, y también un `nas`, `synology` o
@@ -833,6 +834,18 @@ hipervisor con varias direcciones, una radio que responde ARP por los equipos de
 servidor ve el ARP spoofing que envenena a este servidor, que necesita quien se pone en medio entre la LAN
 y su router, pero no el envenenamiento entre otros dos equipos, cuyas tramas nunca le llegan. Sin switches,
 o sin comunidad, lee solo la tabla de este servidor.
+
+`global.lan.hosts` lista equipos con la dirección y la MAC que deben tener, como una impresora, una cámara o
+un servidor, y cada pasada los comprueba como alertas: otra MAC con la dirección de uno (`host-mac`), salvo
+que `global.lan.expected` lo permita; su MAC con otra dirección y no la suya (`host-ip`); y uno sin verse más
+de `offline_after` (`host-offline`, 10 minutos por defecto, de 1m a 24h). `watch` limita un equipo a parte
+de `ip`, `mac` y `offline`. Para saber quién tiene ahora esas direcciones, y no lo que recuerda una entrada
+ARP antigua, `arp-audit` envía un byte al puerto UDP 9 (discard) de cada equipo que esté en las redes de
+este servidor, y de las direcciones en las que una tabla ARP pone su MAC, con lo que el kernel pregunta por
+ARP; espera las respuestas en `ip neigh`, unos segundos y 12 como mucho, sin privilegios. Un equipo de otra red se comprueba
+con las tablas ARP y de reenvío de los switches, y solo se da por offline cuando respondieron todos.
+[`netbrida monitor`](#monitor) sigue estas alertas como las demás, así que avisa de un equipo que cambia de
+dirección o de MAC o queda offline, y de cuando vuelve.
 
 `arp-watch` escucha las tramas ARP que llegan a este servidor durante `--duration` (un minuto por defecto,
 de 5s a 30m), en las interfaces de `--interface` (con el mismo valor por defecto, como mucho 16). Abre por

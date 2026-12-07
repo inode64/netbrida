@@ -56,6 +56,7 @@ func runEachFunction(t *testing.T, function string, limit config.Level, args map
 	t.Helper()
 
 	tested := &functions{
+		knock:       nil,
 		connect:     nil,
 		probe:       nil,
 		arp:         "",

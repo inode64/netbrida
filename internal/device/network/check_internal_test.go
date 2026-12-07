@@ -52,6 +52,7 @@ func runCheck(t *testing.T, args map[string]any) (string, error) {
 
 	agents := fleetAgents()
 	tested := &functions{
+		knock: nil,
 		connect: func(host string, _ *snmpclient.Options) snmpclient.Agent {
 			if agents[host] == nil {
 				return snmpfake.Silent()

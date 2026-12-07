@@ -119,7 +119,7 @@ func TestArpWatchSeesAStormAndChangesSinceEarlierRuns(t *testing.T) {
 	t.Parallel()
 
 	audit := newAudit(t, locateConfig)
-	audit.extra = []ownInterface{{name: "eth1", mac: testOtherMAC, addrs: nil}}
+	audit.extra = []ownInterface{{name: "eth1", mac: testOtherMAC, addrs: nil, nets: nil}}
 	audit.played[testInterface] = []played{audit.at(0, arpcaptest.Request(testPrinterMAC, testPrinter, testOwnAddress))}
 
 	_, err := audit.watch(map[string]any{paramInterface: []string{testInterface}})

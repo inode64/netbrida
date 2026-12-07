@@ -57,6 +57,7 @@ func resolveFixture(t *testing.T) (*functions, *config.Config) {
 	)
 
 	return &functions{
+		knock:   nil,
 		connect: answering(agents), arp: arp, probe: nil, own: nil, now: nil, wait: nil, listen: nil,
 		sys: "", vendorFiles: nil,
 	}, cfg

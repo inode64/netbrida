@@ -142,6 +142,8 @@ type LAN struct {
 	Expected []Expected `yaml:"expected"`
 	// Uplinks are the switch ports toward this host, where the switches may learn its MAC addresses.
 	Uplinks []Uplink `yaml:"uplinks"`
+	// Hosts are stations whose address and MAC address arp-audit checks on every run.
+	Hosts []Host `yaml:"hosts"`
 }
 
 // Uplink is a port of a configured switch, by its name or number as loop-audit shows it.
@@ -219,7 +221,7 @@ func (l *LAN) validate() error {
 		}
 	}
 
-	return nil
+	return l.validateHosts()
 }
 
 // Device is one managed device.

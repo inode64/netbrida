@@ -27,6 +27,7 @@ const (
 	testInterface  = "eth0"
 	testPrinter    = "192.0.2.50"
 	testPrinterMAC = "00:00:5e:00:53:01"
+	testNetwork    = "192.0.2.0/24"
 	arpHeading     = "IP address       HW type     Flags       HW address            Mask     Device\n"
 )
 
@@ -39,9 +40,14 @@ type audit struct {
 	cfg     *config.Config
 	between func()
 	played  map[string][]played
-	arp     string
-	sys     string
-	extra   []ownInterface
+	// knockErr fails asking by ARP.
+	knockErr error
+	arp      string
+	sys      string
+	extra    []ownInterface
+	// knocked are the addresses arp-audit asked by ARP; answers, when set, is the ARP table after asking.
+	knocked []netip.Addr
+	answers []string
 }
 
 // played is a frame an interface takes at a time.
@@ -85,7 +91,7 @@ func newAudit(t *testing.T, configText string) *audit {
 	return &audit{
 		t: t, agents: locateAgents(), cfg: cfg, arp: filepath.Join(t.TempDir(), "arp"), sys: t.TempDir(),
 		clock: time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC), between: func() {}, played: map[string][]played{},
-		extra: nil,
+		extra: nil, knocked: nil, answers: nil, knockErr: nil,
 	}
 }
 
@@ -113,7 +119,16 @@ func (a *audit) functions() *functions {
 		arp: a.arp, vendorFiles: nil, own: func() ([]ownInterface, error) {
 			return append([]ownInterface{{
 				name: testInterface, mac: testOwnMAC, addrs: []netip.Addr{netip.MustParseAddr(testOwnAddress)},
+				nets: []netip.Prefix{netip.MustParsePrefix(testNetwork)},
 			}}, a.extra...), nil
+		},
+		knock: func(_ context.Context, targets []netip.Addr) error {
+			a.knocked = append(a.knocked, targets...)
+			if a.answers != nil {
+				a.table(a.answers...)
+			}
+
+			return a.knockErr
 		},
 		listen: func(name string) (frameSource, error) {
 			frames, known := a.played[name]
@@ -334,7 +349,7 @@ func TestArpAuditFiltersStoredEventsByInterface(t *testing.T) {
 
 	audit := newAudit(t, "global:\n  user: admin\n")
 	audit.extra = []ownInterface{{
-		name: otherInterface, mac: testOtherMAC, addrs: []netip.Addr{netip.MustParseAddr("192.0.2.2")},
+		name: otherInterface, mac: testOtherMAC, addrs: []netip.Addr{netip.MustParseAddr("192.0.2.2")}, nets: nil,
 	}}
 	audit.table("192.0.2.50 00:00:5e:00:53:01 eth1")
 

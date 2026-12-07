@@ -53,6 +53,7 @@ func testScope() *lanScope {
 		ifaceMACs: map[string]string{testInterface: testOwnMAC},
 		expected:  nil,
 		recent:    time.Hour,
+		nets:      nil,
 	}
 }
 

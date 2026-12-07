@@ -8,6 +8,7 @@ package network
 import (
 	"context"
 	"fmt"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -28,6 +29,8 @@ type functions struct {
 	wait func(ctx context.Context, wait time.Duration) error
 	// listen opens the ARP capture of an interface.
 	listen func(name string) (frameSource, error)
+	// knock asks by ARP who holds each address, and waits for the answers.
+	knock func(ctx context.Context, targets []netip.Addr) error
 	// arp is the ARP table of this host, as /proc/net/arp writes it, and sys the root of sysfs.
 	arp string
 	sys string
@@ -40,6 +43,7 @@ func Specs() []*action.Spec {
 	return (&functions{
 		connect: snmpclient.Open, probe: reach.Probe, arp: "/proc/net/arp", vendorFiles: DefaultVendorFiles(),
 		own: ownInterfaces, now: time.Now, wait: sleep.For, sys: "/sys", listen: listenARP,
+		knock: (&knocker{send: sendByte, run: runIP, wait: sleep.For, now: time.Now}).knock,
 	}).specs()
 }
 

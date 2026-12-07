@@ -78,7 +78,8 @@ clients:
   `/var/lib/netbrida/state`), the SNMP `community` (or `community_file`), the `management` addresses
   allowed after hardening, and under `lan` what the LAN audits take as normal: `expected` lists the
   `macs` that may hold some `ips` (addresses or prefixes), and `uplinks` the `switch` and `port` toward
-  this host, and under `monitor` how [`netbrida monitor`](#monitor) runs the LAN audits and notifies.
+  this host, `hosts` the stations whose address and MAC address `arp-audit` checks, and under `monitor` how
+  [`netbrida monitor`](#monitor) runs the LAN audits and notifies.
 - **`devices`** has one entry per device: `address`, `type` (`switch`, `ups`, `bmc`, `radio`,
   `camera`, `printer` or `nas`), optional `family` (switches are recognized from their login page when it
   is missing; a `camera` needs it, `dahua`, `hikvision` or `reolink`, and so does a `nas`, `synology` or
@@ -804,6 +805,18 @@ a radio that answers ARP for the hosts behind it. From this host it sees ARP spo
 host, which a man in the middle between the LAN and its router needs, but not poisoning between two other
 hosts, whose frames never reach it. Without switches, or without a community, it reads only this host's
 table.
+
+`global.lan.hosts` lists stations with the address and MAC address they must have, such as a printer, a
+camera or a server, and every run checks them as alerts: another MAC address holding the address of one
+(`host-mac`), unless `global.lan.expected` allows it; its MAC address holding another address and not its
+own (`host-ip`); and one unseen for longer than `offline_after` (`host-offline`, 10 minutes by default, 1m to
+24h). `watch` limits a host to some of `ip`, `mac` and `offline`. To know who holds those addresses now,
+not what an old ARP entry remembers, `arp-audit` sends one byte to UDP port 9 (discard) of each one on the
+networks of this host, and of the addresses where an ARP table puts its MAC address, which makes the kernel
+ask by ARP; it waits for the answers in `ip neigh`, a few seconds and 12 at most, without privileges. A host
+on another network is checked with the ARP and forwarding tables of the switches, and is reported offline
+only when every switch answered. [`netbrida monitor`](#monitor) follows these alerts as the others, so it
+notifies a host that changes address or MAC address or goes offline, and when it is back.
 
 `arp-watch` listens to the ARP frames that reach this host for `--duration` (one minute by default, 5s to
 30m), on the interfaces of `--interface` (the same default, at most 16). It opens a packet socket per

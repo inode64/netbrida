@@ -1,0 +1,249 @@
+package network
+
+import (
+	"context"
+	"errors"
+	"net/netip"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/transport/snmpclient"
+)
+
+// The printer must hold its address with its MAC address, and the camera, which is not there, be online.
+const (
+	hostsConfig = `global:
+  user: admin
+  lan:
+    hosts:
+      - {description: Office printer, ip: 192.0.2.50, mac: '00-00-5E-00-53-01'}
+      - {description: Camera, ip: 192.0.2.60, mac: '00:00:5e:00:53:60', watch: [mac, ip]}
+`
+	testMovedAddress = "192.0.2.77"
+	testCamera       = "192.0.2.60"
+	stateIncomplete  = "INCOMPLETE"
+)
+
+var (
+	errNoIP        = errors.New("ip: command not found")
+	errUnreachable = errors.New("network is unreachable")
+)
+
+func TestArpAuditAsksTheHostsAndReportsAnotherMACAddress(t *testing.T) {
+	t.Parallel()
+
+	audit := newAudit(t, hostsConfig)
+	audit.table("192.0.2.50 00:00:5e:00:53:01 eth0", "192.0.2.52 00:00:5e:00:53:03 eth0")
+
+	output, err := audit.run(map[string]any{paramStrict: true})
+	if err != nil || !slices.Equal(audit.knocked, []netip.Addr{
+		netip.MustParseAddr(testPrinter), netip.MustParseAddr(testCamera),
+	}) {
+		t.Fatalf("hosts in place = %v, asked %v\n%s", err, audit.knocked, output)
+	}
+
+	// Another device answers for the printer's address.
+	audit.clock = audit.clock.Add(5 * time.Minute)
+	audit.answers = []string{"192.0.2.50 00:00:5e:00:53:09 eth0"}
+
+	output, err = audit.run(map[string]any{paramStrict: true})
+	if !errors.Is(err, action.ErrFindings) ||
+		!strings.Contains(output, "alert     host-mac  192.0.2.50  00:00:5e:00:53:09  00:00:5e:00:53:01") ||
+		!strings.Contains(output, "Office printer (192.0.2.50) is held by 00:00:5e:00:53:09, not by its MAC "+
+			"address 00:00:5e:00:53:01") {
+		t.Fatalf("another MAC address = %v\n%s", err, output)
+	}
+
+	// lan.expected lets that MAC address hold it.
+	audit.cfg.Global.LAN.Expected = []config.Expected{{
+		Description: "printer replaced", MACs: []string{"00:00:5e:00:53:09"}, IPs: []string{testPrinter},
+	}}
+
+	output, err = audit.run(map[string]any{paramStrict: true})
+	if strings.Contains(output, kindHostMAC) {
+		t.Fatalf("an expected MAC address = %v\n%s", err, output)
+	}
+}
+
+func TestArpAuditReportsAHostOnAnotherAddress(t *testing.T) {
+	t.Parallel()
+
+	// The ARP table remembers the printer on another address, which is asked too.
+	audit := newAudit(t, hostsConfig)
+	audit.table("192.0.2.50 00:00:5e:00:53:01 eth0", "192.0.2.77 00:00:5e:00:53:01 eth0")
+	audit.answers = []string{"192.0.2.77 00:00:5e:00:53:01 eth0"}
+
+	output, err := audit.run(map[string]any{paramStrict: true})
+	if !errors.Is(err, action.ErrFindings) || !slices.Contains(audit.knocked, netip.MustParseAddr(testMovedAddress)) ||
+		!strings.Contains(output, "alert     host-ip  192.0.2.77  00:00:5e:00:53:01") ||
+		!strings.Contains(output, "Office printer (192.0.2.50) holds 192.0.2.77 instead of its address") ||
+		strings.Contains(output, kindHostOffline) {
+		t.Fatalf("another address = %v, asked %v\n%s", err, audit.knocked, output)
+	}
+
+	// Holding both, the printer is where it must be: multi-ip tells the other one.
+	audit.answers = []string{"192.0.2.50 00:00:5e:00:53:01 eth0", "192.0.2.77 00:00:5e:00:53:01 eth0"}
+
+	output, err = audit.run(nil)
+	if err != nil || strings.Contains(output, kindHostIP) {
+		t.Fatalf("both addresses = %v\n%s", err, output)
+	}
+}
+
+func TestArpAuditReportsAHostUnseenForTooLong(t *testing.T) {
+	t.Parallel()
+
+	audit := newAudit(t, hostsConfig)
+	audit.table("192.0.2.50 00:00:5e:00:53:01 eth0")
+
+	_, err := audit.run(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The printer stops answering: five minutes is not too long yet, eleven are.
+	audit.answers = []string{}
+
+	for _, step := range []struct {
+		after   time.Duration
+		offline bool
+	}{{5 * time.Minute, false}, {6 * time.Minute, true}} {
+		audit.clock = audit.clock.Add(step.after)
+
+		output, runErr := audit.run(map[string]any{paramStrict: true})
+		if strings.Contains(output, "alert     host-offline  192.0.2.50  00:00:5e:00:53:01") != step.offline ||
+			step.offline && !strings.Contains(output, "Office printer (192.0.2.50) has not been seen since") {
+			t.Fatalf("after %s = %v\n%s", step.after, runErr, output)
+		}
+	}
+
+	// The camera does not watch offline; when asking fails, nothing is offline.
+	audit.knockErr = errNoIP
+
+	output, err := audit.run(nil)
+	if err != nil || strings.Contains(output, kindHostOffline) || strings.Contains(output, testCamera) ||
+		!strings.Contains(output, "lan hosts: asking by ARP failed, offline hosts are not reported: "+errNoIP.Error()) {
+		t.Fatalf("asking failed = %v\n%s", err, output)
+	}
+}
+
+func TestArpAuditDoesNotAskHostsBeyondItsNetworks(t *testing.T) {
+	t.Parallel()
+
+	// Without switches nothing tells whether a host on another network answers, and this host is no host to ask.
+	audit := newAudit(t, "global:\n  user: admin\n  lan:\n    hosts:\n"+
+		"      - {ip: 198.51.100.10, mac: '00:00:5e:00:53:10'}\n      - {ip: 192.0.2.1, mac: '00:00:5e:00:53:11'}\n")
+	audit.table()
+
+	output, err := audit.run(map[string]any{paramStrict: true})
+	if err != nil || len(audit.knocked) != 0 || strings.Contains(output, kindHostOffline) {
+		t.Fatalf("host beyond = %v, asked %v\n%s", err, audit.knocked, output)
+	}
+}
+
+// neighborRows is what ip -j neigh show prints for each address and its state.
+func neighborRows(states ...[2]string) []byte {
+	rows := make([]string, 0, len(states))
+	for _, state := range states {
+		rows = append(rows, `{"dst":"`+state[0]+`","dev":"eth0","state":["`+state[1]+`"]}`)
+	}
+
+	return []byte("[" + strings.Join(rows, ",") + "]")
+}
+
+func TestKnockWaitsUntilTheKernelHasTheAnswers(t *testing.T) {
+	t.Parallel()
+
+	clock := time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC)
+	sent := []netip.Addr{}
+	replies := [][]byte{
+		neighborRows([2]string{testPrinter, "DELAY"}, [2]string{testOwnAddress, stateIncomplete}),
+		neighborRows([2]string{testPrinter, "PROBE"}, [2]string{testOwnAddress, "STALE"}),
+		neighborRows([2]string{testPrinter, "REACHABLE"}, [2]string{testCamera, "FAILED"},
+			[2]string{testOwnAddress, stateIncomplete}),
+	}
+	reads := 0
+	asking := &knocker{
+		send: func(_ context.Context, addr netip.Addr) error {
+			sent = append(sent, addr)
+			if addr.String() == testCamera {
+				return errUnreachable
+			}
+
+			return nil
+		},
+		run: func(context.Context, ...string) ([]byte, error) {
+			reads++
+
+			return replies[min(reads, len(replies))-1], nil
+		},
+		wait: func(_ context.Context, pause time.Duration) error {
+			clock = clock.Add(pause)
+
+			return nil
+		},
+		now: func() time.Time { return clock },
+	}
+	targets := []netip.Addr{netip.MustParseAddr(testPrinter), netip.MustParseAddr(testCamera)}
+
+	// This host's own entry is not asked, so its state makes no wait.
+	err := asking.knock(t.Context(), targets)
+	if err == nil || !strings.Contains(err.Error(), "ask 192.0.2.60: network is unreachable") || reads != 3 ||
+		len(sent) != 2 {
+		t.Fatalf("knock = %v after %d reads, sent %v", err, reads, sent)
+	}
+
+	// An answer that never comes stops the wait at knockWait.
+	replies, reads = [][]byte{neighborRows([2]string{testPrinter, stateIncomplete})}, 0
+	started := clock
+
+	err = asking.knock(t.Context(), targets[:1])
+	if err != nil || clock.Sub(started) != knockWait {
+		t.Fatalf("knock without an answer = %v after %s", err, clock.Sub(started))
+	}
+
+	asking.run = func(context.Context, ...string) ([]byte, error) { return nil, errNoIP }
+
+	err = asking.knock(t.Context(), targets[:1])
+	if !errors.Is(err, errNoIP) {
+		t.Fatalf("knock without ip = %v", err)
+	}
+}
+
+func TestArpAuditChecksHostsBeyondItsNetworksWithTheSwitches(t *testing.T) {
+	t.Parallel()
+
+	// sw-b gives one host's address to another MAC address and another host's MAC address another address;
+	// sw-c does not answer, so the third host, which nobody gives, is not offline for sure.
+	audit := newAudit(t, locateConfig)
+	audit.cfg.Global.LAN.Hosts = []config.Host{
+		{Description: "", IP: "198.51.100.10", MAC: "00:00:5e:00:53:12", Watch: nil, OfflineAfter: 0},
+		{Description: "", IP: "198.51.100.20", MAC: "00:00:5e:00:53:20", Watch: nil, OfflineAfter: 0},
+		{Description: "", IP: "198.51.100.30", MAC: "00:00:5e:00:53:30", Watch: nil, OfflineAfter: 0},
+	}
+	switchB := audit.agents["192.0.2.25"]
+
+	if switchB == nil {
+		t.Fatal("locateAgents lost sw-b")
+	}
+
+	switchB.Variables = append(switchB.Variables,
+		variable(ipNetToPhysicalPhysAddress+".2.1.4.198.51.100.10", snmpclient.TagHexString, "00005e005309"),
+		variable(ipNetToPhysicalPhysAddress+".2.1.4.198.51.100.21", snmpclient.TagHexString, "00005e005320"))
+
+	audit.table()
+
+	output, err := audit.run(map[string]any{paramJSON: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := []string{"host-ip|00:00:5e:00:53:20", "host-mac|198.51.100.10"}
+	if got := decodeReport(t, output).problems(); !slices.Equal(got, want) || len(audit.knocked) != 0 {
+		t.Errorf("problems = %q, asked %v; want %q\n%s", got, audit.knocked, want, output)
+	}
+}

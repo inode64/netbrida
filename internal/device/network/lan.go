@@ -91,10 +91,13 @@ func problem(item *finding) string {
 		macs := []string{item.MAC, item.Previous}
 		slices.Sort(macs)
 		parts = append(parts, item.IP, macs[0], macs[1])
-	case kindGateway, kindProbe:
+	case kindGateway, kindProbe, kindHostOffline:
 		parts = append(parts, item.IP, item.MAC)
-	case kindMultiIP:
+	case kindMultiIP, kindHostIP:
 		parts = append(parts, item.MAC)
+	case kindHostMAC:
+		// Any MAC address but the one of the host on its address is the same problem.
+		parts = append(parts, item.IP)
 	case kindOwnFrames, kindFlood, kindHostBridge:
 		parts = append(parts, item.Interface)
 	case kindStorm:
@@ -119,6 +122,8 @@ func problem(item *finding) string {
 type ownInterface struct {
 	name, mac string
 	addrs     []netip.Addr
+	// nets are the networks of addrs, where arp-audit asks the hosts of lan.hosts by ARP.
+	nets []netip.Prefix
 }
 
 // ownInterfaces lists the interfaces of this host that are up, are no loopback and have a MAC address and an
@@ -137,14 +142,8 @@ func ownInterfaces() ([]ownInterface, error) {
 			continue
 		}
 
-		local := ownInterface{name: iface.Name, mac: iface.HardwareAddr.String(), addrs: nil}
-
-		for _, text := range ipv4Addresses(iface) {
-			addr, parseErr := netip.ParseAddr(text)
-			if parseErr == nil {
-				local.addrs = append(local.addrs, addr)
-			}
-		}
+		local := ownInterface{name: iface.Name, mac: iface.HardwareAddr.String(), addrs: nil, nets: nil}
+		local.addrs, local.nets = ipv4Networks(iface)
 
 		if len(local.addrs) > 0 {
 			owned = append(owned, local)
@@ -152,6 +151,36 @@ func ownInterfaces() ([]ownInterface, error) {
 	}
 
 	return owned, nil
+}
+
+// ipv4Networks lists the IPv4 addresses of iface and their networks.
+func ipv4Networks(iface *net.Interface) ([]netip.Addr, []netip.Prefix) {
+	var (
+		addrs []netip.Addr
+		nets  []netip.Prefix
+	)
+
+	addresses, err := iface.Addrs()
+	if err != nil {
+		return nil, nil
+	}
+
+	for _, address := range addresses {
+		network, isIP := address.(*net.IPNet)
+		if !isIP {
+			continue
+		}
+
+		addr, isAddr := netip.AddrFromSlice(network.IP.To4())
+		ones, _ := network.Mask.Size()
+
+		if isAddr {
+			addrs = append(addrs, addr)
+			nets = append(nets, netip.PrefixFrom(addr, ones).Masked())
+		}
+	}
+
+	return addrs, nets
 }
 
 // expectation is an entry of lan.expected: addresses that the MAC addresses may hold.
@@ -165,7 +194,9 @@ type expectation struct {
 type lanScope struct {
 	interfaces map[string]bool
 	own        map[netip.Addr]bool
-	ownMACs    map[string]bool
+	// nets are the networks of the interfaces audited.
+	nets    []netip.Prefix
+	ownMACs map[string]bool
 	// ifaceMACs is the MAC address of each interface of this host.
 	ifaceMACs map[string]string
 	expected  []expectation
@@ -186,7 +217,7 @@ func (f *functions) scope(req *action.Request) (*lanScope, error) {
 
 	scope := &lanScope{
 		interfaces: map[string]bool{}, own: map[netip.Addr]bool{}, ownMACs: map[string]bool{},
-		ifaceMACs: map[string]string{}, expected: nil, recent: recent,
+		ifaceMACs: map[string]string{}, expected: nil, recent: recent, nets: nil,
 	}
 	asked := req.Args.Lines(paramInterface)
 
@@ -200,6 +231,7 @@ func (f *functions) scope(req *action.Request) (*lanScope, error) {
 
 		if len(asked) == 0 || slices.Contains(asked, local.name) {
 			scope.interfaces[local.name] = true
+			scope.nets = append(scope.nets, local.nets...)
 		}
 	}
 
@@ -249,6 +281,11 @@ func (s *lanScope) expects(addr netip.Addr, mac string) bool {
 		return slices.Contains(entry.macs, mac) &&
 			slices.ContainsFunc(entry.prefixes, func(prefix netip.Prefix) bool { return prefix.Contains(addr) })
 	})
+}
+
+// local reports whether addr is on a network of the interfaces audited, where ARP reaches it.
+func (s *lanScope) local(addr netip.Addr) bool {
+	return slices.ContainsFunc(s.nets, func(network netip.Prefix) bool { return network.Contains(addr) })
 }
 
 // names lists the interfaces the audit covers.

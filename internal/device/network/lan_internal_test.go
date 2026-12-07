@@ -48,6 +48,15 @@ func TestProblemStaysTheSameWhileTheProblemLasts(t *testing.T) {
 		},
 		// The spanning tree changing now is an alert, having changed recently a warning.
 		{lanFinding(kindTopology, "", "", "", "", testSwitchA), recently},
+		// Any MAC address on the address of a host of lan.hosts, and any address its MAC address holds.
+		{
+			lanFinding(kindHostMAC, testPrinter, testOtherPrinter, testPrinterMAC, "", ""),
+			lanFinding(kindHostMAC, testPrinter, testClaimingMAC, testPrinterMAC, "", "sw-a gi4"),
+		},
+		{
+			lanFinding(kindHostIP, testSecondAddress, testPrinterMAC, "", "", ""),
+			lanFinding(kindHostIP, "192.0.2.60", testPrinterMAC, "", "", ""),
+		},
 		// A capture and arp-audit tell the claim of an address of this host by different means.
 		{
 			lanFinding(kindGateway, testOwnAddress, testClaimingMAC, "", testInterface, ""),
