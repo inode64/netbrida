@@ -58,14 +58,15 @@ func (n *noter) notef(format string, args ...any) {
 
 // Names of the parameters several network functions share, and the headings of their tables.
 const (
-	paramJSON    = "json"
-	paramType    = "type"
-	paramTag     = "tag"
-	paramDevices = "devices"
-	paramMAC     = "mac"
-	paramStrict  = "strict"
-	headDevice   = "DEVICE"
-	headMAC      = "MAC"
-	headState    = "STATE"
-	headType     = "TYPE"
+	paramJSON     = "json"
+	paramType     = "type"
+	paramTag      = "tag"
+	paramDevices  = "devices"
+	paramMAC      = "mac"
+	paramStrict   = "strict"
+	headInterface = "INTERFACE"
+	headDevice    = "DEVICE"
+	headMAC       = "MAC"
+	headState     = "STATE"
+	headType      = "TYPE"
 )

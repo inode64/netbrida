@@ -136,7 +136,7 @@ func printArpReport(req *action.Request, report *arpReport) error {
 
 func printStations(req *action.Request, stations []station) error {
 	rows := make([][]string, 0, 1+len(stations))
-	rows = append(rows, []string{"IP", headMAC, "VENDOR", "INTERFACE", "WHERE", "FIRST SEEN"})
+	rows = append(rows, []string{"IP", headMAC, "VENDOR", headInterface, "WHERE", "FIRST SEEN"})
 
 	for _, item := range stations {
 		rows = append(rows, []string{

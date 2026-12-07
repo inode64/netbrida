@@ -138,6 +138,8 @@ netbrida net fleet                       # one line per device, without logging 
 netbrida net check                       # web, console and SNMP logins of every device
 netbrida net locate --mac 00:00:5e:00:53:01   # switch port of a MAC, and LLDP neighbors
 netbrida net locate --ip 192.0.2.80      # the same for an IP address, through the ARP tables
+netbrida net resolve --ip 192.0.2.80     # IP to MAC, with the source of each association
+netbrida net resolve --mac 00:53:01      # MAC (or fragment) to every known IP address
 netbrida net arp-audit --strict          # ARP spoofing and changed addresses since the last run
 netbrida net loop-audit --ports          # broadcast storms, loops and spanning tree of the switches
 netbrida net arp-watch --duration 4m     # listen to ARP frames: spoofing, conflicts, own frames back
@@ -437,7 +439,7 @@ multicast, `snmp-sweep` and `snmp-walk` read SNMP agents with the configured com
 reading and writing only in the backups directory.
 
 `--devices`, `--tag` and `--type` select the devices of `fleet`, `check`, `clock`, `time-sync`, `backup`
-and `inventory`, and `--devices` and `--tag` the switches of `locate`, `arp-audit` and `loop-audit`: a
+and `inventory`, and `--devices` and `--tag` the switches of `locate`, `resolve`, `arp-audit` and `loop-audit`: a
 device must carry every tag given. Through MCP they take only the devices the client
 may read.
 
@@ -483,6 +485,17 @@ maker of the address, from the IEEE OUI list of the system (`/usr/share/hwdata/o
 port. `--ip` finds the MAC address of an IP address in the ARP table of this host, else in those of the
 switches, and goes on as `--mac`. It always ends with the neighbors of each switch and the switches that
 did not answer. The switch's SNMP agent must be enabled.
+
+`resolve --ip ADDRESS` looks up MAC addresses and `resolve --mac ADDRESS` looks up IP addresses; the MAC
+may also be a fragment, with any separators. It reads this host's IPv4 ARP cache and the IPv4/IPv6
+neighbor tables of the configured switches by SNMP (IP-MIB), showing IP, MAC, source and interface.
+It preserves multiple addresses and conflicting associations, and deduplicates entries from the same
+source and interface. The SNMP interface is an `ifIndex` of the reporting switch, not the PC's access
+port; use `locate` to find that port. `--local-only` skips SNMP, `--devices` and `--tag` select switches,
+and `--json` returns `matches` and `notes`, including failed or incomplete reads. With no switches or
+SNMP community, it searches the local cache only. This is a cache lookup: it sends no probes, does not
+read DHCP or monitoring history, and a cached association does not prove the device is online. If no
+association is present, generate traffic from the device and repeat the lookup.
 
 `arp-audit` watches the ARP table of this host as arpwatch does, read only. Each run reads the complete
 entries of `/proc/net/arp` on the interfaces given with `--interface` (by default every one that is up

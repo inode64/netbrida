@@ -295,7 +295,7 @@ func printFindings(req *action.Request, found []finding) error {
 	rows := make([][]string, 0, 1+len(found))
 	rows = append(
 		rows,
-		[]string{"SEVERITY", "KIND", "IP", headMAC, "PREVIOUS", "INTERFACE", "WHERE", "SINCE", "DETAIL"},
+		[]string{"SEVERITY", "KIND", "IP", headMAC, "PREVIOUS", headInterface, "WHERE", "SINCE", "DETAIL"},
 	)
 
 	for _, item := range found {

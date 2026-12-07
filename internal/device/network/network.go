@@ -51,6 +51,7 @@ func (f *functions) specs() []*action.Spec {
 		f.timeSyncSpec(),
 		f.backupSpec(),
 		f.locateSpec(),
+		f.resolveSpec(),
 		f.arpAuditSpec(),
 		f.loopAuditSpec(),
 		f.arpWatchSpec(),
