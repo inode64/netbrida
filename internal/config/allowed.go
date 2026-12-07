@@ -39,7 +39,7 @@ func (l *LAN) Servers() (*ServerLists, error) {
 		name  string
 		texts []string
 	}{
-		{&lists.DHCP, ipv4Allowed, "dhcp_servers", l.DHCPServers},
+		{&lists.DHCP, ipv4Hosts, "dhcp_servers", l.DHCPServers},
 		{&lists.DNS, ipv4Allowed, "dns_servers", l.DNSServers},
 		{&lists.Routers, ipv6Allowed, "ipv6_routers", l.IPv6Routers},
 		{&lists.DHCPv6, ipv6Allowed, "dhcpv6_servers", l.DHCPv6Servers},
@@ -59,9 +59,7 @@ func (l *LAN) Servers() (*ServerLists, error) {
 }
 
 // AllowedScanners is what Scanners allows.
-func (l *LAN) AllowedScanners() (Allowed, error) {
-	return hostsAllowed(l.Scanners, netip.Addr.Is4, "IPv4")
-}
+func (l *LAN) AllowedScanners() (Allowed, error) { return ipv4Hosts(l.Scanners) }
 
 // validateAllowed reads the lists of the hosts the LAN audits allow.
 func (l *LAN) validateAllowed() error {
@@ -86,6 +84,8 @@ func ipv4Allowed(texts []string) (Allowed, error) {
 
 	return Allowed{MACs: nil, Prefixes: prefixes, Set: texts != nil}, nil
 }
+
+func ipv4Hosts(texts []string) (Allowed, error) { return hostsAllowed(texts, netip.Addr.Is4, "IPv4") }
 
 func ipv6Allowed(texts []string) (Allowed, error) { return hostsAllowed(texts, netip.Addr.Is6, "IPv6") }
 

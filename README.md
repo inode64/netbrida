@@ -927,10 +927,13 @@ and reads the answers for `--duration` (5s by default, 1s to 30s, which leaves r
 address before offering it, as dnsmasq does for 3s); it never requests the address offered, so
 no lease is taken, but the servers log the discover and the solicit. A packet socket sends them and reads the
 answers, which needs root or `CAP_NET_RAW` and tells the MAC address each came from: a relay's when the
-server is on another network. A DHCP offer is checked by its server identifier, a DHCPv6 answer by the
-address it came from, the relay's when relayed. The DNS servers the offers announce are checked too, and a
-DNS query (the name servers of the root) goes to every address of the networks of those interfaces, about a
-hundred a second and up to /22 each, to find who answers; an intrusion detector may take it for a scan.
+server is on another network. A DHCP offer is checked by its server identifier, and by the MAC address it
+came from when its server is on the network: one allowed by address whose offer comes from another MAC
+address than the ARP table of this host gives that address is a rogue server that took its identifier or
+shares its address, as a home router may. A DHCPv6 answer is checked by the address it came from, the
+relay's when relayed. The DNS servers the offers announce are checked too, and a DNS query (the name servers
+of the root) goes to every address of the networks of those interfaces, about a hundred a second and up to
+/22 each, to find who answers; an intrusion detector may take it for a scan.
 
 Its findings are alerts: `rogue-dhcp` for a DHCP server not listed, with what it offers, `rogue-dns` for a
 DNS server not listed that answers or that an offer announces, `rogue-router` for a router not listed that
@@ -941,12 +944,14 @@ gives hosts no route, prefix or DNS server and a DHCPv6 server that offers nothi
 heard is listed, with `allowed`, `rogue`, or `unchecked` when its list is not set, and its MAC address (for a
 DNS server, when the ARP table has it); `netbrida net locate --mac` then finds its switch port.
 
-`dhcp_servers` and `dns_servers` take IPv4 addresses or prefixes; `ipv6_routers` and `dhcpv6_servers` take MAC
-addresses or IPv6 addresses or prefixes, since routers advertise from link-local addresses, which are often
-made from the MAC address. A list that is not set checks nothing; one set but empty allows none, such as
-`dhcpv6_servers: []` on a LAN without DHCPv6. The IPv6 DNS servers a router or a DHCPv6 server announces are
-shown, not checked against `dns_servers`. An interface without an IPv6 link-local address is asked for DHCP
-only, with a note.
+`dhcp_servers` takes MAC addresses or IPv4 addresses or prefixes, and a server listed by its MAC address is not
+checked against the ARP table, as one that offers from another MAC address than that of its identifier, such
+as a router pair sharing a VRRP address, needs; `dns_servers` takes IPv4 addresses or prefixes;
+`ipv6_routers` and `dhcpv6_servers` take MAC addresses or IPv6 addresses or prefixes, since routers
+advertise from link-local addresses, which are often made from the MAC address. A list that is not set
+checks nothing; one set but empty allows none, such as `dhcpv6_servers: []` on a LAN without DHCPv6. The
+IPv6 DNS servers a router or a DHCPv6 server announces are shown, not checked against `dns_servers`. An
+interface without an IPv6 link-local address is asked for DHCP only, with a note.
 
 ```yaml
 global:

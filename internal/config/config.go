@@ -151,9 +151,9 @@ type LAN struct {
 	SharedPorts []Uplink `yaml:"shared_ports"`
 	// Hosts are stations whose address and MAC address arp-audit checks on every run.
 	Hosts []Host `yaml:"hosts"`
-	// DHCPServers are the addresses or prefixes of the DHCP servers that may offer addresses: rogue-audit
-	// reports any other that answers. A list that is set but empty allows none; one that is not set checks
-	// nothing.
+	// DHCPServers are the MAC addresses, or the addresses or prefixes, of the DHCP servers that may offer
+	// addresses: rogue-audit reports any other that answers. A list that is set but empty allows none; one that
+	// is not set checks nothing.
 	DHCPServers []string `yaml:"dhcp_servers"`
 	// DNSServers are those of the DNS servers that may answer on the LAN and that DHCP may announce.
 	DNSServers []string `yaml:"dns_servers"`

@@ -240,3 +240,52 @@ func TestDNSSweepTellsWhoAnswers(t *testing.T) {
 		t.Fatalf("answers = %v, %v", answers, err)
 	}
 }
+
+// A home router that shares the address of the DHCP server, or a rogue server that takes its identifier,
+// sends its offers from another MAC address than the ARP table of this host gives that address.
+func TestRogueAuditFindsAnOfferThatTakesTheIdentifierOfAnAllowedServer(t *testing.T) {
+	t.Parallel()
+
+	impostor := dhcpprobe.Offer{
+		Server: netip.MustParseAddr(testDHCP), Source: netip.MustParseAddr(testDHCP), MAC: testRogueMAC,
+		Offered: netip.MustParseAddr("192.0.2.200"), Routers: nil, DNS: nil,
+	}
+
+	for configText, want := range map[string][]string{
+		serversConfig: {
+			"alert rogue-dhcp|" + testDHCP + "|" + testRogueMAC + "|eth0|",
+			"alert rogue-dhcp|" + testRogue + "|" + testRogueMAC + "|eth0|",
+		},
+		strings.Replace(serversConfig, "dhcp_servers: [192.0.2.2]", "dhcp_servers: [192.0.2.2, "+testRogueMAC+"]",
+			1): nil,
+	} {
+		audit := rogueLAN(t, configText)
+		audit.table("192.0.2.50 00:00:5e:00:53:01 eth0", testDHCP+" "+testRouterMAC+" eth0")
+		audit.offers[testInterface] = append(audit.offers[testInterface], impostor)
+
+		output, err := audit.rogue(map[string]any{paramJSON: true})
+		if output == "" {
+			t.Fatal(err)
+		}
+
+		var report rogueReport
+
+		decode(t, output, &report)
+
+		var dhcp []string
+
+		for _, problem := range problemsOf(report.Findings) {
+			if strings.Contains(problem, kindRogueDHCP+"|") {
+				dhcp = append(dhcp, problem)
+			}
+		}
+
+		if !slices.Equal(dhcp, want) {
+			t.Errorf("rogue DHCP = %q; want %q\n%s", dhcp, want, output)
+		}
+
+		if want != nil && !strings.Contains(output, "the ARP table of this host gives "+testDHCP+" to "+testRouterMAC) {
+			t.Errorf("no reason given:\n%s", output)
+		}
+	}
+}

@@ -208,7 +208,7 @@ func (f *functions) servers(
 	}
 
 	now := f.now()
-	dhcpServers, dhcpFound := dhcpFindings(&lists.DHCP, heard.offers, now)
+	dhcpServers, dhcpFound := dhcpFindings(&lists.DHCP, heard.offers, held, now)
 	dnsServers, dnsFound := dnsFindings(&lists.DNS, heard.offers, answers, held, now)
 	routers, routersFound := routerFindings(&lists.Routers, heard.ipv6, now)
 	dhcpv6, dhcpv6Found := dhcpv6Findings(&lists.DHCPv6, heard.ipv6, now)
@@ -256,8 +256,11 @@ func dnsTargets(scope *lanScope, notes *noter) []netip.Addr {
 	return targets
 }
 
-// dhcpFindings lists the DHCP servers that made an offer and reports those list does not allow.
-func dhcpFindings(list *config.Allowed, offers []heardOffer, now time.Time) ([]server, []finding) {
+// dhcpFindings lists the DHCP servers that made an offer and reports those list does not allow, and those
+// that take the identifier of one it allows by address.
+func dhcpFindings(
+	list *config.Allowed, offers []heardOffer, held map[netip.Addr]neighbour, now time.Time,
+) ([]server, []finding) {
 	servers := make([]server, 0, len(offers))
 
 	var found []finding
@@ -267,14 +270,34 @@ func dhcpFindings(list *config.Allowed, offers []heardOffer, now time.Time) ([]s
 			Service: serviceDHCP, IP: heard.offer.Server.String(), MAC: heard.offer.MAC, Interface: heard.iface,
 			Status: status(list, heard.offer.Server, heard.offer.MAC), Detail: describeOffer(&heard.offer),
 		}
+		why := "not in lan.dhcp_servers: "
+
+		if holder, taken := impostor(list, &heard.offer, held); item.Status == statusAllowed && taken {
+			item.Status = statusRogue
+			why = fmt.Sprintf("the ARP table of this host gives %s to %s: ", item.IP, holder)
+		}
+
 		servers = append(servers, item)
 
 		if item.Status == statusRogue {
-			found = append(found, rogueFinding(kindRogueDHCP, &item, now, "not in lan.dhcp_servers: ", true))
+			found = append(found, rogueFinding(kindRogueDHCP, &item, now, why, true))
 		}
 	}
 
 	return servers, found
+}
+
+// impostor tells the MAC address the ARP table of this host gives the server identifier of an offer when
+// another sent the offer, unless list allows that one: the identifier comes from the server itself, so a rogue
+// one may take that of an allowed server, or share its address, as home routers do. An offer a relay brings
+// from another network has an identifier the table does not hold.
+func impostor(list *config.Allowed, offer *dhcpprobe.Offer, held map[netip.Addr]neighbour) (string, bool) {
+	entry, known := held[offer.Server]
+	if !known || entry.mac == offer.MAC || slices.Contains(list.MACs, offer.MAC) {
+		return "", false
+	}
+
+	return entry.mac, true
 }
 
 // describeOffer tells what an offer gives a client.

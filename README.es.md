@@ -960,8 +960,11 @@ servidor que hace ping a una dirección antes de ofrecerla, como dnsmasq durante
 dirección ofrecida, así que no se toma ninguna concesión, pero los servidores registran el discover y el
 solicit. Un socket de paquetes los envía y lee las respuestas, lo que necesita root o `CAP_NET_RAW` y dice la
 MAC de la que llegó cada una: la de un relay cuando el servidor está en otra red. Una oferta DHCP se comprueba
-por su identificador de servidor, una respuesta DHCPv6 por la dirección de la que llega, la del relay si la
-reenvía. También se comprueban los DNS que anuncian las ofertas, y se envía una consulta DNS (los servidores
+por su identificador de servidor, y por la MAC de la que llega cuando su servidor está en la red: uno
+permitido por dirección cuya oferta llega desde otra MAC que la que da a esa dirección la tabla ARP de este
+servidor es un servidor ajeno que tomó su identificador o comparte su dirección, como puede hacer un router
+doméstico. Una respuesta DHCPv6 se comprueba por la dirección de la que llega, la del relay si la reenvía.
+También se comprueban los DNS que anuncian las ofertas, y se envía una consulta DNS (los servidores
 de nombres de la raíz) a cada dirección de las redes de esas interfaces, unas cien por segundo y hasta /22
 cada una, para ver quién responde; un detector de intrusiones puede tomarlo por un escaneo.
 
@@ -974,12 +977,14 @@ a los equipos ruta, prefijo ni DNS y un servidor DHCPv6 que no ofrece nada son a
 oído, con `allowed`, `rogue`, o `unchecked` si su lista no está definida, y su MAC (la de un DNS, si la tiene
 la tabla ARP); `netbrida net locate --mac` encuentra luego su puerto de switch.
 
-`dhcp_servers` y `dns_servers` admiten direcciones o prefijos IPv4; `ipv6_routers` y `dhcpv6_servers`, MAC o
-direcciones o prefijos IPv6, porque los routers se anuncian desde direcciones de enlace local, que a menudo se
-forman con la MAC. Una lista que no está definida no comprueba nada; una definida pero vacía no permite
-ninguno, como `dhcpv6_servers: []` en una LAN sin DHCPv6. Los DNS IPv6 que anuncian un router o un servidor
-DHCPv6 se muestran, sin comprobarlos contra `dns_servers`. Una interfaz sin dirección IPv6 de enlace local solo
-se pregunta por DHCP, con una nota.
+`dhcp_servers` admite MAC o direcciones o prefijos IPv4, y un servidor que figura por su MAC no se comprueba
+contra la tabla ARP, como necesita uno que ofrece desde otra MAC que la de su identificador, por ejemplo una
+pareja de routers que comparten una dirección VRRP; `dns_servers` admite direcciones o prefijos IPv4;
+`ipv6_routers` y `dhcpv6_servers`, MAC o direcciones o prefijos IPv6, porque los routers se anuncian desde
+direcciones de enlace local, que a menudo se forman con la MAC. Una lista que no está definida no comprueba
+nada; una definida pero vacía no permite ninguno, como `dhcpv6_servers: []` en una LAN sin DHCPv6. Los DNS IPv6
+que anuncian un router o un servidor DHCPv6 se muestran, sin comprobarlos contra `dns_servers`. Una interfaz
+sin dirección IPv6 de enlace local solo se pregunta por DHCP, con una nota.
 
 ```yaml
 global:
