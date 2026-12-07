@@ -183,7 +183,7 @@ func TestResolveValidatesSelectionAndArguments(t *testing.T) {
 	tested, cfg := resolveFixture(t)
 	for _, args := range []map[string]any{
 		{},
-		{"ip": "bad"},
+		{"ip": "invalid/name"},
 		{paramMAC: "zz"},
 		{"ip": testPrinter, paramMAC: "53:01"},
 		{"ip": testPrinter, paramLocalOnly: true, paramDevices: []string{testSwitchA}},

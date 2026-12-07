@@ -1,7 +1,6 @@
 package network
 
 import (
-	"context"
 	"fmt"
 	"net/netip"
 	"regexp"
@@ -9,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/hostlookup"
 )
 
 const (
@@ -17,15 +17,16 @@ const (
 )
 
 type resolveQuery struct {
-	forward map[string]bool
-	ptr     map[string][]string
-	addr    netip.Addr
-	pattern *regexp.Regexp
-	mac     string
-	name    string
+	addr      netip.Addr
+	forward   map[string]bool
+	ptr       map[string][]string
+	pattern   *regexp.Regexp
+	mac       string
+	name      string
+	responses []hostlookup.DNSResponse
 }
 
-func parseResolveQuery(ctx context.Context, req *action.Request) (resolveQuery, error) {
+func parseResolveQuery(req *action.Request) (resolveQuery, error) {
 	var query resolveQuery
 
 	selected := 0
@@ -46,12 +47,19 @@ func parseResolveQuery(ctx context.Context, req *action.Request) (resolveQuery, 
 
 	var err error
 
-	query.mac, query.addr, err = locateQuery(ctx, req)
+	query.mac, err = macQuery(req.Args.String(paramMAC))
 	if err != nil {
 		return query, err
 	}
 
 	query.name = req.Args.String(paramName)
+	if req.Args.Has("ip") {
+		err = query.parseIPName(req)
+		if err != nil {
+			return query, err
+		}
+	}
+
 	if req.Args.Has(paramRegex) {
 		query.pattern, err = regexp.Compile(req.Args.String(paramRegex))
 		if err != nil {
@@ -62,14 +70,15 @@ func parseResolveQuery(ctx context.Context, req *action.Request) (resolveQuery, 
 	return query, nil
 }
 
-func (q resolveQuery) matches(entry resolvedAddress) bool {
+func (q *resolveQuery) matches(entry resolvedAddress) bool {
 	switch {
 	case q.addr.IsValid():
 		return entry.IP == q.addr.String()
 	case q.mac != "":
 		return strings.Contains(strings.ReplaceAll(entry.MAC, ":", ""), q.mac)
 	case q.name != "":
-		return strings.EqualFold(entry.Hostname, q.name) || q.forward[entry.IP]
+		return strings.EqualFold(strings.TrimSuffix(entry.Hostname, "."), strings.TrimSuffix(q.name, ".")) ||
+			q.forward[entry.IP]
 	case q.pattern != nil:
 		for _, value := range []string{entry.IP, entry.MAC, entry.Hostname} {
 			if value != "" && q.pattern.MatchString(value) {
@@ -83,4 +92,20 @@ func (q resolveQuery) matches(entry resolvedAddress) bool {
 	}
 
 	return false
+}
+
+func (q *resolveQuery) parseIPName(req *action.Request) error {
+	name, err := hostlookup.ConfiguredHost(req.Config, req.Args.String("ip"))
+	if err != nil {
+		return fmt.Errorf("%w: %w", action.ErrArguments, err)
+	}
+
+	q.name = name
+
+	addr, parseErr := netip.ParseAddr(name)
+	if parseErr == nil {
+		q.addr, q.name = addr.Unmap(), ""
+	}
+
+	return nil
 }

@@ -48,7 +48,7 @@ func (r *Resolver) Lookup(ctx context.Context, name string) (Target, error) {
 		return Target{}, fmt.Errorf("resolve %s: %w", name, ctx.Err())
 	}
 
-	host, err := r.deviceHost(name)
+	host, err := ConfiguredHost(r.cfg, name)
 	if err != nil {
 		return Target{}, err
 	}
@@ -56,10 +56,6 @@ func (r *Resolver) Lookup(ctx context.Context, name string) (Target, error) {
 	addr, parseErr := netip.ParseAddr(host)
 	if parseErr == nil {
 		return Target{IP: addr.Unmap(), MAC: ""}, nil
-	}
-
-	if host == "" || strings.ContainsAny(host, " \t\r\n/:\\%") || strings.Trim(host, "0123456789.") == "" {
-		return Target{}, fmt.Errorf("%w: %q is not an IP address or hostname", config.ErrInvalid, host)
 	}
 
 	key := strings.ToLower(strings.TrimSuffix(host, "."))
@@ -89,13 +85,14 @@ func (r *Resolver) Lookup(ctx context.Context, name string) (Target, error) {
 	return target, nil
 }
 
-func (r *Resolver) deviceHost(name string) (string, error) {
+// ConfiguredHost expands configured device aliases without performing a DHCP or DNS lookup.
+func ConfiguredHost(cfg *config.Config, name string) (string, error) {
 	seen := map[string]bool{}
 
 	for {
-		device := r.cfg.Devices[name]
+		device := cfg.Devices[name]
 		if device == nil {
-			return name, nil
+			return validHost(name)
 		}
 
 		host := device.Address
@@ -106,7 +103,7 @@ func (r *Resolver) deviceHost(name string) (string, error) {
 		}
 
 		if host == name {
-			return host, nil
+			return validHost(host)
 		}
 
 		if seen[name] {
@@ -129,7 +126,7 @@ func (r *Resolver) lookup(ctx context.Context, host string) (Target, error) {
 	candidates := r.fromDHCP(host)
 
 	if len(candidates) == 0 {
-		addresses, err := Addresses(ctx, r.cfg.Global.DNS, host)
+		addresses, _, err := Addresses(ctx, r.cfg.Global.DNS, host)
 		if err != nil {
 			return Target{}, fmt.Errorf("resolve %s: %w", host, err)
 		}
@@ -175,4 +172,17 @@ func (r *Resolver) fromDHCP(host string) []Target {
 	}
 
 	return candidates
+}
+
+func validHost(host string) (string, error) {
+	_, err := netip.ParseAddr(host)
+	if err == nil {
+		return host, nil
+	}
+
+	if host == "" || strings.ContainsAny(host, " \t\r\n/:\\%") || strings.Trim(host, "0123456789.") == "" {
+		return "", fmt.Errorf("%w: %q is not an IP address or hostname", config.ErrInvalid, host)
+	}
+
+	return host, nil
 }

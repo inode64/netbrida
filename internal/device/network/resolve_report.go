@@ -10,6 +10,7 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/hostlookup"
 	"github.com/inode64/netbrida/internal/leases"
 )
 
@@ -28,11 +29,12 @@ type resolvedAddress struct {
 }
 
 type resolveReport struct {
-	DNS     map[string][]string `json:"dns"`
-	Matches []resolvedAddress   `json:"matches"`
-	Routes  []resolveRoute      `json:"routes"`
-	DHCP    []leases.Source     `json:"dhcp"`
-	Notes   []string            `json:"notes"`
+	DNSResponses []hostlookup.DNSResponse `json:"dns_responses"`
+	DNS          map[string][]string      `json:"dns"`
+	Matches      []resolvedAddress        `json:"matches"`
+	Routes       []resolveRoute           `json:"routes"`
+	DHCP         []leases.Source          `json:"dhcp"`
+	Notes        []string                 `json:"notes"`
 }
 
 func (r *resolveFunctions) completeLookup(
@@ -79,17 +81,16 @@ func (r *resolveFunctions) completeLookup(
 		notes.notef("no matching association in the available neighbor tables, DHCP leases or saved history")
 	}
 
-	dns := map[string][]string{}
-
-	for _, entry := range matches {
-		if len(query.ptr[entry.IP]) > 0 {
-			dns[entry.IP] = query.ptr[entry.IP]
-		}
-	}
-
 	return printResolved(
 		req,
-		resolveReport{Matches: matches, Routes: routes, DHCP: sources, DNS: dns, Notes: notes.notes},
+		resolveReport{
+			Matches:      matches,
+			Routes:       routes,
+			DHCP:         sources,
+			DNS:          matchingDNS(matches, query.ptr),
+			DNSResponses: query.responses,
+			Notes:        notes.notes,
+		},
 	)
 }
 
@@ -158,6 +159,11 @@ func printResolved(req *action.Request, report resolveReport) error {
 			route.IP, route.Interface, route.Gateway, route.Source, route.Type)
 	}
 
+	for _, response := range report.DNSResponses {
+		req.Printf("DNS %s %s: server=%s source=%s answers=%s error=%s", response.Type, response.Query,
+			response.Server, response.Source, strings.Join(response.Answers, ", "), response.Error)
+	}
+
 	rows := [][]string{
 		{"IP", headMAC, "SOURCE", headInterface, headState, "HOSTNAME", "DNS PTR", "LAST SEEN (UTC)", "EXPIRES (UTC)"},
 	}
@@ -194,4 +200,16 @@ func addressTime(at time.Time) string {
 	}
 
 	return at.UTC().Format(time.RFC3339)
+}
+
+func matchingDNS(matches []resolvedAddress, ptr map[string][]string) map[string][]string {
+	dns := map[string][]string{}
+
+	for _, entry := range matches {
+		if len(ptr[entry.IP]) > 0 {
+			dns[entry.IP] = ptr[entry.IP]
+		}
+	}
+
+	return dns
 }

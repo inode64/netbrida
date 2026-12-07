@@ -595,7 +595,7 @@ dot. The current declaration may be active or expired, which supports offline Wa
 or free leases and saved history are never automatic destinations. An unreadable selected DHCP database
 fails the operation. One invocation keeps a DHCP snapshot and reuses each resolved destination.
 
-Configure up to eight DNS servers in order, as literal IPv4/IPv6 addresses with an optional port:
+Configure up to eight DNS servers, as literal IPv4/IPv6 addresses with an optional port:
 
 ```yaml
 global:
@@ -605,9 +605,13 @@ global:
     disabled: false
 ```
 
-Each server gets `timeout` (default 2s, allowed 10ms–30s). A missing answer or failure tries the next
-server; the first usable answer wins. With no servers, the system resolver is used. Explicit servers
+All configured servers are queried concurrently, each with its own `timeout` (default 2s, allowed
+10ms–30s). Answers are combined; identical answers retain every responding server in the detailed
+results. An unavailable server does not discard the others' answers. Operational commands reject the
+name if the combined answers contain different addresses. With no servers, the system resolver is
+used and identified as `system`, since it does not expose the responding endpoint. Explicit servers
 replace system DNS servers; the standard resolver still honors the local hosts file and search domains.
+Answers obtained locally without contacting DNS have `source: local` and an empty `server`.
 `disabled: true` disables forward and reverse DNS, leaving configured IPs and DHCP available.
 `--local-only` skips SNMP but permits DNS. Reverse lookups inspect at most 64 IPs, four concurrently,
 within a 10s budget; a note reports incomplete results. PTR records are descriptive labels and never
@@ -626,14 +630,18 @@ netbrida switch-dhcp-name interfaces
 
 | Selector | Matches |
 | --- | --- |
-| `--ip ADDRESS` | An IPv4/IPv6 address or unique configured/DHCP/DNS name; returns its address associations |
+| `--ip ADDRESS` | An IPv4/IPv6 address or configured/DHCP/DNS name; shows all matching addresses |
 | `--mac ADDRESS` | A MAC address or fragment, with any separators; returns its IP addresses and known DHCP names |
-| `--name NAME` | An exact DHCP hostname, case-insensitive, with DNS fallback; returns its IP and MAC addresses |
+| `--name NAME` | An exact DHCP hostname, case-insensitive, plus all DNS answers; returns IP and MAC addresses |
 | `--regex PATTERN` | A regular expression matching an IP, MAC, DHCP hostname or DNS PTR name |
 
-Names come from DHCP leases and their saved history, with forward DNS fallback when no DHCP name matches.
+Name searches combine DHCP leases and their saved history with all configured DNS servers, even when
+DHCP already has the name. Both `--name NAME` and `--ip NAME` show conflicting DNS addresses for diagnosis.
 Reverse DNS names appear separately in `DNS PTR` and in the JSON `dns` map, keyed by IP; they are not
-persisted as DHCP names. Name searches preserve multiple addresses and historical names. Regex uses Go's
+persisted as DHCP names. The text output also lists each DNS lookup with its server, query, record type,
+answers and any error. JSON includes the same details in `dns_responses`, in configuration order for
+each query; the existing `dns` map contains the combined PTR names. Empty answers and timeouts remain
+visible per server. Name searches preserve multiple addresses and historical names. Regex uses Go's
 regular expression syntax: `(?i)` ignores case and `^`/`$` anchor a match. IPs use their canonical form
 and MACs use lowercase colon-separated form, such as `00:00:5e:00:53:01`. Empty hostname fields do not
 match a regex. Quote patterns in the shell; invalid or empty patterns fail before reading sources.
@@ -644,7 +652,7 @@ saved observations. Each match includes its source, interface, status, hostname 
 Routes show the selected interface, source IP and gateway separately: a gateway's MAC is never assigned
 to a remote destination. The SNMP interface is an `ifIndex`, not the PC's access port; use `locate` for that.
 `--local-only` skips SNMP; `--devices` and `--tag` select switches. `--json` returns `matches`, `routes`,
-`dhcp`, `dns` and `notes`, including unavailable sources. Conflicting associations remain visible.
+`dhcp`, `dns`, `dns_responses` and `notes`, including unavailable sources. Conflicting associations remain visible.
 
 DHCP defaults to `auto`, inspecting standard ISC DHCP and dnsmasq lease paths. Select the format and
 database with `--dhcp-type isc-dhcpd|dnsmasq --dhcp-db /absolute/path`, or persist them in

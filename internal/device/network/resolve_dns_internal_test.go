@@ -2,6 +2,7 @@ package network
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -11,14 +12,17 @@ import (
 	"github.com/inode64/netbrida/internal/hostlookup/dnsfake"
 )
 
-const workstationName = "workstation.example.test"
+const (
+	workstationName = "workstation.example.test"
+	workstationPTR  = "51.2.0.192.in-addr.arpa"
+)
 
 func TestResolveDNSForwardPTRAndRegex(t *testing.T) {
 	t.Parallel()
 
 	server := dnsfake.Serve(t, map[string][]string{
-		workstationName:           {resolveIP},
-		"51.2.0.192.in-addr.arpa": {workstationName},
+		workstationName: {resolveIP},
+		workstationPTR:  {workstationName},
 	})
 	for _, query := range []map[string]any{
 		{paramName: workstationName},
@@ -65,5 +69,75 @@ func TestWakeUsesDHCPMACWithoutARPCache(t *testing.T) {
 	_, err = runWake(t, wake, cfg, args, config.LevelWrite)
 	if !errors.Is(err, hostlookup.ErrAmbiguous) || len(*packets) != 1 {
 		t.Fatalf("ambiguous DHCP sent a packet: %v", err)
+	}
+}
+
+func TestResolveShowsAllDNSServersAlongsideDHCP(t *testing.T) {
+	t.Parallel()
+
+	const alternateIP = "192.0.2.77"
+
+	first := dnsfake.Serve(t, map[string][]string{
+		workstationName: {resolveIP}, workstationPTR: {workstationName},
+	})
+	second := dnsfake.Serve(t, map[string][]string{
+		workstationName: {alternateIP}, workstationPTR: {"second.example.test"},
+	})
+	empty := dnsfake.Serve(t, nil)
+	resolver, cfg := resolverFixture(t)
+	cfg.Global.DNS = config.DNS{Servers: []string{first, second, empty}, Timeout: time.Second, Disabled: false}
+
+	cfg.Global.DHCP = config.DHCP{
+		Type: config.DHCPDnsmasq,
+		DB:   writeLeaseFixture(t, "dnsmasq.leases", "0 "+resolveMAC+" "+resolveIP+" "+workstationName+" *\n"),
+	}
+	for _, selector := range []string{paramName, "ip"} {
+		out, err := runResolver(t, resolver, cfg, map[string]any{
+			selector: workstationName, paramLocalOnly: true, paramJSON: true,
+		})
+
+		report := decodeResolved(t, out, err)
+		if !slices.ContainsFunc(report.Matches, func(entry resolvedAddress) bool { return entry.IP == alternateIP }) ||
+			!slices.Equal(report.DNS[resolveIP], []string{"second.example.test", workstationName}) {
+			t.Fatalf("DNS answers hidden by DHCP or another resolver: %s", out)
+		}
+
+		forward := slices.DeleteFunc(slices.Clone(report.DNSResponses), func(response hostlookup.DNSResponse) bool {
+			return response.Type != "A/AAAA"
+		})
+
+		if len(forward) != 3 || forward[0].Server != first || forward[1].Server != second ||
+			forward[2].Server != empty || forward[2].Error == "" {
+			t.Fatalf("missing per-server DNS results: %+v", forward)
+		}
+	}
+
+	out, err := runResolver(t, resolver, cfg, map[string]any{paramName: workstationName, paramLocalOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, marker := range []string{"server=" + first, "server=" + second, "server=" + empty, "answers=" + alternateIP} {
+		if !strings.Contains(out, marker) {
+			t.Fatalf("text DNS provenance missing %q: %s", marker, out)
+		}
+	}
+}
+
+func TestResolveIPNamesKeepLocalResultsAndAllowNoMatch(t *testing.T) {
+	t.Parallel()
+	resolver, cfg := resolverFixture(t)
+
+	cfg.Global.DHCP = config.DHCP{
+		Type: config.DHCPDnsmasq,
+		DB:   writeLeaseFixture(t, "dnsmasq.leases", "0 "+resolveMAC+" "+resolveIP+" workstation *\n"),
+	}
+	for _, name := range []string{"WORKSTATION.", "missing"} {
+		out, err := runResolver(t, resolver, cfg, map[string]any{"ip": name, paramLocalOnly: true, paramJSON: true})
+
+		report := decodeResolved(t, out, err)
+		if (len(report.Matches) > 0) != (name == "WORKSTATION.") {
+			t.Fatalf("diagnostic name %s: %s", name, out)
+		}
 	}
 }

@@ -41,9 +41,14 @@ func (r *resolveFunctions) spec() *action.Spec {
 		"none proves the device is online. Give exactly one of ip, mac, name or regex.",
 		r.resolveAddresses,
 		slices.Concat([]action.Param{
-			param("ip", action.String, false, "Exact IP address or unique configured/DHCP/DNS name to look up."),
+			param("ip", action.String, false, "IP address or configured/DHCP/DNS name; shows all matching addresses."),
 			param(paramMAC, action.String, false, "MAC address or fragment, with any separators."),
-			param(paramName, action.String, false, "Exact DHCP hostname, case-insensitive; DNS fallback when absent."),
+			param(
+				paramName,
+				action.String,
+				false,
+				"Exact DHCP hostname, case-insensitive; also queries every configured DNS server.",
+			),
 			param(paramRegex, action.String, false, "Go regular expression matched against IP, canonical MAC or "+
 				"DHCP hostname or DNS PTR name; use (?i) for case-insensitive matching and ^/$ to anchor."),
 			param(paramLocalOnly, action.Boolean, false, "Read local Linux data, DHCP and history, without SNMP."),
@@ -77,12 +82,7 @@ func (r *resolveFunctions) resolveAddresses(ctx context.Context, req *action.Req
 		return err
 	}
 
-	// Per-call DHCP overrides also govern names supplied through the ip selector.
-	queryConfig, queryRequest := *req.Config, *req
-	queryConfig.Global.DHCP = settings
-	queryRequest.Config = &queryConfig
-
-	query, err := parseResolveQuery(ctx, &queryRequest)
+	query, err := parseResolveQuery(req)
 	if err != nil {
 		return err
 	}

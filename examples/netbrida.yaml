@@ -29,7 +29,8 @@ global:
   #   type: isc-dhcpd
   #   db: /var/lib/dhcp/dhcpd.leases
   # DNS for all connections and reverse names in net resolve; unset servers uses system DNS.
-  # Up to eight literal IPv4/IPv6 servers, optionally with a port; tried in order on failure/no answer.
+  # Up to eight literal IPv4/IPv6 servers, optionally with a port; all queried concurrently.
+  # Results preserve each server's answers and errors.
   # dns:
   #   servers: [192.0.2.53, '2001:db8::53', '192.0.2.54:5353']
   #   timeout: 2s

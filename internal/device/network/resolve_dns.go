@@ -22,6 +22,7 @@ func resolveDNS(ctx context.Context, req *action.Request, entries []resolvedAddr
 	notes *noter,
 ) []resolvedAddress {
 	query.ptr = map[string][]string{}
+	query.responses = []hostlookup.DNSResponse{}
 
 	if req.Config.Global.DNS.Disabled {
 		return entries
@@ -30,9 +31,10 @@ func resolveDNS(ctx context.Context, req *action.Request, entries []resolvedAddr
 	ctx, cancel := context.WithTimeout(ctx, reverseTimeout)
 	defer cancel()
 
-	if query.name != "" && len(filterResolved(entries, *query)) == 0 {
-		addresses, err := hostlookup.Addresses(ctx, req.Config.Global.DNS, query.name)
+	if query.name != "" {
+		addresses, responses, err := hostlookup.Addresses(ctx, req.Config.Global.DNS, query.name)
 		dnsNote(notes, query.name, err)
+		query.responses = append(query.responses, responses...)
 
 		query.forward = map[string]bool{}
 		for _, addr := range addresses {
@@ -63,7 +65,9 @@ func resolveDNS(ctx context.Context, req *action.Request, entries []resolvedAddr
 		addresses = addresses[:maxReverseAddresses]
 	}
 
-	query.ptr = reverseNames(ctx, req, addresses, notes)
+	ptr, responses := reverseNames(ctx, req, addresses, notes)
+	query.ptr = ptr
+	query.responses = append(query.responses, responses...)
 
 	if ctx.Err() != nil {
 		notes.notef("reverse DNS incomplete: %v", ctx.Err())
@@ -97,12 +101,15 @@ func dnsNote(notes *noter, name string, err error) {
 	notes.notef("DNS %s: %v", name, err)
 }
 
-func reverseNames(ctx context.Context, req *action.Request, addresses []string, notes *noter) map[string][]string {
+func reverseNames(ctx context.Context, req *action.Request, addresses []string, notes *noter) (
+	map[string][]string, []hostlookup.DNSResponse,
+) {
 	found := map[string][]string{}
 	names := make([][]string, len(addresses))
+	responses := make([][]hostlookup.DNSResponse, len(addresses))
 	failures := make([]error, len(addresses))
 	forEach(ctx, len(addresses), reverseWorkers, func(index int) {
-		names[index], failures[index] = hostlookup.Names(ctx, req.Config.Global.DNS, addresses[index])
+		names[index], responses[index], failures[index] = hostlookup.Names(ctx, req.Config.Global.DNS, addresses[index])
 	})
 
 	for index, address := range addresses {
@@ -113,5 +120,5 @@ func reverseNames(ctx context.Context, req *action.Request, addresses []string, 
 		}
 	}
 
-	return found
+	return found, slices.Concat(responses...)
 }

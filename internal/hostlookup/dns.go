@@ -9,6 +9,8 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/inode64/netbrida/internal/config"
 )
@@ -16,25 +18,48 @@ import (
 // ErrNotFound marks a name with no usable address or a disabled DNS lookup.
 var ErrNotFound = errors.New("name has no address")
 
-func dnsResolvers(settings config.DNS) ([]*net.Resolver, error) {
+const systemResolver = "system"
+
+// DNSResponse preserves one resolver's answers and failures, including answers shared by other resolvers.
+// Server is the configured endpoint, or "system" when the system resolver chooses its own servers.
+// Source is "local" and Server is empty when local data answered without contacting a DNS endpoint.
+type DNSResponse struct {
+	Server  string   `json:"server"`
+	Source  string   `json:"source"`
+	Query   string   `json:"query"`
+	Type    string   `json:"type"`
+	Error   string   `json:"error,omitempty"`
+	Answers []string `json:"answers"`
+}
+
+type dnsResolver struct {
+	resolver  *net.Resolver
+	server    string
+	contacted atomic.Bool
+}
+
+func dnsResolvers(settings config.DNS) ([]*dnsResolver, error) {
 	if settings.Disabled {
 		return nil, nil
 	}
 
 	if len(settings.Servers) == 0 {
-		return []*net.Resolver{net.DefaultResolver}, nil
+		return []*dnsResolver{{resolver: net.DefaultResolver, server: systemResolver, contacted: atomic.Bool{}}}, nil
 	}
 
-	resolvers := make([]*net.Resolver, 0, len(settings.Servers))
+	resolvers := make([]*dnsResolver, 0, len(settings.Servers))
 	for _, server := range settings.Servers {
 		endpoint, err := config.DNSEndpoint(server)
 		if err != nil {
 			return nil, err
 		}
 
-		resolver := new(net.Resolver)
-		resolver.PreferGo = true
-		resolver.Dial = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		entry := new(dnsResolver)
+		entry.server, entry.resolver = endpoint, new(net.Resolver)
+		entry.resolver.PreferGo = true
+		entry.resolver.Dial = func(ctx context.Context, network, _ string) (net.Conn, error) {
+			entry.contacted.Store(true)
+
 			var dialer net.Dialer
 
 			conn, err := dialer.DialContext(ctx, network, endpoint)
@@ -44,75 +69,128 @@ func dnsResolvers(settings config.DNS) ([]*net.Resolver, error) {
 
 			return conn, nil
 		}
-		resolvers = append(resolvers, resolver)
+		resolvers = append(resolvers, entry)
 	}
 
 	return resolvers, nil
 }
 
-// Addresses asks the configured DNS servers in order, without falling back to system DNS when servers are set.
-func Addresses(ctx context.Context, settings config.DNS, name string) ([]netip.Addr, error) {
-	return lookupDNS(ctx, settings, func(ctx context.Context, resolver *net.Resolver) ([]netip.Addr, error) {
-		addresses, err := resolver.LookupNetIP(ctx, "ip", name)
-		for i := range addresses {
-			addresses[i] = addresses[i].Unmap()
-		}
+// Addresses returns the union of all configured resolvers' addresses and each resolver's separate response.
+func Addresses(ctx context.Context, settings config.DNS, name string) ([]netip.Addr, []DNSResponse, error) {
+	addresses, responses, err := lookupDNS(ctx, settings, name, "A/AAAA",
+		func(ctx context.Context, resolver *net.Resolver) ([]netip.Addr, error) {
+			found, lookupErr := resolver.LookupNetIP(ctx, "ip", name)
+			for i := range found {
+				found[i] = found[i].Unmap()
+			}
 
-		slices.SortFunc(addresses, netip.Addr.Compare)
+			slices.SortFunc(found, netip.Addr.Compare)
 
-		return slices.Compact(addresses), err
-	})
+			return slices.Compact(found), lookupErr
+		})
+	slices.SortFunc(addresses, netip.Addr.Compare)
+
+	return slices.Compact(addresses), responses, err
 }
 
-// Names returns PTR names without trailing dots; PTR records are labels, not proof of device identity.
-func Names(ctx context.Context, settings config.DNS, address string) ([]string, error) {
-	return lookupDNS(ctx, settings, func(ctx context.Context, resolver *net.Resolver) ([]string, error) {
-		names, err := resolver.LookupAddr(ctx, address)
-		for i := range names {
-			names[i] = strings.TrimSuffix(names[i], ".")
-		}
+// Names returns every resolver's PTR names without trailing dots; PTR records are descriptive labels only.
+func Names(ctx context.Context, settings config.DNS, address string) ([]string, []DNSResponse, error) {
+	names, responses, err := lookupDNS(ctx, settings, address, "PTR",
+		func(ctx context.Context, resolver *net.Resolver) ([]string, error) {
+			found, lookupErr := resolver.LookupAddr(ctx, address)
+			for i := range found {
+				found[i] = strings.TrimSuffix(found[i], ".")
+			}
 
-		slices.Sort(names)
+			slices.Sort(found)
 
-		return slices.Compact(names), err
-	})
+			return slices.Compact(found), lookupErr
+		})
+	slices.Sort(names)
+
+	return slices.Compact(names), responses, err
+}
+
+type dnsResult[T any] struct {
+	err      error
+	response DNSResponse
+	values   []T
 }
 
 func lookupDNS[T any](
-	ctx context.Context, settings config.DNS, lookup func(context.Context, *net.Resolver) ([]T, error),
-) ([]T, error) {
+	ctx context.Context, settings config.DNS, query, kind string,
+	lookup func(context.Context, *net.Resolver) ([]T, error),
+) ([]T, []DNSResponse, error) {
 	resolvers, err := dnsResolvers(settings)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
-	var failures []error
+	results := make([]dnsResult[T], len(resolvers))
 
-	for _, resolver := range resolvers {
-		if ctx.Err() != nil {
-			return nil, fmt.Errorf("DNS lookup: %w", ctx.Err())
+	var workers sync.WaitGroup
+	for index, resolver := range resolvers {
+		workers.Go(func() {
+			limited, cancel := context.WithTimeout(ctx, settings.Deadline())
+			defer cancel()
+
+			results[index] = queryDNS(limited, resolver, query, kind, lookup)
+		})
+	}
+
+	workers.Wait()
+
+	values, responses, failures := []T{}, []DNSResponse{}, []error{}
+	for _, result := range results {
+		values = append(values, result.values...)
+
+		responses = append(responses, result.response)
+		if result.err != nil && !errors.Is(result.err, ErrNotFound) {
+			failures = append(failures, fmt.Errorf("DNS %s: %w", result.response.Server, result.err))
 		}
+	}
 
-		limited, cancel := context.WithTimeout(ctx, settings.Deadline())
-		found, lookupErr := lookup(limited, resolver)
+	if ctx.Err() != nil {
+		return values, responses, fmt.Errorf("DNS lookup: %w", ctx.Err())
+	}
 
-		cancel()
-
-		if lookupErr == nil && len(found) > 0 {
-			return found, nil
-		}
-
-		var dnsErr *net.DNSError
-
-		missing := errors.As(lookupErr, &dnsErr) && dnsErr.IsNotFound
-		if lookupErr != nil && !missing {
-			failures = append(failures, lookupErr)
-		}
+	if len(values) > 0 {
+		return values, responses, nil
 	}
 
 	if len(failures) == 0 {
-		return nil, ErrNotFound
+		return values, responses, ErrNotFound
 	}
 
-	return nil, errors.Join(failures...)
+	return values, responses, errors.Join(failures...)
+}
+
+func queryDNS[T any](ctx context.Context, resolver *dnsResolver, query, kind string,
+	lookup func(context.Context, *net.Resolver) ([]T, error),
+) dnsResult[T] {
+	found, err := lookup(ctx, resolver.resolver)
+
+	response := DNSResponse{
+		Server: resolver.server, Source: "dns", Query: query, Type: kind, Answers: []string{}, Error: "",
+	}
+	for _, value := range found {
+		response.Answers = append(response.Answers, fmt.Sprint(value))
+	}
+
+	if resolver.server == systemResolver {
+		response.Source = systemResolver
+	} else if len(found) > 0 && !resolver.contacted.Load() {
+		response.Source, response.Server = "local", ""
+	}
+
+	var dnsErr *net.DNSError
+	if (errors.As(err, &dnsErr) && dnsErr.IsNotFound) || (err == nil && len(found) == 0) {
+		err = ErrNotFound
+	}
+
+	if err != nil {
+		response.Error = err.Error()
+	}
+
+	return dnsResult[T]{response: response, values: found, err: err}
 }

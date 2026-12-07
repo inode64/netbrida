@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// DNS chooses ordered resolvers for forward and reverse lookups; no servers uses the system resolver.
+// DNS selects resolvers for forward and reverse lookups; no servers uses the system resolver.
 type DNS struct {
 	Servers  []string      `yaml:"servers"`
 	Timeout  time.Duration `yaml:"timeout"`

@@ -19,6 +19,8 @@ const (
 	printerName = "printer.example.test"
 	printerIP   = "192.0.2.44"
 	printerMAC  = "00:00:5e:00:53:44"
+	printerPTR  = "44.2.0.192.in-addr.arpa"
+	printerIPv6 = "2001:db8::44"
 )
 
 func settings(t *testing.T, data string) *config.Config {
@@ -77,9 +79,9 @@ func TestOrderedDNSForwardReverseAndAmbiguity(t *testing.T) {
 	t.Parallel()
 	empty := dnsfake.Serve(t, nil)
 	server := dnsfake.Serve(t, map[string][]string{
-		printerName:               {printerIP},
-		"44.2.0.192.in-addr.arpa": {printerName},
-		"dual.example.test":       {printerIP, "2001:db8::44"},
+		printerName:         {printerIP},
+		printerPTR:          {printerName},
+		"dual.example.test": {printerIP, printerIPv6},
 	})
 	cfg := settings(t, "")
 	cfg.Global.DNS = config.DNS{Servers: []string{empty, server}, Timeout: time.Second, Disabled: false}
@@ -89,7 +91,7 @@ func TestOrderedDNSForwardReverseAndAmbiguity(t *testing.T) {
 		t.Fatalf("DNS fallback: %+v, %v", target, err)
 	}
 
-	names, err := hostlookup.Names(t.Context(), cfg.Global.DNS, printerIP)
+	names, _, err := hostlookup.Names(t.Context(), cfg.Global.DNS, printerIP)
 	if err != nil || !slices.Equal(names, []string{printerName}) {
 		t.Fatalf("PTR: %v, %v", names, err)
 	}

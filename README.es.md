@@ -612,7 +612,7 @@ Wake-on-LAN; las concesiones reemplazadas o libres y el historial guardado nunca
 automáticamente. Si la base DHCP seleccionada no se puede leer, la operación falla. Cada invocación
 conserva una lectura de DHCP y reutiliza los destinos que haya resuelto.
 
-Configura hasta ocho servidores DNS en orden, mediante IPv4/IPv6 literales con puerto opcional:
+Configura hasta ocho servidores DNS mediante IPv4/IPv6 literales con puerto opcional:
 
 ```yaml
 global:
@@ -622,10 +622,14 @@ global:
     disabled: false
 ```
 
-Cada servidor dispone de `timeout` (2s por defecto, entre 10ms y 30s). Ante un fallo o ausencia de
-respuesta, prueba el siguiente; utiliza la primera respuesta válida. Sin servidores usa el resolvedor
-del sistema. Los servidores explícitos sustituyen a los DNS del sistema; el resolvedor estándar sigue
-respetando el fichero local de hosts y los dominios de búsqueda. `disabled: true` desactiva DNS directo
+Consulta todos los servidores configurados en paralelo, cada uno con su `timeout` (2s por defecto,
+entre 10ms y 30s). Combina las respuestas y conserva qué servidores devolvieron cada una, aunque
+coincidan. Un servidor que no responde no descarta los resultados de los demás. Los comandos operativos
+rechazan el nombre si el conjunto contiene direcciones distintas. Sin servidores usa el resolvedor
+del sistema, identificado como `system` porque no expone qué dirección respondió. Los servidores explícitos
+sustituyen a los DNS del sistema; el resolvedor estándar sigue respetando el fichero local de hosts
+y los dominios de búsqueda. Las respuestas obtenidas localmente sin contactar DNS llevan `source: local`
+y `server` vacío. `disabled: true` desactiva DNS directo
 e inverso y mantiene disponibles las IP configuradas y DHCP. `--local-only` omite SNMP pero permite DNS.
 Las consultas inversas abarcan hasta 64 IP, cuatro simultáneas y un máximo conjunto de 10s; una nota
 indica los resultados incompletos. Los PTR son etiquetas descriptivas: nunca conceden permisos ni
@@ -644,16 +648,22 @@ netbrida switch-dhcp-name interfaces
 
 | Selector | Busca |
 | --- | --- |
-| `--ip DIRECCIÓN` | Una IPv4/IPv6 o nombre único configurado/DHCP/DNS; devuelve sus asociaciones |
+| `--ip DIRECCIÓN` | Una IPv4/IPv6 o nombre configurado/DHCP/DNS; muestra todas las direcciones coincidentes |
 | `--mac DIRECCIÓN` | Una MAC o un fragmento, con cualquier separador; devuelve sus IP y nombres DHCP conocidos |
-| `--name NOMBRE` | Nombre DHCP exacto, sin distinguir mayúsculas, con DNS si no aparece; devuelve IP y MAC |
+| `--name NOMBRE` | Nombre DHCP exacto, sin distinguir mayúsculas, más todas las respuestas DNS; devuelve IP y MAC |
 | `--regex PATRÓN` | Una expresión regular que coincida con una IP, MAC, nombre DHCP o nombre PTR de DNS |
 
-Los nombres proceden de las concesiones DHCP y su historial; si el nombre no aparece, consulta DNS.
+Las búsquedas por nombre combinan las concesiones DHCP y su historial con todos los DNS configurados,
+aunque DHCP ya tenga el nombre. Tanto `--name NOMBRE` como `--ip NOMBRE` muestran las IP contradictorias
+para poder diagnosticarlas.
 Los nombres de resolución inversa se muestran aparte en `DNS PTR` y en el mapa JSON `dns`, indexado por IP;
-no se guardan como nombres DHCP. La búsqueda por nombre conserva las direcciones múltiples y los nombres
-históricos. Las expresiones usan la sintaxis de Go: `(?i)` ignora mayúsculas y `^`/`$` delimitan el inicio
-y el final. Las IP usan su forma canónica y las MAC, minúsculas separadas por dos puntos, como
+no se guardan como nombres DHCP. El texto también muestra cada consulta DNS con servidor, nombre o IP
+consultado, tipo de registro, respuestas y error. El JSON contiene ese detalle en `dns_responses`, en el
+orden de configuración para cada consulta; el mapa `dns` mantiene los nombres PTR combinados. Las
+respuestas vacías y los tiempos agotados quedan visibles por servidor. La búsqueda por nombre conserva
+las direcciones múltiples y los nombres históricos. Las expresiones usan la sintaxis de Go: `(?i)` ignora
+mayúsculas y `^`/`$` delimitan el inicio y el final. Las IP usan su forma canónica y las MAC,
+minúsculas separadas por dos puntos, como
 `00:00:5e:00:53:01`. Un nombre vacío no coincide con una expresión. Pon el patrón entre comillas en el
 shell; los patrones vacíos o inválidos se rechazan antes de leer las fuentes.
 
@@ -663,7 +673,8 @@ locales y el historial guardado. Cada asociación muestra fuente, interfaz, esta
 disponibles. Las rutas muestran por separado interfaz, IP de origen y puerta de enlace: la MAC del
 router nunca se asigna al destino remoto. La interfaz SNMP es un `ifIndex`, no la boca del PC; para eso
 se usa `locate`. `--local-only` omite SNMP; `--devices` y `--tag` seleccionan switches. `--json` devuelve
-`matches`, `routes`, `dhcp`, `dns` y `notes`, incluidas las fuentes no disponibles. Conserva los conflictos.
+`matches`, `routes`, `dhcp`, `dns`, `dns_responses` y `notes`, incluidas las fuentes no disponibles.
+Conserva los conflictos.
 
 DHCP usa `auto` por defecto y busca las rutas habituales de ISC DHCP y dnsmasq. Selecciona formato y
 base con `--dhcp-type isc-dhcpd|dnsmasq --dhcp-db /ruta/absoluta`, o déjalos configurados mediante
