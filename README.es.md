@@ -597,17 +597,61 @@ puerto. `--ip` busca la MAC de una dirección IP en la tabla ARP de este servido
 switches, y sigue como `--mac`. Siempre termina con los vecinos de cada switch y los switches que no
 respondieron. El agente SNMP del switch debe estar activo.
 
+Todas las conexiones siguen la misma resolución: primero el nombre de un equipo configurado, después
+las asignaciones DHCP locales actuales y finalmente DNS. Se aplica a las direcciones configuradas,
+`locate --ip`, `wake --ip`, `resolve --ip`, `snmp-walk --host` y los equipos individuales de
+`snmp-sweep --networks`. Los comandos de equipo y `--devices` admiten una IP o nombre que corresponda a
+un único equipo configurado; conservan su familia, credenciales y permisos MCP. HTTP, SSH, SNMP, FTP y
+Telnet usan esta resolución. Los certificados TLS y las claves SSH siguen comprobándose contra la
+dirección original configurada.
+
+Los comandos operativos rechazan varios candidatos IP/MAC, incluidos los nombres DNS con varias
+direcciones; indica una dirección concreta o el nombre configurado para desambiguar. Los nombres DHCP
+ignoran mayúsculas y el punto final. La declaración actual puede estar activa o caducada para permitir
+Wake-on-LAN; las concesiones reemplazadas o libres y el historial guardado nunca eligen destinos
+automáticamente. Si la base DHCP seleccionada no se puede leer, la operación falla. Cada invocación
+conserva una lectura de DHCP y reutiliza los destinos que haya resuelto.
+
+Configura hasta ocho servidores DNS en orden, mediante IPv4/IPv6 literales con puerto opcional:
+
+```yaml
+global:
+  dns:
+    servers: [192.0.2.53, '2001:db8::53', '192.0.2.54:5353']
+    timeout: 2s
+    disabled: false
+```
+
+Cada servidor dispone de `timeout` (2s por defecto, entre 10ms y 30s). Ante un fallo o ausencia de
+respuesta, prueba el siguiente; utiliza la primera respuesta válida. Sin servidores usa el resolvedor
+del sistema. Los servidores explícitos sustituyen a los DNS del sistema; el resolvedor estándar sigue
+respetando el fichero local de hosts y los dominios de búsqueda. `disabled: true` desactiva DNS directo
+e inverso y mantiene disponibles las IP configuradas y DHCP. `--local-only` omite SNMP pero permite DNS.
+Las consultas inversas abarcan hasta 64 IP, cuatro simultáneas y un máximo conjunto de 10s; una nota
+indica los resultados incompletos. Los PTR son etiquetas descriptivas: nunca conceden permisos ni
+sustituyen la identidad con la que se autentica el equipo. Utiliza DNS de confianza y restringe quién
+puede cambiar la base DHCP y la configuración.
+
+```sh
+netbrida net locate --ip office-pc
+netbrida net wake --ip office-pc --broadcast 192.0.2.255 --dry-run
+netbrida net snmp-walk --host printer.example.test --oids .1.3.6.1.2.1.1 --print
+netbrida net snmp-sweep --networks printer.example.test
+netbrida switch-dhcp-name interfaces
+```
+
 `resolve` relaciona direcciones IP, MAC y nombres DHCP. Elige exactamente un selector:
 
 | Selector | Busca |
 | --- | --- |
-| `--ip DIRECCIÓN` | Una IPv4 o IPv6 exacta; devuelve sus MAC y los nombres DHCP conocidos |
+| `--ip DIRECCIÓN` | Una IPv4/IPv6 o nombre único configurado/DHCP/DNS; devuelve sus asociaciones |
 | `--mac DIRECCIÓN` | Una MAC o un fragmento, con cualquier separador; devuelve sus IP y nombres DHCP conocidos |
-| `--name NOMBRE` | Un nombre DHCP exacto, sin distinguir mayúsculas; devuelve sus direcciones IP y MAC |
-| `--regex PATRÓN` | Una expresión regular que coincida con cualquier parte de una IP, MAC o nombre DHCP |
+| `--name NOMBRE` | Nombre DHCP exacto, sin distinguir mayúsculas, con DNS si no aparece; devuelve IP y MAC |
+| `--regex PATRÓN` | Una expresión regular que coincida con una IP, MAC, nombre DHCP o nombre PTR de DNS |
 
-Los nombres proceden de las concesiones DHCP y su historial, sin consultas DNS ni nombres deducidos
-para vecinos que no los tienen. La búsqueda por nombre conserva las direcciones múltiples y los nombres
+Los nombres proceden de las concesiones DHCP y su historial; si el nombre no aparece, consulta DNS.
+Los nombres de resolución inversa se muestran aparte en `DNS PTR` y en el mapa JSON `dns`, indexado por IP;
+no se guardan como nombres DHCP. La búsqueda por nombre conserva las direcciones múltiples y los nombres
 históricos. Las expresiones usan la sintaxis de Go: `(?i)` ignora mayúsculas y `^`/`$` delimitan el inicio
 y el final. Las IP usan su forma canónica y las MAC, minúsculas separadas por dos puntos, como
 `00:00:5e:00:53:01`. Un nombre vacío no coincide con una expresión. Pon el patrón entre comillas en el
@@ -619,7 +663,7 @@ locales y el historial guardado. Cada asociación muestra fuente, interfaz, esta
 disponibles. Las rutas muestran por separado interfaz, IP de origen y puerta de enlace: la MAC del
 router nunca se asigna al destino remoto. La interfaz SNMP es un `ifIndex`, no la boca del PC; para eso
 se usa `locate`. `--local-only` omite SNMP; `--devices` y `--tag` seleccionan switches. `--json` devuelve
-`matches`, `routes`, `dhcp` y `notes`, incluidas las fuentes no disponibles. Conserva los conflictos.
+`matches`, `routes`, `dhcp`, `dns` y `notes`, incluidas las fuentes no disponibles. Conserva los conflictos.
 
 DHCP usa `auto` por defecto y busca las rutas habituales de ISC DHCP y dnsmasq. Selecciona formato y
 base con `--dhcp-type isc-dhcpd|dnsmasq --dhcp-db /ruta/absoluta`, o déjalos configurados mediante
@@ -655,9 +699,11 @@ equipo esté conectado; no envía sondas. No puede recuperar asociaciones desapa
 fuentes antes de observarlas. Limita la consulta de rutas a 32 IP.
 
 `wake` envía un [paquete Wake-on-LAN](https://manpages.debian.org/unstable/wakeonlan/wakeonlan.1.en.html),
-como comando independiente de `resolve`. Indica una MAC unicast completa o una IP. Para una IP reutiliza
-la caché ARP local y las tablas de vecinos de los switches; si falta la asociación o hay MAC contradictorias,
-no envía. No utiliza automáticamente DHCP ni el historial para elegir el destino. `--local-only`,
+como comando independiente de `resolve`. Indica una MAC unicast completa o `--ip DIRECCIÓN_O_NOMBRE`.
+Un nombre DHCP aporta su MAC registrada, incluso si la asignación actual ha caducado: el PC apagado no
+necesita seguir en ARP. Con una IP literal o un nombre que solo existe en DNS, consulta ARP local y las
+tablas de vecinos de los switches; si falta la asociación o hay MAC contradictorias, no envía. El historial
+guardado no elige destinos automáticamente. `--local-only`,
 `--devices`, `--tag` y `--parallel` controlan esa consulta. No acepta fragmentos de MAC.
 
 ```sh

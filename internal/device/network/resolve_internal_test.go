@@ -38,6 +38,7 @@ func resolveFixture(t *testing.T) (*functions, *config.Config) {
 	level := config.LevelRead
 	cfg.Global.MCP.Access = &level
 	cfg.Global.State = t.TempDir()
+	cfg.Global.DNS.Disabled = true
 
 	_, arp := locateFiles(t)
 	agents := locateAgents()

@@ -101,6 +101,9 @@ func runInFleet(t *testing.T, tested *functions, extra []*action.Spec, function 
 		t.Fatal(err)
 	}
 
+	cfg.Global.DNS.Disabled = true
+	cfg.Global.DHCP.Type = config.DHCPNone
+
 	catalog, err := action.NewCatalog([]action.Kind{
 		{Resolve: fixedFamily(famX), Kind: config.KindSwitch, Families: []string{famX}},
 		{Resolve: fixedFamily(apcNMC), Kind: config.KindUPS, Families: []string{apcNMC}},

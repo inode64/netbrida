@@ -13,6 +13,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/gosnmp/gosnmp"
+
+	"github.com/inode64/netbrida/internal/hostlookup"
 )
 
 // Port is the standard SNMP agent port.
@@ -136,7 +138,14 @@ func (c *Client) Get(ctx context.Context, oids ...string) ([]Variable, error) {
 	c.configure(&snmp)
 	snmp.Context = ctx
 
-	err := snmp.Connect()
+	host, err := hostlookup.Host(ctx, c.host)
+	if err != nil {
+		return nil, err
+	}
+
+	snmp.Target = host
+
+	err = snmp.Connect()
 	if err != nil {
 		return nil, fmt.Errorf("snmp %s: %w", c.host, err)
 	}
@@ -204,7 +213,14 @@ func (c *Client) walk(ctx context.Context, root string, bulk, unordered bool, ea
 		seen = map[string]bool{}
 	}
 
-	err := snmp.Connect()
+	host, err := hostlookup.Host(ctx, c.host)
+	if err != nil {
+		return err
+	}
+
+	snmp.Target = host
+
+	err = snmp.Connect()
 	if err != nil {
 		return fmt.Errorf("snmp %s: %w", c.host, err)
 	}

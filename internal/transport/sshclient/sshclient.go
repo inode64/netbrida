@@ -24,6 +24,7 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 
+	"github.com/inode64/netbrida/internal/hostlookup"
 	"github.com/inode64/netbrida/internal/sleep"
 )
 
@@ -105,7 +106,7 @@ func dial(ctx context.Context, address string, options *Options) (*Client, error
 	dialer := new(net.Dialer)
 	dialer.Timeout = connectTimeout
 
-	conn, err := dialer.DialContext(ctx, "tcp", address)
+	conn, err := hostlookup.Dial(ctx, dialer, "tcp", address)
 	if err != nil {
 		return nil, fmt.Errorf("ssh %s: %w", address, err)
 	}

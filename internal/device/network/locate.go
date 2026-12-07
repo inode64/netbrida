@@ -15,6 +15,7 @@ import (
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/device/uniform"
+	"github.com/inode64/netbrida/internal/hostlookup"
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
 )
 
@@ -72,7 +73,7 @@ func (f *functions) locateSpec() *action.Spec {
 		slices.Concat([]action.Param{
 			param(paramMAC, action.String, false, "MAC address, or part of it (any separators); without it or "+
 				"ip, only the neighbors and how many addresses each switch learned."),
-			param("ip", action.String, false, "IP address of the device, instead of mac."),
+			param("ip", action.String, false, "IP address or unique DHCP/DNS name of the device, instead of mac."),
 		}, selection("switch", false), []action.Param{
 			locateParallel().param("Switches asked"),
 		})...,
@@ -108,7 +109,7 @@ type bridge struct {
 }
 
 func (f *functions) locate(ctx context.Context, req *action.Request) error {
-	query, addr, err := locateQuery(req)
+	query, addr, err := locateQuery(ctx, req)
 	if err != nil {
 		return err
 	}
@@ -145,7 +146,15 @@ func (f *functions) locate(ctx context.Context, req *action.Request) error {
 	}
 
 	if addr.IsValid() {
-		query = f.resolve(req, addr, switches, bridges)
+		target, lookupErr := hostlookup.Lookup(ctx, req.Config, req.Args.String("ip"))
+		if lookupErr != nil {
+			return lookupErr
+		}
+
+		query = strings.ReplaceAll(target.MAC, ":", "")
+		if query == "" {
+			query = f.resolve(req, addr, switches, bridges)
+		}
 	}
 
 	if query != "" {
@@ -161,13 +170,13 @@ func (f *functions) locate(ctx context.Context, req *action.Request) error {
 }
 
 // locateQuery reads mac or ip: the hex digits of a MAC address, or an IP address.
-func locateQuery(req *action.Request) (string, netip.Addr, error) {
+func locateQuery(ctx context.Context, req *action.Request) (string, netip.Addr, error) {
 	query, err := macQuery(req.Args.String(paramMAC))
 	if err != nil {
 		return "", netip.Addr{}, err
 	}
 
-	addr, err := ipQuery(req.Args.String("ip"))
+	addr, err := ipQuery(ctx, req, req.Args.String("ip"))
 	if err != nil {
 		return "", netip.Addr{}, err
 	}

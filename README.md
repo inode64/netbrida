@@ -582,17 +582,58 @@ port. `--ip` finds the MAC address of an IP address in the ARP table of this hos
 switches, and goes on as `--mac`. It always ends with the neighbors of each switch and the switches that
 did not answer. The switch's SNMP agent must be enabled.
 
+All connections use the same name resolution policy: a configured device name first, then current local
+DHCP assignments, then DNS. This applies to configured device addresses, `locate --ip`, `wake --ip`,
+`resolve --ip`, `snmp-walk --host` and individual hosts in `snmp-sweep --networks`. A device command or
+`--devices` selector also accepts an IP or hostname matching exactly one configured device; its family,
+credentials and MCP access remain those of that device. HTTP, SSH, SNMP, FTP and Telnet use this resolver.
+TLS certificates and SSH host keys are still checked against the original configured address.
+
+Operational commands refuse multiple IP/MAC candidates, including DNS names with several addresses;
+use an explicit address or configured device name to disambiguate. DHCP names ignore case and a trailing
+dot. The current declaration may be active or expired, which supports offline Wake-on-LAN; superseded
+or free leases and saved history are never automatic destinations. An unreadable selected DHCP database
+fails the operation. One invocation keeps a DHCP snapshot and reuses each resolved destination.
+
+Configure up to eight DNS servers in order, as literal IPv4/IPv6 addresses with an optional port:
+
+```yaml
+global:
+  dns:
+    servers: [192.0.2.53, '2001:db8::53', '192.0.2.54:5353']
+    timeout: 2s
+    disabled: false
+```
+
+Each server gets `timeout` (default 2s, allowed 10ms–30s). A missing answer or failure tries the next
+server; the first usable answer wins. With no servers, the system resolver is used. Explicit servers
+replace system DNS servers; the standard resolver still honors the local hosts file and search domains.
+`disabled: true` disables forward and reverse DNS, leaving configured IPs and DHCP available.
+`--local-only` skips SNMP but permits DNS. Reverse lookups inspect at most 64 IPs, four concurrently,
+within a 10s budget; a note reports incomplete results. PTR records are descriptive labels and never
+grant access or replace the identity used to authenticate a device. Choose trusted DNS servers and
+restrict who can change the DHCP database and configuration.
+
+```sh
+netbrida net locate --ip office-pc
+netbrida net wake --ip office-pc --broadcast 192.0.2.255 --dry-run
+netbrida net snmp-walk --host printer.example.test --oids .1.3.6.1.2.1.1 --print
+netbrida net snmp-sweep --networks printer.example.test
+netbrida switch-dhcp-name interfaces
+```
+
 `resolve` looks up IP addresses, MAC addresses and DHCP hostnames. Choose exactly one selector:
 
 | Selector | Matches |
 | --- | --- |
-| `--ip ADDRESS` | An exact IPv4 or IPv6 address; returns its MAC addresses and known DHCP names |
+| `--ip ADDRESS` | An IPv4/IPv6 address or unique configured/DHCP/DNS name; returns its address associations |
 | `--mac ADDRESS` | A MAC address or fragment, with any separators; returns its IP addresses and known DHCP names |
-| `--name NAME` | An exact DHCP hostname, case-insensitive; returns its IP and MAC addresses |
-| `--regex PATTERN` | A regular expression matching any part of an IP address, MAC address or DHCP hostname |
+| `--name NAME` | An exact DHCP hostname, case-insensitive, with DNS fallback; returns its IP and MAC addresses |
+| `--regex PATTERN` | A regular expression matching an IP, MAC, DHCP hostname or DNS PTR name |
 
-Names come from DHCP leases and their saved history, without DNS queries or guessing a name for an
-unnamed neighbor. Name searches preserve multiple addresses and historical names. Regex uses Go's
+Names come from DHCP leases and their saved history, with forward DNS fallback when no DHCP name matches.
+Reverse DNS names appear separately in `DNS PTR` and in the JSON `dns` map, keyed by IP; they are not
+persisted as DHCP names. Name searches preserve multiple addresses and historical names. Regex uses Go's
 regular expression syntax: `(?i)` ignores case and `^`/`$` anchor a match. IPs use their canonical form
 and MACs use lowercase colon-separated form, such as `00:00:5e:00:53:01`. Empty hostname fields do not
 match a regex. Quote patterns in the shell; invalid or empty patterns fail before reading sources.
@@ -603,7 +644,7 @@ saved observations. Each match includes its source, interface, status, hostname 
 Routes show the selected interface, source IP and gateway separately: a gateway's MAC is never assigned
 to a remote destination. The SNMP interface is an `ifIndex`, not the PC's access port; use `locate` for that.
 `--local-only` skips SNMP; `--devices` and `--tag` select switches. `--json` returns `matches`, `routes`,
-`dhcp` and `notes`, including unavailable sources. Conflicting associations remain visible.
+`dhcp`, `dns` and `notes`, including unavailable sources. Conflicting associations remain visible.
 
 DHCP defaults to `auto`, inspecting standard ISC DHCP and dnsmasq lease paths. Select the format and
 database with `--dhcp-type isc-dhcpd|dnsmasq --dhcp-db /absolute/path`, or persist them in
@@ -638,9 +679,10 @@ or route does not prove a host is online; no probes are sent. History cannot rec
 already missing from every source before netbrida observed them. Route lookups are capped at 32 IPs.
 
 `wake` sends one standard [Wake-on-LAN magic packet](https://manpages.debian.org/unstable/wakeonlan/wakeonlan.1.en.html),
-independently of `resolve`. Supply either a full unicast MAC or an IP. An IP is resolved using the same
-local ARP and switch neighbor tables; absent or conflicting mappings stop the command. DHCP and saved
-history are not used to select a wake target automatically.
+independently of `resolve`. Supply either a full unicast MAC or `--ip ADDRESS_OR_NAME`. A DHCP name supplies
+its recorded MAC, including an expired current assignment, so a sleeping PC needs no cached ARP entry.
+Literal IPs and DNS-only names use local ARP and switch neighbor tables; absent or conflicting mappings
+stop the command. Saved history is not used to choose a wake target.
 Use `--local-only`, `--devices`, `--tag` and `--parallel` to control IP lookup. MAC fragments are refused.
 
 ```sh

@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/hostlookup"
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
 )
 
@@ -50,14 +51,19 @@ func DefaultVendorFiles() []string {
 }
 
 // ipQuery reads the ip parameter.
-func ipQuery(value string) (netip.Addr, error) {
+func ipQuery(ctx context.Context, req *action.Request, value string) (netip.Addr, error) {
 	if value == "" {
 		return netip.Addr{}, nil
 	}
 
 	addr, err := netip.ParseAddr(value)
 	if err != nil {
-		return netip.Addr{}, fmt.Errorf("%w: %q is not an IP address", action.ErrArguments, value)
+		target, lookupErr := hostlookup.Lookup(ctx, req.Config, value)
+		if lookupErr != nil {
+			return netip.Addr{}, fmt.Errorf("%w: %w", action.ErrArguments, lookupErr)
+		}
+
+		return target.IP, nil
 	}
 
 	return addr.Unmap(), nil

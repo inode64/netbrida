@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/hostlookup"
 	"github.com/inode64/netbrida/internal/secret"
 )
 
@@ -268,7 +269,7 @@ func (r *Request) Server(ctx context.Context) (string, error) {
 	// Connecting a UDP socket only selects the route; nothing is sent.
 	var dialer net.Dialer
 
-	conn, err := dialer.DialContext(ctx, "udp4", net.JoinHostPort(host, "9"))
+	conn, err := hostlookup.Dial(ctx, &dialer, "udp4", net.JoinHostPort(host, "9"))
 	if err != nil {
 		return "", fmt.Errorf("route to %s: %w", r.Address(), err)
 	}

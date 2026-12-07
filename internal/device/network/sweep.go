@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/hostlookup"
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
 )
 
@@ -98,7 +99,7 @@ func (f *functions) sweepSpec() *action.Spec {
 		"sysDescr to every address, many at once, with the community of the configuration. Shows "+
 		"address|sysObjectID|sysName|sysDescr for each agent that answers.", f.sweep,
 		param("networks", action.Lines, true, "IPv4 networks, /22 or smaller, such as 192.0.2.0/24, or "+
-			"single addresses; one per line."),
+			"single addresses or unique DHCP/DNS names; one per line."),
 		param("timeout", action.Integer, false, "Seconds to wait for each address (default 1, at most 10)."),
 		param("concurrency", action.Integer, false, "Addresses queried at once (default 64, at most 256)."))
 }
@@ -114,7 +115,19 @@ func (f *functions) sweep(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	list, err := addresses(req.Args.Lines("networks"))
+	networks := slices.Clone(req.Args.Lines("networks"))
+	for index, value := range networks {
+		if !strings.Contains(value, "/") {
+			host, lookupErr := hostlookup.Host(hostlookup.WithConfig(ctx, req.Config), strings.TrimSpace(value))
+			if lookupErr != nil {
+				return lookupErr
+			}
+
+			networks[index] = host
+		}
+	}
+
+	list, err := addresses(networks)
 	if err != nil {
 		return err
 	}

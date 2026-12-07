@@ -13,6 +13,7 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/leases"
 )
 
 const iscLeaseFixture = `# A journal, not one row per address.
@@ -49,15 +50,15 @@ func resolveTestTime() time.Time { return time.Date(2026, time.January, 2, 12, 0
 func TestISCLeaseJournalAndTransactionDates(t *testing.T) {
 	t.Parallel()
 
-	entries, err := parseLeases([]byte(iscLeaseFixture), config.DHCPISC, resolveTestTime())
+	entries, err := leases.Parse([]byte(iscLeaseFixture), config.DHCPISC, resolveTestTime())
 	if err != nil || len(entries) != 3 {
 		t.Fatalf("ISC leases: %+v, %v", entries, err)
 	}
 
-	if entries[0].Status != leaseSuperseded || entries[0].Hostname != "old;{host}" ||
-		entries[1].Status != leaseExpired || entries[1].MAC != resolveMAC ||
+	if entries[0].Status != leases.Superseded || entries[0].Hostname != "old;{host}" ||
+		entries[1].Status != leases.Expired || entries[1].MAC != resolveMAC ||
 		entries[1].LastSeen.Hour() != 11 || entries[1].LastSeen.Minute() != 0 ||
-		entries[2].Status != leaseSuperseded || !entries[2].Expires.IsZero() {
+		entries[2].Status != leases.Superseded || !entries[2].Expires.IsZero() {
 		t.Fatalf("journal order, dates or tombstone not respected: %+v", entries)
 	}
 
@@ -74,14 +75,14 @@ func TestDHCPRejectsMalformedDatabases(t *testing.T) {
 		"lease invalid { }", "lease 192.0.2.51 { ends not-a-date; }",
 		"lease 192.0.2.51 { ends epoch nope; }", "lease 192.0.2.51 { client-hostname \"unfinished; }",
 	} {
-		_, err := parseLeases([]byte(data), config.DHCPISC, resolveTestTime())
+		_, err := leases.Parse([]byte(data), config.DHCPISC, resolveTestTime())
 		if err == nil {
 			t.Errorf("accepted malformed ISC input %q", data)
 		}
 	}
 
 	for _, data := range []string{"bad fields", "nope 00:00:5e:00:53:02 192.0.2.51 name *"} {
-		_, err := parseLeases([]byte(data), config.DHCPDnsmasq, resolveTestTime())
+		_, err := leases.Parse([]byte(data), config.DHCPDnsmasq, resolveTestTime())
 		if err == nil {
 			t.Errorf("accepted malformed dnsmasq input %q", data)
 		}
@@ -98,13 +99,13 @@ duid 00:01:00:01:00:00:00:00:00:00:00:00:00:00
 1893456000 12345 2001:db8::1 name 00:01:00:01:00:00:00:00:00:00:00:00:00:00
 `
 
-	entries, err := parseLeases([]byte(data), config.DHCPDnsmasq, resolveTestTime())
+	entries, err := leases.Parse([]byte(data), config.DHCPDnsmasq, resolveTestTime())
 	if err != nil || len(entries) != 3 {
 		t.Fatalf("dnsmasq leases: %+v, %v", entries, err)
 	}
 
-	if entries[0].Status != leaseActive || !entries[0].Expires.IsZero() || entries[0].MAC != resolveMAC ||
-		entries[1].Status != leaseExpired || entries[2].Status != leaseActive || entries[2].Hostname != "" ||
+	if entries[0].Status != leases.Active || !entries[0].Expires.IsZero() || entries[0].MAC != resolveMAC ||
+		entries[1].Status != leases.Expired || entries[2].Status != leases.Active || entries[2].Hostname != "" ||
 		!entries[0].LastSeen.IsZero() {
 		t.Fatalf("dnsmasq dates or unknown transaction time misrepresented: %+v", entries)
 	}

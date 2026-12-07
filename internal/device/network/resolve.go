@@ -14,6 +14,7 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/leases"
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
 )
 
@@ -23,7 +24,7 @@ const (
 )
 
 func (f *functions) resolveSpec() *action.Spec {
-	return (&resolveFunctions{network: f, run: runIP, now: time.Now, leaseFiles: defaultLeaseFiles()}).spec()
+	return (&resolveFunctions{network: f, run: runIP, now: time.Now, leaseFiles: leases.DefaultFiles()}).spec()
 }
 
 type resolveFunctions struct {
@@ -34,17 +35,17 @@ type resolveFunctions struct {
 }
 
 func (r *resolveFunctions) spec() *action.Spec {
-	return spec("resolve", "Look up IP addresses, MAC addresses and DHCP hostnames by IP, MAC fragment, "+
+	return spec("resolve", "Look up IP addresses, MAC addresses and DHCP/DNS hostnames by IP, MAC fragment, "+
 		"exact name or regular expression. Reads Linux routes, neighbors and local addresses, switch neighbor tables, "+
-		"local DHCP leases and saved history without sending probes. Shows sources, lease states and timestamps; "+
+		"local DHCP leases, saved history and DNS. Shows sources, lease states and timestamps; "+
 		"none proves the device is online. Give exactly one of ip, mac, name or regex.",
 		r.resolveAddresses,
 		slices.Concat([]action.Param{
-			param("ip", action.String, false, "Exact IP address to look up."),
+			param("ip", action.String, false, "Exact IP address or unique configured/DHCP/DNS name to look up."),
 			param(paramMAC, action.String, false, "MAC address or fragment, with any separators."),
-			param(paramName, action.String, false, "Exact DHCP hostname, case-insensitive; no DNS lookup."),
+			param(paramName, action.String, false, "Exact DHCP hostname, case-insensitive; DNS fallback when absent."),
 			param(paramRegex, action.String, false, "Go regular expression matched against IP, canonical MAC or "+
-				"DHCP hostname; use (?i) for case-insensitive matching and ^/$ to anchor."),
+				"DHCP hostname or DNS PTR name; use (?i) for case-insensitive matching and ^/$ to anchor."),
 			param(paramLocalOnly, action.Boolean, false, "Read local Linux data, DHCP and history, without SNMP."),
 			param(paramDHCPType, action.String, false, "DHCP format: auto (default), isc-dhcpd, dnsmasq or none."),
 			param(paramDHCPDB, action.String, false, "Absolute lease database path; requires an explicit DHCP type."),
@@ -71,12 +72,17 @@ type neighborTable struct {
 }
 
 func (r *resolveFunctions) resolveAddresses(ctx context.Context, req *action.Request) error {
-	query, err := parseResolveQuery(req)
+	settings, err := resolveDHCPConfig(req)
 	if err != nil {
 		return err
 	}
 
-	settings, err := resolveDHCPConfig(req)
+	// Per-call DHCP overrides also govern names supplied through the ip selector.
+	queryConfig, queryRequest := *req.Config, *req
+	queryConfig.Global.DHCP = settings
+	queryRequest.Config = &queryConfig
+
+	query, err := parseResolveQuery(ctx, &queryRequest)
 	if err != nil {
 		return err
 	}

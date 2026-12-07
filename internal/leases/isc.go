@@ -1,4 +1,4 @@
-package network
+package leases
 
 import (
 	"fmt"
@@ -35,7 +35,7 @@ func (r *iscReader) next() string {
 	return ""
 }
 
-func parseISCLeases(data []byte) ([]resolvedAddress, error) {
+func parseISCLeases(data []byte) ([]Lease, error) {
 	var reader iscReader
 	reader.scan.Init(strings.NewReader(string(data)))
 	reader.scan.Mode = scanner.ScanIdents | scanner.ScanStrings
@@ -43,7 +43,7 @@ func parseISCLeases(data []byte) ([]resolvedAddress, error) {
 		return unicode.IsLetter(char) || unicode.IsDigit(char) || strings.ContainsRune("_-.:/", char)
 	}
 	reader.scan.Error = func(*scanner.Scanner, string) { reader.failed = true }
-	entries, depth := []resolvedAddress{}, 0
+	entries, depth := []Lease{}, 0
 
 	for token := reader.next(); token != ""; token = reader.next() {
 		switch {
@@ -62,20 +62,20 @@ func parseISCLeases(data []byte) ([]resolvedAddress, error) {
 	}
 
 	if reader.failed || depth != 0 {
-		return nil, fmt.Errorf("%w: malformed ISC lease database", errState)
+		return nil, fmt.Errorf("%w: malformed ISC lease database", ErrInvalid)
 	}
 
 	return entries, nil
 }
 
-func (r *iscReader) lease() (resolvedAddress, error) {
-	var entry resolvedAddress
+func (r *iscReader) lease() (Lease, error) {
+	var entry Lease
 
-	entry.IP, _ = canonicalPair(r.next(), "")
+	entry.IP, _ = CanonicalPair(r.next(), "")
 
 	entry.Status = "lease-unknown"
 	if r.next() != "{" || entry.IP == "" {
-		return entry, fmt.Errorf("%w: invalid ISC lease declaration", errState)
+		return entry, fmt.Errorf("%w: invalid ISC lease declaration", ErrInvalid)
 	}
 
 	depth, fields := 1, []string{}
@@ -83,7 +83,7 @@ func (r *iscReader) lease() (resolvedAddress, error) {
 	for depth > 0 {
 		token := r.next()
 		if token == "" {
-			return entry, fmt.Errorf("%w: unfinished ISC lease declaration", errState)
+			return entry, fmt.Errorf("%w: unfinished ISC lease declaration", ErrInvalid)
 		}
 
 		switch token {
@@ -114,7 +114,7 @@ func (r *iscReader) lease() (resolvedAddress, error) {
 	return entry, nil
 }
 
-func iscField(entry *resolvedAddress, fields []string) error {
+func iscField(entry *Lease, fields []string) error {
 	const minimumFields = 2
 	if len(fields) < minimumFields {
 		return nil
@@ -125,7 +125,7 @@ func iscField(entry *resolvedAddress, fields []string) error {
 	switch fields[0] {
 	case "hardware":
 		if len(fields) == 3 && fields[1] == "ethernet" {
-			_, entry.MAC = canonicalPair(entry.IP, fields[2])
+			_, entry.MAC = CanonicalPair(entry.IP, fields[2])
 		}
 	case "binding":
 		if len(fields) == 3 && fields[1] == "state" {
@@ -142,7 +142,7 @@ func iscField(entry *resolvedAddress, fields []string) error {
 	}
 
 	if err != nil {
-		return fmt.Errorf("%w: invalid ISC %s field", errState, fields[0])
+		return fmt.Errorf("%w: invalid ISC %s field", ErrInvalid, fields[0])
 	}
 
 	return nil
@@ -164,7 +164,7 @@ func iscDate(fields []string) (time.Time, error) {
 
 	const dateFields = 3
 	if len(fields) != dateFields {
-		return time.Time{}, fmt.Errorf("%w: invalid lease date", errState)
+		return time.Time{}, fmt.Errorf("%w: invalid lease date", ErrInvalid)
 	}
 
 	date, err := time.Parse("2006/01/02 15:04:05", fields[1]+" "+fields[2])

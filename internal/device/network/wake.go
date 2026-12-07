@@ -11,6 +11,7 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/hostlookup"
 )
 
 const (
@@ -41,7 +42,7 @@ func (w *wakeFunctions) spec() *action.Spec {
 				"ip",
 				action.String,
 				false,
-				"IP to resolve to one MAC, instead of mac; cached associations may be stale.",
+				"IP or unique DHCP/DNS name to resolve to one MAC; DHCP names supply their recorded MAC.",
 			),
 			param(paramMAC, action.String, false, "Full 48-bit unicast MAC, instead of ip; fragments are refused."),
 			param(paramBroadcast, action.String, false, "IPv4 destination, normally the target LAN broadcast. "+
@@ -68,7 +69,7 @@ type wakeReport struct {
 }
 
 func (w *wakeFunctions) wake(ctx context.Context, req *action.Request) error {
-	addr, hardware, err := wakeTarget(req.Args)
+	addr, hardware, err := wakeTarget(ctx, req)
 	if err != nil {
 		return err
 	}
@@ -84,7 +85,7 @@ func (w *wakeFunctions) wake(ctx context.Context, req *action.Request) error {
 	}
 
 	notes := []string{}
-	if addr.IsValid() {
+	if addr.IsValid() && len(hardware) == 0 {
 		hardware, notes, err = w.resolve(ctx, req, addr)
 		if err != nil {
 			return err
@@ -99,9 +100,13 @@ func (w *wakeFunctions) wake(ctx context.Context, req *action.Request) error {
 	endpoint := netip.AddrPortFrom(destination, uint16(port)) //nolint:gosec // bounded validated 1..65535.
 
 	report := wakeReport{
-		IP: req.Args.String("ip"), MAC: hardware.String(), Destination: endpoint.String(),
+		IP: "", MAC: hardware.String(), Destination: endpoint.String(),
 		Bytes: len(packet), Notes: notes, Sent: false,
 	}
+	if addr.IsValid() {
+		report.IP = addr.String()
+	}
+
 	if !req.Args.Bool(paramDryRun) {
 		err = w.send(ctx, endpoint, packet)
 		if err != nil {
@@ -114,20 +119,30 @@ func (w *wakeFunctions) wake(ctx context.Context, req *action.Request) error {
 	return printWake(req, report)
 }
 
-func wakeTarget(args action.Args) (netip.Addr, net.HardwareAddr, error) {
+func wakeTarget(ctx context.Context, req *action.Request) (netip.Addr, net.HardwareAddr, error) {
+	args := req.Args
+
 	address, mac := args.String("ip"), args.String(paramMAC)
 	if (address == "") == (mac == "") {
 		return netip.Addr{}, nil, fmt.Errorf("%w: give exactly one of ip or mac", action.ErrArguments)
 	}
 
 	if address != "" {
-		addr, err := ipQuery(address)
+		target, err := hostlookup.Lookup(ctx, req.Config, address)
+		addr := target.IP
+
 		if err != nil {
-			return netip.Addr{}, nil, err
+			return netip.Addr{}, nil, fmt.Errorf("%w: %w", action.ErrArguments, err)
 		}
 
 		if addr.IsUnspecified() || addr.IsMulticast() || addr.Zone() != "" {
 			return netip.Addr{}, nil, fmt.Errorf("%w: ip must identify one host", action.ErrArguments)
+		}
+
+		if target.MAC != "" {
+			hardware, macErr := wakeMAC(target.MAC)
+
+			return addr, hardware, macErr
 		}
 
 		return addr, nil, nil

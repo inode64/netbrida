@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/inode64/netbrida/internal/leases"
 )
 
 const (
@@ -162,7 +164,7 @@ func parseLinuxNeighbors(data []byte) ([]resolvedAddress, error) {
 func linuxAssociation(ip, mac, iface, source, status string) resolvedAddress {
 	var entry resolvedAddress
 
-	entry.IP, entry.MAC = canonicalPair(ip, mac)
+	entry.IP, entry.MAC = leases.CanonicalPair(ip, mac)
 	entry.Interface, entry.Source, entry.Status = iface, source, status
 
 	return entry

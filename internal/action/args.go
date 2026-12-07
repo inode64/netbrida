@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"strings"
 )
@@ -38,6 +39,9 @@ type Args struct {
 
 // NewArgs returns an empty set of values.
 func NewArgs() Args { return Args{values: map[string]any{}} }
+
+// Clone lets a request replace values without changing its caller's arguments.
+func (a Args) Clone() Args { return Args{values: maps.Clone(a.values)} }
 
 // Set stores a value.
 func (a Args) Set(name string, value any) { a.values[name] = value }

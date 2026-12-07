@@ -22,6 +22,7 @@ func echo(_ context.Context, req *action.Request) error {
 }
 
 const (
+	ledTool     = "switch_led"
 	textParam   = "text"
 	deviceKey   = "device"
 	readDevice  = "sw-read"
@@ -166,7 +167,7 @@ func TestToolsFollowAccessLevels(t *testing.T) {
 		schema, _ := tool.InputSchema.(map[string]any)         //nolint:errcheck // Checked below.
 		properties, _ := schema["properties"].(map[string]any) //nolint:errcheck // Checked below.
 		device, _ := properties[deviceKey].(map[string]any)    //nolint:errcheck // Checked below.
-		names, _ := device["enum"].([]any)                     //nolint:errcheck // Checked below.
+		names, _ := device["examples"].([]any)                 //nolint:errcheck // Checked below.
 
 		devices[tool.Name] = nil
 
@@ -183,7 +184,7 @@ func TestToolsFollowAccessLevels(t *testing.T) {
 	// reboot needs admin, which no device grants; save is fam-b only and sw-read grants only read.
 	want := map[string][]string{
 		listTool: nil, showTool: {readDevice, writeDevice}, "network_sweep": nil,
-		"switch_led": {readDevice, writeDevice},
+		ledTool: {readDevice, writeDevice},
 	}
 	if len(devices) != len(want) {
 		t.Fatalf("tools = %v; want %v", devices, want)
@@ -206,7 +207,7 @@ func TestToolsAnnotateTheLevelOfAChange(t *testing.T) {
 
 	// A tool that reads unless asked to change the device is annotated as one that changes it.
 	for _, tool := range tools.Tools {
-		readOnly := tool.Name != "switch_led"
+		readOnly := tool.Name != ledTool
 		if tool.Annotations.ReadOnlyHint != readOnly {
 			t.Errorf("tool %s ReadOnlyHint = %t; want %t", tool.Name, tool.Annotations.ReadOnlyHint, readOnly)
 		}
@@ -259,17 +260,17 @@ func TestCallsCheckTheLevelOfAChange(t *testing.T) {
 	session := connect(t)
 
 	// led reads with read access and changes the device only with write access.
-	text, isError := call(t, session, "switch_led", map[string]any{deviceKey: readDevice, textParam: showName})
+	text, isError := call(t, session, ledTool, map[string]any{deviceKey: readDevice, textParam: showName})
 	if isError || text != "sw-read show []\n" {
 		t.Fatalf("switch_led show = %q, error %v", text, isError)
 	}
 
-	text, isError = call(t, session, "switch_led", map[string]any{deviceKey: readDevice, textParam: "on"})
+	text, isError = call(t, session, ledTool, map[string]any{deviceKey: readDevice, textParam: "on"})
 	if !isError || !strings.Contains(text, "needs write access") {
 		t.Fatalf("switch_led on with read access = %q, error %v; want a denial", text, isError)
 	}
 
-	text, isError = call(t, session, "switch_led", map[string]any{deviceKey: writeDevice, textParam: "on"})
+	text, isError = call(t, session, ledTool, map[string]any{deviceKey: writeDevice, textParam: "on"})
 	if isError || text != "sw-write on []\n" {
 		t.Fatalf("switch_led on with write access = %q, error %v", text, isError)
 	}
@@ -323,5 +324,25 @@ func TestCallsWithAProgressTokenReportEachLine(t *testing.T) {
 
 	if len(messages) != 1 || len(tokens) != 1 || messages[0] != readDevice+" Secret123 []" || tokens[0] != "call-1" {
 		t.Fatalf("progress messages %q, tokens %v", messages, tokens)
+	}
+}
+
+func TestDeviceAddressAliasesRetainPermissions(t *testing.T) {
+	t.Parallel()
+	session := connect(t)
+
+	output, failed := call(t, session, showTool, map[string]any{deviceKey: "192.0.2.2", textParam: showName})
+	if failed || !strings.HasPrefix(output, readDevice+" ") {
+		t.Fatalf("alias did not use configured identity: %s (%v)", output, failed)
+	}
+
+	for _, test := range []struct{ tool, address, text string }{
+		{tool: showTool, address: "192.0.2.3", text: showName},
+		{tool: ledTool, address: "192.0.2.2", text: "off"},
+	} {
+		output, failed = call(t, session, test.tool, map[string]any{deviceKey: test.address, textParam: test.text})
+		if !failed {
+			t.Fatalf("alias bypassed permissions: %s", output)
+		}
 	}
 }

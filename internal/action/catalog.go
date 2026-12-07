@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/hostlookup"
 	"github.com/inode64/netbrida/internal/secret"
 )
 
@@ -140,6 +141,22 @@ type Invocation struct {
 // Run resolves the device family, checks access and arguments and runs the function. Runs on the same
 // device wait for each other: several devices allow a single management session.
 func (c *Catalog) Run(ctx context.Context, inv *Invocation) error {
+	ctx = hostlookup.WithConfig(ctx, inv.Config)
+	copyInvocation := *inv
+
+	inv = &copyInvocation
+	if inv.Device != "" {
+		name, device, err := hostlookup.Device(ctx, inv.Config, inv.Device)
+		if err != nil {
+			return err
+		}
+
+		inv.Device = name
+		if inv.Access != nil {
+			inv.Limit = min(inv.Limit, inv.Access(device))
+		}
+	}
+
 	masker := secret.NewMasker(inv.Out)
 
 	err := c.run(ctx, inv, masker)
@@ -195,7 +212,7 @@ func (c *Catalog) run(ctx context.Context, inv *Invocation, masker *secret.Maske
 			ErrDenied, what, needs, target(inv.Device), inv.Limit)
 	}
 
-	err = spec.Check(inv.Args)
+	err = request.check(ctx, spec)
 	if err != nil {
 		return err
 	}
@@ -316,4 +333,38 @@ func target(device string) string {
 	}
 
 	return device
+}
+
+func (r *Request) resolveSelections(ctx context.Context) error {
+	if !r.Args.Has("devices") {
+		return nil
+	}
+
+	names := slices.Clone(r.Args.Lines("devices"))
+	for index, name := range names {
+		canonical, _, err := hostlookup.Device(ctx, r.Config, name)
+		if err != nil {
+			return fmt.Errorf("%w: no device called %q is available: %w", ErrArguments, name, err)
+		}
+
+		names[index] = canonical
+	}
+
+	r.Args = r.Args.Clone()
+	r.Args.Set("devices", names)
+
+	return nil
+}
+
+func (r *Request) check(ctx context.Context, spec *Spec) error {
+	err := spec.Check(r.Args)
+	if err != nil {
+		return err
+	}
+
+	if r.Device == nil {
+		return r.resolveSelections(ctx)
+	}
+
+	return nil
 }

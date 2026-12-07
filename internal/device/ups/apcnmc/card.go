@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/inode64/netbrida/internal/transport/sshclient"
-
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/device/uniform"
+	"github.com/inode64/netbrida/internal/hostlookup"
+	"github.com/inode64/netbrida/internal/transport/sshclient"
 	"github.com/inode64/netbrida/internal/transport/telnet"
 )
 
@@ -196,7 +196,7 @@ func reachable(ctx context.Context, host, port string) bool {
 	dialer := new(net.Dialer)
 	dialer.Timeout = probeTimeout
 
-	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(host, port))
+	conn, err := hostlookup.Dial(ctx, dialer, "tcp", net.JoinHostPort(host, port))
 	if err != nil {
 		return false
 	}

@@ -15,6 +15,7 @@ import (
 
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/filelock"
+	"github.com/inode64/netbrida/internal/leases"
 )
 
 const resolveHistoryFile = "resolve.json"
@@ -59,7 +60,7 @@ func addAddressHistory(
 	for _, pair := range state.Pairs {
 		var entry resolvedAddress
 
-		entry.IP, entry.MAC = canonicalPair(pair.IP, pair.MAC)
+		entry.IP, entry.MAC = leases.CanonicalPair(pair.IP, pair.MAC)
 		if entry.IP == "" || entry.MAC == "" {
 			continue
 		}
@@ -73,7 +74,7 @@ func addAddressHistory(
 }
 
 func rememberAddress(entry resolvedAddress) bool {
-	ip, mac := canonicalPair(entry.IP, entry.MAC)
+	ip, mac := leases.CanonicalPair(entry.IP, entry.MAC)
 	if ip != entry.IP || mac != entry.MAC || mac == "" {
 		return false
 	}
@@ -134,7 +135,7 @@ func updateAddressHistory(dir string, entries []resolvedAddress) ([]resolvedAddr
 }
 
 func readAddressHistory(path string) ([]resolvedAddress, error) {
-	data, err := readAddressFile(path)
+	data, err := leases.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -155,7 +156,7 @@ func readAddressHistory(path string) ([]resolvedAddress, error) {
 	}
 
 	for _, entry := range history.Entries {
-		ip, mac := canonicalPair(entry.IP, entry.MAC)
+		ip, mac := leases.CanonicalPair(entry.IP, entry.MAC)
 		if ip == "" || mac == "" || ip != entry.IP || mac != entry.MAC {
 			return nil, fmt.Errorf("%w: invalid address in %s; existing file preserved", errState, resolveHistoryFile)
 		}

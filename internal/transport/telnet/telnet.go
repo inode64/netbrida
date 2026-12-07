@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/inode64/netbrida/internal/hostlookup"
 	"github.com/inode64/netbrida/internal/sleep"
 )
 
@@ -78,7 +79,7 @@ func dial(ctx context.Context, address, eol string) (*Conn, error) {
 	dialer := new(net.Dialer)
 	dialer.Timeout = connectTimeout
 
-	conn, err := dialer.DialContext(ctx, "tcp", address)
+	conn, err := hostlookup.Dial(ctx, dialer, "tcp", address)
 	if err != nil {
 		return nil, fmt.Errorf("telnet %s: %w", address, err)
 	}

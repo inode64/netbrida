@@ -18,6 +18,7 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/hostlookup"
 	"github.com/inode64/netbrida/internal/secret"
 )
 
@@ -224,15 +225,16 @@ func (t *toolset) run(ctx context.Context, spec *action.Spec, raw json.RawMessag
 	}
 
 	cfg := t.cfg()
+	ctx = hostlookup.WithConfig(ctx, cfg)
 	limit := cfg.Access(nil)
 
 	if spec.Kind != config.KindNetwork {
-		entry, lookupErr := cfg.Device(device)
+		name, entry, lookupErr := hostlookup.Device(ctx, cfg, device)
 		if lookupErr != nil || entry.Type != spec.Kind || cfg.Access(entry) == config.LevelNone {
 			return device, "", fmt.Errorf("%w: no %s device called %q is available", ErrArguments, spec.Kind, device)
 		}
 
-		limit = cfg.Access(entry)
+		device, limit = name, cfg.Access(entry)
 	}
 
 	var output limitedBuffer
@@ -391,7 +393,9 @@ func schema(params []action.Param, devices []string) map[string]any {
 
 	if len(devices) > 0 {
 		properties[deviceParam] = map[string]any{
-			schemaType: typeString, "enum": devices, "description": "Device name, as list_devices shows it.",
+			schemaType: typeString, "examples": devices,
+			"description": "Configured device name, or an IP/DHCP/DNS name matching exactly one configured device. " +
+				"Available names: " + strings.Join(devices, ", ") + ".",
 		}
 		required = append(required, deviceParam)
 	}

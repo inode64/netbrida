@@ -1,9 +1,11 @@
 package network
 
 import (
+	"context"
 	"fmt"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/inode64/netbrida/internal/action"
@@ -15,13 +17,15 @@ const (
 )
 
 type resolveQuery struct {
+	forward map[string]bool
+	ptr     map[string][]string
 	addr    netip.Addr
 	pattern *regexp.Regexp
 	mac     string
 	name    string
 }
 
-func parseResolveQuery(req *action.Request) (resolveQuery, error) {
+func parseResolveQuery(ctx context.Context, req *action.Request) (resolveQuery, error) {
 	var query resolveQuery
 
 	selected := 0
@@ -42,7 +46,7 @@ func parseResolveQuery(req *action.Request) (resolveQuery, error) {
 
 	var err error
 
-	query.mac, query.addr, err = locateQuery(req)
+	query.mac, query.addr, err = locateQuery(ctx, req)
 	if err != nil {
 		return query, err
 	}
@@ -65,12 +69,16 @@ func (q resolveQuery) matches(entry resolvedAddress) bool {
 	case q.mac != "":
 		return strings.Contains(strings.ReplaceAll(entry.MAC, ":", ""), q.mac)
 	case q.name != "":
-		return strings.EqualFold(entry.Hostname, q.name)
+		return strings.EqualFold(entry.Hostname, q.name) || q.forward[entry.IP]
 	case q.pattern != nil:
 		for _, value := range []string{entry.IP, entry.MAC, entry.Hostname} {
 			if value != "" && q.pattern.MatchString(value) {
 				return true
 			}
+		}
+
+		if slices.ContainsFunc(q.ptr[entry.IP], q.pattern.MatchString) {
+			return true
 		}
 	}
 

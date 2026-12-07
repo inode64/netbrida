@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/leases"
 )
 
 const linuxNeighborsFixture = `[
@@ -172,7 +173,7 @@ func TestAddressHistoryPreservesCorruptionAndBoundsInput(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = readAddressFile(path)
+	_, err = leases.ReadFile(path)
 	if err == nil {
 		t.Fatal("oversized history was accepted")
 	}

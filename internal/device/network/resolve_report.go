@@ -10,6 +10,7 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/leases"
 )
 
 type resolvedAddress struct {
@@ -27,10 +28,11 @@ type resolvedAddress struct {
 }
 
 type resolveReport struct {
-	Matches []resolvedAddress `json:"matches"`
-	Routes  []resolveRoute    `json:"routes"`
-	DHCP    []dhcpSource      `json:"dhcp"`
-	Notes   []string          `json:"notes"`
+	DNS     map[string][]string `json:"dns"`
+	Matches []resolvedAddress   `json:"matches"`
+	Routes  []resolveRoute      `json:"routes"`
+	DHCP    []leases.Source     `json:"dhcp"`
+	Notes   []string            `json:"notes"`
 }
 
 func (r *resolveFunctions) completeLookup(
@@ -46,12 +48,12 @@ func (r *resolveFunctions) completeLookup(
 		}, now))
 	}
 
-	leases, sources := readDHCP(settings, r.leaseFiles, now, notes)
+	assignments, sources := readDHCP(settings, r.leaseFiles, now, notes)
 
-	entries = append(entries, leases...)
+	entries = append(entries, assignments...)
 	for i := range entries {
 		entries[i].ObservedAt = now
-		entries[i].Historical = strings.HasPrefix(entries[i].Status, "lease-") && entries[i].Status != leaseActive
+		entries[i].Historical = strings.HasPrefix(entries[i].Status, "lease-") && entries[i].Status != leases.Active
 	}
 
 	if ctx.Err() != nil {
@@ -64,6 +66,7 @@ func (r *resolveFunctions) completeLookup(
 		entries = append(entries, resolvedCache(match, now))
 	}
 
+	entries = resolveDNS(ctx, req, entries, &query, notes)
 	matches := filterResolved(entries, query)
 	markLatest(matches, query.mac == "")
 
@@ -76,7 +79,18 @@ func (r *resolveFunctions) completeLookup(
 		notes.notef("no matching association in the available neighbor tables, DHCP leases or saved history")
 	}
 
-	return printResolved(req, resolveReport{Matches: matches, Routes: routes, DHCP: sources, Notes: notes.notes})
+	dns := map[string][]string{}
+
+	for _, entry := range matches {
+		if len(query.ptr[entry.IP]) > 0 {
+			dns[entry.IP] = query.ptr[entry.IP]
+		}
+	}
+
+	return printResolved(
+		req,
+		resolveReport{Matches: matches, Routes: routes, DHCP: sources, DNS: dns, Notes: notes.notes},
+	)
 }
 
 func resolvedCache(match addressMatch, now time.Time) resolvedAddress {
@@ -145,7 +159,7 @@ func printResolved(req *action.Request, report resolveReport) error {
 	}
 
 	rows := [][]string{
-		{"IP", headMAC, "SOURCE", headInterface, headState, "HOSTNAME", "LAST SEEN (UTC)", "EXPIRES (UTC)"},
+		{"IP", headMAC, "SOURCE", headInterface, headState, "HOSTNAME", "DNS PTR", "LAST SEEN (UTC)", "EXPIRES (UTC)"},
 	}
 
 	for _, entry := range report.Matches {
@@ -159,8 +173,15 @@ func printResolved(req *action.Request, report resolveReport) error {
 		}
 
 		rows = append(rows, []string{
-			entry.IP, entry.MAC, entry.Source, entry.Interface, status,
-			entry.Hostname, addressTime(entry.LastSeen), addressTime(entry.Expires),
+			entry.IP,
+			entry.MAC,
+			entry.Source,
+			entry.Interface,
+			status,
+			entry.Hostname,
+			strings.Join(report.DNS[entry.IP], ", "),
+			addressTime(entry.LastSeen),
+			addressTime(entry.Expires),
 		})
 	}
 

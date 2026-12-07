@@ -20,6 +20,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/inode64/netbrida/internal/hostlookup"
 )
 
 // DefaultTimeout bounds each request unless an option changes it.
@@ -172,7 +174,9 @@ func newSession(host string, roots *x509.CertPool, skipVerify bool) *Session {
 
 	// No proxy from the environment: devices are on the local network.
 	transport := new(http.Transport)
-	transport.DialContext = dialer.DialContext
+	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		return hostlookup.Dial(ctx, dialer, network, address)
+	}
 	transport.TLSHandshakeTimeout = connectTimeout
 	// Some firmware supports only old TLS versions and suites; certificate verification still applies, unless
 	// the device skips it.

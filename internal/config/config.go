@@ -132,6 +132,7 @@ type Global struct {
 	LAN   LAN    `yaml:"lan"`
 	// Management lists the addresses allowed to manage devices, this host first.
 	Management []string `yaml:"management"`
+	DNS        DNS      `yaml:"dns"`
 }
 
 // LAN holds what the LAN audits take as normal on the networks of this host.
@@ -522,6 +523,11 @@ func (g *Global) validate() error {
 	}
 
 	err = g.DHCP.Validate()
+	if err != nil {
+		return err
+	}
+
+	err = g.DNS.validate()
 	if err != nil {
 		return err
 	}

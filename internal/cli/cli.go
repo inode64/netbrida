@@ -19,6 +19,7 @@ import (
 	"github.com/inode64/netbrida/internal/buildinfo"
 	"github.com/inode64/netbrida/internal/catalog"
 	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/hostlookup"
 	"github.com/inode64/netbrida/internal/mcpserver"
 )
 
@@ -200,15 +201,16 @@ func (c *command) invoke(ctx context.Context, cfg *config.Config, device string,
 		return fmt.Errorf("%w: name a function; netbrida functions lists them", ErrUsage)
 	}
 
+	ctx = hostlookup.WithConfig(ctx, cfg)
 	kind := config.KindNetwork
 
 	if device != "" {
-		entry, err := cfg.Device(device)
+		name, entry, err := hostlookup.Device(ctx, cfg, device)
 		if err != nil {
 			return fmt.Errorf("%w: %w", ErrUsage, err)
 		}
 
-		kind = entry.Type
+		device, kind = name, entry.Type
 	}
 
 	spec := c.function(kind, rest[0])

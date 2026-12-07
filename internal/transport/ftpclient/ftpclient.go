@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/jlaffaye/ftp"
+
+	"github.com/inode64/netbrida/internal/hostlookup"
 )
 
 const (
@@ -122,7 +124,7 @@ func (c *Client) dialFunc(ctx context.Context) func(network, address string) (ne
 		dialer := new(net.Dialer)
 		dialer.Timeout = connectTimeout
 
-		conn, err := dialer.DialContext(ctx, network, address)
+		conn, err := hostlookup.Dial(ctx, dialer, network, address)
 		if err != nil {
 			return nil, fmt.Errorf("connect %s: %w", address, err)
 		}
