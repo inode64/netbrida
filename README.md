@@ -334,6 +334,7 @@ The other functions depend on the family:
 | camera | `reolink` | time |
 | printer | `printer-mib` | status |
 | printer | `sharp` | status, check, uptime |
+| printer | `kyocera` | status, address-book, address-book-add, address-book-delete |
 | nas | `synology` | status |
 | nas | `qnap` | status, check, uptime |
 
@@ -391,6 +392,29 @@ counts), and prints them as the printer words them, in the language of its web, 
 its own. `check` logs in and out once and `uptime` shows the model, serial number and firmware. The login
 form names its fields with generated identifiers, so netbrida reads them from the page. A Sharp without a
 password of its own is read by SNMP, as `printer-mib`, and offers neither `check` nor `uptime`.
+
+For Kyocera printers with Command Center RX, set `family: kyocera` and the printer's own `user` and
+`password_file`. `status` still uses SNMP. Address book operations use HTTPS and the device's configured
+TLS trust. `address-book` requires read access and returns all pages as JSON: contact ID, address number,
+name, email, SMB host, share path and username. Groups are listed without expanding their members.
+Passwords are never returned. Creating and deleting contacts require write access; these operations
+do not manage printer login accounts or change authentication settings.
+
+```sh
+netbrida printer1 address-book
+netbrida printer1 address-book-add --prompt
+netbrida printer1 address-book-add --name 'Office scans' --email scans@example.invalid \
+  --host files.example.invalid --user scanner --path scans --password-file /run/secrets/scan-password
+netbrida printer1 address-book-delete --id 22 --name 'Office scans'
+```
+
+An email destination, an SMB destination, or both may be supplied. SMB needs host, username and share
+path; its optional password comes from an owner-only file, never a command-line password. `--prompt`
+asks for fields omitted from the command line; leave optional fields empty. The add operation refuses
+existing names, chooses a free address number and verifies the stored fields. Deletion requires the
+exact ID and name from the listing, refuses groups and verifies absence. Writes are never retried
+automatically; if their outcome is uncertain, read the book before retrying. This adapter supports
+compatible Command Center RX firmware; address books on Sharp, Brother and HP are not implemented.
 
 On NAS, `status` reads by SNMP with read access the model, serial and firmware, the general state
 (status, temperature, power supplies and fans), each volume with its state and free space, and each disk

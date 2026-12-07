@@ -85,7 +85,7 @@ type monitor struct {
 	connect snmpclient.Connect
 }
 
-func families() []string { return []string{printer.PrinterMIB} }
+func families() []string { return []string{printer.PrinterMIB, printer.Kyocera} }
 
 // Specs returns the printer functions.
 func Specs() []*action.Spec {

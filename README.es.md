@@ -344,6 +344,7 @@ Las demás funciones dependen de la familia:
 | camera | `reolink` | time |
 | printer | `printer-mib` | status |
 | printer | `sharp` | status, check, uptime |
+| printer | `kyocera` | status, address-book, address-book-add, address-book-delete |
 | nas | `synology` | status |
 | nas | `qnap` | status, check, uptime |
 
@@ -402,6 +403,29 @@ los muestra con las palabras de la impresora, en el idioma de su web, así que n
 `check` entra y sale una vez y `uptime` muestra el modelo, el número de serie y el firmware. El formulario
 de login nombra sus campos con identificadores generados, así que netbrida los lee de la página. Una
 Sharp sin contraseña propia se lee por SNMP, como `printer-mib`, y no ofrece `check` ni `uptime`.
+
+En Kyocera con Command Center RX, configura `family: kyocera` y `user` y `password_file` propios de la
+impresora. `status` sigue usando SNMP. La libreta se gestiona por HTTPS con la confianza TLS configurada
+en el dispositivo. `address-book` requiere acceso read y devuelve todas las páginas como JSON:
+identificador, número de dirección, nombre, correo, host SMB, carpeta y usuario. Los grupos se listan
+sin desarrollar sus miembros. Nunca se muestran contraseñas. El alta y el borrado requieren acceso
+write; estas operaciones no gestionan cuentas de inicio de sesión ni cambian la autenticación.
+
+```sh
+netbrida printer1 address-book
+netbrida printer1 address-book-add --prompt
+netbrida printer1 address-book-add --name 'Escaneos oficina' --email scans@example.invalid \
+  --host files.example.invalid --user scanner --path scans --password-file /run/secrets/scan-password
+netbrida printer1 address-book-delete --id 22 --name 'Escaneos oficina'
+```
+
+Puedes indicar correo, destino SMB o ambos. SMB necesita host, usuario y carpeta compartida; la
+contraseña opcional se lee de un fichero accesible solo por su propietario. `--prompt` pregunta por los
+campos que falten en la línea de comandos; deja vacíos los opcionales. El alta rechaza nombres existentes,
+elige un número libre y comprueba los datos guardados. El borrado exige el ID y nombre exactos del
+listado, rechaza grupos y comprueba que el contacto haya desaparecido. Las escrituras no se reintentan
+automáticamente: si el resultado queda incierto, consulta la libreta antes de repetirlas. El adaptador
+admite firmware Command Center RX compatible; las libretas de Sharp, Brother y HP aún no están implementadas.
 
 En NAS, `status` lee por SNMP con acceso read el modelo, el número de serie y el firmware, el estado
 general (estado, temperatura, fuentes de alimentación y ventiladores), cada volumen con su estado y su

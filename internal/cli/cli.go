@@ -54,6 +54,7 @@ const usageText = `Usage:
 The configuration is FILE, else $NETBRIDA_CONFIG, else ` + config.DefaultPath + `.
 A list parameter can be repeated; when a required one is missing it is read from
 standard input, one item per line. DEVICE FUNCTION --help describes a function.
+For printer address-book-add, --prompt asks for missing contact fields.
 
 Options:
 `
@@ -208,9 +209,18 @@ func (c *command) invoke(ctx context.Context, cfg *config.Config, device string,
 		return describe(c.streams.Stdout, spec, c.catalog.Implementers(kind, spec.Name))
 	}
 
-	args, err := parseArgs(spec.Params, rest[1:], c.streams.Stdin)
+	words, prompt := contactPrompt(spec, rest[1:])
+
+	args, err := parseArgs(spec.Params, words, c.streams.Stdin)
 	if err != nil {
 		return err
+	}
+
+	if prompt {
+		err = promptContact(spec.Params, args, c.streams)
+		if err != nil {
+			return err
+		}
 	}
 
 	return c.catalog.Run(ctx, &action.Invocation{

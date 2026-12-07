@@ -34,7 +34,7 @@ const (
 	KindRadio  Kind = "radio"
 	// KindCamera is an IP camera or recorder, read through the HTTP API of its maker.
 	KindCamera Kind = "camera"
-	// KindPrinter and KindNAS are managed only by SNMP: they need the community, not credentials.
+	// KindPrinter and KindNAS use SNMP for status; some families also expose web management.
 	KindPrinter Kind = "printer"
 	KindNAS     Kind = "nas"
 	// KindNetwork names functions that act on the network rather than on one device.

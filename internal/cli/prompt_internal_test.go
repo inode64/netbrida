@@ -1,0 +1,59 @@
+package cli
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+
+	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/device/printer/kyocera"
+)
+
+func TestContactPrompt(t *testing.T) {
+	t.Parallel()
+
+	spec := kyocera.Specs()[1]
+
+	words, prompt := contactPrompt(spec, []string{"--name", "Existing value", "--prompt"})
+	if !prompt || len(words) != 2 {
+		t.Fatalf("prompt flag: %v, %v", words, prompt)
+	}
+
+	valueWords, valuePrompt := contactPrompt(spec, []string{"--name", "--prompt"})
+	if valuePrompt || len(valueWords) != 2 {
+		t.Fatal("a contact field value was interpreted as the prompt option")
+	}
+
+	args := action.NewArgs()
+	args.Set("name", "Existing value")
+
+	var out, prompts bytes.Buffer
+
+	err := promptContact(spec.Params, args, IO{
+		Stdin:  strings.NewReader("scan@example.invalid\nfiles.example.invalid\nscanner\nscans\n\n"),
+		Stdout: &out, Stderr: &prompts,
+	})
+	if err != nil || args.String("name") != "Existing value" || args.String("user") != "scanner" ||
+		args.String("host") != "files.example.invalid" || args.Has("password_file") || out.Len() != 0 {
+		t.Fatalf("contact prompt: %v, %s", err, prompts.String())
+	}
+
+	if strings.Contains(prompts.String(), "name —") || !strings.Contains(prompts.String(), "email —") {
+		t.Fatalf("prompts did not honor supplied fields: %s", prompts.String())
+	}
+}
+
+func TestContactPromptRequiresCompleteInput(t *testing.T) {
+	t.Parallel()
+
+	for _, input := range []string{"", "\n", "Name\n"} {
+		var out bytes.Buffer
+
+		err := promptContact(kyocera.Specs()[1].Params, action.NewArgs(), IO{
+			Stdin: strings.NewReader(input), Stdout: &out, Stderr: &out,
+		})
+		if err == nil {
+			t.Fatalf("accepted incomplete input %q", input)
+		}
+	}
+}
