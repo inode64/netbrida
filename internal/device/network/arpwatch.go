@@ -7,7 +7,6 @@ import (
 	"io"
 	"maps"
 	"net/netip"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -83,16 +82,6 @@ func (f *functions) arpWatchSpec() *action.Spec {
 	)
 }
 
-// watchReport is the JSON object of arp-watch.
-type watchReport struct {
-	Notes    []string  `json:"notes"`
-	Stations []station `json:"stations"`
-	Findings []finding `json:"findings"`
-	Frames   int       `json:"frames"`
-	Alerts   int       `json:"alerts"`
-	Warnings int       `json:"warnings"`
-}
-
 func (f *functions) arpWatch(ctx context.Context, req *action.Request) error {
 	window, err := duration(req, paramDuration, defaultWatch, leastWatch, mostWatch)
 	if err != nil {
@@ -132,7 +121,7 @@ func (f *functions) arpWatch(ctx context.Context, req *action.Request) error {
 
 	report.Notes = notes.notes
 
-	err = printWatchReport(req, report)
+	err = printArpReport(req, report)
 	if err != nil {
 		return err
 	}
@@ -143,12 +132,12 @@ func (f *functions) arpWatch(ctx context.Context, req *action.Request) error {
 // watchReport merges what the capture saw into the state, whose events keep its alerts and warnings.
 func (f *functions) watchReport(req *action.Request, scope *lanScope, watch *watcher, storm int,
 	notes *noter,
-) (*watchReport, error) {
+) (*arpReport, error) {
 	now := f.now()
 	batch := watch.batch()
 	found := slices.Concat(watch.findings(storm), multiAddress(batch, scope, now))
-	report := &watchReport{
-		Notes: nil, Stations: []station{}, Findings: nil, Frames: watch.frames, Alerts: 0, Warnings: 0,
+	report := &arpReport{
+		Notes: nil, Stations: []station{}, Findings: nil, Frames: &watch.frames, Alerts: 0, Warnings: 0,
 	}
 
 	err := updateState(req.State(), func(state *lanState) {
@@ -170,28 +159,6 @@ func (f *functions) watchReport(req *action.Request, scope *lanScope, watch *wat
 	report.Alerts, report.Warnings = tally(report.Findings)
 
 	return report, nil
-}
-
-func printWatchReport(req *action.Request, report *watchReport) error {
-	if req.Args.Bool(paramJSON) {
-		return writeJSON(req, report)
-	}
-
-	if req.Args.Bool("stations") {
-		err := printStations(req, report.Stations)
-		if err != nil {
-			return err
-		}
-	}
-
-	err := printFindings(req, report.Findings)
-	if err != nil {
-		return err
-	}
-
-	counted(req, report.Alerts, report.Warnings, filepath.Join(req.State(), stateFile))
-
-	return nil
 }
 
 // captured is a frame as it came in on an interface.

@@ -39,8 +39,10 @@ func (f *functions) arpAuditSpec() *action.Spec {
 // severalAddresses is how many addresses a MAC address holds for a multi-ip warning.
 const severalAddresses = 2
 
-// arpReport is the JSON object of arp-audit.
+// arpReport is the JSON object of arp-audit and arp-watch.
 type arpReport struct {
+	// Frames is absent for an audit, but a capture reports it even when no frames arrived.
+	Frames   *int      `json:"frames,omitempty"`
 	Notes    []string  `json:"notes"`
 	Stations []station `json:"stations"`
 	Findings []finding `json:"findings"`
@@ -77,7 +79,7 @@ func (f *functions) arpAudit(ctx context.Context, req *action.Request) error {
 	}
 
 	batch := observations(entries, scope, view)
-	report := arpReport{Notes: nil, Stations: []station{}, Findings: nil, Alerts: 0, Warnings: 0}
+	report := arpReport{Notes: nil, Stations: []station{}, Findings: nil, Frames: nil, Alerts: 0, Warnings: 0}
 	now := f.now()
 
 	err = updateState(req.State(), func(state *lanState) {

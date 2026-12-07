@@ -321,6 +321,10 @@ func TestArpAuditWithoutSwitchesReadsThisHostOnly(t *testing.T) {
 		len(report.Findings) != 0 || !strings.Contains(strings.Join(report.Notes, "\n"), "no switch to read") {
 		t.Fatalf("JSON = %v\n%s", err, output)
 	}
+
+	if strings.Contains(output, `"frames"`) {
+		t.Fatalf("an ARP table audit must not report a capture count:\n%s", output)
+	}
 }
 
 func TestArpAuditRefusesBadArgumentsAndAStrangeState(t *testing.T) {

@@ -1,6 +1,7 @@
 package network
 
 import (
+	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
@@ -147,5 +148,44 @@ func TestArpWatchRefusesWhatItCannotDo(t *testing.T) {
 		if !errors.Is(err, action.ErrArguments) {
 			t.Errorf("arp-watch %v error = %v; want ErrArguments", args, err)
 		}
+	}
+}
+
+func TestArpWatchJSONIncludesEmptyCaptures(t *testing.T) {
+	t.Parallel()
+
+	for _, count := range []int{0, 1} {
+		t.Run(strconv.Itoa(count), func(t *testing.T) {
+			t.Parallel()
+
+			audit := newAudit(t, locateConfig)
+			frames := []played{
+				audit.at(0, arpcaptest.Request(testPrinterMAC, testPrinter, testOwnAddress)),
+			}
+			audit.played[testInterface] = frames[:count]
+
+			output, err := audit.watch(map[string]any{paramJSON: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			var report map[string]json.RawMessage
+
+			err = json.Unmarshal([]byte(output), &report)
+			if err != nil {
+				t.Fatalf("JSON = %v\n%s", err, output)
+			}
+
+			if string(report["frames"]) != strconv.Itoa(count) {
+				t.Fatalf("capture count missing or wrong:\n%s", output)
+			}
+
+			var stations []station
+
+			err = json.Unmarshal(report["stations"], &stations)
+			if err != nil || len(stations) != count {
+				t.Fatalf("stations = %v\n%s", err, output)
+			}
+		})
 	}
 }
