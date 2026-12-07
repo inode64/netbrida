@@ -241,3 +241,28 @@ func TestLearnedMACsExpireAndKeepTheNewest(t *testing.T) {
 		t.Errorf("after retention = %d", len(state.Devices))
 	}
 }
+
+// The baseline waits for every switch: one taken without sw-b would report every device behind it as new
+// once sw-b answers.
+func TestArpAuditTakesTheBaselineWhenEverySwitchAnswers(t *testing.T) {
+	t.Parallel()
+
+	audit := newAudit(t, portsConfig+"  sw-b:\n    address: 192.0.2.25\n    type: switch\n")
+	audit.agents = map[string]*snmpfake.Agent{testSwitchAddress: accessSwitch(0)}
+	audit.table("192.0.2.50 00:00:5e:00:53:01 eth0")
+
+	report := audit.report(map[string]any{paramJSON: true})
+	if !slices.Contains(report.Notes, "a switch did not answer: no baseline of the MAC addresses is recorded "+
+		"until every switch answers") {
+		t.Fatalf("without sw-b = %q", report.Notes)
+	}
+
+	audit.clock = audit.clock.Add(10 * time.Minute)
+	audit.agents["192.0.2.25"] = accessSwitch(0, fdbEntry(newHostMAC, 1))
+
+	report = audit.report(map[string]any{paramJSON: true})
+	if slices.ContainsFunc(report.Findings, func(item reportedFinding) bool { return item.Kind == kindNewDevice }) ||
+		!slices.ContainsFunc(report.Notes, func(note string) bool { return strings.HasPrefix(note, "first run") }) {
+		t.Fatalf("with sw-b = %q\n%q", problemsOf(report.Findings), report.Notes)
+	}
+}

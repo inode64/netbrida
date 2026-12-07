@@ -847,7 +847,8 @@ o sin comunidad, lee solo la tabla de este servidor.
 Las tablas de reenvío de los switches dicen además qué equipos hay aunque este servidor nunca hable con ellos.
 Cada MAC cuelga del puerto de acceso que tiene menos, uno sin vecino LLDP y que no está en
 `global.lan.uplinks`, y `arp-audit` guarda las que vio en `lan.json` durante 30 días. La primera pasada que
-lee los switches registra la línea base; después, una MAC aprendida por primera vez es un aviso,
+lee los switches, todos ellos, registra la línea base, ya que sin uno tomaría por nuevos los equipos que
+cuelgan de él; después, una MAC aprendida por primera vez es un aviso,
 `new-device`, con su puerto, su fabricante o que es aleatoria o administrada localmente, y su dirección si la
 tiene la tabla ARP de este servidor, que se muestra durante `--recent`. Un puerto de acceso con más MAC que
 `global.lan.max_port_macs` (4 por defecto) es un aviso, `crowded-port`: un switch pequeño, un hub o un

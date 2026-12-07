@@ -819,7 +819,8 @@ table.
 The forwarding tables of the switches also tell the devices this host never talks to. Each MAC address
 hangs from the access port that holds the fewest, one without an LLDP neighbor and not in
 `global.lan.uplinks`, and `arp-audit` keeps those it saw in `lan.json` for 30 days. The first run that reads
-the switches records a baseline; later, a MAC address first learned is a warning, `new-device`, with its
+the switches, all of them, records a baseline, since one without a switch would take the devices behind it
+for new; later, a MAC address first learned is a warning, `new-device`, with its
 port, its maker or that it is random or locally administered, and its address when the ARP table of this
 host has it, reported for `--recent`. An access port with more MAC addresses than
 `global.lan.max_port_macs` (4 by default) is a warning, `crowded-port`: a small switch, a hub or a host with

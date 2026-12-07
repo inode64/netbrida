@@ -55,16 +55,20 @@ type portAudit struct {
 func (f *functions) accessFindings(state *lanState, run *portAudit) []finding {
 	ports := run.view.accessPorts(run.lan.Uplinks)
 	unlearned := state.DevicesSince.IsZero()
-	devices := state.learn(ports, run.lan, run.now, run.scope.recent)
+	devices := state.learn(ports, run.lan, run.now, run.scope.recent, len(run.view.unanswered) == 0)
 	f.describeDevices(devices, run.batch)
 
 	if len(ports) > 0 {
 		run.notes.notef("switches: %d MAC addresses on %d access ports", accessMACs(ports), len(ports))
 	}
 
-	if unlearned && !state.DevicesSince.IsZero() {
+	switch {
+	case unlearned && !state.DevicesSince.IsZero():
 		run.notes.notef("first run that reads the switches: baseline of %d MAC addresses recorded",
 			len(state.Devices))
+	case unlearned && len(ports) > 0:
+		run.notes.notef("a switch did not answer: no baseline of the MAC addresses is recorded until every switch " +
+			"answers")
 	}
 
 	return append(portFindings(ports, run.lan, run.view, run.now, run.notes), devices...)
@@ -187,16 +191,21 @@ func describePort(macs []string) string {
 }
 
 // learn records the MAC addresses learned on the access ports, but on shared and flooded ports, and returns
-// those first learned within recent. The first run that reads the switches records a baseline.
+// those first learned within recent. The first run that reads the switches, every one of them, records a
+// baseline: one without a switch would leave out the devices behind it, all new once it answers.
 func (s *lanState) learn(ports map[string]*accessPort, lan *config.LAN, now time.Time, recent time.Duration,
+	answered bool,
 ) []finding {
-	if len(ports) > 0 && s.DevicesSince.IsZero() {
+	if len(ports) > 0 && answered && s.DevicesSince.IsZero() {
 		s.DevicesSince = now
 	}
 
 	s.record(ports, lan, now)
 
 	found := []finding{}
+	if s.DevicesSince.IsZero() {
+		return found
+	}
 
 	for _, item := range s.Devices {
 		if item.FirstSeen.After(s.DevicesSince) && now.Sub(item.FirstSeen) <= recent {
