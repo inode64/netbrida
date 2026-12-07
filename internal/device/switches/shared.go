@@ -83,6 +83,27 @@ func ConfigureSpec(family string, run Run) *action.Spec {
 	}, family, run)
 }
 
+// SyslogSettings reads the level and server for configure. An omitted level uses the family's default;
+// skip_syslog leaves the server empty without looking up a route to the switch.
+func SyslogSettings(ctx context.Context, req *action.Request, defaultLevel int) (string, int, error) {
+	level := defaultLevel
+	if req.Args.Has("syslog_level") {
+		level = req.Args.Int("syslog_level")
+	}
+
+	if level < 0 || level > 7 {
+		return "", 0, fmt.Errorf("%w: syslog_level must be 0-7", action.ErrArguments)
+	}
+
+	if req.Args.Bool("skip_syslog") {
+		return "", level, nil
+	}
+
+	server, err := req.Server(ctx)
+
+	return server, level, err
+}
+
 // TimeSpec takes the time from this host.
 func TimeSpec(family string, run Run) *action.Spec {
 	return shared("time", "Take the time by SNTP from the address the switch reaches this host by, in "+

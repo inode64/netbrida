@@ -85,24 +85,9 @@ var (
 // configure sets the name, keeping location and contact, and sends syslog (server 1) to this host, then
 // saves. Level 7 (debug) is the default; 5 suits switches that flood with "learned a new MAC".
 func configure(ctx context.Context, req *action.Request) error {
-	level := defaultSyslogLevel
-	if req.Args.Has("syslog_level") {
-		level = req.Args.Int("syslog_level")
-	}
-
-	if level < 0 || level > 7 {
-		return fmt.Errorf("%w: syslog_level must be 0-7", action.ErrArguments)
-	}
-
-	var server string
-
-	if !req.Args.Bool("skip_syslog") {
-		var err error
-
-		server, err = req.Server(ctx)
-		if err != nil {
-			return err
-		}
+	server, level, err := switches.SyslogSettings(ctx, req, defaultSyslogLevel)
+	if err != nil {
+		return err
 	}
 
 	return with(ctx, req, func(session *Session) error {
