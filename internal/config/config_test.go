@@ -326,6 +326,8 @@ func TestParseRejectsInvalidDefinitions(t *testing.T) {
 		"shared port device": "global:\n  user: a\n  lan: {shared_ports: [{switch: ap, port: '1'}]}\n" +
 			"devices:\n  sw: {address: 192.0.2.1, type: switch}\n",
 		"negative port MACs": "global:\n  lan: {max_port_macs: -1}\n",
+		"host port device": "global:\n  user: a\n  lan: {hosts: [{ip: 192.0.2.50, mac: '00:00:5e:00:53:01', " +
+			"switch: ups, port: '1'}]}\ndevices:\n  ups: {address: 192.0.2.1, type: ups}\n",
 		"STP root": "global:\n  user: a\n  lan: {stp_root: ups}\n" +
 			"devices:\n  ups: {address: 192.0.2.1, type: ups}\n",
 		"client name":          "clients:\n  Help Desk: {access: read}\n",

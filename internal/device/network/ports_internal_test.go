@@ -217,8 +217,14 @@ func TestLearnedMACsExpireAndKeepTheNewest(t *testing.T) {
 
 	start := time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC)
 	state := lanState{
-		Updated: start, DevicesSince: start, Pairs: []pair{}, Events: []finding{}, OwnPorts: []ownPort{},
-		Devices: []learnedMAC{}, Version: stateVersion,
+		Updated:      start,
+		DevicesSince: start,
+		Pairs:        []pair{},
+		Tables:       []tablePair{},
+		Events:       []finding{},
+		OwnPorts:     []ownPort{},
+		Devices:      []learnedMAC{},
+		Version:      stateVersion,
 	}
 
 	for index := range mostDevices + 2 {

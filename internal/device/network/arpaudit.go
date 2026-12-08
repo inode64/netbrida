@@ -22,12 +22,15 @@ func (f *functions) arpAuditSpec() *action.Spec {
 		"does: an address of this host held by another MAC address, an address whose MAC address changed or "+
 		"went back to one it had, a MAC address holding several addresses, and an address the ARP table of a "+
 		"switch gives another MAC address. The switches you may read tell by SNMP where each MAC address "+
-		"hangs (forwarding table and LLDP-MIB) and their ARP tables (IP-MIB); without switches only this host's "+
-		"table is read. What it sees stays in the state directory: the first run records a baseline, and "+
-		"alerts stay reported for recent, also those arp-watch recorded. Pairings global.lan.expected lists, "+
-		"such as VRRP or a radio answering for the hosts behind it, are no finding. The hosts of "+
-		"global.lan.hosts are checked as alerts: another MAC address on the address of one, its MAC address on "+
-		"another address, and one unseen for longer than it may be; to know who holds their addresses now, "+
+		"hangs (forwarding table and LLDP-MIB) and their ARP tables (IP-MIB), which it follows from run to run "+
+		"as this host's: an address a switch gives another MAC address, or one it had, is an alert too, which "+
+		"shows spoofing aimed at the switch or at hosts whose frames never reach this host. Without switches "+
+		"only this host's table is read. What it sees stays in the state directory: the first run records a "+
+		"baseline, and alerts stay reported for recent, also those arp-watch recorded. Pairings "+
+		"global.lan.expected lists, such as VRRP or a radio answering for the hosts behind it, are no finding. "+
+		"The hosts of global.lan.hosts are checked as alerts: another MAC address on the address of one, its "+
+		"MAC address on another address or learned on another switch port than the one it names, and one "+
+		"unseen for longer than it may be; to know who holds their addresses now, "+
 		"it sends a byte to the discard port of those on the networks of this host, which makes the kernel ask "+
 		"by ARP. The forwarding tables also tell, as warnings, a MAC address first learned on an access port "+
 		"(new-device) and an access port with more MAC addresses than global.lan.max_port_macs (crowded-port), "+
@@ -112,9 +115,10 @@ func (f *functions) arpAudit(ctx context.Context, req *action.Request) error {
 
 	err = updateState(req.State(), func(state *lanState) {
 		baseline := state.Updated.IsZero()
-		fresh := state.merge(batch, scope, now)
+		fresh := slices.Concat(state.merge(batch, scope, now), state.mergeTables(view, scope, now))
 
-		found = slices.Concat(onlyInfo(fresh), state.recentEvents(now, scope), view.findings(batch, scope, now),
+		found = slices.Concat(onlyInfo(fresh), state.recentEvents(now, scope, view.asked),
+			view.findings(batch, scope, now),
 			watch.findings(batch, view, state, now), f.accessFindings(state, run))
 		stations = f.stations(state, batch)
 
@@ -211,7 +215,8 @@ func observations(entries []neighbour, scope *lanScope, view *switchView) []obse
 type switchView struct {
 	where map[string]edge
 	arp   map[netip.Addr][]arpSighting
-	// unanswered are the switches that did not answer.
+	// asked are the switches this run asked, and unanswered those that did not answer.
+	asked      map[string]bool
 	unanswered []string
 }
 
@@ -228,7 +233,9 @@ type arpSighting struct{ mac, device string }
 // readSwitches reads the switches asked for, every one the caller may read by default. Without switches or
 // a community only this host's table is audited.
 func (f *functions) readSwitches(ctx context.Context, req *action.Request, notes *noter) (*switchView, error) {
-	view := &switchView{where: map[string]edge{}, arp: map[netip.Addr][]arpSighting{}, unanswered: nil}
+	view := &switchView{
+		where: map[string]edge{}, arp: map[netip.Addr][]arpSighting{}, asked: map[string]bool{}, unanswered: nil,
+	}
 
 	// Switches are optional unless some were asked for.
 	if !req.Args.Has(paramDevices) && !req.Args.Has(paramTag) && !readableSwitch(req) {
@@ -277,6 +284,7 @@ func (f *functions) readSwitches(ctx context.Context, req *action.Request, notes
 	}
 
 	for index := range switches {
+		view.asked[switches[index].name] = true
 		view.add(switches[index].name, &bridges[index], tables[index], notes)
 	}
 
@@ -342,7 +350,7 @@ func (v *switchView) findings(batch []observation, scope *lanScope, now time.Tim
 		for _, sight := range sightings {
 			item := finding{
 				At: now, Severity: severityWarning, Kind: kindConflict, IP: addr.String(), MAC: sight.mac,
-				Previous: local[addr].mac, Interface: local[addr].iface, Where: "ARP table of " + sight.device,
+				Previous: local[addr].mac, Interface: local[addr].iface, Where: tableWhere(sight.device),
 				Detail: "this host has another MAC address for it",
 			}
 

@@ -103,7 +103,7 @@ func TestMergeKeepsThisHostAndPrunesTheOld(t *testing.T) {
 
 	start := time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC)
 	state := lanState{
-		Updated: time.Time{}, DevicesSince: time.Time{}, Pairs: []pair{}, Events: []finding{},
+		Updated: time.Time{}, DevicesSince: time.Time{}, Pairs: []pair{}, Tables: []tablePair{}, Events: []finding{},
 		OwnPorts: []ownPort{}, Devices: []learnedMAC{}, Version: stateVersion,
 	}
 
@@ -133,8 +133,14 @@ func TestPruneKeepsTheNewestWithinTheCaps(t *testing.T) {
 
 	start := time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC)
 	state := lanState{
-		Updated: start, DevicesSince: time.Time{}, Pairs: []pair{}, Events: []finding{}, OwnPorts: []ownPort{},
-		Devices: []learnedMAC{}, Version: stateVersion,
+		Updated:      start,
+		DevicesSince: time.Time{},
+		Pairs:        []pair{},
+		Tables:       []tablePair{},
+		Events:       []finding{},
+		OwnPorts:     []ownPort{},
+		Devices:      []learnedMAC{},
+		Version:      stateVersion,
 	}
 
 	for index := range mostPairs + 2 {

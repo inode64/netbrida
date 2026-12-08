@@ -80,7 +80,7 @@ clients:
   `macs` that may hold some `ips` (IPv4 or IPv6 addresses or prefixes), and `uplinks` the `switch` and `port` toward
   this host, `shared_ports` those where several hosts hang on purpose and `max_port_macs` how many MAC
   addresses any other access port may hold, `stp_root` the root of the spanning tree, `scanners` the hosts
-  `arp-watch` lets scan, `hosts` the stations whose address and MAC address `arp-audit` checks,
+  `arp-watch` lets scan, `hosts` the stations whose address, MAC address and switch port `arp-audit` checks,
   `dhcp_servers`, `dns_servers`, `ipv6_routers` and `dhcpv6_servers` the servers `rogue-audit` allows,
   `gateways` and `prefixes` the routers and the networks those servers may hand hosts, and
   under `monitor` how [`netbrida monitor`](#monitor) runs the LAN audits and notifies.
@@ -802,7 +802,8 @@ not recognize stops it rather than being replaced. The first run only records a 
 
 - alerts: an address of this host given another MAC address (`gateway-claimed`, the mark of ARP spoofing
   aimed at the router), an address whose MAC address changed while the old one held it within `--recent`
-  (`changed`, one hour by default), and one that went back to a MAC address it had (`flip-flop`);
+  (`changed`, one hour by default), and one that went back to a MAC address it had (`flip-flop`), in the
+  ARP table of this host or in that of a switch;
 - warnings: a MAC address holding several addresses (`multi-ip`), and an address the ARP table of a switch
   gives another MAC address than this host's (`conflict`, which may also be a stale entry of the switch);
 - info: new stations, marking random MAC addresses, addresses DHCP gave to another device (the old MAC
@@ -814,8 +815,10 @@ port and first sighting, and `--json` prints one object. Addresses that share or
 purpose go in `global.lan.expected`: a VRRP address and its routers, a hypervisor with several addresses,
 a radio that answers ARP for the hosts behind it. From this host it sees ARP spoofing that poisons this
 host, which a man in the middle between the LAN and its router needs, but not poisoning between two other
-hosts, whose frames never reach it. Without switches, or without a community, it reads only this host's
-table.
+hosts, whose frames never reach it. The ARP tables of the switches that route, kept in `lan.json` apart for
+each switch for 30 days, show the poisoning aimed at them, such as a man in the middle that takes the
+address of a host in the table of its router, and the changes on networks this host is not on, where a
+first sighting is no finding. Without switches, or without a community, it reads only this host's table.
 
 The forwarding tables of the switches also tell the devices this host never talks to. Each MAC address
 hangs from the access port that holds the fewest, one without an LLDP neighbor and not in
@@ -835,8 +838,12 @@ answer, the MAC addresses behind it hang from the port toward it, so the ports a
 `global.lan.hosts` lists stations with the address and MAC address they must have, such as a printer, a
 camera or a server, and every run checks them as alerts: another MAC address holding the address of one
 (`host-mac`), unless `global.lan.expected` allows it; its MAC address holding another address and not its
-own (`host-ip`); and one unseen for longer than `offline_after` (`host-offline`, 10 minutes by default, 1m to
-24h). `watch` limits a host to some of `ip`, `mac` and `offline`. To know who holds those addresses now,
+own (`host-ip`); one unseen for longer than `offline_after` (`host-offline`, 10 minutes by default, 1m to
+24h); and, for one that names the access port it hangs from with `switch` and `port`, its MAC address learned
+on another port (`host-port`): a device that takes the MAC address of another hangs elsewhere, and the
+switch learns it where it last sent from. Without `switch` and `port` the port of a host is only shown, and
+while a switch does not answer it is not checked. `watch` limits a host to some of `ip`, `mac`, `offline`
+and `port`. To know who holds those addresses now,
 not what an old ARP entry remembers, `arp-audit` sends one byte to UDP port 9 (discard) of each one on the
 networks of this host, and of the addresses where an ARP table puts its MAC address, which makes the kernel
 ask by ARP; it waits for the answers in `ip neigh`, a few seconds and 12 at most, without privileges. A host

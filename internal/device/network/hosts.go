@@ -20,6 +20,8 @@ const (
 	kindHostIP = "host-ip"
 	// kindHostOffline is a host unseen for longer than it may be.
 	kindHostOffline = "host-offline"
+	// kindHostPort is the MAC address of a host learned on another access port than the one it hangs from.
+	kindHostPort = "host-port"
 )
 
 const (
@@ -196,6 +198,7 @@ func (w *hostWatch) findings(batch []observation, view *switchView, state *lanSt
 		found = append(found, w.otherAddresses(host, addrs, view, now)...)
 
 		found = append(found, w.offline(host, addrs, view, state, now)...)
+		found = append(found, hostPort(host, view, now)...)
 	}
 
 	return found
@@ -326,5 +329,25 @@ func (w *hostWatch) offline(
 	return []finding{{
 		At: now, Severity: severityAlert, Kind: kindHostOffline, IP: host.Addr().String(), MAC: mac, Previous: "",
 		Interface: "", Where: "", Detail: detail,
+	}}
+}
+
+// hostPort reports the MAC address of host learned on another access port than the one lan.hosts gives it: a
+// device that takes the MAC address of another hangs elsewhere, and the switches learn it where it sent last.
+// A switch that did not answer leaves the MAC addresses behind it on the port toward it, so then nothing is
+// reported.
+func hostPort(host *config.Host, view *switchView, now time.Time) []finding {
+	mac := host.HardwareAddr()
+	place, learned := view.where[mac]
+
+	if host.Switch == "" || !host.Watches(config.WatchPort) || !learned || len(view.unanswered) > 0 ||
+		listedPort([]config.Uplink{{Switch: host.Switch, Port: host.Port}}, place.device, place.port, place.number) {
+		return nil
+	}
+
+	return []finding{{
+		At: now, Severity: severityAlert, Kind: kindHostPort, IP: host.Addr().String(), MAC: mac,
+		Previous: host.Switch + " " + host.Port, Interface: "", Where: place.place,
+		Detail: host.Name() + " hangs from " + host.Switch + " port " + host.Port + ", not from " + place.place,
 	}}
 }

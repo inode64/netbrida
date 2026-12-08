@@ -187,7 +187,8 @@ func lanProblem() prompt {
 				"not the way toward it, and the spanning tree and its root. A storm or a reflection names the port that " +
 				"closes the loop.\n" +
 				"3. network_arp_audit with stations true" + asked + ": an address of this host claimed by " +
-				"another MAC address, addresses whose MAC address changed or flips, the events of the last " +
+				"another MAC address, addresses whose MAC address changed or flips in this host's ARP table or " +
+				"in a switch's, watched hosts on another address or switch port, the events of the last " +
 				"hour, the switch port of each MAC address, new devices and access ports flooded with MAC " +
 				"addresses.\n" +
 				"4. If step 3 found a claimed or changing address, network_arp_watch with duration 2m" + asked +

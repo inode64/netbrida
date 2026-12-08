@@ -141,7 +141,8 @@ func problem(item *finding) string {
 		macs := []string{item.MAC, item.Previous}
 		slices.Sort(macs)
 		parts = append(parts, item.IP, macs[0], macs[1])
-	case kindGateway, kindProbe, kindHostOffline:
+	case kindGateway, kindProbe, kindHostOffline, kindHostPort:
+		// A host learned on another port is one problem whichever port that is.
 		parts = append(parts, item.IP, item.MAC)
 	case kindMultiIP, kindHostIP, kindNewDevice, kindSTPRoot, kindARPScan:
 		// A root that took over is one problem whichever switches report it.

@@ -34,12 +34,14 @@ type lanState struct {
 	Updated time.Time `json:"updated"`
 	// DevicesSince is when arp-audit first read the switches, and Devices the MAC addresses they learned on
 	// access ports since then.
-	DevicesSince time.Time    `json:"devices_since,omitzero"`
-	Pairs        []pair       `json:"pairs"`
-	Events       []finding    `json:"events"`
-	OwnPorts     []ownPort    `json:"own_ports"`
-	Devices      []learnedMAC `json:"devices"`
-	Version      int          `json:"version"`
+	DevicesSince time.Time `json:"devices_since,omitzero"`
+	Pairs        []pair    `json:"pairs"`
+	// Tables are the pairings the ARP tables of the switches gave, apart from those of this host.
+	Tables   []tablePair  `json:"arp_tables"`
+	Events   []finding    `json:"events"`
+	OwnPorts []ownPort    `json:"own_ports"`
+	Devices  []learnedMAC `json:"devices"`
+	Version  int          `json:"version"`
 }
 
 // ownPort is the switch port where loop-audit first found a MAC address of this host: the way toward it.
@@ -99,8 +101,8 @@ func updateState(dir string, change func(*lanState)) error {
 // the file is not one this version writes.
 func loadState(dir string) (lanState, error) {
 	state := lanState{
-		Updated: time.Time{}, DevicesSince: time.Time{}, Pairs: []pair{}, Events: []finding{}, OwnPorts: []ownPort{},
-		Devices: []learnedMAC{}, Version: stateVersion,
+		Updated: time.Time{}, DevicesSince: time.Time{}, Pairs: []pair{}, Tables: []tablePair{}, Events: []finding{},
+		OwnPorts: []ownPort{}, Devices: []learnedMAC{}, Version: stateVersion,
 	}
 
 	var read lanState
@@ -116,6 +118,7 @@ func loadState(dir string) (lanState, error) {
 	}
 
 	read.Pairs = orEmpty(read.Pairs)
+	read.Tables = orEmpty(read.Tables)
 	read.Events = orEmpty(read.Events)
 	read.OwnPorts = orEmpty(read.OwnPorts)
 	read.Devices = orEmpty(read.Devices)
@@ -283,14 +286,17 @@ func (s *lanState) prune(now time.Time) {
 
 		return strings.Compare(left.MAC, right.MAC)
 	})
+
+	s.pruneTables(now)
 }
 
-// recentEvents are the events still recent on the interfaces this run audits.
-func (s *lanState) recentEvents(now time.Time, scope *lanScope) []finding {
+// recentEvents are the events still recent on the interfaces this run audits and in the ARP tables of the
+// switches it asked.
+func (s *lanState) recentEvents(now time.Time, scope *lanScope, asked map[string]bool) []finding {
 	found := []finding{}
 
 	for _, item := range s.Events {
-		if scope.interfaces[item.Interface] && now.Sub(item.At) <= scope.recent {
+		if (scope.interfaces[item.Interface] || fromTable(&item, asked)) && now.Sub(item.At) <= scope.recent {
 			found = append(found, item)
 		}
 	}

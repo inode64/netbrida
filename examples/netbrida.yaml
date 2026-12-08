@@ -98,12 +98,15 @@ global:
     # prefix: arp-watch reports any other that asks for more than 100 within a minute as a scan.
     scanners: [192.0.2.5]
     # Stations arp-audit checks on every run, as alerts: another MAC address on the address (mac), the MAC
-    # address on another address (ip) and no answer for offline_after, 10m by default (offline). To know who
-    # holds each address now, it sends a byte to UDP port 9 of those on the networks of this host.
+    # address on another address (ip), no answer for offline_after, 10m by default (offline), and, with switch
+    # and port, the MAC address learned on another switch port (port). To know who holds each address now, it
+    # sends a byte to UDP port 9 of those on the networks of this host.
     hosts:
       - description: Office printer
         ip: 192.0.2.45
         mac: '00:00:5e:00:53:45'
+        switch: core-switch
+        port: '5'
       - description: Door camera
         ip: 192.0.2.46
         mac: '00:00:5e:00:53:46'

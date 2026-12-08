@@ -546,7 +546,7 @@ func (c *Config) validateSwitches() error {
 		}
 	}
 
-	for _, uplink := range slices.Concat(c.Global.LAN.Uplinks, c.Global.LAN.SharedPorts) {
+	for _, uplink := range slices.Concat(c.Global.LAN.Uplinks, c.Global.LAN.SharedPorts, c.Global.LAN.hostPorts()) {
 		device, err := c.Device(uplink.Switch)
 		if err != nil || device.Type != KindSwitch || uplink.Port == "" {
 			return fmt.Errorf("%w: lan port %q of switch %q is not a port of a configured switch", ErrInvalid,

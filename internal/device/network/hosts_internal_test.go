@@ -221,9 +221,33 @@ func TestArpAuditChecksHostsBeyondItsNetworksWithTheSwitches(t *testing.T) {
 	// sw-c does not answer, so the third host, which nobody gives, is not offline for sure.
 	audit := newAudit(t, locateConfig)
 	audit.cfg.Global.LAN.Hosts = []config.Host{
-		{Description: "", IP: "198.51.100.10", MAC: "00:00:5e:00:53:12", Watch: nil, OfflineAfter: 0},
-		{Description: "", IP: "198.51.100.20", MAC: "00:00:5e:00:53:20", Watch: nil, OfflineAfter: 0},
-		{Description: "", IP: "198.51.100.30", MAC: "00:00:5e:00:53:30", Watch: nil, OfflineAfter: 0},
+		{
+			Description:  "",
+			IP:           "198.51.100.10",
+			MAC:          "00:00:5e:00:53:12",
+			Switch:       "",
+			Port:         "",
+			Watch:        nil,
+			OfflineAfter: 0,
+		},
+		{
+			Description:  "",
+			IP:           "198.51.100.20",
+			MAC:          "00:00:5e:00:53:20",
+			Switch:       "",
+			Port:         "",
+			Watch:        nil,
+			OfflineAfter: 0,
+		},
+		{
+			Description:  "",
+			IP:           "198.51.100.30",
+			MAC:          "00:00:5e:00:53:30",
+			Switch:       "",
+			Port:         "",
+			Watch:        nil,
+			OfflineAfter: 0,
+		},
 	}
 	switchB := audit.agents["192.0.2.25"]
 

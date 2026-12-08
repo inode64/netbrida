@@ -81,7 +81,7 @@ clients:
   `ips` (direcciones o prefijos IPv4 o IPv6), y `uplinks` el `switch` y el `port` hacia este servidor, `shared_ports`
   aquellos de los que cuelgan varios equipos a propósito y `max_port_macs` cuántas MAC puede tener cualquier
   otro puerto de acceso, `stp_root` la raíz del spanning tree, `scanners` los equipos a los que `arp-watch`
-  deja barrer, `hosts` los equipos cuya dirección y MAC comprueba `arp-audit`, `dhcp_servers`,
+  deja barrer, `hosts` los equipos cuya dirección, MAC y puerto de switch comprueba `arp-audit`, `dhcp_servers`,
   `dns_servers`, `ipv6_routers` y `dhcpv6_servers` los servidores que permite `rogue-audit`, `gateways` y
   `prefixes` los routers y las redes que esos servidores pueden dar a los equipos, y en `monitor`
   cómo [`netbrida monitor`](#monitor) ejecuta las auditorías de la LAN y avisa.
@@ -830,7 +830,8 @@ de:
 
 - alertas: una dirección de este servidor con otra MAC (`gateway-claimed`, la huella del ARP spoofing
   contra el router), una dirección cuya MAC cambió mientras la anterior la tenía dentro de `--recent`
-  (`changed`, una hora por defecto) y una que volvió a una MAC que ya tuvo (`flip-flop`);
+  (`changed`, una hora por defecto) y una que volvió a una MAC que ya tuvo (`flip-flop`), en la tabla ARP
+  de este servidor o en la de un switch;
 - avisos: una MAC con varias direcciones (`multi-ip`) y una dirección a la que la tabla ARP de un switch da
   otra MAC que la de este servidor (`conflict`, que también puede ser una entrada vieja del switch);
 - información: estaciones nuevas, señalando las MAC aleatorias, direcciones que el DHCP dio a otro equipo
@@ -842,8 +843,11 @@ con su fabricante, puerto de switch y primera vez vista, y `--json` imprime un o
 comparten o cambian de MAC a propósito van en `global.lan.expected`: una dirección VRRP y sus routers, un
 hipervisor con varias direcciones, una radio que responde ARP por los equipos de detrás. Desde este
 servidor ve el ARP spoofing que envenena a este servidor, que necesita quien se pone en medio entre la LAN
-y su router, pero no el envenenamiento entre otros dos equipos, cuyas tramas nunca le llegan. Sin switches,
-o sin comunidad, lee solo la tabla de este servidor.
+y su router, pero no el envenenamiento entre otros dos equipos, cuyas tramas nunca le llegan. Las tablas ARP
+de los switches que enrutan, guardadas en `lan.json` aparte para cada switch durante 30 días, muestran el
+envenenamiento dirigido a ellos, como el de quien se pone en medio quitándole a un equipo su dirección en la
+tabla de su router, y los cambios en redes en las que no está este servidor, donde verla por primera vez no es
+un hallazgo. Sin switches, o sin comunidad, lee solo la tabla de este servidor.
 
 Las tablas de reenvío de los switches dicen además qué equipos hay aunque este servidor nunca hable con ellos.
 Cada MAC cuelga del puerto de acceso que tiene menos, uno sin vecino LLDP y que no está en
@@ -863,9 +867,13 @@ cuentan los puertos.
 
 `global.lan.hosts` lista equipos con la dirección y la MAC que deben tener, como una impresora, una cámara o
 un servidor, y cada pasada los comprueba como alertas: otra MAC con la dirección de uno (`host-mac`), salvo
-que `global.lan.expected` lo permita; su MAC con otra dirección y no la suya (`host-ip`); y uno sin verse más
-de `offline_after` (`host-offline`, 10 minutos por defecto, de 1m a 24h). `watch` limita un equipo a parte
-de `ip`, `mac` y `offline`. Para saber quién tiene ahora esas direcciones, y no lo que recuerda una entrada
+que `global.lan.expected` lo permita; su MAC con otra dirección y no la suya (`host-ip`); uno sin verse más
+de `offline_after` (`host-offline`, 10 minutos por defecto, de 1m a 24h); y, para uno que nombra con `switch`
+y `port` el puerto de acceso del que cuelga, su MAC aprendida en otro puerto (`host-port`): un equipo que se
+queda la MAC de otro cuelga de otro sitio, y el switch la aprende donde envió por última vez. Sin `switch` y
+`port` el puerto de un equipo solo se muestra, y mientras un switch no responde no se comprueba. `watch`
+limita un equipo a parte de `ip`, `mac`, `offline` y `port`. Para saber quién tiene ahora esas direcciones, y
+no lo que recuerda una entrada
 ARP antigua, `arp-audit` envía un byte al puerto UDP 9 (discard) de cada equipo que esté en las redes de
 este servidor, y de las direcciones en las que una tabla ARP pone su MAC, con lo que el kernel pregunta por
 ARP; espera las respuestas en `ip neigh`, unos segundos y 12 como mucho, sin privilegios. Un equipo de otra red se comprueba
