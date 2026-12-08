@@ -14,6 +14,16 @@ import (
 	"github.com/inode64/netbrida/internal/device/uniform"
 )
 
+// The parameters of the shared functions, which each family reads.
+const (
+	ParamName         = "name"
+	ParamSkipSyslog   = "skip_syslog"
+	ParamSyslogLevel  = "syslog_level"
+	ParamDescriptions = "descriptions"
+	ParamImage        = "image"
+	ParamVersion      = "version"
+)
+
 // Every family waits the same for a reboot: up to RebootDown for the switch to leave the network and up to
 // RebootUp for it to answer again, which a firmware install or a stack makes long.
 const (
@@ -80,10 +90,10 @@ func SNMPSpec(family string, run Run) *action.Spec {
 func ConfigureSpec(family string, run Run) *action.Spec {
 	return shared("configure", "Set the system name, when given, and send syslog to the address the switch "+
 		"reaches this host by (UDP 514), then save the startup configuration.", config.LevelWrite, []action.Param{
-		{Name: "name", Description: "System name.", Type: action.String, Required: false},
-		{Name: "skip_syslog", Description: "Leave syslog untouched.", Type: action.Boolean, Required: false},
+		{Name: ParamName, Description: "System name.", Type: action.String, Required: false},
+		{Name: ParamSkipSyslog, Description: "Leave syslog untouched.", Type: action.Boolean, Required: false},
 		{
-			Name: "syslog_level", Type: action.Integer, Required: false,
+			Name: ParamSyslogLevel, Type: action.Integer, Required: false,
 			Description: "Highest syslog severity to send, 0-7 (default 6, or 7 on TP-Link; " +
 				"use 5 when the switch floods with learned MAC messages).",
 		},
@@ -94,15 +104,15 @@ func ConfigureSpec(family string, run Run) *action.Spec {
 // skip_syslog leaves the server empty without looking up a route to the switch.
 func SyslogSettings(ctx context.Context, req *action.Request, defaultLevel int) (string, int, error) {
 	level := defaultLevel
-	if req.Args.Has("syslog_level") {
-		level = req.Args.Int("syslog_level")
+	if req.Args.Has(ParamSyslogLevel) {
+		level = req.Args.Int(ParamSyslogLevel)
 	}
 
 	if level < 0 || level > 7 {
 		return "", 0, fmt.Errorf("%w: syslog_level must be 0-7", action.ErrArguments)
 	}
 
-	if req.Args.Bool("skip_syslog") {
+	if req.Args.Bool(ParamSkipSyslog) {
 		return "", level, nil
 	}
 
@@ -164,7 +174,7 @@ func SecuritySpec(family string, run Run) *action.Spec {
 func PortsSpec(family string, run Run) *action.Spec {
 	return shared("ports", "Set port descriptions and save the startup configuration.", config.LevelWrite,
 		[]action.Param{{
-			Name: "descriptions", Type: action.Lines, Required: true,
+			Name: ParamDescriptions, Type: action.Lines, Required: true,
 			Description: "One PORT|text line per port, PORT as interfaces names it (such as 9|Uplink); an empty " +
 				"text removes the description.",
 		}}, family, run)
@@ -241,9 +251,9 @@ func FirmwareSpec(family string, run Run) *action.Spec {
 		"use, checks it has version, boots from it and reboots, keeping the old one as fallback. TP-Link "+
 		"legacy: only when the hardware string matches exactly; take a backup first.", config.LevelAdmin,
 		[]action.Param{
-			{Name: "image", Description: "Firmware file on this host.", Type: action.String, Required: true},
+			{Name: ParamImage, Description: "Firmware file on this host.", Type: action.String, Required: true},
 			{
-				Name: "version", Description: "Version the image carries (D-Link DGS-1210).",
+				Name: ParamVersion, Description: "Version the image carries (D-Link DGS-1210).",
 				Type: action.String, Required: false,
 			},
 			{

@@ -420,7 +420,7 @@ func (s *Session) describe(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	changes, err := descriptionChanges(req.Args.Lines("descriptions"), rows)
+	changes, err := descriptionChanges(req.Args.Lines(switches.ParamDescriptions), rows)
 	if err != nil {
 		return err
 	}

@@ -255,7 +255,7 @@ func agentMode(transcript string) (string, error) {
 // ports sets each description in interface configuration (no description removes it), saves and checks the
 // running configuration.
 func ports(ctx context.Context, req *action.Request) error {
-	commands, wanted, err := portCommands(req.Args.Lines("descriptions"))
+	commands, wanted, err := portCommands(req.Args.Lines(switches.ParamDescriptions))
 	if err != nil {
 		return err
 	}

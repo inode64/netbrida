@@ -33,6 +33,10 @@ const (
 	ParamState = "state"
 	ParamFile  = "file"
 	ParamVia   = "via"
+	// ParamCommands, ParamPause and ParamTimeout are the parameters of the console function.
+	ParamCommands = "commands"
+	ParamPause    = "pause"
+	ParamTimeout  = "timeout"
 )
 
 // Channels check logs in through.

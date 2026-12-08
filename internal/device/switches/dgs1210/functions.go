@@ -137,7 +137,7 @@ func configure(ctx context.Context, req *action.Request) error {
 func (s *Session) configure(ctx context.Context, req *action.Request, server string, level int) error {
 	err := s.showSystem(ctx, req, "before")
 	if err == nil {
-		err = s.setName(ctx, req, req.Args.String("name"))
+		err = s.setName(ctx, req, req.Args.String(switches.ParamName))
 	}
 
 	if err == nil && server != "" {
@@ -278,7 +278,7 @@ func setTime(ctx context.Context, req *action.Request) error {
 
 		req.Printf("%s: time zone -> HTTP %d", req.Name, response.Status)
 
-		err = session.setName(ctx, req, req.Args.String("name"))
+		err = session.setName(ctx, req, req.Args.String(switches.ParamName))
 		if err == nil {
 			err = sleep.For(ctx, settlePause)
 		}
@@ -379,7 +379,7 @@ const descriptionLimit = 32
 // ports posts one description per port, as the form does, and saves. The form takes the port number without
 // the leading zero the page shows and, like its checkInput(), only printable ASCII.
 func ports(ctx context.Context, req *action.Request) error {
-	list, err := portTexts(req.Args.Lines("descriptions"))
+	list, err := portTexts(req.Args.Lines(switches.ParamDescriptions))
 	if err != nil {
 		return err
 	}
@@ -564,12 +564,12 @@ const (
 // wrote the image in use instead, it does not reboot: a soft reboot left a DGS-1210-10P without
 // management (but switching) until power cycled, and a cold boot then started the new version.
 func firmware(ctx context.Context, req *action.Request) error {
-	version, err := switches.Required(req, "version")
+	version, err := switches.Required(req, switches.ParamVersion)
 	if err != nil {
 		return err
 	}
 
-	image := req.Args.String("image")
+	image := req.Args.String(switches.ParamImage)
 
 	conn, err := switches.Open(ctx, req, Family())
 	if err != nil {

@@ -34,14 +34,14 @@ type ConsoleOptions struct {
 // ConsoleParams are the parameters of the console function, with the defaults of the device type.
 func ConsoleParams(pause, timeout time.Duration) []action.Param {
 	return []action.Param{
-		{Name: "commands", Description: "Commands, one per line.", Type: action.Lines, Required: true},
+		{Name: ParamCommands, Description: "Commands, one per line.", Type: action.Lines, Required: true},
 		{Name: ParamVia, Description: "telnet (default) or ssh.", Type: action.String, Required: false},
 		{
-			Name: "pause", Type: action.Integer, Required: false,
+			Name: ParamPause, Type: action.Integer, Required: false,
 			Description: fmt.Sprintf("Seconds after each command (default %.0f).", pause.Seconds()),
 		},
 		{
-			Name: "timeout", Type: action.Integer, Required: false,
+			Name: ParamTimeout, Type: action.Integer, Required: false,
 			Description: fmt.Sprintf("Seconds for the whole session (default %.0f).", timeout.Seconds()),
 		},
 	}

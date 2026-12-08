@@ -70,7 +70,7 @@ var errConsole = errors.New("the console reported a failure")
 // "s_week last" but stores it as "first". Then it saves, as the original script did even after a console
 // failure, and reports that failure at the end.
 func setTime(ctx context.Context, req *action.Request) error {
-	name := req.Args.String("name")
+	name := req.Args.String(switches.ParamName)
 	if name != "" && !consoleWord.MatchString(name) {
 		return fmt.Errorf("%w: the name goes into a console command: printable characters without spaces",
 			action.ErrArguments)

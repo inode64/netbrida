@@ -58,8 +58,16 @@ func viaConsole() action.Param {
 }
 
 func consoleRun(ctx context.Context, req *action.Request) error {
-	transcript, err := session(ctx, req, req.Args.Lines("commands"),
-		uniform.Seconds(req.Args.Int("pause"), defaultPause), uniform.Seconds(req.Args.Int("timeout"), consoleTimeout))
+	transcript, err := session(
+		ctx,
+		req,
+		req.Args.Lines(uniform.ParamCommands),
+		uniform.Seconds(
+			req.Args.Int(uniform.ParamPause),
+			defaultPause,
+		),
+		uniform.Seconds(req.Args.Int(uniform.ParamTimeout), consoleTimeout),
+	)
 
 	_, writeErr := req.Write([]byte(transcript))
 

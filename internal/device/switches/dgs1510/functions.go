@@ -54,7 +54,7 @@ func Specs() []*action.Spec {
 // setTime leaves this host as the only SNTP server, with Central European time and its summer time, sets the
 // name when given and saves, all through the telnet console. The Synced state may take a poll to show.
 func setTime(ctx context.Context, req *action.Request) error {
-	name := req.Args.String("name")
+	name := req.Args.String(switches.ParamName)
 	if name != "" && !consoleWord.MatchString(name) {
 		return fmt.Errorf("%w: the name goes into a console command: printable characters without spaces",
 			action.ErrArguments)

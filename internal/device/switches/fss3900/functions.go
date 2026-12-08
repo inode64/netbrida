@@ -229,7 +229,7 @@ type change struct{ port, text string }
 // the description only of the ports that change, and a flag per port saying which ones do. The web refuses
 // a ? in a description and the field takes 128 characters.
 func ports(ctx context.Context, req *action.Request) error {
-	lines := req.Args.Lines("descriptions")
+	lines := req.Args.Lines(switches.ParamDescriptions)
 	changes := make([]change, 0, len(lines))
 
 	for _, line := range lines {

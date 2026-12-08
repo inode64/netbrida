@@ -56,8 +56,17 @@ func consoleSpec() *action.Spec {
 }
 
 func console(ctx context.Context, req *action.Request) error {
-	transcript, err := run(ctx, req, req.Args.Lines("commands"), req.Args.String(uniform.ParamVia),
-		uniform.Seconds(req.Args.Int("pause"), defaultPause), uniform.Seconds(req.Args.Int("timeout"), consoleTimeout))
+	transcript, err := run(
+		ctx,
+		req,
+		req.Args.Lines(uniform.ParamCommands),
+		req.Args.String(uniform.ParamVia),
+		uniform.Seconds(
+			req.Args.Int(uniform.ParamPause),
+			defaultPause,
+		),
+		uniform.Seconds(req.Args.Int(uniform.ParamTimeout), consoleTimeout),
+	)
 
 	_, writeErr := req.Write([]byte(hiddenArgument.ReplaceAllString(transcript, "$1<HIDDEN>")))
 

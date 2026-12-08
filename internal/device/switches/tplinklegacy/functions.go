@@ -112,7 +112,7 @@ func (s *Session) configure(ctx context.Context, req *action.Request, server str
 		return fmt.Errorf("%w: the forms are not the expected ones; nothing touched", switches.ErrUnexpected)
 	}
 
-	err = s.setName(ctx, description, req.Args.String("name"))
+	err = s.setName(ctx, description, req.Args.String(switches.ParamName))
 	if err == nil && server != "" {
 		_, err = s.Get(ctx, syslogPage, web.Values("txt_ip", server, "sl_srv_level", strconv.Itoa(level),
 			"sl_srvstatus", "2", "chk_1", "1", "submit", "Apply"))
@@ -259,7 +259,7 @@ func (s *Session) setTime(ctx context.Context, req *action.Request, server strin
 	}
 
 	if err == nil {
-		err = s.setName(ctx, description, req.Args.String("name"))
+		err = s.setName(ctx, description, req.Args.String(switches.ParamName))
 	}
 
 	if err == nil {
@@ -490,7 +490,7 @@ func firmware(ctx context.Context, req *action.Request) error {
 	req.Printf("%s: before: %s", req.Name, before)
 
 	// The session is left open: the switch is writing the image, and it ends with the reboot.
-	err = session.upload(ctx, req, req.Args.String("image"))
+	err = session.upload(ctx, req, req.Args.String(switches.ParamImage))
 	if err != nil {
 		return err
 	}

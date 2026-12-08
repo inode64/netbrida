@@ -307,7 +307,7 @@ func SNMPState(answer string) (string, error) {
 
 // ports sets the description of each port through the telnet console and saves through the web.
 func ports(ctx context.Context, req *action.Request) error {
-	commands, err := PortCommands(req.Args.Lines("descriptions"))
+	commands, err := PortCommands(req.Args.Lines(switches.ParamDescriptions))
 	if err != nil {
 		return err
 	}

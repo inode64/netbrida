@@ -264,7 +264,7 @@ func (c *CLI) Ports(ctx context.Context) error {
 
 	var names []string
 
-	for _, entry := range c.req.Args.Lines("descriptions") {
+	for _, entry := range c.req.Args.Lines(switches.ParamDescriptions) {
 		name, text, err := PortDescription(entry)
 		if err != nil {
 			return err

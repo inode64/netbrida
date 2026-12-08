@@ -75,10 +75,14 @@ func Specs() []*action.Spec {
 			Change: nil, Level: config.LevelAdmin,
 			Summary: "Upgrade the firmware from the console: the switch fetches image by TFTP from the address " +
 				"it reaches this host by, which must serve it; the dialog confirms the upgrade and the reboot.",
-			Params: []action.Param{{
-				Name: "image", Description: "Image path relative to the root of the TFTP server on this host.",
-				Type: action.String, Required: true,
-			}},
+			Params: []action.Param{
+				{
+					Name:        switches.ParamImage,
+					Description: "Image path relative to the root of the TFTP server on this host.",
+					Type:        action.String,
+					Required:    true,
+				},
+			},
 		},
 	}
 }
@@ -87,7 +91,7 @@ func Specs() []*action.Spec {
 // time, then saves. The console of these switches is used because not every model has the time in the
 // web (the T2600G v4 has no telnet: there the json function writes /data/systemTimeConfig.json).
 func setTime(ctx context.Context, req *action.Request) error {
-	if req.Args.String("name") != "" {
+	if req.Args.String(switches.ParamName) != "" {
 		return fmt.Errorf("%w: on %s the time dialog does not set the name; use the console function",
 			action.ErrArguments, req.Family)
 	}
@@ -97,7 +101,7 @@ func setTime(ctx context.Context, req *action.Request) error {
 
 // firmware plays the TFTP upgrade dialog.
 func firmware(ctx context.Context, req *action.Request) error {
-	image := req.Args.String("image")
+	image := req.Args.String(switches.ParamImage)
 	if !tftpName.MatchString(image) || strings.Contains(image, "..") {
 		return fmt.Errorf("%w: image must be a plain path under the TFTP root", action.ErrArguments)
 	}
