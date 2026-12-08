@@ -138,6 +138,31 @@ func TestDiagnosePortMissingDataAndInvalidArguments(t *testing.T) {
 	}
 }
 
+// ifSpeed tells its top value for a port faster than it can tell, whose speed ifHighSpeed tells: alone it
+// is no speed.
+func TestDiagnoseTakesNoSaturatedSpeedForTheSpeedOfThePort(t *testing.T) {
+	t.Parallel()
+
+	args := action.NewArgs()
+	args.Set(paramPort, "1")
+
+	for low, want := range map[string]string{"4294967295": "speed=" + missing + " ", "100000000": "speed=100 Mbit/s "} {
+		agent := snmpfake.Lines(ifType+".1 6", ifName+`.1 "Gi1"`, ifHighSpeed+".1 0", ifSpeed+".1 "+low)
+
+		output, err := runWith(
+			t,
+			agent,
+			testCommunity,
+			diagnoseName,
+			args,
+			func(context.Context, time.Duration) error { return nil },
+		)
+		if err != nil || !strings.Contains(output, want) {
+			t.Errorf("ifSpeed %s: want %q in %s (%v)", low, want, output, err)
+		}
+	}
+}
+
 func TestDiagnosePortDoesNotReportResetAsGrowth(t *testing.T) {
 	t.Parallel()
 

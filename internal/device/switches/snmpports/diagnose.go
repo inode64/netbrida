@@ -135,21 +135,11 @@ func diagnoseState(ctx context.Context, req *action.Request, client snmpclient.A
 	key := strconv.Itoa(selected.index)
 	admin := pick(values[0][key].Value, map[string]string{"1": "up", "2": "disabled", "3": "testing"})
 
-	speed := missing
-	high, highErr := strconv.ParseUint(values[1][key].Value, 10, 64)
-
-	low, lowErr := strconv.ParseUint(values[2][key].Value, 10, 64)
-	if highErr == nil && high > 0 {
-		speed = strconv.FormatUint(high, 10) + megabits
-	} else if lowErr == nil && low > 0 {
-		speed = strconv.FormatFloat(float64(low)/megabit, 'f', -1, 64) + megabits
-	}
-
 	req.Printf(
 		"state: admin=%s link=%s speed=%s description=%s",
 		admin,
 		selected.status,
-		speed,
+		valueOr(linkSpeed(values[1][key].Value, values[2][key].Value)),
 		valueOr(selected.alias),
 	)
 

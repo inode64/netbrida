@@ -152,12 +152,18 @@ func interfaceSpeed(values []table, index int) string {
 
 	key := strconv.Itoa(index)
 
-	high, err := strconv.ParseUint(values[first][key].Value, 10, 32)
+	return linkSpeed(values[first][key].Value, values[first+1][key].Value)
+}
+
+// linkSpeed is the speed of a link as ifHighSpeed tells it, in Mbit/s, or else as ifSpeed does, in bit/s;
+// empty when neither tells one.
+func linkSpeed(highSpeed, speed string) string {
+	high, err := strconv.ParseUint(highSpeed, 10, 32)
 	if err == nil && high > 0 {
 		return strconv.FormatUint(high, 10) + megabits
 	}
 
-	low, err := strconv.ParseUint(values[first+1][key].Value, 10, 32)
+	low, err := strconv.ParseUint(speed, 10, 32)
 	// ifSpeed saturates at UINT32_MAX; that sentinel is not a measured link speed.
 	if err != nil || low == 0 || low == 1<<32-1 {
 		return ""
