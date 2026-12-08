@@ -70,12 +70,13 @@ global:
   management:
     - 192.0.2.254
     - 192.0.2.253
-  # What the LAN audits take as normal: MAC addresses that may hold some addresses (or prefixes).
+  # What the LAN audits take as normal: MAC addresses that may hold some IPv4 or IPv6 addresses (or
+  # prefixes).
   lan:
     expected:
-      - description: VRRP address of the two routers
-        macs: ['00:00:5e:00:53:21', '00:00:5e:00:53:22']
-        ips: [192.0.2.1]
+      - description: VRRP addresses of the two routers, IPv4 and IPv6
+        macs: ['00:00:5e:00:01:01', '00:00:5e:00:02:01', '00:00:5e:00:53:21', '00:00:5e:00:53:22']
+        ips: [192.0.2.1, '2001:db8:1::1', 'fe80::1']
       - description: Radio answering ARP for the hosts behind it
         macs: ['00:00:5e:00:53:30']
         ips: [192.0.2.128/26]
@@ -115,7 +116,9 @@ global:
     dhcp_servers: [192.0.2.3]
     dns_servers: [192.0.2.3, 192.0.2.4, '2001:db8:1::53']
     # The routers DHCP may announce (option 3), and the IPv4 and IPv6 prefixes the servers may give hosts
-    # addresses from: any other is an alert, also when an allowed server announces it.
+    # addresses from: any other is an alert, also when an allowed server announces it. arp-watch also takes
+    # an ICMP redirect toward a router gateways does not list, or an ICMPv6 one toward a router ipv6_routers
+    # does not list, as an alert.
     gateways: [192.0.2.1]
     prefixes: [192.0.2.0/24, '2001:db8:1::/48']
     # IPv6 routers and DHCPv6 servers rogue-audit allows, by MAC address or IPv6 address or prefix: any

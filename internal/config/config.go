@@ -187,12 +187,13 @@ type Expected struct {
 	Description string `yaml:"description"`
 	// MACs are MAC addresses in any notation net.ParseMAC reads.
 	MACs []string `yaml:"macs"`
-	// IPs are IPv4 addresses or prefixes, such as 192.0.2.128/26 for the hosts behind a radio.
+	// IPs are IPv4 or IPv6 addresses or prefixes, such as 192.0.2.128/26 for the hosts behind a radio or the
+	// IPv6 address two VRRP routers share.
 	IPs []string `yaml:"ips"`
 }
 
 // Prefixes are the addresses of IPs, a single address as a full-length prefix.
-func (e *Expected) Prefixes() ([]netip.Prefix, error) { return ipv4Prefixes(e.IPs) }
+func (e *Expected) Prefixes() ([]netip.Prefix, error) { return ipPrefixes(e.IPs) }
 
 // ipv4Prefixes reads IPv4 addresses or prefixes, a single address as a full-length prefix.
 func ipv4Prefixes(texts []string) ([]netip.Prefix, error) {
@@ -202,6 +203,23 @@ func ipv4Prefixes(texts []string) ([]netip.Prefix, error) {
 		prefix, isPrefix := addressOrPrefix(text)
 		if !isPrefix || !prefix.Addr().Is4() {
 			return nil, fmt.Errorf("%w: %q is not an IPv4 address or prefix", ErrInvalid, text)
+		}
+
+		prefixes = append(prefixes, prefix.Masked())
+	}
+
+	return prefixes, nil
+}
+
+// ipPrefixes reads IPv4 and IPv6 addresses or prefixes, a single address as a full-length prefix. An
+// IPv4-mapped IPv6 address is refused: no host on a LAN holds one.
+func ipPrefixes(texts []string) ([]netip.Prefix, error) {
+	prefixes := make([]netip.Prefix, 0, len(texts))
+
+	for _, text := range texts {
+		prefix, isPrefix := addressOrPrefix(text)
+		if !isPrefix || prefix.Addr().Is4In6() {
+			return nil, fmt.Errorf("%w: %q is not an IPv4 or IPv6 address or prefix", ErrInvalid, text)
 		}
 
 		prefixes = append(prefixes, prefix.Masked())

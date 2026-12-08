@@ -78,7 +78,7 @@ clients:
   directorio `state` de las auditorías de la LAN (por defecto `/var/lib/netbrida/state`), la `community`
   SNMP (o `community_file`), las direcciones `management` que quedan autorizadas al endurecer, y en `lan`
   lo que las auditorías de la LAN dan por normal: `expected` lista las `macs` que pueden tener ciertas
-  `ips` (direcciones o prefijos), y `uplinks` el `switch` y el `port` hacia este servidor, `shared_ports`
+  `ips` (direcciones o prefijos IPv4 o IPv6), y `uplinks` el `switch` y el `port` hacia este servidor, `shared_ports`
   aquellos de los que cuelgan varios equipos a propósito y `max_port_macs` cuántas MAC puede tener cualquier
   otro puerto de acceso, `stp_root` la raíz del spanning tree, `scanners` los equipos a los que `arp-watch`
   deja barrer, `hosts` los equipos cuya dirección y MAC comprueba `arp-audit`, `dhcp_servers`,
@@ -160,7 +160,7 @@ netbrida net resolve --name office-pc   # nombre DHCP a sus direcciones IP y MAC
 netbrida net resolve --regex '(?i)^office-' --local-only  # buscar en IP, MAC y nombre DHCP
 netbrida net arp-audit --strict          # ARP spoofing y direcciones cambiadas desde la pasada anterior
 netbrida net loop-audit --ports          # tormentas de broadcast, bucles y spanning tree de los switches
-netbrida net arp-watch --duration 4m     # escucha tramas ARP: spoofing, conflictos, tramas propias de vuelta
+netbrida net arp-watch --duration 4m     # escucha ARP y NDP: spoofing, conflictos, redirects
 netbrida net rogue-audit --strict        # servidores DHCP, DNS y DHCPv6 y routers IPv6 no permitidos
 netbrida net poison-audit --strict       # equipos que contestan por LLMNR, NBT-NS o mDNS a cualquier nombre
 netbrida net monitor-events --open       # lo que encontró netbrida monitor y sigue abierto
@@ -873,29 +873,48 @@ con las tablas ARP y de reenvío de los switches, y solo se da por offline cuand
 [`netbrida monitor`](#monitor) sigue estas alertas como las demás, así que avisa de un equipo que cambia de
 dirección o de MAC o queda offline, y de cuando vuelve.
 
-`arp-watch` escucha las tramas ARP que llegan a este servidor durante `--duration` (un minuto por defecto,
-de 5s a 30m), en las interfaces de `--interface` (con el mismo valor por defecto, como mucho 16). Abre por
-interfaz un socket de paquetes que solo recibe, para lo que necesita root o `CAP_NET_RAW`, y deja fuera las
-tramas que envía este servidor. Ve lo que pasa entre dos pasadas de `arp-audit`, como el ARP gratuito, y
-avisa de:
+`arp-watch` escucha las tramas ARP y el descubrimiento de vecinos IPv6 que llegan a este servidor durante
+`--duration` (un minuto por defecto, de 5s a 30m), en las interfaces de `--interface` (con el mismo valor por
+defecto, como mucho 16). Abre por interfaz sockets de paquetes que solo reciben, para lo que necesita root o
+`CAP_NET_RAW`, y deja fuera las tramas que envía este servidor; un filtro en el núcleo se queda, del
+tráfico IP, solo con el descubrimiento de vecinos y los redirects. Las solicitudes y los anuncios de vecino
+reclaman direcciones IPv6 como ARP reclama las IPv4, los anuncios y las solicitudes de router reclaman su
+origen, y la detección de direcciones duplicadas sondea. Ve lo que pasa entre dos pasadas de `arp-audit`,
+como el ARP gratuito o un anuncio de vecino no solicitado, y avisa de:
 
 - alertas: otra MAC que reclama una dirección de este servidor (`gateway-claimed`, diciendo si por
-  petición, respuesta o ARP gratuito), una segunda MAC que reclama una dirección en menos de un minuto
-  (`conflict`) o la primera que vuelve (`flip-flop`, que es como se ve un ARP spoofing en marcha), una
-  trama de este servidor que vuelve por la interfaz que la envió (`own-frames`: un bucle, o alguien que usa
-  su MAC), una interfaz que recibe `--storm` tramas ARP en un segundo (50 por defecto) y una MAC que pide más
-  de `--scan` direcciones en un minuto (`arp-scan`, 100 por defecto);
-- avisos: una MAC que reclama varias direcciones (`multi-ip`), un equipo que sondea una dirección de este
-  servidor (`probe`, a punto de quedársela) y más de 4096 pares de dirección y MAC, o más peticiones ARP en
-  un minuto de las que guarda el recuento de barridos, tras los que no sigue los nuevos (`flood`);
-- información: tramas cuyo origen Ethernet no es su emisor ARP (`mismatch`, como las de una radio con ARP
-  NAT) y tramas de otra interfaz de este servidor en la misma LAN (`shared-lan`).
+  petición, respuesta o ARP gratuito o con qué mensaje de descubrimiento de vecinos), una segunda MAC que
+  reclama una dirección IPv4 o IPv6 en menos de un minuto (`conflict`) o la primera que vuelve
+  (`flip-flop`, que es como se ve un ARP o neighbor spoofing en marcha), una trama de este servidor que
+  vuelve por la interfaz que la envió (`own-frames`: un bucle, o alguien que usa su MAC), una interfaz que
+  recibe `--storm` tramas ARP en un segundo (50 por defecto), una MAC que pide más de `--scan` direcciones
+  en un minuto (`arp-scan`, 100 por defecto) y un redirect ICMP o ICMPv6 hacia un router que
+  `global.lan.gateways` (IPv4) o `ipv6_routers` (IPv6) no lista (`redirect`): un redirect lleva el tráfico
+  de este servidor hacia un destino a otro router, que es lo que busca un man in the middle;
+- avisos: una MAC que reclama varias direcciones IPv4 (`multi-ip`; un equipo IPv6 tiene varias por
+  diseño), un equipo que sondea una dirección de este servidor (`probe`, a punto de quedársela), un
+  redirect mientras la lista de su familia no está puesta, y más de 4096 pares de dirección y MAC, o más
+  peticiones ARP en un minuto de las que guarda el recuento de barridos, tras los que no sigue los nuevos
+  (`flood`);
+- información: tramas cuyo origen Ethernet no es la MAC por la que reclaman (`mismatch`, como las de una
+  radio con ARP NAT), tramas de otra interfaz de este servidor en la misma LAN (`shared-lan`), y redirects
+  hacia un router que la lista permite o que dicen que un destino está en el enlace.
 
 Cada hallazgo sale una vez, con cuántas veces ocurrió. Al terminar, lo que vio se une al estado de
-`arp-audit`, frente a las pasadas anteriores de ambas: sus alertas y avisos quedan como eventos, así que
-`arp-audit --strict` los muestra durante `--recent`. Una vigilancia puede lanzar `arp-watch` sin `--strict`
-para alimentar el estado y dejar los avisos a `arp-audit`. Solo vigila IPv4, y no cuenta las tramas que
-descarta el núcleo.
+`arp-audit`, también las direcciones IPv6, frente a las pasadas anteriores de ambas: sus alertas y avisos
+quedan como eventos, así que `arp-audit --strict` los muestra durante `--recent`. Una vigilancia puede
+lanzar `arp-watch` sin `--strict` para alimentar el estado y dejar los avisos a `arp-audit`. No cuenta las
+tramas que descarta el núcleo. Las direcciones que dos routers comparten por VRRP, IPv4 o IPv6, van en
+`global.lan.expected` con las MAC de ambos:
+
+```yaml
+global:
+  lan:
+    expected:
+      - description: VRRP addresses of the two routers
+        macs: ['00:00:5e:00:01:01', '00:00:5e:00:02:01', '00:00:5e:00:53:21', '00:00:5e:00:53:22']
+        ips: [192.0.2.1, '2001:db8::1', 'fe80::1']
+```
 
 Un equipo pide por ARP las pocas direcciones con las que habla; uno que pide muchas en un minuto barre la
 LAN en busca de equipos, como hacen arp-scan, nmap o netdiscover antes de un ataque, con peticiones o con

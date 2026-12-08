@@ -28,8 +28,8 @@ type functions struct {
 	own  func() ([]ownInterface, error)
 	now  func() time.Time
 	wait func(ctx context.Context, wait time.Duration) error
-	// listen opens the ARP capture of an interface.
-	listen func(name string) (frameSource, error)
+	// listen opens the captures of an interface: its ARP, its neighbor discovery and its redirects.
+	listen func(name string) ([]frameSource, error)
 	// knock asks by ARP who holds each address, and waits for the answers.
 	knock func(ctx context.Context, targets []netip.Addr) error
 	// dhcp broadcasts a DHCP discover on an interface and returns the offers; dns asks addresses whether they
@@ -51,7 +51,7 @@ type functions struct {
 func Specs() []*action.Spec {
 	return (&functions{
 		connect: snmpclient.Open, probe: reach.Probe, arp: "/proc/net/arp", vendorFiles: DefaultVendorFiles(),
-		own: ownInterfaces, now: time.Now, wait: sleep.For, sys: "/sys", listen: listenARP,
+		own: ownInterfaces, now: time.Now, wait: sleep.For, sys: "/sys", listen: listenLAN,
 		knock: (&knocker{send: sendByte, run: runIP, wait: sleep.For, now: time.Now}).knock,
 		dhcp:  dhcpprobe.Discover, dns: (&dnsSweeper{wait: sleep.For, settle: dnsSettle, port: dnsPort}).ask,
 		poison: realAsker(sleep.For).ask, ipv6: dhcpprobe.Solicit,

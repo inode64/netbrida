@@ -31,6 +31,7 @@ linters:
             - go.yaml.in/yaml/v3$
             - golang.org/x/crypto/ssh$
             - golang.org/x/crypto/ssh/knownhosts$
+            - golang.org/x/sys/unix$
             - github.com/inode64/netbrida$
             - github.com/inode64/netbrida/
         mcp-adapter:
@@ -41,6 +42,14 @@ linters:
           deny:
             - pkg: github.com/modelcontextprotocol/go-sdk
               desc: Keep the MCP SDK in internal/mcpserver.
+        unix-adapter:
+          list-mode: lax
+          files:
+            - $all
+            - '!**/internal/transport/packetsock/*.go'
+          deny:
+            - pkg: golang.org/x/sys
+              desc: Keep the socket options syscall lacks in internal/transport/packetsock.
         yaml-adapter:
           list-mode: lax
           files:

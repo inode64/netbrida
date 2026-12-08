@@ -25,11 +25,14 @@ import (
 const (
 	testOwnAddress = "192.0.2.1"
 	testOwnMAC     = "00:00:5e:00:53:fe"
-	testInterface  = "eth0"
-	testPrinter    = "192.0.2.50"
-	testPrinterMAC = "00:00:5e:00:53:01"
-	testNetwork    = "192.0.2.0/24"
-	arpHeading     = "IP address       HW type     Flags       HW address            Mask     Device\n"
+	// This host is 2001:db8::fe and fe80::fe on eth0 too.
+	testOwnAddress6 = "2001:db8::fe"
+	testOwnLink     = "fe80::fe"
+	testInterface   = "eth0"
+	testPrinter     = "192.0.2.50"
+	testPrinterMAC  = "00:00:5e:00:53:01"
+	testNetwork     = "192.0.2.0/24"
+	arpHeading      = "IP address       HW type     Flags       HW address            Mask     Device\n"
 )
 
 // audit runs one LAN audit as the command line does, at a time the test sets; the interval of loop-audit
@@ -135,7 +138,7 @@ func (a *audit) functions() *functions {
 		connect: answering(a.agents), probe: func(context.Context, string, string) bool { return false },
 		arp: a.arp, vendorFiles: nil, own: func() ([]ownInterface, error) {
 			return append([]ownInterface{{
-				name: testInterface, mac: testOwnMAC, addrs: []netip.Addr{netip.MustParseAddr(testOwnAddress)},
+				name: testInterface, mac: testOwnMAC, addrs: addrList(testOwnAddress, testOwnAddress6, testOwnLink),
 				nets: []netip.Prefix{netip.MustParsePrefix(testNetwork)},
 			}}, a.extra...), nil
 		},
@@ -168,13 +171,13 @@ func (a *audit) functions() *functions {
 
 			return a.probe, nil
 		},
-		listen: func(name string) (frameSource, error) {
+		listen: func(name string) ([]frameSource, error) {
 			frames, known := a.played[name]
 			if !known {
 				return nil, fmt.Errorf("capture ARP on %s: %w", name, errNoCapture)
 			}
 
-			return &playedFrames{frames: frames}, nil
+			return []frameSource{&playedFrames{frames: frames}}, nil
 		},
 		now: func() time.Time { return a.clock }, sys: a.sys,
 		wait: func(_ context.Context, interval time.Duration) error {

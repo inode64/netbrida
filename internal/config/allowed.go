@@ -98,20 +98,12 @@ func ipv4Allowed(texts []string) (Allowed, error) {
 
 // ipAllowed reads IPv4 and IPv6 addresses or prefixes.
 func ipAllowed(texts []string) (Allowed, error) {
-	allowed := Allowed{MACs: nil, Prefixes: nil, Set: texts != nil}
-
-	for _, text := range texts {
-		prefix, isPrefix := addressOrPrefix(text)
-		if !isPrefix || prefix.Addr().Is4In6() {
-			return Allowed{MACs: nil, Prefixes: nil, Set: false}, fmt.Errorf(
-				"%w: %q is not an IPv4 or IPv6 address or prefix", ErrInvalid, text,
-			)
-		}
-
-		allowed.Prefixes = append(allowed.Prefixes, prefix.Masked())
+	prefixes, err := ipPrefixes(texts)
+	if err != nil {
+		return Allowed{MACs: nil, Prefixes: nil, Set: false}, err
 	}
 
-	return allowed, nil
+	return Allowed{MACs: nil, Prefixes: prefixes, Set: texts != nil}, nil
 }
 
 func ipv4Hosts(texts []string) (Allowed, error) { return hostsAllowed(texts, netip.Addr.Is4, "IPv4") }

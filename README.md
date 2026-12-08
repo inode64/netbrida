@@ -77,7 +77,7 @@ clients:
   route to each device), the `backups` directory, the `state` directory of the LAN audits (default
   `/var/lib/netbrida/state`), the SNMP `community` (or `community_file`), the `management` addresses
   allowed after hardening, and under `lan` what the LAN audits take as normal: `expected` lists the
-  `macs` that may hold some `ips` (addresses or prefixes), and `uplinks` the `switch` and `port` toward
+  `macs` that may hold some `ips` (IPv4 or IPv6 addresses or prefixes), and `uplinks` the `switch` and `port` toward
   this host, `shared_ports` those where several hosts hang on purpose and `max_port_macs` how many MAC
   addresses any other access port may hold, `stp_root` the root of the spanning tree, `scanners` the hosts
   `arp-watch` lets scan, `hosts` the stations whose address and MAC address `arp-audit` checks,
@@ -159,7 +159,7 @@ netbrida net resolve --name office-pc   # DHCP hostname to IP and MAC addresses
 netbrida net resolve --regex '(?i)^office-' --local-only  # search IP, MAC and DHCP hostname
 netbrida net arp-audit --strict          # ARP spoofing and changed addresses since the last run
 netbrida net loop-audit --ports          # broadcast storms, loops and spanning tree of the switches
-netbrida net arp-watch --duration 4m     # listen to ARP frames: spoofing, conflicts, own frames back
+netbrida net arp-watch --duration 4m     # listen to ARP and NDP: spoofing, conflicts, redirects
 netbrida net rogue-audit --strict        # DHCP, DNS and DHCPv6 servers and IPv6 routers not allowed
 netbrida net poison-audit --strict       # hosts that answer LLMNR, NBT-NS or mDNS for any name
 netbrida net monitor-events --open       # what netbrida monitor found that still lasts
@@ -844,28 +844,47 @@ on another network is checked with the ARP and forwarding tables of the switches
 only when every switch answered. [`netbrida monitor`](#monitor) follows these alerts as the others, so it
 notifies a host that changes address or MAC address or goes offline, and when it is back.
 
-`arp-watch` listens to the ARP frames that reach this host for `--duration` (one minute by default, 5s to
-30m), on the interfaces of `--interface` (the same default, at most 16). It opens a packet socket per
-interface that only receives, which needs root or `CAP_NET_RAW`, and leaves out the frames this host
-sends. It sees what happens between two runs of `arp-audit`, such as gratuitous ARP, and reports:
+`arp-watch` listens to the ARP frames and the IPv6 neighbor discovery that reach this host for
+`--duration` (one minute by default, 5s to 30m), on the interfaces of `--interface` (the same default, at
+most 16). It opens packet sockets per interface that only receive, which needs root or `CAP_NET_RAW`, and
+leaves out the frames this host sends; a filter in the kernel keeps only neighbor discovery and redirects
+of the IP traffic. Neighbor solicitations and advertisements claim IPv6 addresses as ARP claims IPv4 ones,
+router advertisements and solicitations claim their source, and duplicate address detection probes. It
+sees what happens between two runs of `arp-audit`, such as gratuitous ARP or an unsolicited neighbor
+advertisement, and reports:
 
 - alerts: another MAC address claiming an address of this host (`gateway-claimed`, saying whether by
-  request, reply or gratuitous ARP), a second MAC address claiming an address within a minute
-  (`conflict`) or the first one coming back (`flip-flop`, what ARP spoofing in progress looks like), a
-  frame of this host coming back on the interface that sent it (`own-frames`: a loop, or someone using its
-  MAC address), an interface taking `--storm` ARP frames in one second (50 by default) and a MAC address
-  asking for more than `--scan` addresses within a minute (`arp-scan`, 100 by default);
-- warnings: a MAC address claiming several addresses (`multi-ip`), a device probing for an address of this
-  host (`probe`, about to take it) and more than 4096 address and MAC address pairs, or more ARP requests
+  request, reply or gratuitous ARP or by which neighbor discovery message), a second MAC address claiming
+  an IPv4 or IPv6 address within a minute (`conflict`) or the first one coming back (`flip-flop`, what ARP
+  or neighbor spoofing in progress looks like), a frame of this host coming back on the interface that
+  sent it (`own-frames`: a loop, or someone using its MAC address), an interface taking `--storm` ARP
+  frames in one second (50 by default), a MAC address asking for more than `--scan` addresses within a
+  minute (`arp-scan`, 100 by default) and an ICMP or ICMPv6 redirect toward a router that
+  `global.lan.gateways` (IPv4) or `ipv6_routers` (IPv6) does not list (`redirect`): a redirect moves the
+  traffic of this host for a destination to another router, as a man in the middle wants;
+- warnings: a MAC address claiming several IPv4 addresses (`multi-ip`; an IPv6 host holds several by
+  design), a device probing for an address of this host (`probe`, about to take it), a redirect while the
+  list of its family is not set, and more than 4096 address and MAC address pairs, or more ARP requests
   within a minute than the count of scans holds, after which new ones are not followed (`flood`);
-- info: frames whose Ethernet source is not their ARP sender (`mismatch`, as a radio with ARP NAT sends)
-  and frames of another interface of this host on the same LAN (`shared-lan`).
+- info: frames whose Ethernet source is not the MAC address they claim for (`mismatch`, as a radio with
+  ARP NAT sends), frames of another interface of this host on the same LAN (`shared-lan`), and redirects
+  toward a router the list allows or that tell that a destination is on the link.
 
 Each finding appears once, with how many times it happened. At the end what it saw joins the state of
-`arp-audit`, against the earlier runs of both: its alerts and warnings stay as events, so `arp-audit
---strict` reports them for `--recent`. Monitoring can run `arp-watch` without `--strict` to feed the state
-and leave the alerting to `arp-audit`. Only IPv4 is watched, and the kernel's dropped frames are not
-counted.
+`arp-audit`, IPv6 addresses too, against the earlier runs of both: its alerts and warnings stay as events,
+so `arp-audit --strict` reports them for `--recent`. Monitoring can run `arp-watch` without `--strict` to
+feed the state and leave the alerting to `arp-audit`. The kernel's dropped frames are not counted.
+Addresses that two routers share by VRRP, IPv4 or IPv6, go in `global.lan.expected` with the MAC addresses
+of both:
+
+```yaml
+global:
+  lan:
+    expected:
+      - description: VRRP addresses of the two routers
+        macs: ['00:00:5e:00:01:01', '00:00:5e:00:02:01', '00:00:5e:00:53:21', '00:00:5e:00:53:22']
+        ips: [192.0.2.1, '2001:db8::1', 'fe80::1']
+```
 
 A host asks by ARP for the few addresses it talks to; one that asks for many within a minute sweeps the
 LAN for hosts, as arp-scan, nmap or netdiscover do before an attack, by requests or by probes without a

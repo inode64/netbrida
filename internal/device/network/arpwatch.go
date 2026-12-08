@@ -16,6 +16,8 @@ import (
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/transport/arpcap"
+	"github.com/inode64/netbrida/internal/transport/ipcap"
+	"github.com/inode64/netbrida/internal/transport/packetsock"
 )
 
 // Defaults and bounds of arp-watch. Both address/MAC pairs and distinct findings are capped at mostWatched:
@@ -41,38 +43,58 @@ const (
 	kindFlood     = "flood"
 	kindMismatch  = "mismatch"
 	kindProbe     = "probe"
+	kindRedirect  = "redirect"
 )
 
-// frameSource gives the ARP frames that come in on one interface: a packet socket, or frames a test plays.
-// Read ends with io.EOF when there are no more.
+// frameSource gives the frames of one capture of an interface: a packet socket, or frames a test plays. Read
+// ends with io.EOF when there are no more.
 type frameSource interface {
 	Read() ([]byte, time.Time, error)
 	Close() error
 }
 
-//nolint:ireturn // frameSource lets tests play frames instead of a packet socket.
-func listenARP(name string) (frameSource, error) {
-	listener, err := arpcap.Listen(name)
-	if err != nil {
-		return nil, err
+// listenLAN opens the captures of the interface name: ARP, and the IPv6 neighbor discovery and ICMP and ICMPv6
+// redirects, whose filters leave the rest of the IP traffic in the kernel.
+func listenLAN(name string) ([]frameSource, error) {
+	opens := []func(string) (*packetsock.Listener, error){arpcap.Listen, ipcap.Listen6, ipcap.Listen4}
+	sources := make([]frameSource, 0, len(opens))
+
+	for _, open := range opens {
+		listener, err := open(name)
+		if err != nil {
+			closeSources(sources)
+
+			return nil, err
+		}
+
+		sources = append(sources, listener)
 	}
 
-	return listener, nil
+	return sources, nil
+}
+
+// closeSources closes captures that are no longer read.
+func closeSources(sources []frameSource) {
+	for _, source := range sources {
+		_ = source.Close() //nolint:errcheck // Only read: closing loses nothing.
+	}
 }
 
 func (f *functions) arpWatchSpec() *action.Spec {
-	return spec("arp-watch", "Watch the ARP frames that reach this host for a while, as arpwatch does: a packet "+
-		"socket on each interface listens and never sends, which needs root or CAP_NET_RAW. It reports as "+
-		"alerts an address of this host claimed by another MAC address (gratuitous ARP too), two MAC addresses "+
-		"claiming one address within a minute (conflict) or an address going back to a MAC address it had "+
-		"(flip-flop), this host's own frames coming back (own-frames: a loop, or someone using its MAC "+
-		"address) and an interface taking more than storm ARP frames a second; as warnings a MAC address "+
-		"claiming several addresses, a device probing for an address of this host and more pairs, requests or "+
-		"distinct findings than it keeps; and as info frames whose Ethernet source is not their ARP sender, such as "+
-		"those of a radio with ARP NAT, and frames of another interface of this host. A MAC address asking for "+
-		"more than scan addresses within a minute is an alert too (arp-scan), unless global.lan.scanners allows "+
-		"it. What it saw then joins the state of arp-audit, which reports its alerts and warnings for recent. "+
-		"Pairings global.lan.expected lists are no finding.",
+	return spec("arp-watch", "Watch the ARP frames and the IPv6 neighbor discovery that reach this host for a "+
+		"while, as arpwatch and ndpmon do: packet sockets on each interface listen and never send, which needs "+
+		"root or CAP_NET_RAW. It reports as alerts an address of this host claimed by another MAC address "+
+		"(gratuitous ARP and unsolicited neighbor advertisements too), two MAC addresses claiming one IPv4 or "+
+		"IPv6 address within a minute (conflict) or an address going back to a MAC address it had (flip-flop), "+
+		"this host's own frames coming back (own-frames: a loop, or someone using its MAC address), an "+
+		"interface taking more than storm ARP frames a second, and an ICMP or ICMPv6 redirect toward a router "+
+		"global.lan.gateways or ipv6_routers does not list (redirect, a warning when the list is not set); as "+
+		"warnings a MAC address claiming several IPv4 addresses, a device probing for an address of this host "+
+		"and more pairs, requests or distinct findings than it keeps; and as info frames whose Ethernet source "+
+		"is not the MAC address they claim for, such as those of a radio with ARP NAT, and frames of another "+
+		"interface of this host. A MAC address asking for more than scan addresses within a minute is an alert "+
+		"too (arp-scan), unless global.lan.scanners allows it. What it saw then joins the state of arp-audit, "+
+		"which reports its alerts and warnings for recent. Pairings global.lan.expected lists are no finding.",
 		f.arpWatch,
 		slices.Concat(lanParams(), []action.Param{
 			param(paramDuration, action.String, false, "How long to listen (default 1m, 5s to 30m)."),
@@ -107,6 +129,11 @@ func (f *functions) arpWatch(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
+	lists, err := req.Config.Global.LAN.Servers()
+	if err != nil {
+		return err
+	}
+
 	scope, err := f.scope(req)
 	if err != nil {
 		return err
@@ -120,14 +147,16 @@ func (f *functions) arpWatch(ctx context.Context, req *action.Request) error {
 	notes := &noter{req: req, notes: []string{}}
 	watch := newWatcher(scope)
 	watch.scan, watch.scanners = scan, scanners
+	watch.gateways, watch.routers = lists.Gateways, lists.Routers
 
 	err = f.capture(ctx, slices.Sorted(maps.Keys(scope.interfaces)), window, watch.see, notes)
 	if err != nil {
 		return err
 	}
 
-	notes.notef("%s: %d ARP frames in %s, %d stations; %d probes, %d gratuitous, %d malformed", scope.names(),
-		watch.frames, window, len(watch.claims), watch.probes, watch.gratuitous, watch.malformed)
+	notes.notef("%s: %d ARP frames in %s, %d stations; %d probes, %d gratuitous, %d malformed; %d neighbor "+
+		"discovery messages, %d redirects", scope.names(), watch.frames, window, len(watch.claims), watch.probes,
+		watch.gratuitous, watch.malformed, watch.discovery, watch.redirects)
 
 	report, err := f.watchReport(req, scope, watch, storm, notes)
 	if err != nil {
@@ -173,24 +202,32 @@ type captured struct {
 	data  []byte
 }
 
+// namedSource is a capture of the interface name.
+type namedSource struct {
+	source frameSource
+	name   string
+}
+
 // capture listens on the interfaces names until window ends, or until every source ends, as the frames a
 // test plays do, and hands each frame to see. A source that fails while it listens leaves a note.
 func (f *functions) capture(ctx context.Context, names []string, window time.Duration, see func(captured),
 	notes *noter,
 ) error {
-	sources := make([]frameSource, 0, len(names))
+	var sources []namedSource
 
 	for _, name := range names {
-		source, err := f.listen(name)
+		opened, err := f.listen(name)
 		if err != nil {
-			for _, opened := range sources {
-				_ = opened.Close() //nolint:errcheck // The listen error tells more.
+			for _, item := range sources {
+				_ = item.source.Close() //nolint:errcheck // The listen error tells more.
 			}
 
 			return err
 		}
 
-		sources = append(sources, source)
+		for _, source := range opened {
+			sources = append(sources, namedSource{source: source, name: name})
+		}
 	}
 
 	watching, cancel := context.WithTimeout(ctx, window)
@@ -201,11 +238,11 @@ func (f *functions) capture(ctx context.Context, names []string, window time.Dur
 
 	var group sync.WaitGroup
 
-	for index, source := range sources {
+	for _, item := range sources {
 		group.Go(func() {
-			defer func() { _ = source.Close() }() //nolint:errcheck // Only read.
+			defer func() { _ = item.source.Close() }() //nolint:errcheck // Only read.
 
-			failures <- receive(watching, names[index], source, frames)
+			failures <- receive(watching, item.name, item.source, frames)
 		})
 	}
 
@@ -238,7 +275,7 @@ func receive(watching context.Context, name string, source frameSource, frames c
 		data, came, err := source.Read()
 
 		switch {
-		case errors.Is(err, arpcap.ErrTimeout):
+		case errors.Is(err, packetsock.ErrTimeout):
 			continue
 		case errors.Is(err, io.EOF):
 			return nil
@@ -286,13 +323,17 @@ type watcher struct {
 	sweeps   map[string]*sweep
 	order    []string
 	scanners config.Allowed
-	pairs    int
-	frames   int
-	asked    int
-	scan     int
-	flooded  bool
-	// probes, gratuitous and malformed count frames that are no finding.
+	// gateways and routers are the routers global.lan allows, toward which a redirect may send traffic.
+	gateways, routers config.Allowed
+	pairs             int
+	frames            int
+	asked             int
+	scan              int
+	flooded           bool
+	// probes, gratuitous and malformed count frames that are no finding, and discovery and redirects the
+	// IPv6 neighbor discovery messages and the redirects.
 	probes, gratuitous, malformed int
+	discovery, redirects          int
 }
 
 func newWatcher(scope *lanScope) *watcher {
@@ -307,6 +348,8 @@ func newWatcher(scope *lanScope) *watcher {
 		sweeps:     map[string]*sweep{},
 		order:      nil,
 		scanners:   config.Allowed{MACs: nil, Prefixes: nil, Set: false},
+		gateways:   config.Allowed{MACs: nil, Prefixes: nil, Set: false},
+		routers:    config.Allowed{MACs: nil, Prefixes: nil, Set: false},
 		pairs:      0,
 		frames:     0,
 		asked:      0,
@@ -315,11 +358,26 @@ func newWatcher(scope *lanScope) *watcher {
 		probes:     0,
 		gratuitous: 0,
 		malformed:  0,
+		discovery:  0,
+		redirects:  0,
 	}
 }
 
-// see takes one frame.
+// see takes one frame: an IPv6 neighbor discovery message or a redirect, or else an ARP frame.
 func (w *watcher) see(frame captured) {
+	control, err := ipcap.Parse(frame.data)
+
+	switch {
+	case err == nil:
+		w.control(frame, &control)
+
+		return
+	case !errors.Is(err, ipcap.ErrNotIP):
+		w.malformed++
+
+		return
+	}
+
 	w.frames++
 	w.count(frame)
 
@@ -331,18 +389,12 @@ func (w *watcher) see(frame captured) {
 	}
 
 	if w.scope.ownMACs[packet.EtherSource] || w.scope.ownMACs[packet.SenderMAC] {
-		w.own(frame, &packet)
+		w.own(frame, packet.SenderIP, packet.SenderMAC, packet.EtherSource)
 
 		return
 	}
 
-	if packet.EtherSource != packet.SenderMAC {
-		w.note(&finding{
-			At: frame.at, Severity: severityInfo, Kind: kindMismatch, IP: packet.SenderIP.String(),
-			MAC: packet.SenderMAC, Previous: "", Interface: frame.iface, Where: "",
-			Detail: "sent by " + packet.EtherSource + ", as a radio with ARP NAT or a proxy does",
-		}, packet.EtherSource)
-	}
+	w.mismatch(frame, packet.SenderIP, packet.SenderMAC, packet.EtherSource)
 
 	if packet.Op == arpcap.OpRequest && packet.SenderIP != packet.TargetIP {
 		w.ask(frame, &packet)
@@ -350,28 +402,39 @@ func (w *watcher) see(frame captured) {
 
 	switch {
 	case packet.SenderIP.IsUnspecified():
-		w.probe(frame, &packet)
-	case !usable(&packet):
+		w.probe(frame, packet.TargetIP, packet.SenderMAC)
+	case !usable(packet.SenderIP, packet.SenderMAC):
 		w.malformed++
 	case w.scope.own[packet.SenderIP]:
-		w.claimOwn(frame, &packet)
+		w.claimOwn(frame, packet.SenderIP, packet.SenderMAC, arpHow(&packet))
 	default:
 		if packet.SenderIP == packet.TargetIP {
 			w.gratuitous++
 		}
 
-		w.claim(frame, &packet)
+		w.claim(frame, packet.SenderIP, packet.SenderMAC)
 	}
+}
+
+// mismatch notes a frame whose Ethernet source is not the MAC address it claims addr for.
+func (w *watcher) mismatch(frame captured, addr netip.Addr, mac, ether string) {
+	if ether == mac {
+		return
+	}
+
+	w.note(&finding{
+		At: frame.at, Severity: severityInfo, Kind: kindMismatch, IP: addr.String(), MAC: mac, Previous: "",
+		Interface: frame.iface, Where: "", Detail: "sent by " + ether + ", as a radio with ARP NAT or a proxy does",
+	}, ether)
 }
 
 // usable tells a sender that may hold an address: a unicast address and a unicast MAC address, which the
 // group bit of its first octet tells.
-func usable(packet *arpcap.Frame) bool {
-	first, err := strconv.ParseUint(packet.SenderMAC[:2], 16, 8)
+func usable(addr netip.Addr, mac string) bool {
+	first, err := strconv.ParseUint(mac[:2], 16, 8)
 
-	return err == nil && first&groupBit == 0 && packet.SenderMAC != "00:00:00:00:00:00" &&
-		!packet.SenderIP.IsMulticast() && !packet.SenderIP.IsLoopback() &&
-		packet.SenderIP != netip.AddrFrom4([4]byte{255, 255, 255, 255})
+	return err == nil && first&groupBit == 0 && mac != "00:00:00:00:00:00" && !addr.IsUnspecified() &&
+		!addr.IsMulticast() && !addr.IsLoopback() && addr != netip.AddrFrom4([4]byte{255, 255, 255, 255})
 }
 
 // count follows the frames a second of the interface of frame.
@@ -390,16 +453,16 @@ func (w *watcher) count(frame captured) {
 	w.rates[frame.iface] = current
 }
 
-// own takes a frame with a MAC address of this host: its own frame coming back on the interface that sent
-// it, or one of another of its interfaces on the same LAN.
-func (w *watcher) own(frame captured, packet *arpcap.Frame) {
+// own takes a frame with a MAC address of this host, which claims addr for mac and came from ether: its own
+// frame coming back on the interface that sent it, or one of another of its interfaces on the same LAN.
+func (w *watcher) own(frame captured, addr netip.Addr, mac, ether string) {
 	item := finding{
-		At: frame.at, Severity: severityAlert, Kind: kindOwnFrames, IP: packet.SenderIP.String(),
-		MAC: packet.SenderMAC, Previous: "", Interface: frame.iface, Where: "",
+		At: frame.at, Severity: severityAlert, Kind: kindOwnFrames, IP: addr.String(), MAC: mac, Previous: "",
+		Interface: frame.iface, Where: "",
 		Detail: "a frame of this interface came back: a loop, or someone using its MAC address",
 	}
 
-	if mac := w.scope.ifaceMACs[frame.iface]; mac != packet.EtherSource && mac != packet.SenderMAC {
+	if local := w.scope.ifaceMACs[frame.iface]; local != ether && local != mac {
 		item.Severity, item.Kind = severityInfo, kindSharedLAN
 		item.Detail = "a frame of another interface of this host: both are on one LAN"
 	}
@@ -407,46 +470,46 @@ func (w *watcher) own(frame captured, packet *arpcap.Frame) {
 	w.note(&item, "")
 }
 
-// probe takes an ARP probe, which a device sends before it takes an address.
-func (w *watcher) probe(frame captured, packet *arpcap.Frame) {
+// probe takes an ARP probe or an IPv6 duplicate address detection from mac, which a device sends before it
+// takes the address target.
+func (w *watcher) probe(frame captured, target netip.Addr, mac string) {
 	w.probes++
 
-	if w.scope.own[packet.TargetIP] && !w.scope.expects(packet.TargetIP, packet.SenderMAC) {
+	if w.scope.own[target] && !w.scope.expects(target, mac) {
 		w.note(&finding{
-			At: frame.at, Severity: severityWarning, Kind: kindProbe, IP: packet.TargetIP.String(),
-			MAC: packet.SenderMAC, Previous: "", Interface: frame.iface, Where: "",
-			Detail: "probes for an address of this host: it may be about to take it",
+			At: frame.at, Severity: severityWarning, Kind: kindProbe, IP: target.String(), MAC: mac, Previous: "",
+			Interface: frame.iface, Where: "", Detail: "probes for an address of this host: it may be about to take it",
 		}, "")
 	}
 }
 
-// claimOwn takes a frame of another device that claims an address of this host.
-func (w *watcher) claimOwn(frame captured, packet *arpcap.Frame) {
-	if w.scope.expects(packet.SenderIP, packet.SenderMAC) {
+// arpHow tells how an ARP frame claims its sender address.
+func arpHow(packet *arpcap.Frame) string {
+	switch {
+	case packet.SenderIP == packet.TargetIP:
+		return "gratuitous ARP"
+	case packet.Op == arpcap.OpReply:
+		return "an ARP reply"
+	default:
+		return "an ARP request"
+	}
+}
+
+// claimOwn takes a frame of another device that claims addr, an address of this host, for mac by how.
+func (w *watcher) claimOwn(frame captured, addr netip.Addr, mac, how string) {
+	if w.scope.expects(addr, mac) {
 		return
 	}
 
-	how := "an ARP request"
-
-	switch {
-	case packet.SenderIP == packet.TargetIP:
-		how = "gratuitous ARP"
-	case packet.Op == arpcap.OpReply:
-		how = "an ARP reply"
-	}
-
 	w.note(&finding{
-		At: frame.at, Severity: severityAlert, Kind: kindGateway, IP: packet.SenderIP.String(),
-		MAC: packet.SenderMAC, Previous: "", Interface: frame.iface, Where: "",
-		Detail: "claims an address of this host by " + how,
+		At: frame.at, Severity: severityAlert, Kind: kindGateway, IP: addr.String(), MAC: mac, Previous: "",
+		Interface: frame.iface, Where: "", Detail: "claims an address of this host by " + how,
 	}, "")
 }
 
 // claim takes the address and MAC address a frame claims, and tells another MAC address that claimed the
 // address within a minute.
-func (w *watcher) claim(frame captured, packet *arpcap.Frame) {
-	addr, mac := packet.SenderIP, packet.SenderMAC
-
+func (w *watcher) claim(frame captured, addr netip.Addr, mac string) {
 	current := w.claims[addr]
 	if current == nil {
 		if w.full(frame) {

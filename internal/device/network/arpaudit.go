@@ -367,8 +367,9 @@ func (v *switchView) findings(batch []observation, scope *lanScope, now time.Tim
 func multiAddress(batch []observation, scope *lanScope, now time.Time) []finding {
 	byMAC := map[string][]observation{}
 
+	// An IPv6 host holds several addresses by design: link-local, stable and temporary ones.
 	for _, seen := range batch {
-		if !scope.expects(seen.ip, seen.mac) {
+		if seen.ip.Is4() && !scope.expects(seen.ip, seen.mac) {
 			byMAC[seen.mac] = append(byMAC[seen.mac], seen)
 		}
 	}

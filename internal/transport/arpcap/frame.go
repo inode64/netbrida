@@ -1,5 +1,5 @@
-// Package arpcap reads ARP frames off the wire: Parse checks them strictly, and on Linux a Listener takes
-// them from a packet socket that never sends.
+// Package arpcap reads ARP frames off the wire: Parse checks them strictly, and on Linux Listen takes them
+// from a packet socket that never sends.
 package arpcap
 
 import (
@@ -36,14 +36,8 @@ const (
 	sender       = 8
 )
 
-var (
-	// ErrNotARP is a frame that is no ARP packet for IPv4 over Ethernet.
-	ErrNotARP = errors.New("not an ARP frame for IPv4 over Ethernet")
-	// ErrTimeout is a read that found no frame within the receive timeout.
-	ErrTimeout = errors.New("no ARP frame")
-	// ErrUnsupported is a capture on a system without packet sockets.
-	ErrUnsupported = errors.New("ARP capture needs Linux")
-)
+// ErrNotARP is a frame that is no ARP packet for IPv4 over Ethernet.
+var ErrNotARP = errors.New("not an ARP frame for IPv4 over Ethernet")
 
 // Frame is an ARP packet for IPv4 over Ethernet with the addresses of its Ethernet header. MAC addresses are
 // written in lower case with colons.

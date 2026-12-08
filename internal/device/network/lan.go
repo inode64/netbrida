@@ -175,7 +175,8 @@ func problem(item *finding) string {
 // ownInterface is an interface of this host with a MAC address and IPv4 addresses.
 type ownInterface struct {
 	name, mac string
-	addrs     []netip.Addr
+	// addrs are its IPv4 addresses, then its IPv6 ones.
+	addrs []netip.Addr
 	// nets are the networks of addrs, where arp-audit asks the hosts of lan.hosts by ARP.
 	nets []netip.Prefix
 }
@@ -200,6 +201,7 @@ func ownInterfaces() ([]ownInterface, error) {
 		local.addrs, local.nets = ipv4Networks(iface)
 
 		if len(local.addrs) > 0 {
+			local.addrs = append(local.addrs, ipv6Addresses(iface)...)
 			owned = append(owned, local)
 		}
 	}
@@ -235,6 +237,29 @@ func ipv4Networks(iface *net.Interface) ([]netip.Addr, []netip.Prefix) {
 	}
 
 	return addrs, nets
+}
+
+// ipv6Addresses lists the IPv6 addresses of iface, link-local ones too, which no other device should claim.
+func ipv6Addresses(iface *net.Interface) []netip.Addr {
+	var addrs []netip.Addr
+
+	addresses, err := iface.Addrs()
+	if err != nil {
+		return nil
+	}
+
+	for _, address := range addresses {
+		network, isIP := address.(*net.IPNet)
+		if !isIP || network.IP.To4() != nil {
+			continue
+		}
+
+		if addr, isAddr := netip.AddrFromSlice(network.IP); isAddr {
+			addrs = append(addrs, addr)
+		}
+	}
+
+	return addrs
 }
 
 // expectation is an entry of lan.expected: addresses that the MAC addresses may hold.
