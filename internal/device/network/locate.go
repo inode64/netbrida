@@ -664,7 +664,7 @@ func storeContext(contexts map[[2]int][3]string, switchIndex int, variable snmpc
 
 func printRows(req *action.Request, rows []row) error {
 	table := make([][]string, 0, 1+len(rows))
-	table = append(table, []string{headMAC, "VENDOR", "SWITCH", "PORT", headState, "VLAN", "DESCRIPTION", "NOTE"})
+	table = append(table, []string{headMAC, "VENDOR", headSwitch, "PORT", headState, "VLAN", "DESCRIPTION", "NOTE"})
 
 	for _, line := range rows {
 		table = append(table, []string{

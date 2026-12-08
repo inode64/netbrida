@@ -166,6 +166,7 @@ netbrida net arp-watch --duration 4m     # escucha ARP y NDP: spoofing, conflict
 netbrida net rogue-audit --strict        # servidores DHCP, DNS y DHCPv6 y routers IPv6 no permitidos
 netbrida net poison-audit --strict       # equipos que contestan por LLMNR, NBT-NS o mDNS a cualquier nombre
 netbrida net management-audit --strict   # comunidades SNMP de fábrica, telnet o HTTP abiertos, claves SSH cambiadas
+netbrida net hardening-audit             # protecciones que la configuración guardada de cada switch deja apagadas
 netbrida net monitor-events --open       # lo que encontró netbrida monitor y sigue abierto
 netbrida net inventory --tag rack-1      # modelo, número de serie, firmware y última copia
 netbrida net clock --type switch --max-drift 5s
@@ -1140,14 +1141,47 @@ devices:
     open_services: [http]        # su única web
 ```
 
-En el objeto JSON de `arp-audit`, `arp-watch`, `loop-audit`, `poison-audit`, `rogue-audit` y `management-audit`
-cada hallazgo
+`hardening-audit` dice qué protecciones tiene encendidas cada switch, sin preguntar a ninguno: lee la copia de
+configuración más reciente de cada uno, las que guarda `net backup`, de los switches que eligen `--devices` y
+`--tag`, por defecto todos aquellos sobre los que tienes acceso `backup`. Una protección apagada es un aviso.
+`--checks` elige entre las cinco, por defecto todas:
+
+- `dhcp-snooping`: DHCP snooping, o el filtro de servidores DHCP de los switches que lo tienen. Apagada,
+  `no-dhcp-snooping`: un equipo en cualquier puerto puede servir DHCP.
+- `arp-inspection`: inspección dinámica de ARP. Apagada, `no-arp-inspection`: un equipo en cualquier puerto
+  puede contestar ARP por la dirección de otro.
+- `bpdu-guard`: BPDU guard, o BPDU protection como lo llama D-Link. Apagada, `no-bpdu-guard`: un switch
+  enchufado a cualquier puerto puede quedarse con la raíz del spanning tree.
+- `storm-control`: un límite a las tramas de broadcast, multicast o unicast desconocido. Apagada,
+  `no-storm-control`: un bucle o un equipo averiado inunda toda la VLAN.
+- `management`: un límite a las direcciones que gestionan el switch. Apagada, `management-open`: cualquier
+  equipo llega a su web, su consola y su agente SNMP. Donde la configuración nombra las direcciones, una que
+  `global.management` no lista, un prefijo o un rango es `management-wide`.
+
+Lee los lenguajes de configuración de cinco familias, que reconoce por cómo nombra cada uno sus puertos:
+`tplink` (`tplink-legacy` y `tplink-new` escriben el mismo), `dlink-dgs1510`, `dlink-dgs2000`, `fs-s3900` y
+`fs-ies3110`. Una protección que se pone puerto a puerto cuenta como encendida cuando la tiene algún puerto, y
+la tabla dice en cuántos de los de la configuración, troncales y enlaces incluidos: ningún hallazgo dice que a
+algún puerto de acceso le falte. En un `dlink-dgs1510` o un `fs-s3900`, cuyo límite de gestión es una lista de
+acceso, las direcciones no se comparan. Un switch sin copia, uno sobre el que no tienes acceso `backup` y uno
+cuya copia no es una configuración de esas, como la binaria de un `dlink-dgs1210` o una página que el switch
+mandó en su lugar, sale como no leído, en `unanswered`, con una nota. La auditoría sabe lo que tenía la copia
+cuando se hizo, que muestra la columna `BACKUP`: haz antes copias nuevas. `--strict` falla con alertas, y estos
+son avisos: añade `--warnings`.
+
+```sh
+netbrida net backup --type switch
+netbrida net hardening-audit --checks bpdu-guard --checks storm-control --strict --warnings
+```
+
+En el objeto JSON de `arp-audit`, `arp-watch`, `loop-audit`, `poison-audit`, `rogue-audit`, `management-audit`
+y `hardening-audit` cada hallazgo
 lleva un `problem`: un nombre que se mantiene de una pasada a otra mientras dura el problema, para que una
 vigilancia lo siga. Deja fuera lo que cambia entretanto, como cuál de dos MAC reclamó antes una dirección, el
 puerto donde se vio por última vez una MAC que salta o las tasas de una tormenta, así que un bucle que mueve
 muchas MAC es un solo problema de su switch. `unanswered` lista los switches que no respondieron, cuyos
-hallazgos faltan; en `loop-audit`, también el que respondió a la primera lectura y no a la segunda, y en
-`management-audit` los equipos.
+hallazgos faltan; en `loop-audit`, también el que respondió a la primera lectura y no a la segunda, en
+`management-audit` los equipos, y en `hardening-audit` los switches cuya configuración no leyó.
 
 Estas funciones se han probado con equipos reales, de lectura salvo que la tabla diga otra cosa (las de
 switch que cambiaron un equipo real van después). El resto solo se ha probado con equipos simulados,
@@ -1188,6 +1222,11 @@ acceso, y no siempre en los mismos: al principio pareció que el bridge del serv
 puertos (`mac-flap` y `own-mac`). netbrida acepta lo primero y deja fuera, con una nota, la tabla de un
 switch que nunca nombra un port-channel levantado. `arp-watch` escuchó en las dos interfaces durante dos
 minutos.
+
+`hardening-audit` ha leído configuraciones guardadas de switches reales de los cinco lenguajes, veinte en
+total, y ha reconocido el lenguaje de cada una; las dos protecciones que esos switches tenían encendidas, el
+DHCP snooping y el filtro DHCP de TP-Link, se leen de ellas. Las líneas que encienden las demás salen de las
+referencias de órdenes de los fabricantes: no se ha leído ninguna configuración real que las tenga.
 
 `clock` en las demás familias, `optics`, `events`, `power`, `uid`, `fleet`, `status`, `self-test`,
 `poe-cycle`, fijar `boot`, la reutilización de sesiones y las notificaciones de progreso

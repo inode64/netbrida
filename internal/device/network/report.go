@@ -56,5 +56,6 @@ const (
 	headDevice    = "DEVICE"
 	headMAC       = "MAC"
 	headState     = "STATE"
+	headSwitch    = "SWITCH"
 	headType      = "TYPE"
 )

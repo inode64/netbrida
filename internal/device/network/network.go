@@ -82,6 +82,7 @@ func (f *functions) specs() []*action.Spec {
 		f.poisonAuditSpec(),
 		f.rogueAuditSpec(),
 		f.managementAuditSpec(),
+		f.hardeningAuditSpec(),
 		f.inventorySpec(),
 		f.sadpSpec(),
 		f.sweepSpec(),

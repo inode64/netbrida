@@ -159,8 +159,10 @@ func problem(item *finding) string {
 		// A capture tells an ARP storm on an interface, loop-audit a broadcast storm on a switch port.
 		parts = append(parts, item.Interface, item.Where)
 	case kindReflection, kindMulticast, kindSTPBroken, kindCrowdedPort, kindMACFlood, kindFactory, kindSSHKey,
-		kindCertificate, kindTelnetOpen, kindHTTPOpen:
-		// Where is the port of a switch, or the device of management-audit, which a new address does not change.
+		kindCertificate, kindTelnetOpen, kindHTTPOpen, kindNoDHCPSnooping, kindNoARPInspection, kindNoBPDUGuard,
+		kindNoStormControl, kindManagementOpen, kindManagementWide:
+		// Where is the port of a switch, or the device of management-audit or the switch of hardening-audit,
+		// which a new address does not change.
 		parts = append(parts, item.Where)
 	case kindOwnMAC:
 		parts = append(parts, item.MAC, item.Where)
@@ -477,10 +479,16 @@ func printFindings(req *action.Request, found []reportedFinding) error {
 	)
 
 	for _, item := range found {
+		// What a device or its configuration shows now has no time it started at.
+		since := noValue
+		if !item.At.IsZero() {
+			since = uniform.LocalTime(item.At)
+		}
+
 		rows = append(rows, []string{
 			item.Severity, item.Kind, cmp.Or(item.IP, noValue), cmp.Or(item.MAC, noValue),
 			cmp.Or(item.Previous, noValue), cmp.Or(item.Interface, noValue), cmp.Or(item.Where, noValue),
-			uniform.LocalTime(item.At), cmp.Or(item.Detail, noValue),
+			since, cmp.Or(item.Detail, noValue),
 		})
 	}
 

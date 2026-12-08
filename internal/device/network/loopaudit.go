@@ -892,7 +892,7 @@ func printPorts(req *action.Request, ports []loopPort) error {
 
 	rows := make([][]string, 0, 1+len(ports))
 	rows = append(rows, []string{
-		"SWITCH", "PORT", headState, "STP", "BCAST IN/S", "BCAST OUT/S", "MCAST IN/S", "MCAST OUT/S", "NEIGHBOR",
+		headSwitch, "PORT", headState, "STP", "BCAST IN/S", "BCAST OUT/S", "MCAST IN/S", "MCAST OUT/S", "NEIGHBOR",
 	})
 
 	for _, port := range ports {
