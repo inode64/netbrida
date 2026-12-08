@@ -1049,8 +1049,12 @@ servidor que hace ping a una dirección antes de ofrecerla, como dnsmasq durante
 dirección ofrecida, así que no se toma ninguna concesión, pero los servidores registran el discover y el
 solicit. Un socket de paquetes los envía y lee las respuestas, lo que necesita root o `CAP_NET_RAW` y dice la
 MAC de la que llegó cada una: la de un relay cuando el servidor está en otra red. Lee también lo que envía este
-equipo, así que un servidor DHCP o un router que corre en él, cuyas respuestas salen por la interfaz y nunca
-entran, se lista y se comprueba como cualquier otro, con la MAC de la interfaz. Una oferta DHCP se comprueba
+equipo, y difunde el discover otra vez por la pila IP, así que un servidor DHCP que corre en él, cuyas ofertas
+salen por la interfaz y nunca entran, se lista y se comprueba como cualquier otro, con la MAC de la interfaz,
+tanto si lee el cable, como el servidor de ISC, como si lee un socket UDP, como dnsmasq. A un router o a un
+servidor DHCPv6 de este equipo no se le pregunta así: solo se le oye si se anuncia por su cuenta mientras la
+auditoría escucha. Un dnsmasq que sirve varias de las interfaces auditadas hace ping a una dirección tras otra,
+así que necesita unos 3s más de `--duration` por cada una. Una oferta DHCP se comprueba
 por su identificador de servidor, y por la MAC de la que llega cuando su servidor está en la red: uno
 permitido por dirección cuya oferta llega desde otra MAC que la que da a esa dirección la tabla ARP de este
 servidor es un servidor ajeno que tomó su identificador o comparte su dirección, como puede hacer un router

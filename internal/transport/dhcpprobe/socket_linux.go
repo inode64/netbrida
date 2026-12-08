@@ -47,8 +47,13 @@ func Discover(ctx context.Context, name string, wait time.Duration) ([]Offer, er
 
 	var offers []Offer
 
-	err = socket.send(discoverPacket(iface.HardwareAddr, xid), net.HardwareAddr{0xff, 0xff, 0xff, 0xff, 0xff, 0xff})
+	packet := discoverPacket(iface.HardwareAddr, xid)
+
+	err = socket.send(packet, net.HardwareAddr{0xff, 0xff, 0xff, 0xff, 0xff, 0xff})
 	if err == nil {
+		// Best effort: when it fails only a server of this host that reads a UDP socket goes unasked.
+		_ = announce(ctx, name, packet[ipv4Header+udpHeader:]) //nolint:errcheck // See above.
+
 		err = socket.receive(ctx, wait, func(packet []byte, from net.HardwareAddr) {
 			offer, isOffer := parseOffer(packet, xid)
 			if !isOffer {
@@ -70,6 +75,36 @@ func Discover(ctx context.Context, name string, wait time.Duration) ([]Offer, er
 	}
 
 	return offers, nil
+}
+
+// announce broadcasts the DHCP message of a discover once more, from a UDP socket on the interface name. The
+// frame of the packet socket reaches the servers of the LAN and a server of this host that reads the wire, as
+// the ISC one does; one that reads a UDP socket, as dnsmasq does, never gets it. It gets this broadcast, which
+// the kernel hands to the sockets of this host too.
+func announce(ctx context.Context, name string, message []byte) error {
+	var listen net.ListenConfig
+
+	listen.Control = func(_, _ string, raw syscall.RawConn) error {
+		var bindErr error
+
+		err := raw.Control(func(fd uintptr) { bindErr = syscall.BindToDevice(int(fd), name) })
+
+		return errors.Join(err, bindErr)
+	}
+
+	conn, err := listen.ListenPacket(ctx, "udp4", ":0")
+	if err != nil {
+		return fmt.Errorf("open a UDP socket on %s: %w", name, err)
+	}
+
+	_, err = conn.WriteTo(message, &net.UDPAddr{IP: net.IPv4bcast, Port: serverPort, Zone: ""})
+
+	err = errors.Join(err, conn.Close())
+	if err != nil {
+		return fmt.Errorf("broadcast the discover on %s: %w", name, err)
+	}
+
+	return nil
 }
 
 // Solicit asks on the interface name for the IPv6 routers and the DHCPv6 servers, from its link-local address:
@@ -208,7 +243,9 @@ func (s *packetSocket) receive(
 		}
 
 		link, linked := from.(*syscall.SockaddrLinklayer)
-		if linked && int(link.Halen) == macLength {
+		// The kernel also hands a broadcast of this host back as a copy without its Ethernet header, which
+		// tells no MAC address: the frame that goes out is the one to read.
+		if linked && link.Pkttype != syscall.PACKET_LOOPBACK && int(link.Halen) == macLength {
 			take(buffer[:size], net.HardwareAddr(link.Addr[:macLength]))
 		}
 	}
