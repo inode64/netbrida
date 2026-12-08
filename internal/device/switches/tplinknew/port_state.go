@@ -11,7 +11,7 @@ import (
 
 // PortState changes the administrative state through the same console used by Interfaces.
 func (c *CLI) PortState(ctx context.Context) error {
-	name := c.req.Args.String("port")
+	name := c.req.Args.String(switches.ParamPort)
 
 	match := portName.FindStringSubmatch(name)
 	if match == nil {

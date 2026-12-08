@@ -94,7 +94,7 @@ func (f *functions) locateSpec() *action.Spec {
 		slices.Concat([]action.Param{
 			param(paramMAC, action.String, false, "MAC address, or part of it (any separators); without it or "+
 				"ip, only the neighbors and how many addresses each switch learned."),
-			param("ip", action.String, false, "IP address or unique DHCP/DNS name of the device, instead of mac."),
+			param(paramIP, action.String, false, "IP address or unique DHCP/DNS name of the device, instead of mac."),
 		}, selection("switch", false), []action.Param{
 			locateParallel().param("Switches asked"),
 		})...,
@@ -169,7 +169,7 @@ func (f *functions) locate(ctx context.Context, req *action.Request) error {
 	}
 
 	if addr.IsValid() {
-		target, lookupErr := hostlookup.Lookup(ctx, req.Config, req.Args.String("ip"))
+		target, lookupErr := hostlookup.Lookup(ctx, req.Config, req.Args.String(paramIP))
 		if lookupErr != nil {
 			return lookupErr
 		}
@@ -199,7 +199,7 @@ func locateQuery(ctx context.Context, req *action.Request) (string, netip.Addr, 
 		return "", netip.Addr{}, err
 	}
 
-	addr, err := ipQuery(ctx, req, req.Args.String("ip"))
+	addr, err := ipQuery(ctx, req, req.Args.String(paramIP))
 	if err != nil {
 		return "", netip.Addr{}, err
 	}

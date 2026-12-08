@@ -18,8 +18,8 @@ import (
 const (
 	paramBroadcast = "broadcast"
 	paramDryRun    = "dry_run"
+	paramUDPPort   = "port"
 	wakePort       = 9
-	maxUDPPort     = 65535
 	magicCopies    = 16
 	magicHeader    = 6
 )
@@ -40,7 +40,7 @@ func (w *wakeFunctions) spec() *action.Spec {
 		"The target must have Wake-on-LAN enabled. Sending does not confirm wake-up. dry_run sends no packet.", w.wake,
 		slices.Concat([]action.Param{
 			param(
-				"ip",
+				paramIP,
 				action.String,
 				false,
 				"IP or unique DHCP/DNS name to resolve to one MAC; DHCP names supply their recorded MAC.",
@@ -48,7 +48,7 @@ func (w *wakeFunctions) spec() *action.Spec {
 			param(paramMAC, action.String, false, "Full 48-bit unicast MAC, instead of ip; fragments are refused."),
 			param(paramBroadcast, action.String, false, "IPv4 destination, normally the target LAN broadcast. "+
 				"Default: local subnet broadcast for ip, or 255.255.255.255 for mac. Required for a nonlocal IP."),
-			param("port", action.Integer, false, "Destination UDP port (default 9)."),
+			param(paramUDPPort, action.Integer, false, "Destination UDP port (default 9)."),
 			param(paramDryRun, action.Boolean, false, "Resolve and show the packet destination without sending it."),
 			param(paramLocalOnly, action.Boolean, false, "With ip, read only the local ARP cache, without SNMP."),
 		}, selection("switch", false), []action.Param{locateParallel().param("Switches asked for ip"), jsonParam()})...)
@@ -75,7 +75,7 @@ func (w *wakeFunctions) wake(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	port, err := bounded(req, "port", wakePort, maxUDPPort)
+	port, err := bounded(req, paramUDPPort, wakePort, config.MaxPort)
 	if err != nil {
 		return err
 	}
@@ -123,7 +123,7 @@ func (w *wakeFunctions) wake(ctx context.Context, req *action.Request) error {
 func wakeTarget(ctx context.Context, req *action.Request) (netip.Addr, net.HardwareAddr, error) {
 	args := req.Args
 
-	address, mac := args.String("ip"), args.String(paramMAC)
+	address, mac := args.String(paramIP), args.String(paramMAC)
 	if (address == "") == (mac == "") {
 		return netip.Addr{}, nil, fmt.Errorf("%w: give exactly one of ip or mac", action.ErrArguments)
 	}

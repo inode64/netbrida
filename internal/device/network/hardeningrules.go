@@ -5,6 +5,8 @@ import (
 	"net/netip"
 	"regexp"
 	"strings"
+
+	"github.com/inode64/netbrida/internal/device/switches"
 )
 
 // The protections hardening-audit looks for, as the checks parameter names them.
@@ -15,6 +17,10 @@ const (
 	checkStormControl  = "storm-control"
 	checkManagement    = "management"
 )
+
+// languageTPLink is the configuration language the two TP-Link families share; the others are named as their
+// family.
+const languageTPLink = "tplink"
 
 func hardeningChecks() []string {
 	return []string{checkDHCPSnooping, checkARPInspection, checkBPDUGuard, checkStormControl, checkManagement}
@@ -90,7 +96,7 @@ type configLanguage struct {
 func configLanguages() []configLanguage {
 	return []configLanguage{
 		{
-			port: tplinkPort, own: tplinkPort, allowed: tplinkAllowed, name: "tplink",
+			port: tplinkPort, own: tplinkPort, allowed: tplinkAllowed, name: languageTPLink,
 			rules: map[string]protectionRule{
 				checkDHCPSnooping:  {onSwitch: tplinkDHCP, onPort: tplinkDHCPPort},
 				checkARPInspection: {onSwitch: arpInspection, onPort: nil},
@@ -100,7 +106,7 @@ func configLanguages() []configLanguage {
 			},
 		},
 		{
-			port: dgs1510Port, own: dgs1510Port, allowed: nil, name: "dlink-dgs1510",
+			port: dgs1510Port, own: dgs1510Port, allowed: nil, name: switches.DGS1510,
 			rules: map[string]protectionRule{
 				checkDHCPSnooping:  {onSwitch: dgs1510DHCP, onPort: dgs1510DHCPPort},
 				checkARPInspection: {onSwitch: arpInspectionVLAN, onPort: nil},
@@ -110,7 +116,7 @@ func configLanguages() []configLanguage {
 			},
 		},
 		{
-			port: nil, own: dgs2000Line, allowed: dgs2000Allowed, name: "dlink-dgs2000",
+			port: nil, own: dgs2000Line, allowed: dgs2000Allowed, name: switches.DGS2000,
 			rules: map[string]protectionRule{
 				checkDHCPSnooping:  {onSwitch: dgs2000DHCP, onPort: nil},
 				checkARPInspection: {onSwitch: dgs2000ARP, onPort: nil},
@@ -120,7 +126,7 @@ func configLanguages() []configLanguage {
 			},
 		},
 		{
-			port: s3900Port, own: s3900Port, allowed: nil, name: "fs-s3900",
+			port: s3900Port, own: s3900Port, allowed: nil, name: switches.FSS3900,
 			rules: map[string]protectionRule{
 				checkDHCPSnooping:  {onSwitch: s3900DHCP, onPort: nil},
 				checkARPInspection: {onSwitch: arpInspectionVLAN, onPort: nil},
@@ -130,7 +136,7 @@ func configLanguages() []configLanguage {
 			},
 		},
 		{
-			port: ies3110Port, own: ies3110Port, allowed: ies3110Allowed, name: "fs-ies3110",
+			port: ies3110Port, own: ies3110Port, allowed: ies3110Allowed, name: switches.FSIES3110,
 			rules: map[string]protectionRule{
 				checkDHCPSnooping:  {onSwitch: ies3110DHCP, onPort: nil},
 				checkARPInspection: {onSwitch: arpInspection, onPort: nil},

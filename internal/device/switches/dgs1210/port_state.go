@@ -28,7 +28,7 @@ func portState(ctx context.Context, req *action.Request) error {
 			settings string
 		)
 
-		name := req.Args.String("port")
+		name := req.Args.String(switches.ParamPort)
 
 		return switches.ControlPort(ctx, req, func(ctx context.Context) (bool, error) {
 			var err error

@@ -24,6 +24,9 @@ const DefaultPath = "/etc/netbrida/netbrida.yaml"
 // maxSize bounds the configuration read into memory.
 const maxSize = 1 << 20
 
+// MaxPort is the highest TCP or UDP port.
+const MaxPort = 65535
+
 // Kind is the type of a device, which decides the functions and families it can have.
 type Kind string
 

@@ -31,7 +31,7 @@ func parseResolveQuery(req *action.Request) (resolveQuery, error) {
 
 	selected := 0
 
-	for _, name := range []string{"ip", paramMAC, paramName, paramRegex} {
+	for _, name := range []string{paramIP, paramMAC, paramName, paramRegex} {
 		if req.Args.Has(name) {
 			selected++
 
@@ -53,7 +53,7 @@ func parseResolveQuery(req *action.Request) (resolveQuery, error) {
 	}
 
 	query.name = req.Args.String(paramName)
-	if req.Args.Has("ip") {
+	if req.Args.Has(paramIP) {
 		err = query.parseIPName(req)
 		if err != nil {
 			return query, err
@@ -95,7 +95,7 @@ func (q *resolveQuery) matches(entry resolvedAddress) bool {
 }
 
 func (q *resolveQuery) parseIPName(req *action.Request) error {
-	name, err := hostlookup.ConfiguredHost(req.Config, req.Args.String("ip"))
+	name, err := hostlookup.ConfiguredHost(req.Config, req.Args.String(paramIP))
 	if err != nil {
 		return fmt.Errorf("%w: %w", action.ErrArguments, err)
 	}

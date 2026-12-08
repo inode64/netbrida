@@ -11,6 +11,7 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/device/switches"
 )
 
 // hardened and bare are TP-Link switches, wide a D-Link DGS-2000 that lets a network manage it, binary a
@@ -26,7 +27,6 @@ const (
 		"  binary: {address: 192.0.2.13, type: switch}\n" +
 		"  absent: {address: 192.0.2.14, type: switch}\n" +
 		"  ups: {address: 192.0.2.20, type: ups}\n"
-	languageTPLink = "tplink"
 	tplinkHardened = "tplink-on.cfg"
 	backupStamp    = "20260105-100000"
 )
@@ -107,28 +107,28 @@ func postureCases() []postureCase {
 			},
 		},
 		{
-			file: "dgs1510", language: "dlink-dgs1510", allowed: nil, ports: 2,
+			file: "dgs1510", language: switches.DGS1510, allowed: nil, ports: 2,
 			on: map[string]protection{
 				checkDHCPSnooping: whole, checkARPInspection: whole, checkBPDUGuard: one, checkStormControl: one,
 				checkManagement: whole,
 			},
 		},
 		{
-			file: "dgs2000", language: "dlink-dgs2000", allowed: []string{hardeningManager, "192.0.2.0/24"}, ports: 0,
+			file: "dgs2000", language: switches.DGS2000, allowed: []string{hardeningManager, "192.0.2.0/24"}, ports: 0,
 			on: map[string]protection{
 				checkDHCPSnooping: whole, checkARPInspection: whole, checkBPDUGuard: whole,
 				checkStormControl: whole, checkManagement: whole,
 			},
 		},
 		{
-			file: "s3900", language: "fs-s3900", allowed: nil, ports: 3,
+			file: "s3900", language: switches.FSS3900, allowed: nil, ports: 3,
 			on: map[string]protection{
 				checkDHCPSnooping: whole, checkARPInspection: whole, checkBPDUGuard: one, checkStormControl: one,
 				checkManagement: whole,
 			},
 		},
 		{
-			file: "ies3110", language: "fs-ies3110", ports: 2,
+			file: "ies3110", language: switches.FSIES3110, ports: 2,
 			allowed: []string{hardeningManager, "192.0.2.100-192.0.2.120"},
 			on: map[string]protection{
 				checkDHCPSnooping: whole, checkARPInspection: whole, checkBPDUGuard: one, checkStormControl: one,

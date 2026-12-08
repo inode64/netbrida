@@ -13,7 +13,7 @@ import (
 const logoutCommand = "logout"
 
 func portState(ctx context.Context, req *action.Request) error {
-	name := req.Args.String("port")
+	name := req.Args.String(switches.ParamPort)
 
 	match := portArgument.FindStringSubmatch(name)
 	if match == nil {

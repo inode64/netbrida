@@ -16,7 +16,7 @@ func portState(ctx context.Context, req *action.Request) error {
 	return with(ctx, req, func(session *Session) error {
 		var table map[string][]string
 
-		name := req.Args.String("port")
+		name := req.Args.String(switches.ParamPort)
 
 		return switches.ControlPort(ctx, req, func(ctx context.Context) (bool, error) {
 			page, err := session.web.Get(ctx, portConfigPage)

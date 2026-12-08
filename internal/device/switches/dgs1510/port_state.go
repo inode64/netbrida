@@ -10,7 +10,7 @@ import (
 )
 
 func portState(ctx context.Context, req *action.Request) error {
-	name := req.Args.String("port")
+	name := req.Args.String(switches.ParamPort)
 	if !ethernetPort.MatchString(name) {
 		return fmt.Errorf("%w: use the exact ethN/N/N name from interfaces", action.ErrArguments)
 	}

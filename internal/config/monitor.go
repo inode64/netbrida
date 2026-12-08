@@ -34,7 +34,6 @@ const (
 	defaultRetention = 30 * 24 * time.Hour
 	leastRetention   = time.Hour
 	mostRetention    = 365 * 24 * time.Hour
-	mostPort         = 65535
 )
 
 // Monitor sets up `netbrida monitor`: which LAN audits it runs and how often, which problems it notifies and
@@ -159,9 +158,9 @@ func (c *Canary) validate() error {
 	}
 
 	for index, port := range c.Ports {
-		if port < 1 || port > mostPort || slices.Contains(c.Ports[:index], port) {
+		if port < 1 || port > MaxPort || slices.Contains(c.Ports[:index], port) {
 			return fmt.Errorf("%w: monitor canary port %d is not a TCP port from 1 to %d listed once", ErrInvalid,
-				port, mostPort)
+				port, MaxPort)
 		}
 	}
 

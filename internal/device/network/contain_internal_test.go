@@ -82,8 +82,16 @@ func (c *containment) specs() []*action.Spec {
 			},
 		),
 		switches.PortStateSpec(famX, func(_ context.Context, req *action.Request) error {
-			c.calls = append(c.calls, req.Name+" "+req.Args.String(paramPort)+" "+req.Args.String(uniform.ParamState))
-			req.Printf("%s: %s: admin=%s (verified; not saved)", req.Name, req.Args.String(paramPort), stateDisabled)
+			c.calls = append(
+				c.calls,
+				req.Name+" "+req.Args.String(switches.ParamPort)+" "+req.Args.String(uniform.ParamState),
+			)
+			req.Printf(
+				"%s: %s: admin=%s (verified; not saved)",
+				req.Name,
+				req.Args.String(switches.ParamPort),
+				stateDisabled,
+			)
 
 			return nil
 		}),
@@ -139,7 +147,7 @@ func TestContainProposesThePortOfADeviceAndChangesNothing(t *testing.T) {
 	})
 
 	// By its address, which the ARP table of this host gives one MAC address.
-	output, err = test.contain(config.LevelRead, map[string]any{"ip": testPrinter})
+	output, err = test.contain(config.LevelRead, map[string]any{paramIP: testPrinter})
 	if err != nil || !strings.HasPrefix(output, testPrinter+" is "+testPrinterMAC+" (ARP table of this host)\n") ||
 		!strings.Contains(output, `confirm "`+containPlace+`"`) || len(test.calls) != 0 {
 		t.Fatalf("by ip = %v, calls %q\n%s", err, test.calls, output)
@@ -325,15 +333,15 @@ func TestContainTakesOneWholeMACAddressOrAnAddressOneHolds(t *testing.T) {
 	poisoned := newContainment(t, "")
 	poisoned.table(resolveIP + " " + containThird + " " + testInterface)
 
-	_, err := poisoned.contain(config.LevelRead, map[string]any{"ip": resolveIP})
+	_, err := poisoned.contain(config.LevelRead, map[string]any{paramIP: resolveIP})
 	poisoned.wantRefused(err, resolveIP+" has the MAC addresses "+resolveMAC+" (ARP table of "+resolveSwitchB+
 		") and "+containThird+" (ARP table of this host)")
 
-	_, err = poisoned.contain(config.LevelRead, map[string]any{"ip": testMovedAddress})
+	_, err = poisoned.contain(config.LevelRead, map[string]any{paramIP: testMovedAddress})
 	poisoned.wantRefused(err, "no ARP table of this host or of the switches holds "+testMovedAddress)
 
 	for _, args := range []map[string]any{
-		{}, {paramMAC: testPrinterMAC, "ip": testPrinter}, {paramMAC: "00:00:5e"}, {paramMAC: "ff:ff:ff:ff:ff:ff"},
+		{}, {paramMAC: testPrinterMAC, paramIP: testPrinter}, {paramMAC: "00:00:5e"}, {paramMAC: "ff:ff:ff:ff:ff:ff"},
 	} {
 		_, err = poisoned.contain(config.LevelRead, args)
 		if !errors.Is(err, action.ErrArguments) {

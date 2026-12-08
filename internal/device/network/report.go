@@ -51,6 +51,7 @@ const (
 	paramTag      = "tag"
 	paramDevices  = "devices"
 	paramMAC      = "mac"
+	paramIP       = "ip"
 	paramStrict   = "strict"
 	headInterface = "INTERFACE"
 	headDevice    = "DEVICE"

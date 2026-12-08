@@ -14,16 +14,12 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/device/switches"
 	"github.com/inode64/netbrida/internal/device/switches/snmpports"
 	"github.com/inode64/netbrida/internal/device/uniform"
 )
 
-const (
-	// portStateFunction is the switch function that turns a port on or off, and paramPort the port it takes.
-	portStateFunction = "port-state"
-	paramPort         = "port"
-	paramConfirm      = "confirm"
-)
+const paramConfirm = "confirm"
 
 // errContain tells that contain proposes and changes nothing, and why.
 var errContain = errors.New("not contained")
@@ -47,7 +43,7 @@ func (f *functions) containSpec() *action.Spec {
 		"it on its own: ask the user before you give confirm.",
 		f.contain,
 		param(paramMAC, action.String, false, "Whole MAC address of the device, as a finding gives it."),
-		param("ip", action.String, false, "Its IP address or unique DHCP/DNS name, instead of mac, when a "+
+		param(paramIP, action.String, false, "Its IP address or unique DHCP/DNS name, instead of mac, when a "+
 			"single MAC address holds it."),
 		param(paramConfirm, action.String, false, "The switch and the port the proposal named, such as "+
 			"\"sw1 Gi1/0/5\": turn that port off. Needs write access."),
@@ -119,7 +115,7 @@ func (f *functions) contain(ctx context.Context, req *action.Request) error {
 
 // containQuery reads mac or ip: a whole MAC address, or an address.
 func containQuery(ctx context.Context, req *action.Request) (string, netip.Addr, error) {
-	addr, err := ipQuery(ctx, req, req.Args.String("ip"))
+	addr, err := ipQuery(ctx, req, req.Args.String(paramIP))
 	if err != nil {
 		return "", netip.Addr{}, err
 	}
@@ -399,12 +395,12 @@ func (c *contained) turnOff(ctx context.Context, req *action.Request) error {
 	}
 
 	args := action.NewArgs()
-	args.Set(paramPort, c.native)
+	args.Set(switches.ParamPort, c.native)
 	args.Set(uniform.ParamState, uniform.StateDisable)
 
 	var out bytes.Buffer
 
-	err := req.Call(ctx, c.at.device, portStateFunction, args, &out)
+	err := req.Call(ctx, c.at.device, switches.PortState, args, &out)
 
 	_, writeErr := req.Write(out.Bytes())
 

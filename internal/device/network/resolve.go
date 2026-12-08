@@ -41,7 +41,12 @@ func (r *resolveFunctions) spec() *action.Spec {
 		"none proves the device is online. Give exactly one of ip, mac, name or regex.",
 		r.resolveAddresses,
 		slices.Concat([]action.Param{
-			param("ip", action.String, false, "IP address or configured/DHCP/DNS name; shows all matching addresses."),
+			param(
+				paramIP,
+				action.String,
+				false,
+				"IP address or configured/DHCP/DNS name; shows all matching addresses.",
+			),
 			param(paramMAC, action.String, false, "MAC address or fragment, with any separators."),
 			param(
 				paramName,

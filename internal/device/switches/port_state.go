@@ -10,15 +10,22 @@ import (
 	"github.com/inode64/netbrida/internal/device/uniform"
 )
 
+// PortState is the function that shows, enables or disables a port, and ParamPort its parameter that names
+// the port.
+const (
+	PortState = "port-state"
+	ParamPort = "port"
+)
+
 // PortStateSpec controls one physical port, with write access only for a change.
 func PortStateSpec(family string, run Run) *action.Spec {
-	spec := shared("port-state", "Show, enable or disable one Ethernet port administratively. "+
+	spec := shared(PortState, "Show, enable or disable one Ethernet port administratively. "+
 		"Enabling allows a link but does not guarantee one. This does not change PoE. "+
 		"Checks the state before and after a change; does not save the startup configuration. "+
 		"Disabling a management uplink can disconnect the switch before verification.", config.LevelRead,
 		[]action.Param{
 			{
-				Name:        "port",
+				Name:        ParamPort,
 				Type:        action.String,
 				Required:    true,
 				Description: "Exact physical port name from interfaces.",
@@ -35,7 +42,7 @@ func PortStateSpec(family string, run Run) *action.Spec {
 				return err
 			}
 
-			if strings.TrimSpace(req.Args.String("port")) == "" {
+			if strings.TrimSpace(req.Args.String(ParamPort)) == "" {
 				return fmt.Errorf("%w: port is required", action.ErrArguments)
 			}
 
@@ -79,7 +86,7 @@ func ControlPort(ctx context.Context, req *action.Request, read func(context.Con
 		return err
 	}
 
-	name := req.Args.String("port")
+	name := req.Args.String(ParamPort)
 	if state == uniform.StateShow {
 		req.Printf("%s: %s: admin=%s", req.Name, name, adminText(before))
 
