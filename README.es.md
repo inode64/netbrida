@@ -75,7 +75,8 @@ clients:
 - **`global`** contiene el `user` y la `password` (o `password_file`) por defecto, el `access` MCP
   por defecto y el `log` de llamadas MCP, la dirección `server` por la que los equipos llegan a este
   servidor (por defecto, la de origen de la ruta hacia cada equipo), el directorio `backups`, el
-  directorio `state` de las auditorías de la LAN (por defecto `/var/lib/netbrida/state`), la `community`
+  directorio `state` de las auditorías de la LAN (por defecto `/var/lib/netbrida/state`), la base de
+  concesiones `dhcp` y los servidores `dns` con los que se resuelve un nombre, la `community`
   SNMP (o `community_file`), las direcciones `management` que quedan autorizadas al endurecer, los
   `closed_services`, `telnet` y `http`, que `management-audit` informa abiertos en cualquier equipo, y en `lan`
   lo que las auditorías de la LAN dan por normal: `expected` lista las `macs` que pueden tener ciertas
@@ -377,7 +378,7 @@ Todos los tipos de equipo comparten estas funciones, en las familias que las adm
 
 | Función | Acceso | Qué hace |
 | --- | --- | --- |
-| `interfaces` | read | Estado, velocidad y descripción; switches: conexión y contadores. Excepto `apc-nmc`. |
+| `interfaces` | read | Switches, BMC Supermicro y airOS: estado, velocidad y descripción; añaden contadores. |
 | `uptime` | read | Nombre, modelo, firmware y tiempo desde el último arranque. |
 | `snmp` | admin | Muestra el estado del agente SNMP, o lo activa o desactiva y guarda; `fs-s3900` solo lo muestra. |
 | `ports` | write | Switches: pone o quita descripciones de puerto, una línea `PUERTO\|texto` por puerto. |
@@ -415,7 +416,7 @@ página de zona horaria de la web; en los TP-Link nuevos, `show system-time ntp`
 en los TP-Link legacy, la zona de la página de hora de la web y la de horario de verano
 (`DstConfigRpm.htm`), donde `time` elige la regla europea que el switch trae predefinida.
 
-Todas las familias de switch tienen además tres funciones SNMP de solo lectura. Usan la comunidad de la
+Todas las familias de switch tienen además cinco funciones SNMP de solo lectura. Usan la comunidad de la
 configuración, así que el agente SNMP del switch debe estar activo:
 
 - `poe`: por puerto, si el PoE está activado, el estado de detección, la clase y los vatios, y el
@@ -450,7 +451,10 @@ configuración, así que el agente SNMP del switch debe estar activo:
 Cómo aplica el equipo un fichero restaurado depende de la familia. Los switches D-Link DGS-1210 y
 TP-Link nuevos reinician para aplicarlo. Los D-Link DGS-1510, DGS-2000 y FS S3900 lo aplican en el
 siguiente arranque: hay que reiniciarlos después, sin guardar. Los TP-Link legacy lo aplican al
-momento o reinician.
+momento o reinician. Un `backup` de TP-Link legacy solo se guarda cuando la respuesta tiene éxito y es
+una configuración, que empieza por `!` y el modelo. Una página de error, aunque no sea HTML, se rechaza
+y no se escribe nada. `restore` rechaza, antes de entrar, un fichero que no empiece así, de modo que una
+página que guardó un netbrida anterior no se envía al switch.
 
 El listado de bocas (`netbrida sw1 interfaces`, también `switch_interfaces` en MCP) incluye
 `PORT`, `STATUS`, `SPEED`, `CONNECTION`, `CRC`, `IN-ERRORS`, `IN-DISCARDS`, `OUT-ERRORS`,
@@ -463,8 +467,12 @@ SNMP completa el listado con contadores acumulados desde el reinicio o puesta a 
 o velocidades que falten. Usa la comunidad configurada, asocia los nombres de interfaz sin ambigüedad
 y no confunde el número de la boca con `ifIndex`. Los medios combo que comparten una interfaz SNMP
 sin distinguirse quedan sin asociar. Un dato ausente, inválido o ambiguo se muestra como `-`, distinto
-de un cero medido. Si SNMP falla o no está configurado, se conserva el listado web/consola y se indica
-el motivo. Las lecturas complementarias tienen un límite total de 15 segundos. Los contadores no son
+de un cero medido. Una velocidad leída por SNMP, aquí y en `diagnose-port`, sale de `ifHighSpeed` cuando
+el agente la da, y si no de `ifSpeed`. El valor 4294967295 de `ifSpeed` es el máximo de ese objeto, que
+un agente informa cuando el enlace es más rápido de lo que el contador puede expresar, y no es una
+velocidad medida: sin `ifHighSpeed` la velocidad queda ausente. Si SNMP falla o no está configurado,
+se conserva el listado web/consola y se indica el motivo. Las lecturas complementarias tienen un límite
+total de 15 segundos. Los contadores no son
 tasas de error ni demuestran un fallo actual; `errors --interval 10s` permite comprobar si aumentan.
 
 Control de una boca con el nombre exacto que muestra `interfaces`:

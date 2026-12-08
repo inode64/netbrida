@@ -75,7 +75,8 @@ clients:
 - **`global`** holds the default `user` and `password` (or `password_file`), the default MCP
   `access` and the MCP call `log`, the `server` address devices use to reach this host (default: the source address of the
   route to each device), the `backups` directory, the `state` directory of the LAN audits (default
-  `/var/lib/netbrida/state`), the SNMP `community` (or `community_file`), the `management` addresses
+  `/var/lib/netbrida/state`), the `dhcp` lease database and the `dns` resolvers used to look a name up,
+  the SNMP `community` (or `community_file`), the `management` addresses
   allowed after hardening, the `closed_services`, `telnet` and `http`, that `management-audit` reports open on
   any device, and under `lan` what the LAN audits take as normal: `expected` lists the
   `macs` that may hold some `ips` (IPv4 or IPv6 addresses or prefixes), and `uplinks` the `switch` and `port` toward
@@ -369,7 +370,7 @@ Every device type shares these functions, on the families that support them:
 
 | Function | Access | What it does |
 | --- | --- | --- |
-| `interfaces` | read | State, speed, description; switches: connection and counters. Except `apc-nmc`. |
+| `interfaces` | read | Switches, Supermicro BMCs, airOS: state, speed, description; switches add counters. |
 | `uptime` | read | Name, model, firmware and time since the last start. |
 | `snmp` | admin | Show the SNMP agent state, or enable or disable it and save; `fs-s3900` only shows it. |
 | `ports` | write | Switches: set or clear port descriptions, one `PORT\|text` line per port. |
@@ -407,7 +408,7 @@ web, on TP-Link new switches `show system-time ntp` and `show system-time dst`, 
 switches the zone of the web time page and the summer time page (`DstConfigRpm.htm`), whose `time`
 chooses the European rule the switch predefines.
 
-Every switch family also has three read-only SNMP functions. They use the configured community, so the
+Every switch family also has five read-only SNMP functions. They use the configured community, so the
 switch's SNMP agent must be enabled:
 
 - `poe`: per port, whether PoE is enabled, the detection status, the class and the watts, and the
@@ -438,6 +439,10 @@ switch's SNMP agent must be enabled:
 How the device applies a restored file depends on the family. D-Link DGS-1210 and TP-Link new
 switches reboot to apply it. D-Link DGS-1510, DGS-2000 and FS S3900 switches apply it on their next
 start: reboot them next, without saving. TP-Link legacy switches apply it at once or reboot.
+A TP-Link legacy `backup` is saved only when the answer succeeds and is a configuration, which starts
+with `!` and the model. An error page, including one that is not HTML, is refused and nothing is
+written. `restore` refuses a file that does not start that way before it logs in, so a page an older
+netbrida saved is not sent to the switch.
 
 The switch port listing (`netbrida sw1 interfaces`, also `switch_interfaces` in MCP) includes
 `PORT`, `STATUS`, `SPEED`, `CONNECTION`, `CRC`, `IN-ERRORS`, `IN-DISCARDS`, `OUT-ERRORS`,
@@ -449,8 +454,12 @@ medium; an SFP port is not assumed to be fiber.
 SNMP supplements the listing with cumulative counters since reset and missing descriptions/speeds.
 It uses the configured community, matches unambiguous interface names and never equates a front-panel
 number with `ifIndex`. Combo media sharing an undifferentiated SNMP interface remain unmatched.
-Missing, invalid or ambiguous readings show `-`, distinct from a measured zero. If SNMP fails or is
-not configured, the native listing remains available with a diagnostic note. Supplemental reads have
+Missing, invalid or ambiguous readings show `-`, distinct from a measured zero. A speed read from SNMP,
+here and in `diagnose-port`, comes from `ifHighSpeed` when the agent sets it, otherwise from `ifSpeed`.
+The value 4294967295 in `ifSpeed` is that object's maximum, which an agent reports for a link faster
+than the counter can express, and is not a measured speed: without `ifHighSpeed` the speed stays missing.
+If SNMP fails or is not configured, the native listing remains available with a diagnostic note.
+Supplemental reads have
 a total timeout of 15 seconds. The counters are not error rates or evidence of a current fault;
 use `errors --interval 10s` for growth over an interval.
 
