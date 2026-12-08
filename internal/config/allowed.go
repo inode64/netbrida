@@ -87,18 +87,15 @@ func (l *LAN) validateAllowed() error {
 	return nil
 }
 
-func ipv4Allowed(texts []string) (Allowed, error) {
-	prefixes, err := ipv4Prefixes(texts)
-	if err != nil {
-		return Allowed{MACs: nil, Prefixes: nil, Set: false}, err
-	}
-
-	return Allowed{MACs: nil, Prefixes: prefixes, Set: texts != nil}, nil
-}
+func ipv4Allowed(texts []string) (Allowed, error) { return prefixesAllowed(texts, ipv4Prefixes) }
 
 // ipAllowed reads IPv4 and IPv6 addresses or prefixes.
-func ipAllowed(texts []string) (Allowed, error) {
-	prefixes, err := ipPrefixes(texts)
+func ipAllowed(texts []string) (Allowed, error) { return prefixesAllowed(texts, ipPrefixes) }
+
+// prefixesAllowed is what a list of addresses or prefixes allows, as read reads them; a list the
+// configuration leaves out is not set.
+func prefixesAllowed(texts []string, read func([]string) ([]netip.Prefix, error)) (Allowed, error) {
+	prefixes, err := read(texts)
 	if err != nil {
 		return Allowed{MACs: nil, Prefixes: nil, Set: false}, err
 	}
