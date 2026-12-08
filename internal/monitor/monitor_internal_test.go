@@ -138,7 +138,7 @@ func newMonitorTest(t *testing.T, configText string) *monitorTest {
 
 	catalog, err := action.NewCatalog(nil, []*action.Spec{
 		fake.spec(auditARPWatch), fake.spec(auditARPAudit), fake.spec(auditLoopAudit), fake.spec(auditPoisonAudit),
-		fake.spec(auditRogueAudit), fake.spec(auditManagementAudit),
+		fake.spec(auditRogueAudit), fake.spec(auditManagementAudit), fake.spec(auditCanaryAudit),
 		(&history{now: func() time.Time { return test.clock }}).spec(),
 	})
 	if err != nil {
@@ -397,6 +397,11 @@ func TestMonitorLooksForRogueServersWhenTheConfigurationListsThem(t *testing.T) 
 		monitorConfig + "  monitor:\n    audits:\n      rogue-audit: {}\n": "rogue-audit",
 		monitorConfig + "  monitor:\n    audits:\n      management-audit: {}\n      loop-audit: {}\n": "loop-audit," +
 			"management-audit",
+		// The canary is reported whenever it has ports, listed or not.
+		monitorConfig + "  monitor:\n    canary: {ports: [23]}\n": "arp-watch,arp-audit,canary-audit,loop-audit," +
+			"poison-audit",
+		monitorConfig + "  monitor:\n    canary: {ports: [23]}\n    audits:\n      loop-audit: {}\n": "canary-audit," +
+			"loop-audit",
 	} {
 		if names := newMonitorTest(t, text).plan.names(); names != want {
 			t.Errorf("audits = %s; want %s\n%s", names, want, text)
@@ -443,7 +448,7 @@ func TestMonitorPlanReadsTheParametersOfEachAudit(t *testing.T) {
 
 	for _, audits := range []string{
 		"bogus: {}", "arp-audit: {json: true}", "arp-audit: {colour: red}", "arp-audit: {recent: 5m}",
-		"loop-audit: {interval: 10}",
+		"loop-audit: {interval: 10}", "canary-audit: {}",
 	} {
 		cfg, err := config.Parse([]byte(monitorConfig + "  monitor:\n    audits:\n      " + audits + "\n"))
 		if err != nil {

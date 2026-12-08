@@ -166,6 +166,7 @@ netbrida net rogue-audit --strict        # DHCP, DNS and DHCPv6 servers and IPv6
 netbrida net poison-audit --strict       # hosts that answer LLMNR, NBT-NS or mDNS for any name or wpad
 netbrida net management-audit --strict   # factory SNMP communities, telnet or HTTP open, changed SSH keys
 netbrida net hardening-audit             # protections each switch's saved configuration leaves off
+netbrida net canary-audit --strict       # who connected to the ports the monitor listens on as a canary
 netbrida net monitor-events --open       # what netbrida monitor found that still lasts
 netbrida net inventory --tag rack-1      # model, serial, firmware and latest backup
 netbrida net clock --type switch --max-drift 5s
@@ -197,7 +198,8 @@ netbrida completion fish | source        # ~/.config/fish/config.fish
 `netbrida monitor` runs the LAN audits on its own, `arp-watch`, `arp-audit`, `loop-audit`, `poison-audit` and,
 when `global.lan.dhcp_servers`, `dns_servers`, `ipv6_routers`, `dhcpv6_servers`, `gateways` or `prefixes` is
 set, even empty, `rogue-audit` one after the other, every `global.monitor.every`; `management-audit` runs too,
-last, only when `audits` lists it. It follows the problems they find, notifies
+last, only when `audits` lists it, and `canary-audit`, after `arp-audit`, whenever `canary` has ports. It
+follows the problems they find, notifies
 them by Slack and mail when they start, last and end, and keeps a history in `monitor.json` in the `state`
 directory, owner-only:
 
@@ -211,6 +213,9 @@ global:
       loop-audit: {interval: 10s}
       poison-audit: {}
       management-audit: {checks: [snmp, https, services]}   # only when listed
+    canary:                      # TCP ports nothing serves: who connects is an alert
+      addresses: [192.0.2.250]   # of this host; without it, every address
+      ports: [23, 445, 3389]
     severity: alert              # lowest severity notified: alert (default) or warning
     remind: 6h                   # notify again while a problem lasts; 0 (default) never
     retention: 720h              # history kept (default 30 days)
@@ -231,7 +236,19 @@ monitor reads the JSON object and refuses `json`, `strict`, `warnings`, `station
 `arp-audit` runs right after it, so what the capture stored is reported at once. `recent` must be at least
 twice `every`; when it is not given and the period is longer than half an hour, it becomes twice `every`.
 
-An alert or warning of `arp-audit`, `loop-audit`, `poison-audit`, `rogue-audit` or `management-audit` opens a
+`canary` makes the monitor listen, for as long as it runs, on TCP `ports` of this host that nothing serves:
+no host has a reason to connect to them, so one that does is scanning the network, a worm, or looking for a
+service that is not there. The monitor counts each connection and closes it without reading or sending a
+byte. `addresses` are the addresses of this host to listen on, such as one reserved for it that no name
+points to, which you add to the interface yourself; without them it listens on every address. Every cycle it
+records who connected in `canary.json` in the `state` directory and `canary-audit` reports it, so a
+connection is notified within one period. Ports below 1024 need root or `CAP_NET_BIND_SERVICE`, and a
+firewall on this host must let them in. When a port cannot be opened, as one a service of this host holds,
+the monitor opens none, `canary-audit` fails with the reason, which is notified as any audit that fails, and
+it tries again every cycle. `netbrida monitor --once` does not listen.
+
+An alert or warning of `arp-audit`, `canary-audit`, `loop-audit`, `poison-audit`, `rogue-audit` or
+`management-audit` opens a
 problem, which the
 monitor follows by its `problem` name. What `arp-watch` finds reaches the state of `arp-audit`, which reports
 it, so only the failures of `arp-watch` are followed. A problem is notified when it opens at `severity` or
@@ -1102,6 +1119,16 @@ devices:
     open_services: [http]        # its only web
 ```
 
+`canary-audit` reports, read only, who connected to the canary of `netbrida monitor`, the ports of
+`global.monitor.canary`: each source that connected within `--recent` (1 hour by default) is one alert,
+`canary`, whatever ports it tried, with the ports, how many times and until when. Its MAC address comes from
+the ARP table of this host, or else from the one `arp-audit` recorded for the address, and `where` is the
+switch port `arp-audit` last learned that MAC address on; a source beyond a router has neither. The hosts of
+`global.lan.scanners`, such as monitoring that checks every port, are left out with a note. Its JSON object
+adds `listening`, where the monitor listens, and `hits`, the connections by source and port. A flood from
+more than 1024 sources and ports between two cycles is kept up to that many, which a note tells, and
+`canary.json` keeps connections for seven days.
+
 `hardening-audit` tells which protections each switch turns on, without asking any switch: it reads the
 newest configuration backup of each, the ones `net backup` saves, of the switches `--devices` and `--tag`
 choose, by default every one you have `backup` access to. A protection that is off is a warning. `--checks`
@@ -1134,7 +1161,7 @@ netbrida net backup --type switch
 netbrida net hardening-audit --checks bpdu-guard --checks storm-control --strict --warnings
 ```
 
-In the JSON object of `arp-audit`, `arp-watch`, `loop-audit`, `poison-audit`, `rogue-audit`,
+In the JSON object of `arp-audit`, `arp-watch`, `canary-audit`, `loop-audit`, `poison-audit`, `rogue-audit`,
 `management-audit` and `hardening-audit` each finding
 has a `problem`: a name that stays the same from run to run while the problem lasts, for monitoring to follow
 it. It leaves out what changes meanwhile, such as which of two MAC addresses claimed an address first, the
@@ -1213,6 +1240,8 @@ answer without credentials (the Digest challenge) comes from a real one.
   `<COMMUNITY>` in all output and error messages, also in their URL-encoded forms.
 - Passwords never appear on a command line: netbrida reads them from the configuration or from
   owner-only files.
+- The canary of `netbrida monitor` opens the ports `global.monitor.canary` lists and serves nothing on them:
+  it closes each connection without reading or writing a byte, and keeps a bounded count of who connected.
 - SSH host keys are verified against `known_hosts` before authentication, including SCP transfers.
   `management-audit` reads host keys and certificates without verifying them, to compare them with those it
   recorded, and logs in nowhere; the CodeQL finding on reading certificates carries a `codeql[...]` comment.

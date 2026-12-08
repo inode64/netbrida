@@ -10,10 +10,12 @@ import (
 
 // The LAN audits the monitor runs, in the order it runs them: arp-audit right after arp-watch reports what
 // the capture stored, and rogue-audit after the others, so the addresses it asks for DNS do not crowd the ARP
-// table arp-audit reads. management-audit asks the devices, not the LAN.
+// table arp-audit reads. canary-audit follows arp-audit, which records the MAC address and the switch port of
+// each host it names. management-audit asks the devices, not the LAN.
 const (
 	auditARPWatch        = "arp-watch"
 	auditARPAudit        = "arp-audit"
+	auditCanaryAudit     = "canary-audit"
 	auditLoopAudit       = "loop-audit"
 	auditPoisonAudit     = "poison-audit"
 	auditRogueAudit      = "rogue-audit"
@@ -29,7 +31,21 @@ const noLongerRuns = "the audit no longer runs"
 
 func audits() []string {
 	return []string{
-		auditARPWatch, auditARPAudit, auditLoopAudit, auditPoisonAudit, auditRogueAudit, auditManagementAudit,
+		auditARPWatch, auditARPAudit, auditCanaryAudit, auditLoopAudit, auditPoisonAudit, auditRogueAudit,
+		auditManagementAudit,
+	}
+}
+
+// runs tells whether the monitor runs an audit: those the configuration lists, or without a list the default
+// ones; and canary-audit whenever the canary has ports, listed or not, since nothing else tells who connected.
+func runs(cfg *config.Config, name string, listed bool) bool {
+	switch {
+	case name == auditCanaryAudit:
+		return len(cfg.Global.Monitor.Canary.Ports) > 0
+	case len(cfg.Global.Monitor.Audits) > 0:
+		return listed
+	default:
+		return byDefault(cfg, name)
 	}
 }
 

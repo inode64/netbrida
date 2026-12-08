@@ -48,6 +48,11 @@ global:
   #     loop-audit: {interval: 10s}
   #     poison-audit: {}
   #     management-audit: {checks: [snmp, https, services]}
+  #   # TCP ports of this host nothing serves, which the monitor listens on only to tell who connects: a
+  #   # connection is an alert of canary-audit, which then runs too. Without addresses, every address.
+  #   canary:
+  #     addresses: [192.0.2.250]
+  #     ports: [23, 445, 3389]
   #   # Lowest severity notified, alert or warning; the history keeps both.
   #   severity: alert
   #   # Notify again while a problem lasts; 0 never.

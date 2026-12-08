@@ -61,7 +61,7 @@ func (h *history) spec() *action.Spec {
 			param(
 				paramAudit,
 				action.String,
-				"Only this audit: arp-watch, arp-audit, loop-audit, poison-audit, rogue-audit or "+
+				"Only this audit: arp-watch, arp-audit, canary-audit, loop-audit, poison-audit, rogue-audit or "+
 					"management-audit.",
 			),
 			param(paramSeverity, action.String, "Lowest severity of the problems shown: warning (default) or "+

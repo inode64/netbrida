@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/canary"
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/filelock"
 	"github.com/inode64/netbrida/internal/notify"
@@ -83,6 +84,13 @@ type audit struct {
 	name string
 }
 
+// trap is the canary: the ports the monitor listens on, and who connected to them.
+type trap interface {
+	Take() ([]canary.Hit, int)
+	Listening() []string
+	Close()
+}
+
 type daemon struct {
 	catalog *action.Catalog
 	cfg     *config.Config
@@ -93,9 +101,16 @@ type daemon struct {
 	wait    func(ctx context.Context, pause time.Duration) error
 	// senders builds the channels of a configuration; tests put their own.
 	senders func(monitor *config.Monitor) ([]sender, error)
-	dir     string
-	host    string
-	stamp   config.Stamp
+	// listen opens the canary; tests put their own.
+	listen func(ctx context.Context, settings *config.Canary) (trap, error)
+	// canary is the open canary, with the settings it was opened with; unheard, why the one of the
+	// configuration does not listen.
+	canary   trap
+	dir      string
+	host     string
+	unheard  string
+	watching config.Canary
+	stamp    config.Stamp
 }
 
 // Run runs the monitor until ctx ends, or once with Options.Once.
@@ -106,8 +121,14 @@ func Run(ctx context.Context, cfg *config.Config, catalog *action.Catalog, optio
 func newDaemon(cfg *config.Config, catalog *action.Catalog, log *slog.Logger) *daemon {
 	return &daemon{
 		catalog: catalog, cfg: cfg, masker: cfg.Masker(), state: nil, log: log, now: time.Now, wait: sleep.For,
-		senders: channels, dir: stateDir(cfg), host: hostname(), stamp: config.StampOf(cfg.Path),
+		senders: channels, listen: openCanary, canary: nil, dir: stateDir(cfg), host: hostname(), unheard: "",
+		watching: config.Canary{Addresses: nil, Ports: nil}, stamp: config.StampOf(cfg.Path),
 	}
+}
+
+//nolint:ireturn // The hook of the daemon, which tests replace, returns the interface.
+func openCanary(ctx context.Context, settings *config.Canary) (trap, error) {
+	return canary.Open(ctx, settings.Addresses, settings.Ports)
 }
 
 func stateDir(cfg *config.Config) string { return cmp.Or(cfg.Global.State, action.DefaultState) }
@@ -148,9 +169,17 @@ func (d *daemon) serve(ctx context.Context, once bool) error {
 
 	d.log.Info("monitor started", "audits", current.names(), "every", current.every.String(), "state", d.dir)
 
+	defer d.unwatch()
+
 	for {
 		started := d.now()
 		current = d.reload(current)
+
+		// A single cycle would close the canary before anyone connects.
+		if !once {
+			d.watch(ctx)
+		}
+
 		d.cycle(ctx, current)
 
 		if once {
@@ -189,11 +218,15 @@ func (d *daemon) plan(cfg *config.Config) (*plan, error) {
 		if !slices.Contains(audits(), name) {
 			return nil, fmt.Errorf("%w: %s is not one of the audits %s", errPlan, name, strings.Join(audits(), ", "))
 		}
+
+		if name == auditCanaryAudit && len(settings.Canary.Ports) == 0 {
+			return nil, fmt.Errorf("%w: %s needs the ports of global.monitor.canary", errPlan, name)
+		}
 	}
 
 	for _, name := range audits() {
 		values, listed := settings.Audits[name]
-		if len(settings.Audits) > 0 && !listed || len(settings.Audits) == 0 && !byDefault(cfg, name) {
+		if !runs(cfg, name, listed) {
 			continue
 		}
 
@@ -369,6 +402,10 @@ func (d *daemon) cycle(ctx context.Context, current *plan) {
 			break
 		}
 
+		if item.name == auditCanaryAudit {
+			d.collect()
+		}
+
 		started := d.now()
 		found, err := d.audit(ctx, item)
 
@@ -391,6 +428,77 @@ func (d *daemon) cycle(ctx context.Context, current *plan) {
 	d.state.prune(now, current.kept)
 	d.state.EverySeconds = current.every.Seconds()
 	d.save()
+}
+
+// watch opens the canary of the configuration in use, again when its settings changed or it could not listen
+// before, and closes one the configuration no longer asks for. The state directory tells canary-audit where
+// it listens, or why it does not.
+func (d *daemon) watch(ctx context.Context) {
+	settings := d.cfg.Global.Monitor.Canary
+	wanted := len(settings.Ports) > 0
+	same := slices.Equal(settings.Ports, d.watching.Ports) && slices.Equal(settings.Addresses, d.watching.Addresses)
+
+	if wanted && d.canary != nil && same || !wanted && d.canary == nil && d.unheard == "" {
+		return
+	}
+
+	d.unwatch()
+
+	listening, reason := []string{}, ""
+
+	if wanted {
+		opened, err := d.listen(ctx, &settings)
+		if err != nil {
+			reason = d.masker.Mask(err.Error())
+		} else {
+			d.canary, listening = opened, opened.Listening()
+			d.log.Info("canary listening", "on", strings.Join(listening, ","))
+		}
+	}
+
+	// A port that stays taken is tried every cycle and logged once.
+	if reason != "" && reason != d.unheard {
+		d.log.Error("canary not listening", "error", reason)
+	}
+
+	d.unheard, d.watching = reason, settings
+
+	err := canary.Update(d.dir, d.now(), func(kept *canary.State) { kept.Listening, kept.Error = listening, reason })
+	if err != nil {
+		d.log.Error("canary state not saved", "error", err.Error())
+	}
+}
+
+func (d *daemon) unwatch() {
+	if d.canary != nil {
+		d.canary.Close()
+		d.canary = nil
+	}
+}
+
+// collect records the connections the canary took since the last cycle, for canary-audit to report.
+func (d *daemon) collect() {
+	if d.canary == nil {
+		return
+	}
+
+	hits, missed := d.canary.Take()
+	now := d.now()
+
+	err := canary.Update(d.dir, now, func(kept *canary.State) {
+		kept.Hits = append(kept.Hits, hits...)
+
+		if missed > 0 {
+			kept.Missed, kept.MissedAt = kept.Missed+missed, now
+		}
+	})
+	if err != nil {
+		d.log.Error("canary state not saved", "error", err.Error())
+	}
+
+	for _, hit := range hits {
+		d.log.Warn("canary connection", "source", hit.Source, "port", hit.Port, "count", hit.Count)
+	}
 }
 
 // audit runs one audit and reads its JSON object.

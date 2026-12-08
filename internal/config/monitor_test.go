@@ -32,11 +32,30 @@ func TestMonitorRejectsInvalidSettings(t *testing.T) {
 		"password, no user":  "{email: {" + mail + ", password: Secret123}}",
 		"login in clear":     "{email: {" + mail + ", security: none, user: netbrida, password: Secret123}}",
 		"two mail passwords": "{email: {" + mail + ", user: a, password: Secret123, password_file: /x}}",
+		"canary port twice":  "{canary: {ports: [23, 23]}}",
+		"canary port 0":      "{canary: {ports: [0]}}",
+		"canary, no ports":   "{canary: {addresses: [192.0.2.250]}}",
+		"canary host name":   "{canary: {addresses: [canary.example.net], ports: [23]}}",
 	} {
 		_, err := config.Parse([]byte("global:\n  monitor: " + monitor + "\n"))
 		if !errors.Is(err, config.ErrInvalid) {
 			t.Errorf("%s: Parse() = %v; want ErrInvalid", name, err)
 		}
+	}
+}
+
+func TestMonitorReadsTheCanary(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := config.Parse([]byte("global:\n  monitor:\n" +
+		"    canary: {addresses: [192.0.2.250, '2001:db8::250'], ports: [23, 445]}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	canary := cfg.Global.Monitor.Canary
+	if len(canary.Addresses) != 2 || len(canary.Ports) != 2 || canary.Ports[1] != 445 {
+		t.Errorf("canary = %+v", canary)
 	}
 }
 

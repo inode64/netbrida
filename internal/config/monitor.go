@@ -34,6 +34,7 @@ const (
 	defaultRetention = 30 * 24 * time.Hour
 	leastRetention   = time.Hour
 	mostRetention    = 365 * 24 * time.Hour
+	mostPort         = 65535
 )
 
 // Monitor sets up `netbrida monitor`: which LAN audits it runs and how often, which problems it notifies and
@@ -43,7 +44,10 @@ type Monitor struct {
 	// their defaults, but management-audit, and rogue-audit only with a list of servers. Values keep their YAML
 	// type, as an MCP client gives them.
 	Audits map[string]map[string]any `yaml:"audits"`
-	Slack  Slack                     `yaml:"slack"`
+	// Canary are TCP ports of this host nothing should connect to, which the monitor listens on; with ports,
+	// canary-audit runs whether Audits lists it or not.
+	Canary Canary `yaml:"canary"`
+	Slack  Slack  `yaml:"slack"`
 	// Severity is the lowest severity notified, alert or warning; the history keeps both.
 	Severity string `yaml:"severity"`
 	Email    Email  `yaml:"email"`
@@ -53,6 +57,13 @@ type Monitor struct {
 	Remind time.Duration `yaml:"remind"`
 	// Retention is how long the history keeps an event, 30 days by default.
 	Retention time.Duration `yaml:"retention"`
+}
+
+// Canary are the ports the monitor listens on only to tell who connects to them.
+type Canary struct {
+	// Addresses are the addresses of this host to listen on; empty listens on every one.
+	Addresses []string `yaml:"addresses"`
+	Ports     []int    `yaml:"ports"`
 }
 
 // Slack is an incoming webhook, whose URL carries its token.
@@ -131,6 +142,27 @@ func (m *Monitor) validate() error {
 	err := m.Email.validate()
 	if err != nil {
 		return fmt.Errorf("monitor email: %w", err)
+	}
+
+	return m.Canary.validate()
+}
+
+func (c *Canary) validate() error {
+	if len(c.Addresses) > 0 && len(c.Ports) == 0 {
+		return fmt.Errorf("%w: monitor canary sets addresses and no ports", ErrInvalid)
+	}
+
+	for _, address := range c.Addresses {
+		if net.ParseIP(address) == nil {
+			return fmt.Errorf("%w: monitor canary address %q is not an IP address", ErrInvalid, address)
+		}
+	}
+
+	for index, port := range c.Ports {
+		if port < 1 || port > mostPort || slices.Contains(c.Ports[:index], port) {
+			return fmt.Errorf("%w: monitor canary port %d is not a TCP port from 1 to %d listed once", ErrInvalid,
+				port, mostPort)
+		}
 	}
 
 	return nil
