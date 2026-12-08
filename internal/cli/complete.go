@@ -208,17 +208,17 @@ func parameters(cfg *config.Config, params []action.Param, words []string) []str
 // values lists what the configuration offers for a parameter, by its name.
 func values(cfg *config.Config, name string) []string {
 	switch name {
-	case "type":
+	case paramType:
 		return kindNames()
-	case "devices", "device":
+	case action.ParamDevices, "device":
 		return deviceNames(cfg)
-	case "client":
+	case paramClient:
 		if cfg == nil {
 			return nil
 		}
 
 		return slices.Sorted(maps.Keys(cfg.Clients))
-	case "tag":
+	case paramTag:
 		if cfg == nil {
 			return nil
 		}

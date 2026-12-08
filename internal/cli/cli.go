@@ -43,6 +43,13 @@ const (
 	commandNet        = "net"
 )
 
+// The parameters the command line itself takes, and completes for the functions that take one of that name.
+const (
+	paramType   = "type"
+	paramTag    = "tag"
+	paramClient = "client"
+)
+
 const usageText = `Usage:
   netbrida [-c FILE] devices [--type TYPE] [--tag TAG]... [--client NAME]
                                              list the configured devices
@@ -396,7 +403,7 @@ func readMissingLines(params []action.Param, args action.Args, stdin io.Reader) 
 // clientParam names a client of the configuration, whose access level and call log apply instead.
 func clientParam() action.Param {
 	return action.Param{
-		Name: "client", Description: "The MCP client of the configuration whose access level applies.",
+		Name: paramClient, Description: "The MCP client of the configuration whose access level applies.",
 		Type: action.String, Required: false,
 	}
 }
@@ -426,7 +433,7 @@ func monitorParams() []action.Param {
 
 // selectClient selects the client --client names, if any.
 func selectClient(cfg *config.Config, args action.Args) error {
-	name := args.String("client")
+	name := args.String(paramClient)
 	if name == "" {
 		return nil
 	}
@@ -442,8 +449,13 @@ func selectClient(cfg *config.Config, args action.Args) error {
 // deviceFilters are the parameters of the devices command.
 func deviceFilters() []action.Param {
 	return []action.Param{
-		{Name: "type", Description: "Only devices of this type.", Type: action.String, Required: false},
-		{Name: "tag", Description: "Only devices with every one of these tags.", Type: action.Lines, Required: false},
+		{Name: paramType, Description: "Only devices of this type.", Type: action.String, Required: false},
+		{
+			Name:        paramTag,
+			Description: "Only devices with every one of these tags.",
+			Type:        action.Lines,
+			Required:    false,
+		},
 		clientParam(),
 	}
 }
@@ -454,7 +466,7 @@ func devices(cfg *config.Config, words []string, streams IO) error {
 		return err
 	}
 
-	kind := config.Kind(args.String("type"))
+	kind := config.Kind(args.String(paramType))
 	if kind != "" && !slices.Contains(config.Kinds(), kind) {
 		return fmt.Errorf("%w: type %q is not one of %v", ErrUsage, kind, config.Kinds())
 	}
@@ -478,7 +490,7 @@ func devices(cfg *config.Config, words []string, streams IO) error {
 			return lookupErr
 		}
 
-		if kind != "" && device.Type != kind || !device.Tagged(args.Lines("tag")) {
+		if kind != "" && device.Type != kind || !device.Tagged(args.Lines(paramTag)) {
 			continue
 		}
 
