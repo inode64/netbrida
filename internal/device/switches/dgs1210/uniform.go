@@ -385,7 +385,7 @@ func (s *Session) restore(ctx context.Context, req *action.Request, data []byte)
 	}
 
 	fields := web.Values(
-		"Gambit", gambit, "FormName", "restore", "HttpUpgradeID", configID, "aa", "1", "HttpconfigID", configID,
+		gambitName, gambit, "FormName", "restore", "HttpUpgradeID", configID, "aa", "1", "HttpconfigID", configID,
 	)
 
 	response, err := s.web.PostMultipart(ctx, "/iss/Backup.htm",

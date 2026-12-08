@@ -537,7 +537,7 @@ var statusValue = regexp.MustCompile(`var (\w+) *= *['"]?([^;'"]*)['"]?;`)
 func (s *Session) status(ctx context.Context, script, gambit string) (map[string]string, error) {
 	stamp := strconv.FormatInt(time.Now().UnixMilli(), 10)
 
-	response, err := s.web.Get(ctx, "/iss/specific/"+script+"?Gambit="+gambit+"&dumy="+stamp)
+	response, err := s.web.Get(ctx, "/iss/specific/"+script+gambitQuery+gambit+"&dumy="+stamp)
 	if err != nil {
 		return nil, err
 	}
@@ -663,7 +663,7 @@ func (s *Session) upload(ctx context.Context, req *action.Request, image, target
 	// The fields, in the order the browser sends the upgrade form (aa is the HTTP radio button and
 	// HttpImageID the copy selector, 1 by default): without them a DGS-1210-10P wrote the image in use.
 	response, err := s.web.PostMultipart(ctx, "/iss/Firmware_Upgrade.htm", []web.Part{
-		{Name: "Gambit", Value: gambit, Path: "", File: "", Data: nil},
+		{Name: gambitName, Value: gambit, Path: "", File: "", Data: nil},
 		{Name: "tftp_type", Value: "", Path: "", File: "", Data: nil},
 		{Name: "server_iptype", Value: "", Path: "", File: "", Data: nil},
 		{Name: "HttpUpgradeID", Value: target, Path: "", File: "", Data: nil},

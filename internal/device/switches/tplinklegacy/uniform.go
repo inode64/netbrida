@@ -628,7 +628,7 @@ func (s *Session) restore(ctx context.Context, req *action.Request, name string,
 
 	req.Printf("%s: uploading %s (%d bytes, %s)", req.Name, name, len(data), time.Now().Format(time.TimeOnly))
 
-	response, err := s.web.PostMultipart(ctx, restoreAction+"?_tid_="+s.tid, restoreParts(page, name, data, s.tid),
+	response, err := s.web.PostMultipart(ctx, withToken(restoreAction, s.tid), restoreParts(page, name, data, s.tid),
 		web.Timeout(uploadTimeout))
 	if err != nil {
 		return err
@@ -644,7 +644,7 @@ func (s *Session) restore(ctx context.Context, req *action.Request, name string,
 
 	req.Printf("%s: loading %s (%s)", req.Name, next, time.Now().Format(time.TimeOnly))
 
-	response, err = s.web.Get(ctx, "/userRpm/"+next+"?_tid_="+s.tid, web.Timeout(uploadTimeout))
+	response, err = s.web.Get(ctx, withToken("/userRpm/"+next, s.tid), web.Timeout(uploadTimeout))
 	if err != nil {
 		// The switch may drop the connection as it applies the file or reboots; the wait tells.
 		req.Printf("%s: %s: %v", req.Name, next, err)
@@ -675,7 +675,7 @@ func restoreParts(page, name string, data []byte, tid string) []web.Part {
 		after.Add("Upgrade", "Restore Config")
 	}
 
-	after.Add("_tid_", tid)
+	after.Add(tidField, tid)
 
 	return slices.Concat(before.Parts(), []web.Part{web.FileData("filename", name, data)}, after.Parts())
 }

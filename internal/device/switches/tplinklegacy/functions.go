@@ -57,7 +57,7 @@ func Specs() []*action.Spec {
 func backup(ctx context.Context, req *action.Request) error {
 	return with(ctx, req, func(session *Session) error {
 		response, err := session.web.Get(ctx, "/userRpm/Config.cfg",
-			web.Query(web.Values("backup", "Backup Config", "_tid_", session.tid)))
+			web.Query(web.Values("backup", "Backup Config", tidField, session.tid)))
 		if err != nil {
 			return err
 		}
@@ -518,9 +518,9 @@ func (s *Session) info(ctx context.Context) (string, error) {
 func (s *Session) upload(ctx context.Context, req *action.Request, image string) error {
 	req.Printf("%s: uploading %s (%s)", req.Name, image, time.Now().Format(time.TimeOnly))
 
-	response, err := s.web.PostMultipart(ctx, "/userRpm/FirmwareAdRpm.htm?_tid_="+s.tid, []web.Part{
+	response, err := s.web.PostMultipart(ctx, withToken("/userRpm/FirmwareAdRpm.htm", s.tid), []web.Part{
 		{Name: "filename", Value: "", Path: image, File: "", Data: nil},
-		{Name: "_tid_", Value: s.tid, Path: "", File: "", Data: nil},
+		{Name: tidField, Value: s.tid, Path: "", File: "", Data: nil},
 		{Name: "submit", Value: "Upgrade", Path: "", File: "", Data: nil},
 	}, web.Timeout(uploadTimeout))
 	if err != nil {
@@ -538,7 +538,7 @@ func (s *Session) upload(ctx context.Context, req *action.Request, image string)
 
 	req.Printf("%s: loading %s (%s)", req.Name, match[1], time.Now().Format(time.TimeOnly))
 
-	next, err := s.web.Get(ctx, "/userRpm/"+match[1]+"?_tid_="+s.tid, web.Timeout(uploadTimeout))
+	next, err := s.web.Get(ctx, withToken("/userRpm/"+match[1], s.tid), web.Timeout(uploadTimeout))
 	if err != nil {
 		// The switch may drop the connection as it starts writing; the version tells.
 		req.Printf("%s: %s: %v", req.Name, match[1], err)

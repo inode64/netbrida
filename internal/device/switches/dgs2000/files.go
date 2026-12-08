@@ -148,8 +148,7 @@ func (s *Session) waitRestore(ctx context.Context) error {
 			return err
 		}
 
-		response, err := s.web.Get(ctx, "/iss/specific/fw_cfg_status_data.js",
-			web.Header("Authorization", "Bearer "+s.gambit))
+		response, err := s.web.Get(ctx, "/iss/specific/fw_cfg_status_data.js", s.authorized())
 		if err != nil {
 			return err
 		}

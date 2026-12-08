@@ -23,6 +23,9 @@ const (
 	saveTimeout = 180 * time.Second
 	// adminLevel is what the user form sends for Admin in the row format.
 	adminLevel = "3"
+	// tidField is the form field and the query parameter that carry the token of the session.
+	tidField   = "_tid_"
+	logoutPage = "/userRpm/Logout.htm"
 )
 
 var (
@@ -72,7 +75,7 @@ func closeStale(ctx context.Context, browser *web.Session) error {
 		return err
 	}
 
-	_, err = browser.Get(ctx, "/userRpm/Logout.htm?_tid_="+token)
+	_, err = browser.Get(ctx, withToken(logoutPage, token))
 
 	return err
 }
@@ -103,6 +106,9 @@ func login(ctx context.Context, browser *web.Session, user, password string) (sw
 // Token is the _tid_ of the session.
 func (s *Session) Token() string { return s.tid }
 
+// withToken is the address of a page with the token of a session, as every page of the web takes it.
+func withToken(path, token string) string { return path + "?" + tidField + "=" + token }
+
 // ChangePassword sends what the user form does: a GET with the old and new passwords, keeping the level
 // and state of the user. Some firmware also need userstatus, without which they refuse the change, and
 // pwdmode (1, Cipher, the web default). The answer, in var tip, does not tell success apart: logging in
@@ -128,7 +134,7 @@ func (s *Session) ChangePassword(ctx context.Context, user, current, next string
 	}
 
 	fields = append(fields, web.Values("changepwd", "true", "pwd", next, "confirmpwd", next, "oldpwd", current,
-		"_tid_", s.tid)...)
+		tidField, s.tid)...)
 
 	response, err := s.web.Get(ctx, "/userRpm/UserManageRpm.htm", web.Query(fields))
 	if err != nil {
@@ -212,7 +218,7 @@ func text(raw json.RawMessage) string {
 // Save does what Save Config does; it may take a while. The page says it saved when result[0] is 0
 // (new Array(0, …) or, on the T2600G, [0]).
 func (s *Session) Save(ctx context.Context) error {
-	response, err := s.web.Get(ctx, "/userRpm/ConfigsaveFileRpm.htm?_tid_="+s.tid, web.Timeout(saveTimeout))
+	response, err := s.web.Get(ctx, withToken("/userRpm/ConfigsaveFileRpm.htm", s.tid), web.Timeout(saveTimeout))
 	if err != nil {
 		return err
 	}
@@ -226,7 +232,7 @@ func (s *Session) Save(ctx context.Context) error {
 
 // Logout ends the session; otherwise it stays open for this address until it expires.
 func (s *Session) Logout(ctx context.Context) error {
-	_, err := s.web.Get(ctx, "/userRpm/Logout.htm?_tid_="+s.tid)
+	_, err := s.web.Get(ctx, withToken(logoutPage, s.tid))
 
 	return err
 }
@@ -234,7 +240,7 @@ func (s *Session) Logout(ctx context.Context) error {
 // Get loads a page of the session with fields as its form sends them: _tid_ first, as the pages do, then
 // fields. It returns the page without line breaks, which the scripts the pages embed do not need.
 func (s *Session) Get(ctx context.Context, path string, fields web.Form) (string, error) {
-	response, err := s.web.Get(ctx, path, web.Query(append(web.Values("_tid_", s.tid), fields...)))
+	response, err := s.web.Get(ctx, path, web.Query(append(web.Values(tidField, s.tid), fields...)))
 	if err != nil {
 		return "", err
 	}

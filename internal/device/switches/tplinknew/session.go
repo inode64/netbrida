@@ -23,6 +23,9 @@ import (
 const readModel = `{"operation":"read"}`
 
 const (
+	// tidField and levelField carry the token and the user level of the login in every request.
+	tidField    = "_tid_"
+	levelField  = "usrLvl"
 	jsonTrue    = "true"
 	saveTimeout = 400 * time.Second
 	briefLength = 160
@@ -79,8 +82,8 @@ func login(ctx context.Context, browser *web.Session, user, password string) (sw
 
 	_ = json.Unmarshal(answer["data"], &data) //nolint:errcheck // See above.
 
-	if token := rawText(data["_tid_"]); string(answer["success"]) == jsonTrue && token != "" {
-		return &Session{web: browser, tid: token, level: rawText(data["usrLvl"])}, nil
+	if token := rawText(data[tidField]); string(answer["success"]) == jsonTrue && token != "" {
+		return &Session{web: browser, tid: token, level: rawText(data[levelField])}, nil
 	}
 
 	waitTime, waits := answer["waitTime"]
@@ -111,7 +114,7 @@ func (s *Session) Token() string { return s.tid }
 
 // Post sends body as the web does: JSON to path with the token of the session in the URL.
 func (s *Session) Post(ctx context.Context, path string, body []byte, options ...web.Option) (*web.Response, error) {
-	token := web.Query(web.Values("_tid_", s.tid, "usrLvl", s.level))
+	token := web.Query(web.Values(tidField, s.tid, levelField, s.level))
 
 	return s.web.PostJSON(ctx, path, body, append([]web.Option{token}, options...)...)
 }

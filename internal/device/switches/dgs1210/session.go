@@ -19,6 +19,10 @@ import (
 const (
 	saveTimeout = 180 * time.Second
 	briefLength = 160
+	// gambitName is the form field that carries the token of the session or of a form, and gambitQuery how
+	// the address of a page carries it.
+	gambitName  = "Gambit"
+	gambitQuery = "?" + gambitName + "="
 )
 
 var gambitField = regexp.MustCompile(`name="Gambit" value="([0-9A-F]{32,})"`)
@@ -120,7 +124,7 @@ func (s *Session) Save(ctx context.Context) error {
 
 // Logout ends the session as the logout link does.
 func (s *Session) Logout(ctx context.Context) error {
-	_, err := s.web.Post(ctx, "/homepage.htm", web.Values("Gambit", s.gambit, "BrowsingPage", "logout"),
+	_, err := s.web.Post(ctx, "/homepage.htm", web.Values(gambitName, s.gambit, "BrowsingPage", "logout"),
 		web.Referer(s.web.URL("/iss/top_dlink.htm")))
 
 	return err
@@ -199,7 +203,7 @@ func (s *Session) bootConfig(ctx context.Context) (string, error) {
 
 // formGambit loads page and returns the Gambit of its form.
 func (s *Session) formGambit(ctx context.Context, page string) (string, error) {
-	response, err := s.web.Get(ctx, "/iss/"+page+"?Gambit="+s.gambit)
+	response, err := s.web.Get(ctx, "/iss/"+page+gambitQuery+s.gambit)
 	if err != nil {
 		return "", err
 	}
@@ -222,15 +226,15 @@ func (s *Session) post(
 		return nil, err
 	}
 
-	form := append(web.Values("Gambit", gambit), fields...)
-	options = append([]web.Option{web.Referer(s.web.URL("/iss/" + page + "?Gambit=" + gambit))}, options...)
+	form := append(web.Values(gambitName, gambit), fields...)
+	options = append([]web.Option{web.Referer(s.web.URL("/iss/" + page + gambitQuery + gambit))}, options...)
 
 	return s.web.Post(ctx, "/iss/specific/"+strings.ReplaceAll(handler, "GAMBIT", gambit), form, options...)
 }
 
 // data reads a data script the pages load, without carriage returns.
 func (s *Session) data(ctx context.Context, script string) (string, error) {
-	response, err := s.web.Get(ctx, "/iss/specific/"+script+"?Gambit="+s.gambit)
+	response, err := s.web.Get(ctx, "/iss/specific/"+script+gambitQuery+s.gambit)
 	if err != nil {
 		return "", err
 	}

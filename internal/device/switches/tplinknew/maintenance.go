@@ -49,7 +49,7 @@ func backup(ctx context.Context, req *action.Request) error {
 		}
 
 		response, err = session.web.Get(ctx, "/data/sysConfigBackup.cfg", web.Query(web.Values(
-			"operation", "write", "unit_id", allUnits, "_tid_", session.tid, "usrLvl", session.level,
+			"operation", "write", "unit_id", allUnits, tidField, session.tid, levelField, session.level,
 		)),
 			web.Timeout(saveTimeout))
 		if err != nil {

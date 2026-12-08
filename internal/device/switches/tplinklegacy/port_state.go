@@ -41,7 +41,7 @@ func portState(ctx context.Context, req *action.Request) error {
 				state = "2"
 			}
 
-			form := web.Values("txt_ipaddr", "", "_tid_", session.tid, "state", state, "spd", selected.speed,
+			form := web.Values("txt_ipaddr", "", tidField, session.tid, "state", state, "spd", selected.speed,
 				"flowctrl", selected.flowControl, "chk_"+strconv.Itoa(selected.row), "1", "submit", "Apply",
 				"t_port_name", selected.description)
 

@@ -25,6 +25,9 @@ const (
 	savePoll   = time.Second
 	// funcName names the web form a BatchPost entry stands for.
 	funcName = "FuncName"
+	// authorization is the header that carries the token of the session after bearer; the login sends null.
+	authorization = "Authorization"
+	bearer        = "Bearer "
 )
 
 var (
@@ -68,7 +71,7 @@ func login(ctx context.Context, browser *web.Session, user, password string) (sw
 
 	response, err := browser.Get(ctx, "/iss/specific/web_login_data.js",
 		web.Query(web.Values("pelican", encryptedUser, "pinkpanther", encryptedPassword)),
-		web.Header("Authorization", "Bearer null"))
+		web.Header(authorization, bearer+"null"))
 	if err != nil {
 		return nil, err
 	}
@@ -149,7 +152,7 @@ func (s *Session) Save(ctx context.Context) error {
 
 // Logout ends the session.
 func (s *Session) Logout(ctx context.Context) error {
-	_, err := s.web.Get(ctx, "/wmi/logout?Gambit="+s.gambit, web.Header("Authorization", "Bearer "+s.gambit))
+	_, err := s.web.Get(ctx, "/wmi/logout?Gambit="+s.gambit, s.authorized())
 
 	return err
 }
@@ -184,7 +187,7 @@ func (s *Session) rpc(ctx context.Context, call rpcCall, options ...web.Option) 
 	}
 
 	response, err := s.web.Post(ctx, "/iss/specific/rpc.js", web.Values("RPC", strings.TrimSpace(body.String())),
-		append(options, web.Header("Authorization", "Bearer "+s.gambit))...)
+		append(options, s.authorized())...)
 	if err != nil {
 		return "", err
 	}
@@ -221,3 +224,6 @@ func cut(text string, limit int) string {
 
 	return text
 }
+
+// authorized carries the token of the session, as every request after the login does.
+func (s *Session) authorized() web.Option { return web.Header(authorization, bearer+s.gambit) }
