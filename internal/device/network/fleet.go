@@ -104,11 +104,25 @@ func selection(what string, typed bool) []action.Param {
 	}
 
 	if typed {
-		params = append(params, param(paramType, action.String, false, "Only devices of this type: switch, ups, "+
-			"bmc or radio."))
+		params = append(params, param(paramType, action.String, false, "Only devices of this type: "+kindChoice()+
+			"."))
 	}
 
 	return params
+}
+
+// kindChoice names the types of device as the type parameter takes them, the last one after "or".
+func kindChoice() string {
+	kinds := config.Kinds()
+	names := make([]string, 0, len(kinds))
+
+	for _, kind := range kinds {
+		names = append(names, string(kind))
+	}
+
+	last := len(names) - 1
+
+	return strings.Join(names[:last], ", ") + " or " + names[last]
 }
 
 // deviceSelection chooses the devices of a function that takes those of any type.
