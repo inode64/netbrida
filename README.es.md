@@ -168,6 +168,7 @@ netbrida net poison-audit --strict       # equipos que contestan por LLMNR, NBT-
 netbrida net management-audit --strict   # comunidades SNMP de fábrica, telnet o HTTP abiertos, claves SSH cambiadas
 netbrida net hardening-audit             # protecciones que la configuración guardada de cada switch deja apagadas
 netbrida net canary-audit --strict       # quién se conectó a los puertos que el monitor escucha como canario
+netbrida net contain --mac 00:00:5e:00:53:66  # el puerto de switch del que cuelga un equipo, y cómo apagarlo
 netbrida net monitor-events --open       # lo que encontró netbrida monitor y sigue abierto
 netbrida net inventory --tag rack-1      # modelo, número de serie, firmware y última copia
 netbrida net clock --type switch --max-drift 5s
@@ -1210,6 +1211,36 @@ muchas MAC es un solo problema de su switch. `unanswered` lista los switches que
 hallazgos faltan; en `loop-audit`, también el que respondió a la primera lectura y no a la segunda, en
 `management-audit` los equipos, y en `hardening-audit` los switches cuya configuración no leyó.
 
+`contain` lleva de un hallazgo al puerto del switch. Toma la MAC que da un hallazgo de `rogue-audit`,
+`poison-audit`, `arp-audit` o `canary-audit` (`--mac`), o una dirección que tiene una sola MAC (`--ip`),
+encuentra el puerto de acceso del que cuelga el equipo y propone apagarlo. No cambia nada salvo que
+`--confirm` repita el switch y el puerto que nombró la propuesta: entonces ejecuta ahí `port-state` con
+`--state disable`, que necesita acceso `write` a ese switch. `port-state` comprueba el cambio y no lo guarda,
+así que un reinicio del switch vuelve a encender el puerto, igual que `port-state --state enable`. Nada
+ejecuta `contain` por su cuenta: el monitor no lo hace, y un cliente MCP tiene que preguntarte antes.
+
+Lee por SNMP las tablas de reenvío de todos los switches que puedes leer y toma el puerto sin vecino LLDP que
+tiene menos MAC, como hace `arp-audit`. SNMP y la web o la consola de un switch nombran el mismo puerto de
+formas distintas (`gigabitEthernet 1/0/5` y `Gi1/0/5`, `Slot0/5` y `5`), así que pregunta a la función
+`interfaces` de ese switch y toma un nombre solo si encaja un único puerto. Rechaza, y dice por qué:
+
+- un puerto de `global.lan.uplinks` o de `shared_ports`, y uno con más MAC que `global.lan.max_port_macs`
+  (4 por defecto), que puede llevar a un switch que netbrida no lee. Las demás MAC de un puerto que sí
+  propone se listan, porque también se quedan sin red;
+- este servidor, un equipo de la configuración cuya dirección tiene esa MAC en la tabla ARP de este servidor,
+  y un servidor o un router que permiten `dhcp_servers`, `dns_servers`, `gateways`, `ipv6_routers` o
+  `dhcpv6_servers` de `global.lan`;
+- una dirección que tienen dos MAC, que es lo que deja un equipo que responde por otro: indica `--mac`;
+- una búsqueda en la que un switch no respondió, porque el equipo puede colgar detrás de él; una MAC que
+  ningún switch aprendió en un puerto sin vecino LLDP; y un puerto cuyo nombre no puede dar con certeza;
+- un `--confirm` que nombra otro puerto que aquel del que cuelga el equipo ahora, como cuando se ha movido.
+
+```sh
+netbrida net contain --mac 00:00:5e:00:53:66
+netbrida net contain --mac 00:00:5e:00:53:66 --confirm "sw1 Gi1/0/5"
+netbrida sw1 port-state --port Gi1/0/5 --state enable    # volver a encenderlo
+```
+
 Estas funciones se han probado con equipos reales, de lectura salvo que la tabla diga otra cosa (las de
 switch que cambiaron un equipo real van después). El resto solo se ha probado con equipos simulados,
 incluidas casi todas las que cambian un equipo:
@@ -1255,6 +1286,11 @@ total, y ha reconocido el lenguaje de cada una; las dos protecciones que esos sw
 DHCP snooping y el filtro DHCP de TP-Link, se leen de ellas. Las líneas que encienden las demás salen de las
 referencias de órdenes de los fabricantes: no se ha leído ninguna configuración real que las tenga.
 
+El canario de `netbrida monitor` solo ha escuchado en un equipo de desarrollo, y `contain` solo se ha ejecutado
+contra switches simulados: no ha apagado ningún puerto de uno real. Los nombres que SNMP da a los puertos,
+que empareja con los de `interfaces`, se leyeron en switches reales de seis familias; ningún FS IES3110
+respondió a SNMP.
+
 `clock` en las demás familias, `optics`, `events`, `power`, `uid`, `fleet`, `status`, `self-test`,
 `poe-cycle`, fijar `boot`, la reutilización de sesiones y las notificaciones de progreso
 solo se han probado con equipos simulados. Las respuestas de consola de `show system-time`, `show clock`
@@ -1284,6 +1320,9 @@ probado con cámaras simuladas; su respuesta sin credenciales (el desafío Diges
   ficheros accesibles solo por su dueño.
 - El canario de `netbrida monitor` abre los puertos que lista `global.monitor.canary` y no sirve nada en
   ellos: cierra cada conexión sin leer ni escribir un byte, y guarda una cuenta acotada de quién se conectó.
+- `contain` apaga un puerto de switch solo si `--confirm` nombra el puerto que encontró, con acceso `write` a
+  ese switch, y nunca un puerto de `global.lan.uplinks` o de `shared_ports`; ni el monitor ni ninguna auditoría
+  lo ejecutan.
 - Las claves SSH se verifican con `known_hosts` antes de autenticarse, también en las copias SCP.
   `management-audit` lee claves y certificados sin verificarlos, para compararlos con los que guardó, y no
   inicia sesión en ningún sitio; el aviso de CodeQL al leer certificados lleva un comentario `codeql[...]`.

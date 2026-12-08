@@ -222,6 +222,37 @@ func PrintPorts(req *action.Request, ports []Port) error {
 	return PrintTable(req, rows)
 }
 
+var (
+	// tableCells splits a line of a table PrintTable wrote.
+	tableCells = regexp.MustCompile(` {2,}`)
+	// portsHeading is the heading of the table of an interfaces function.
+	portsHeading = regexp.MustCompile(`(?m)^PORT {2,}STATUS\b`)
+)
+
+// ReadPorts reads back the name and the status of each port out of what an interfaces function wrote: the
+// table PrintPorts writes, or the one of a switch, which adds columns. It ends at the first line that is no
+// row, as the notes after the table.
+func ReadPorts(output string) []Port {
+	var ports []Port
+
+	heading := portsHeading.FindStringIndex(output)
+	if heading == nil {
+		return nil
+	}
+
+	for _, line := range strings.Split(output[heading[1]:], "\n")[1:] {
+		cells := tableCells.Split(line, -1)
+		// A row holds at least the name and the status.
+		if len(cells) < 2 || cells[0] == "" {
+			break
+		}
+
+		ports = append(ports, Port{Name: cells[0], Status: cells[1], Speed: "", Description: "", Connection: ""})
+	}
+
+	return ports
+}
+
 // PrintJSON writes value as one indented JSON object, in one masked write.
 func PrintJSON(req *action.Request, value any) error {
 	data, err := json.MarshalIndent(value, "", "  ")

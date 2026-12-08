@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -140,6 +141,33 @@ func TestPrintersAlignAndSkipEmptyFields(t *testing.T) {
 		"name: edge\nfirmware: 1.0\nuptime: 3 days\n"
 	if out.String() != want {
 		t.Fatalf("output:\n%q\nwant:\n%q", out.String(), want)
+	}
+}
+
+func TestReadPortsReadsBackTheTablesOfPorts(t *testing.T) {
+	t.Parallel()
+
+	port := func(name, status string) uniform.Port {
+		return uniform.Port{Name: name, Status: status, Speed: "", Description: "", Connection: ""}
+	}
+
+	for output, want := range map[string][]uniform.Port{
+		"PORT    STATUS    SPEED  DESCRIPTION\n" +
+			"1/0/1   up        1000M  Uplink\n" +
+			"1/0/10  disabled\n" +
+			"name: edge\n": {port("1/0/1", uniform.StatusUp), port("1/0/10", uniform.StatusDisabled)},
+		// A switch adds columns and notes, and a port without speed leaves its cell empty.
+		"PORT     STATUS    SPEED        CONNECTION  CRC  DESCRIPTION\n" +
+			"Gi1/0/1  up        1000 Mbit/s  copper      0    PORT  STATUS\n" +
+			"Gi1/0/2  down                   fiber       -    -\n" +
+			"Counters are cumulative since reset; - means unavailable.\n" +
+			"sw1: 1 ports could not be matched\n": {port("Gi1/0/1", uniform.StatusUp), port("Gi1/0/2", uniform.StatusDown)},
+		"sw1: no port\n": nil,
+		"":               nil,
+	} {
+		if got := uniform.ReadPorts(output); !slices.Equal(got, want) {
+			t.Errorf("ReadPorts(%q) = %+v; want %+v", output, got, want)
+		}
 	}
 }
 

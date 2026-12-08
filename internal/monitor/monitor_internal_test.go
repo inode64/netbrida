@@ -448,7 +448,7 @@ func TestMonitorPlanReadsTheParametersOfEachAudit(t *testing.T) {
 
 	for _, audits := range []string{
 		"bogus: {}", "arp-audit: {json: true}", "arp-audit: {colour: red}", "arp-audit: {recent: 5m}",
-		"loop-audit: {interval: 10}", "canary-audit: {}",
+		"loop-audit: {interval: 10}", "canary-audit: {}", "contain: {mac: '00:00:5e:00:53:66'}",
 	} {
 		cfg, err := config.Parse([]byte(monitorConfig + "  monitor:\n    audits:\n      " + audits + "\n"))
 		if err != nil {

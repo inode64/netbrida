@@ -93,3 +93,26 @@ func matchInterfaces(native []uniform.Port, observed []port) map[int]port {
 
 	return matches
 }
+
+// NativePort tells which of the port names a switch lists in its interfaces function is the SNMP interface
+// named observed, one of those in interfaces. As the port table, it takes only a match that is unique in both
+// directions: a name that fits two ports names none.
+func NativePort(native, interfaces []string, observed string) (string, bool) {
+	list := make([]uniform.Port, 0, len(native))
+	for _, name := range native {
+		list = append(list, uniform.Port{Name: name, Status: "", Speed: "", Description: "", Connection: ""})
+	}
+
+	seen := make([]port, 0, len(interfaces))
+	for index, name := range interfaces {
+		seen = append(seen, port{name: name, alias: "", status: "", index: index + 1, identified: true})
+	}
+
+	for index, matched := range matchInterfaces(list, seen) {
+		if matched.name == observed {
+			return native[index], true
+		}
+	}
+
+	return "", false
+}

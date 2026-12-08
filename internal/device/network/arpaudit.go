@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"slices"
 	"strconv"
@@ -215,16 +216,20 @@ func observations(entries []neighbour, scope *lanScope, view *switchView) []obse
 type switchView struct {
 	where map[string]edge
 	arp   map[netip.Addr][]arpSighting
+	// names are the interfaces SNMP names on the bridge ports of each switch.
+	names map[string][]string
 	// asked are the switches this run asked, and unanswered those that did not answer.
 	asked      map[string]bool
 	unanswered []string
 }
 
 // edge is a switch port without an LLDP neighbor where a MAC address was learned, with how many addresses
-// that port holds: the fewer, the nearer the device. Place is the switch name and the port name.
+// that port holds: the fewer, the nearer the device. Place is the switch name and the port name; named tells
+// that the port name is the one SNMP gives its interface, not its number.
 type edge struct {
 	place, device, port string
 	number, count       int
+	named               bool
 }
 
 // arpSighting is a MAC address the ARP table of a switch gives an address.
@@ -234,7 +239,8 @@ type arpSighting struct{ mac, device string }
 // a community only this host's table is audited.
 func (f *functions) readSwitches(ctx context.Context, req *action.Request, notes *noter) (*switchView, error) {
 	view := &switchView{
-		where: map[string]edge{}, arp: map[netip.Addr][]arpSighting{}, asked: map[string]bool{}, unanswered: nil,
+		where: map[string]edge{}, arp: map[netip.Addr][]arpSighting{}, names: map[string][]string{},
+		asked: map[string]bool{}, unanswered: nil,
 	}
 
 	// Switches are optional unless some were asked for.
@@ -315,6 +321,7 @@ func (v *switchView) add(name string, found *bridge, table map[netip.Addr]string
 	}
 
 	_, counts := learned(found.macs)
+	v.names[name] = slices.Sorted(maps.Values(found.ports))
 
 	for _, seen := range found.macs {
 		if len(peersOn(found.neighbors, seen.port, seen.mac)) > 0 {
@@ -326,6 +333,8 @@ func (v *switchView) add(name string, found *bridge, table map[netip.Addr]string
 			port := portName(found.ports, seen.port)
 			v.where[seen.mac] = edge{
 				place: name + " " + port, device: name, port: port, number: seen.port, count: counts[seen.port],
+				// readBridge names a port SNMP gives no name by its number.
+				named: port != "" && port != "port "+strconv.Itoa(seen.port) && port != strconv.Itoa(seen.port),
 			}
 		}
 	}

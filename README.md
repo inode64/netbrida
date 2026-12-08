@@ -167,6 +167,7 @@ netbrida net poison-audit --strict       # hosts that answer LLMNR, NBT-NS or mD
 netbrida net management-audit --strict   # factory SNMP communities, telnet or HTTP open, changed SSH keys
 netbrida net hardening-audit             # protections each switch's saved configuration leaves off
 netbrida net canary-audit --strict       # who connected to the ports the monitor listens on as a canary
+netbrida net contain --mac 00:00:5e:00:53:66  # the switch port a device hangs from, and how to turn it off
 netbrida net monitor-events --open       # what netbrida monitor found that still lasts
 netbrida net inventory --tag rack-1      # model, serial, firmware and latest backup
 netbrida net clock --type switch --max-drift 5s
@@ -1170,6 +1171,37 @@ is one problem of its switch. `unanswered` lists the switches that did not answe
 for `loop-audit`, also one that answered the first reading and not the second, for `management-audit` the
 devices, and for `hardening-audit` the switches whose configuration it did not read.
 
+`contain` goes from a finding to the switch port. It takes the MAC address a finding of `rogue-audit`,
+`poison-audit`, `arp-audit` or `canary-audit` gives (`--mac`), or an address a single MAC address holds
+(`--ip`), finds the access port the device hangs from and proposes turning it off. It changes nothing unless
+`--confirm` repeats the switch and the port the proposal named: then it runs `port-state` there with
+`--state disable`, which needs `write` access to that switch. `port-state` checks the change and does not
+save it, so a restart of the switch turns the port on again, as `port-state --state enable` does. Nothing
+runs `contain` on its own: the monitor does not, and an MCP client has to ask you first.
+
+It reads by SNMP the forwarding tables of every switch you may read and takes the port without an LLDP
+neighbor that holds the fewest MAC addresses, as `arp-audit` does. SNMP and the web or the console of a switch
+name the same port in different ways (`gigabitEthernet 1/0/5` and `Gi1/0/5`, `Slot0/5` and `5`), so it asks
+the `interfaces` function of that switch and takes a name only when a single port fits. It refuses, and
+tells why:
+
+- a port of `global.lan.uplinks` or `shared_ports`, and one that holds more MAC addresses than
+  `global.lan.max_port_macs` (4 by default), which may lead to a switch netbrida does not read. The other MAC
+  addresses of a port it does propose are listed, since they lose the network too;
+- this host, a device of the configuration whose address the ARP table of this host gives that MAC address,
+  and a server or a router that `dhcp_servers`, `dns_servers`, `gateways`, `ipv6_routers` or
+  `dhcpv6_servers` of `global.lan` allow;
+- an address two MAC addresses hold, which is what a host that answers for another leaves: give `--mac`;
+- a search where a switch did not answer, since the device may hang behind it; a MAC address no switch
+  learned on a port without an LLDP neighbor; and a port whose name it cannot tell for sure;
+- a `--confirm` that names another port than the one the device hangs from now, as after it moved.
+
+```sh
+netbrida net contain --mac 00:00:5e:00:53:66
+netbrida net contain --mac 00:00:5e:00:53:66 --confirm "sw1 Gi1/0/5"
+netbrida sw1 port-state --port Gi1/0/5 --state enable    # turn it on again
+```
+
 These functions have been tested against real devices, read-only unless the table says otherwise (the
 switch functions that changed a real device follow it). The rest have only been tested against simulated
 devices, including most functions that change a device:
@@ -1213,6 +1245,10 @@ recognized the language of each; the two protections those switches had on, DHCP
 of TP-Link, are read from them. The lines that turn on the others come from the command references of the
 manufacturers: no real configuration with them has been read.
 
+The canary of `netbrida monitor` has only listened on a development host, and `contain` has only run against
+simulated switches: it has turned off no port of a real one. The names SNMP gives the ports, which it matches
+with those of `interfaces`, were read on real switches of six families; no FS IES3110 answered SNMP.
+
 `clock` on the other families, `optics`, `events`, `power`, `uid`, `fleet`, `status`, `self-test`,
 `poe-cycle`, setting `boot`, the reuse of sessions and the progress notifications have
 only been tested against simulated devices. The console answers of `show system-time`, `show clock` and
@@ -1242,6 +1278,9 @@ answer without credentials (the Digest challenge) comes from a real one.
   owner-only files.
 - The canary of `netbrida monitor` opens the ports `global.monitor.canary` lists and serves nothing on them:
   it closes each connection without reading or writing a byte, and keeps a bounded count of who connected.
+- `contain` turns a switch port off only when `--confirm` names the port it found, with `write` access to
+  that switch, and never a port of `global.lan.uplinks` or `shared_ports`; neither the monitor nor an audit
+  runs it.
 - SSH host keys are verified against `known_hosts` before authentication, including SCP transfers.
   `management-audit` reads host keys and certificates without verifying them, to compare them with those it
   recorded, and logs in nowhere; the CodeQL finding on reading certificates carries a `codeql[...]` comment.

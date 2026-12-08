@@ -231,3 +231,46 @@ func TestInterfaceNamesKeepUnitsAndMediaDistinct(t *testing.T) {
 		t.Fatal("stack units were conflated")
 	}
 }
+
+// The names are those real switches of each family give by SNMP, and those their port functions take.
+func TestNativePortNamesAnSNMPInterfaceAsThePortFunctionsDo(t *testing.T) {
+	t.Parallel()
+
+	const slot, ethernet = "Slot0/11", "eth1/0/7"
+
+	for _, test := range []struct {
+		observed, want     string
+		native, interfaces []string
+	}{
+		{
+			observed: "gigabitEthernet 1/0/19", want: "Gi1/0/19", native: []string{"Gi1/0/19", "Gi1/0/20"},
+			interfaces: []string{"Vlan-interface9", "gigabitEthernet 1/0/19", "gigabitEthernet 1/0/20"},
+		},
+		{
+			observed: "port 12: Gigabit Copper", want: "12", native: []string{"11", "12"},
+			interfaces: []string{"port 11: Gigabit Copper", "port 12: Gigabit Copper"},
+		},
+		{observed: "Slot0/12", want: "12", native: []string{"11", "12"}, interfaces: []string{slot, "Slot0/12"}},
+		{
+			observed: "TGigaEthernet0/26", want: "tg0/26", native: []string{"g0/3", "tg0/26"},
+			interfaces: []string{"GigaEthernet0/3", "TGigaEthernet0/26"},
+		},
+		{observed: ethernet, want: ethernet, native: []string{ethernet}, interfaces: []string{ethernet, "cpu0"}},
+		// Two SNMP interfaces fit one port, two ports fit one SNMP interface, or none does: no port is named.
+		{
+			observed: slot, want: "", native: []string{"11", "12"},
+			interfaces: []string{slot, "port 11: Gigabit Copper"},
+		},
+		{observed: "Slot0/27", want: "", native: []string{"27(C)", "27(F)"}, interfaces: []string{"Slot0/27"}},
+		{observed: "gigabitEthernet 1/0/3", want: "", native: []string{"Gi1/0/4"}, interfaces: []string{
+			"gigabitEthernet 1/0/4", "gigabitEthernet 1/0/3",
+		}},
+		{observed: "gi5", want: "", native: []string{"gi5"}, interfaces: []string{"gi7"}},
+	} {
+		got, found := NativePort(test.native, test.interfaces, test.observed)
+		if got != test.want || found != (test.want != "") {
+			t.Errorf("NativePort(%q, %q, %q) = %q, %v; want %q", test.native, test.interfaces, test.observed, got,
+				found, test.want)
+		}
+	}
+}
