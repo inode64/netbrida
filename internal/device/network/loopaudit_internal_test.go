@@ -411,3 +411,43 @@ func TestLoopAuditCountsASwitchLostBetweenReadingsAsUnanswered(t *testing.T) {
 		t.Fatalf("unanswered %q, notes %q", report.Unanswered, report.Notes)
 	}
 }
+
+// A switch nobody configured advertises itself by LLDP on gi1; sw-b, behind gi24, is a switch of the
+// configuration, a phone on gi2 serves the computer behind it, and an access point hangs from gi3, a shared
+// port.
+func TestLoopAuditFindsABridgeOnAnAccessPort(t *testing.T) {
+	t.Parallel()
+
+	audit := newAudit(t, strings.Replace(loopConfig, "global:\n",
+		"global:\n  lan:\n    shared_ports: [{switch: sw-a, port: gi3}]\n", 1))
+	values := loopValuesA()
+	values[lldpRemChassisID+".0.24.1"], values[lldpRemEntry+".12.0.24.1"] = "0x00005e0053b0", "0x28"
+
+	for port, neighbor := range map[string][3]string{
+		"1": {"rogue-sw", "0x00005e0053c1", "0x20"},
+		"2": {"phone-7", "0x00005e0053c2", "0x24"},
+		"3": {"ap-hall", "0x00005e0053c3", "0x30"},
+	} {
+		index := ".0." + port + ".1"
+		values[lldpRemSysName+index], values[lldpRemPortID+index] = `"`+neighbor[0]+`"`, `"port 1"`
+		values[lldpRemChassisID+index], values[lldpRemEntry+".12"+index] = neighbor[1], neighbor[2]
+	}
+
+	agent := snmpfake.With(values)
+	audit.agents = map[string]*snmpfake.Agent{
+		testSwitchAddress: agent,
+		"192.0.2.25": snmpfake.With(map[string]string{
+			sysUpTime: "1000", dot1dBasePortIfIndex + ".1": "1", ifName + ".1": `"gi1"`,
+			dot1qTpFdbPort + ".1.0.0.94.0.83.1": "1", lldpLocChassisID: "0x00005e0053b0",
+		}),
+	}
+	audit.between = func() { agent.Set(sysUpTime, "2000") }
+
+	output, err := audit.loops(map[string]any{paramStrict: true})
+	if !errors.Is(err, action.ErrFindings) ||
+		!strings.Contains(output, "alert     lldp-bridge  -   00:00:5e:00:53:c1  -         -          sw-a gi1") ||
+		!strings.Contains(output, "rogue-sw port 1 advertises itself by LLDP as bridge, on a port") ||
+		!strings.Contains(output, "1 alerts, 0 warnings") {
+		t.Fatalf("loop-audit = %v\n%s", err, output)
+	}
+}

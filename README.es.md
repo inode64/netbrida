@@ -962,13 +962,23 @@ separadas por `--interval` (10s por defecto, de 1s a 5m), y avisa de:
   vecino LLDP que devuelve casi tantos broadcasts como recibe, al menos `--reflection` por segundo (10 por
   defecto), que es como se ve un bucle detrás de un puerto de acceso; una MAC en dos puertos durante el
   intervalo (`mac-flap`); una MAC de este servidor aprendida en un puerto que no es el camino hacia él
-  (`own-mac`); un cambio del spanning tree durante el intervalo; un puerto STP roto; y una raíz del spanning
-  tree que no es `global.lan.stp_root` (`stp-root`);
+  (`own-mac`); un cambio del spanning tree durante el intervalo; un puerto STP roto; una raíz del spanning
+  tree que no es `global.lan.stp_root` (`stp-root`); y un vecino LLDP que anuncia activada la capacidad de
+  bridge o de router en un puerto que no listan `global.lan.uplinks` ni `shared_ports` (`lldp-bridge`), salvo
+  los switches que lee y los teléfonos;
 - avisos: STP apagado en los puertos levantados (un puerto sin enlace se lee desactivado de todos modos,
   y a un miembro de un agregado con STP lo cubre el agregado, según `ifStackTable` o la columna LAG de
   TP-Link; un TP-Link SG3428 da el STP apagado en sus miembros), un cambio del spanning tree dentro de
   `--recent`, y un bridge de este servidor con STP apagado y dos puertos o más;
 - información: los puertos que bloquea el STP, donde estaría un bucle.
+
+Un puerto con vecino LLDP cuenta como enlace entre switches: ahí no se busca reflexión, y puede ser el
+camino hacia este servidor. Por eso un switch o un router enchufado en un puerto de acceso, o un equipo que
+habla LLDP para parecerlo, es una alerta propia, `lldp-bridge`, con el chassis ID, el nombre, el puerto y las
+capacidades que anuncia (`lldpRemSysCapEnabled`). Los switches que lee loop-audit no son hallazgo, reconocidos
+por el chassis ID (`lldpLocChassisId`) o la dirección de bridge que da cada uno, ni tampoco un vecino que
+anuncia además la capacidad de teléfono, como hace un teléfono IP para el ordenador enchufado a él. Otro
+switch o un punto de acceso puestos a propósito van en `shared_ports`.
 
 El camino hacia este servidor es un puerto con vecino LLDP, un puerto de `global.lan.uplinks` o, si no, el
 puerto donde la primera pasada encontró su MAC, que guarda el estado. Una primera pasada que la encuentra

@@ -929,13 +929,23 @@ twice, `--interval` apart (10s by default, 1s to 5m), and reports:
   neighbor that sends back nearly as many broadcasts as it receives, at least `--reflection` a second (10
   by default), which is what a loop behind an access port looks like; a MAC address on two ports in the
   interval (`mac-flap`); a MAC address of this host learned on a port that is not the way toward it
-  (`own-mac`); a change of the spanning tree during the interval; a broken STP port; and a root of the
-  spanning tree other than `global.lan.stp_root` (`stp-root`);
+  (`own-mac`); a change of the spanning tree during the interval; a broken STP port; a root of the
+  spanning tree other than `global.lan.stp_root` (`stp-root`); and an LLDP neighbor that advertises the
+  bridge or router capability turned on, on a port that `global.lan.uplinks` and `shared_ports` do not list
+  (`lldp-bridge`), but the switches it reads and the phones;
 - warnings: STP off on the ports that are up (a port whose link is down reads disabled anyway, and a
   member of a link aggregation on which STP runs is covered by it, as `ifStackTable` or the LAG column of
   TP-Link tells; a TP-Link SG3428 reads STP off on its members), a change of the spanning tree within
   `--recent`, and a bridge of this host with STP off and two ports or more;
 - info: the ports STP blocks, where a loop would be.
+
+A port with an LLDP neighbor counts as a link between switches: no reflection is looked for there, and it
+may be the way toward this host. So a switch or a router plugged into an access port, or a device that
+speaks LLDP to look like one, is an alert of its own, `lldp-bridge`, with the chassis ID, name, port and
+capabilities it advertises (`lldpRemSysCapEnabled`). The switches loop-audit reads are no finding, known by
+the chassis ID (`lldpLocChassisId`) or bridge address each gives, and neither is a neighbor that advertises
+the telephone capability too, as an IP phone does for the computer plugged into it. Another switch or an
+access point on purpose goes in `shared_ports`.
 
 The way toward this host is a port with an LLDP neighbor, a port of `global.lan.uplinks`, or else the port
 where the first run found its MAC address, which the state keeps. A first run that finds it on several

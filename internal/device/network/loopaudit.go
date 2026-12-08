@@ -75,6 +75,8 @@ const (
 	kindSTPOff      = "stp-off"
 	kindSTPBlocking = "stp-blocking"
 	kindHostBridge  = "host-bridge"
+	// kindLLDPBridge is an LLDP neighbor that advertises itself as a bridge or a router on an access port.
+	kindLLDPBridge = "lldp-bridge"
 )
 
 var errNoAnswer = errors.New("no answer")
@@ -105,8 +107,10 @@ func (f *functions) loopAuditSpec() *action.Spec {
 		"host learned on another port than the way toward it (own-mac: global.lan.uplinks, an LLDP neighbor, "+
 		"or the first port seen), a topology change during the interval, a broken STP port and a spanning tree "+
 		"root other than global.lan.stp_root (stp-root: a switch of the configuration or a MAC address; the "+
-		"root each switch reports is noted); as warnings STP off on ports that are up, a topology change within "+
-		"recent, and a bridge of this host with STP off and two ports or more.",
+		"root each switch reports is noted), and an LLDP neighbor that advertises itself as a bridge or a "+
+		"router on a port global.lan.uplinks and shared_ports do not list, but the switches read and phones "+
+		"(lldp-bridge); as warnings STP off on ports that are up, a topology change within recent, and a "+
+		"bridge of this host with STP off and two ports or more.",
 		f.loopAudit,
 		slices.Concat(selection("switch", false), []action.Param{
 			param(paramInterval, action.String, false, "Time between the two readings (default 10s, 1s to 5m)."),
@@ -233,6 +237,7 @@ func (f *functions) loopAudit(ctx context.Context, req *action.Request) error {
 	}
 
 	all = append(all, rootFindings(read, &req.Config.Global.LAN, notes, now)...)
+	all = append(all, bridgeFindings(read, &req.Config.Global.LAN, now)...)
 
 	err = updateState(req.State(), func(state *lanState) {
 		all = append(all, ownPortFindings(state, read, scope, req.Config.Global.LAN.Uplinks, now)...)
@@ -349,8 +354,9 @@ func (f *functions) firstReading(ctx context.Context, client snmpclient.Agent, n
 func (f *functions) sample(ctx context.Context, client snmpclient.Agent, interfaces map[int]int) loopSample {
 	result := loopSample{at: f.now(), values: map[string]snmpclient.Variable{}}
 	counters := loopCounters()
-	oids := make([]string, 0, 5+len(interfaces)*len(counters)) //nolint:mnd // The five below.
-	oids = append(oids, sysUpTime, stpTopChanges, stpSinceChange, stpDesignatedRoot, baseBridgeAddress)
+	oids := make([]string, 0, 6+len(interfaces)*len(counters)) //nolint:mnd // The six below.
+	oids = append(oids, sysUpTime, stpTopChanges, stpSinceChange, stpDesignatedRoot, baseBridgeAddress,
+		lldpLocChassisID)
 
 	for _, ifIndex := range slices.Sorted(maps.Values(interfaces)) {
 		for _, root := range counters {
@@ -486,6 +492,61 @@ func rateFindings(port *loopPort, settings *loopSettings, now time.Time) []findi
 	}
 
 	return found
+}
+
+// bridgeFindings reports, as lldp-bridge, an LLDP neighbor that advertises itself as a bridge or a router on a
+// port global.lan.uplinks and shared_ports do not list: a switch or a router plugged into an access port,
+// which can loop the LAN or take its traffic, or a device that speaks LLDP so the port looks like an uplink.
+// The switches loop-audit read are no finding, by the chassis ID or bridge address each gives, and neither is
+// a phone, whose built-in switch serves the computer behind it.
+func bridgeFindings(read []loopSwitch, lan *config.LAN, now time.Time) []finding {
+	known := knownChassis(read)
+	allowed := slices.Concat(lan.Uplinks, lan.SharedPorts)
+	found := []finding{}
+
+	for index := range read {
+		item := &read[index]
+
+		for _, peer := range item.found.neighbors {
+			name := portName(item.found.ports, peer.local)
+			if !forwards(&peer) || known[peer.chassis] || listedPort(allowed, item.name, name, peer.local) {
+				continue
+			}
+
+			found = append(found, finding{
+				At: now, Severity: severityAlert, Kind: kindLLDPBridge, IP: "", MAC: peer.chassis, Previous: "",
+				Interface: "", Where: item.name + " " + name,
+				Detail: fmt.Sprintf("%s %s advertises itself by LLDP as %s, on a port global.lan.uplinks and "+
+					"shared_ports do not list", peer.system, peer.port, listed(peer.capabilities)),
+			})
+		}
+	}
+
+	return found
+}
+
+// knownChassis are the chassis IDs and bridge addresses the switches read give of themselves.
+func knownChassis(read []loopSwitch) map[string]bool {
+	known := map[string]bool{}
+
+	for index := range read {
+		for _, sample := range []loopSample{read[index].first, read[index].second} {
+			for _, oid := range []string{lldpLocChassisID, baseBridgeAddress} {
+				if mac, isMAC := macValue(sample.values[oid]); isMAC {
+					known[mac] = true
+				}
+			}
+		}
+	}
+
+	return known
+}
+
+// forwards tells a neighbor that turned on bridging or routing, but a phone.
+func forwards(peer *neighbor) bool {
+	return (slices.Contains(peer.capabilities, capabilityBridge) ||
+		slices.Contains(peer.capabilities, capabilityRouter)) &&
+		!slices.Contains(peer.capabilities, capabilityTelephone)
 }
 
 // flaps finds the MAC addresses the two readings of the forwarding table put on different ports.

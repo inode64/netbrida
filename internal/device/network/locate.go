@@ -26,6 +26,7 @@ const (
 	dot1dTpFdbPort       = ".1.3.6.1.2.1.17.4.3.1.2"
 	dot1qTpFdbPort       = ".1.3.6.1.2.1.17.7.1.2.2.1.2"
 	lldpLocPortID        = ".1.0.8802.1.1.2.1.3.7.1.3"
+	lldpLocChassisID     = ".1.0.8802.1.1.2.1.3.2.0"
 	lldpRemEntry         = ".1.0.8802.1.1.2.1.4.1.1"
 	lldpRemChassisID     = lldpRemEntry + "." + lldpChassisColumn
 	lldpRemPortID        = lldpRemEntry + "." + lldpPortIDColumn
@@ -39,7 +40,27 @@ const (
 	lldpPortIDColumn   = "7"
 	lldpPortDescColumn = "8"
 	lldpSysNameColumn  = "9"
+	// lldpCapEnabledColumn is lldpRemSysCapEnabled, the capabilities the neighbor has turned on.
+	lldpCapEnabledColumn = "12"
 )
+
+// Capabilities of LldpSystemCapabilitiesMap, the bits of lldpRemSysCapEnabled.
+const (
+	capabilityBridge    = "bridge"
+	capabilityRouter    = "router"
+	capabilityTelephone = "telephone"
+	bitsPerOctet        = 8
+	firstBit            = 0x80
+)
+
+// lldpCapabilities names the bits of LldpSystemCapabilitiesMap in order, the first the most significant bit of
+// the first octet.
+func lldpCapabilities() []string {
+	return []string{
+		"other", "repeater", capabilityBridge, "wlan-access-point", capabilityRouter, capabilityTelephone, "docsis",
+		"station-only",
+	}
+}
 
 const (
 	macOctets    = 6
@@ -90,7 +111,9 @@ type sighting struct {
 type neighbor struct {
 	// chassis is the chassis ID when it is a MAC address, as on most devices.
 	system, port, chassis string
-	local                 int
+	// capabilities are those the neighbor turned on, such as bridge or router.
+	capabilities []string
+	local        int
 }
 
 // bridge is what locate read from one switch.
@@ -442,11 +465,29 @@ func neighbors(ctx context.Context, client snmpclient.Agent) []neighbor {
 		found = append(found, neighbor{
 			system:  cmp.Or(system.Text(), "?"),
 			port:    cmp.Or(row[lldpPortDescColumn].Text(), row[lldpPortIDColumn].Text(), "?"),
-			chassis: chassis, local: local,
+			chassis: chassis, local: local, capabilities: capabilitiesOf(row[lldpCapEnabledColumn]),
 		})
 	}
 
 	return found
+}
+
+// capabilitiesOf names the bits a value of LldpSystemCapabilitiesMap sets.
+func capabilitiesOf(variable snmpclient.Variable) []string {
+	data, isOctets := octetsOf(variable)
+	if !isOctets {
+		return nil
+	}
+
+	var names []string
+
+	for bit, name := range lldpCapabilities() {
+		if octet := bit / bitsPerOctet; octet < len(data) && data[octet]&(firstBit>>(bit%bitsPerOctet)) != 0 {
+			names = append(names, name)
+		}
+	}
+
+	return names
 }
 
 // row is a line of the MAC table.
