@@ -33,6 +33,9 @@ const (
 	renameLimit   = 4 * time.Minute
 	staticOrigin  = "Static"
 	briefLength   = 200
+	authorization = "Authorization"
+	// odataID is the field of a Redfish reference that holds the path of what it points to.
+	odataID = "@odata.id"
 )
 
 var (
@@ -117,7 +120,7 @@ func newRedfishAs(req *action.Request, user, password string) (*redfish, error) 
 }
 
 func (r *redfish) fetch(ctx context.Context, path string) (*web.Response, error) {
-	response, err := r.web.Get(ctx, path, web.Header("Authorization", r.authorization), web.Timeout(redfishTime))
+	response, err := r.web.Get(ctx, path, web.Header(authorization, r.authorization), web.Timeout(redfishTime))
 	if err != nil {
 		return nil, err
 	}
@@ -133,6 +136,20 @@ func (r *redfish) fetch(ctx context.Context, path string) (*web.Response, error)
 	return response, nil
 }
 
+// changing are the options of a request that changes something: the credentials, the time it may take and,
+// when etag is set, If-Match, so the BMC refuses a change of what is no longer as it was read.
+func (r *redfish) changing(etag string) []web.Option {
+	options := []web.Option{web.Header(authorization, r.authorization), web.Timeout(patchTime)}
+	if etag != "" {
+		options = append(options, web.Header("If-Match", etag))
+	}
+
+	return options
+}
+
+// etagOf is the version of what an answer shows, which a change of it sends back.
+func etagOf(response *web.Response) string { return response.Header.Get("ETag") }
+
 // send PATCHes or POSTs body as JSON, with If-Match when etag is set, and fails unless the BMC accepts it.
 func (r *redfish) send(ctx context.Context, method, path string, body any, etag string) error {
 	data, err := json.Marshal(body)
@@ -140,12 +157,7 @@ func (r *redfish) send(ctx context.Context, method, path string, body any, etag 
 		return fmt.Errorf("encode request: %w", err)
 	}
 
-	options := []web.Option{web.Header("Authorization", r.authorization), web.Timeout(patchTime)}
-	if etag != "" {
-		options = append(options, web.Header("If-Match", etag))
-	}
-
-	response, err := r.web.Do(ctx, method, path, "application/json", data, options...)
+	response, err := r.web.Do(ctx, method, path, "application/json", data, r.changing(etag)...)
 	if err != nil {
 		return err
 	}
@@ -357,14 +369,9 @@ func (r *redfish) rename(ctx context.Context, req *action.Request, newName strin
 
 	req.Printf("%s: before: %s", req.Name, current)
 
-	options := []web.Option{web.Header("Authorization", r.authorization), web.Timeout(patchTime)}
+	etag := etagOf(response)
 
-	etag := response.Header.Get("ETag")
-	if etag != "" {
-		options = append(options, web.Header("If-Match", etag))
-	}
-
-	response, err = r.web.Do(ctx, http.MethodPatch, interfacePath, "application/json", body, options...)
+	response, err = r.web.Do(ctx, http.MethodPatch, interfacePath, "application/json", body, r.changing(etag)...)
 	if err != nil {
 		return err
 	}

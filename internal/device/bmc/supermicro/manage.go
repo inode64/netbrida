@@ -277,7 +277,7 @@ func (s *session) Change(ctx context.Context, user, _, next string) error {
 
 		if account.UserName == user {
 			return s.client.send(ctx, http.MethodPatch, path, map[string]string{"Password": next},
-				response.Header.Get("ETag"))
+				etagOf(response))
 		}
 	}
 
@@ -452,7 +452,7 @@ func (r *redfish) snmpState(ctx context.Context) (*snmpSettings, error) {
 
 	if raw, found := services["SNMP"]; found {
 		settings.protocol = new(protocol)
-		settings.protocolETag = response.Header.Get("ETag")
+		settings.protocolETag = etagOf(response)
 
 		err = decode(raw, settings.protocol)
 		if err != nil {
@@ -470,7 +470,7 @@ func (r *redfish) snmpState(ctx context.Context) (*snmpSettings, error) {
 	if settings.oemPath != "" {
 		response, err = r.fetch(ctx, settings.oemPath)
 		if err == nil {
-			settings.oemETag = response.Header.Get("ETag")
+			settings.oemETag = etagOf(response)
 			err = decode(response.Body, &oem)
 		}
 
@@ -507,11 +507,11 @@ func (r *redfish) oemSNMP(ctx context.Context) (string, error) {
 	var link map[string]string
 
 	raw, found := manager.Oem.Supermicro["SNMP"]
-	if !found || decode(raw, &link) != nil || !strings.HasPrefix(link["@odata.id"], redfishPrefix) {
+	if !found || decode(raw, &link) != nil || !strings.HasPrefix(link[odataID], redfishPrefix) {
 		return "", nil //nolint:nilerr // A resource the firmware lacks, not a failure.
 	}
 
-	return link["@odata.id"], nil
+	return link[odataID], nil
 }
 
 // setSNMP patches NetworkProtocol, keeping the port, and falls back to the Supermicro resource when the
@@ -556,7 +556,7 @@ func (r *redfish) members(ctx context.Context, path string) ([]string, error) {
 	for _, member := range collection.Members {
 		var target string
 
-		err = decode(member["@odata.id"], &target)
+		err = decode(member[odataID], &target)
 		if err != nil || !strings.HasPrefix(target, redfishPrefix) {
 			return nil, fmt.Errorf("%w: a member of %s has no Redfish path", errUnexpected, path)
 		}

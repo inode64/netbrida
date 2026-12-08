@@ -215,7 +215,7 @@ func link(raw json.RawMessage) string {
 
 	var target string
 
-	if decode(raw, &reference) != nil || decode(reference["@odata.id"], &target) != nil ||
+	if decode(raw, &reference) != nil || decode(reference[odataID], &target) != nil ||
 		!strings.HasPrefix(target, redfishPrefix) {
 		return ""
 	}
@@ -614,7 +614,7 @@ func (r *redfish) indicator(ctx context.Context) (*indicator, error) {
 			return nil, err
 		}
 
-		light := &indicator{path: path, field: "", etag: response.Header.Get("ETag"), value: fields.IndicatorLED}
+		light := &indicator{path: path, field: "", etag: etagOf(response), value: fields.IndicatorLED}
 
 		switch {
 		case fields.IndicatorLED != "":

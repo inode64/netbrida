@@ -144,7 +144,7 @@ func (r *redfish) readIntrusion(ctx context.Context) (physicalSecurity, string, 
 		return physicalSecurity{}, "", err
 	}
 
-	return fields.PhysicalSecurity, response.Header.Get("ETag"), nil
+	return fields.PhysicalSecurity, etagOf(response), nil
 }
 
 // describeIntrusion is the state of the sensor with its number and how it is re-armed.

@@ -374,7 +374,7 @@ func (r *redfish) bootState(ctx context.Context) (*bootState, error) {
 		return nil, fmt.Errorf("%w: no %s in %s", errUnsupported, bootField, systemPath)
 	}
 
-	current := &bootState{target: "", enabled: "", mode: "", etag: response.Header.Get("ETag"), allowed: nil}
+	current := &bootState{target: "", enabled: "", mode: "", etag: etagOf(response), allowed: nil}
 	text := func(name string) string {
 		var value string
 
