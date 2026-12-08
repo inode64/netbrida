@@ -41,12 +41,13 @@ global:
   #   every: 5m
   #   # The LAN audits to run, with the parameters of each. When unset, every one, but rogue-audit only
   #   # when one of lan.dhcp_servers, dns_servers, ipv6_routers, dhcpv6_servers, gateways or prefixes is
-  #   # set, even empty.
+  #   # set, even empty, and management-audit only when listed.
   #   audits:
   #     arp-watch: {starvation: 100}
   #     arp-audit: {}
   #     loop-audit: {interval: 10s}
   #     poison-audit: {}
+  #     management-audit: {checks: [snmp, https, services]}
   #   # Lowest severity notified, alert or warning; the history keeps both.
   #   severity: alert
   #   # Notify again while a problem lasts; 0 never.
@@ -70,6 +71,9 @@ global:
   management:
     - 192.0.2.254
     - 192.0.2.253
+  # Management services every device must keep closed, telnet and http: management-audit reports one
+  # that takes connections, but on the devices whose open_services lists it.
+  closed_services: [telnet, http]
   # What the LAN audits take as normal: MAC addresses that may hold some IPv4 or IPv6 addresses (or
   # prefixes).
   lan:
@@ -188,6 +192,8 @@ devices:
     password_file: /etc/netbrida/secrets/ups.pass
     description: Rack UPS network card
     tags: [rack-1, power]
+    # Its web is HTTP only: management-audit does not report it open.
+    open_services: [http]
 
   server-bmc:
     address: 192.0.2.50

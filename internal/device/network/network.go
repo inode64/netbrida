@@ -18,6 +18,8 @@ import (
 	"github.com/inode64/netbrida/internal/sleep"
 	"github.com/inode64/netbrida/internal/transport/dhcpprobe"
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
+	"github.com/inode64/netbrida/internal/transport/sshclient"
+	"github.com/inode64/netbrida/internal/transport/web"
 )
 
 type functions struct {
@@ -40,6 +42,11 @@ type functions struct {
 	dns  func(ctx context.Context, targets []netip.Addr) (map[netip.Addr]int, error)
 	// poison asks from each source by LLMNR, NBT-NS and mDNS for names no host holds, and returns who answered.
 	poison func(ctx context.Context, sources []nameSource, wait time.Duration) (*nameProbe, error)
+	// hostKey reads the SSH host key of a device, certificate the certificate of its HTTPS, and redirects tells
+	// whether its web on a port only sends the browser to HTTPS.
+	hostKey     func(ctx context.Context, host string, options *sshclient.Options) (sshclient.HostKey, error)
+	certificate func(ctx context.Context, host, port string) (web.Certificate, error)
+	redirects   func(ctx context.Context, host, port string) bool
 	// arp is the ARP table of this host, as /proc/net/arp writes it, and sys the root of sysfs.
 	arp string
 	sys string
@@ -55,6 +62,7 @@ func Specs() []*action.Spec {
 		knock: (&knocker{send: sendByte, run: runIP, wait: sleep.For, now: time.Now}).knock,
 		dhcp:  dhcpprobe.Discover, dns: (&dnsSweeper{wait: sleep.For, settle: dnsSettle, port: dnsPort}).ask,
 		poison: realAsker(sleep.For).ask, ipv6: dhcpprobe.Solicit,
+		hostKey: sshclient.ReadHostKey, certificate: web.ReadCertificate, redirects: redirectsToHTTPS,
 	}).specs()
 }
 
@@ -73,6 +81,7 @@ func (f *functions) specs() []*action.Spec {
 		f.arpWatchSpec(),
 		f.poisonAuditSpec(),
 		f.rogueAuditSpec(),
+		f.managementAuditSpec(),
 		f.inventorySpec(),
 		f.sadpSpec(),
 		f.sweepSpec(),

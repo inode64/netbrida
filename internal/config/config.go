@@ -132,8 +132,11 @@ type Global struct {
 	LAN   LAN    `yaml:"lan"`
 	// Management lists the addresses allowed to manage devices, this host first.
 	Management []string `yaml:"management"`
-	DNS        DNS      `yaml:"dns"`
-	Monitor    Monitor  `yaml:"monitor"`
+	// ClosedServices are the management services, telnet and http, every device must keep closed:
+	// management-audit reports one that takes connections.
+	ClosedServices []string `yaml:"closed_services"`
+	DNS            DNS      `yaml:"dns"`
+	Monitor        Monitor  `yaml:"monitor"`
 }
 
 // LAN holds what the LAN audits take as normal on the networks of this host.
@@ -300,10 +303,13 @@ type Device struct {
 	Family      string `yaml:"family"`
 	Description string `yaml:"description"`
 	// Tags group devices, such as by rack, site or role, for the functions that act on several.
-	Tags   []string `yaml:"tags"`
-	Telnet Telnet   `yaml:"telnet"`
-	TLS    TLS      `yaml:"tls"`
-	SSH    SSH      `yaml:"ssh"`
+	Tags []string `yaml:"tags"`
+	// OpenServices are the services of global.closed_services the device may keep open, as one whose only
+	// web is HTTP.
+	OpenServices []string `yaml:"open_services"`
+	Telnet       Telnet   `yaml:"telnet"`
+	TLS          TLS      `yaml:"tls"`
+	SSH          SSH      `yaml:"ssh"`
 }
 
 // OwnPassword reports whether the device sets a password of its own rather than taking the global one. Printers
@@ -604,6 +610,13 @@ func validateClient(name string, client *Client) error {
 	return nil
 }
 
+// ClosedOn are the services of global.closed_services the device must keep closed.
+func (g *Global) ClosedOn(device *Device) []string {
+	return slices.DeleteFunc(slices.Clone(g.ClosedServices), func(service string) bool {
+		return slices.Contains(device.OpenServices, service)
+	})
+}
+
 func (g *Global) validate() error {
 	err := g.Credentials.validate()
 	if err != nil {
@@ -639,6 +652,26 @@ func (g *Global) validate() error {
 		}
 	}
 
+	return validateServices("closed_services", g.ClosedServices)
+}
+
+// Management services global.closed_services and open_services name.
+const (
+	ServiceTelnet = "telnet"
+	ServiceHTTP   = "http"
+)
+
+// Services are the management services a device may be told to keep closed.
+func Services() []string { return []string{ServiceTelnet, ServiceHTTP} }
+
+func validateServices(field string, services []string) error {
+	for _, service := range services {
+		if !slices.Contains(Services(), service) {
+			return fmt.Errorf("%w: %s: %q is not one of %s", ErrInvalid, field, service,
+				strings.Join(Services(), ", "))
+		}
+	}
+
 	return nil
 }
 
@@ -650,10 +683,16 @@ func (c *Credentials) validate() error {
 	return nil
 }
 
-// validateTrust checks how the device's SSH host keys and HTTPS certificates are trusted.
+// validateTrust checks how the device's SSH host keys and HTTPS certificates are trusted, and which services
+// it may keep open.
 func validateTrust(device *Device) error {
 	if device.SSH.KnownHosts != "" && !filepath.IsAbs(device.SSH.KnownHosts) {
 		return fmt.Errorf("%w: ssh known_hosts %q is not an absolute path", ErrInvalid, device.SSH.KnownHosts)
+	}
+
+	err := validateServices("open_services", device.OpenServices)
+	if err != nil {
+		return err
 	}
 
 	if device.TLS.CAFile != "" && !filepath.IsAbs(device.TLS.CAFile) {

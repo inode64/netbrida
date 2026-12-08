@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +21,8 @@ import (
 	"github.com/inode64/netbrida/internal/transport/dhcpprobe"
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
 	"github.com/inode64/netbrida/internal/transport/snmpclient/snmpfake"
+	"github.com/inode64/netbrida/internal/transport/sshclient"
+	"github.com/inode64/netbrida/internal/transport/web"
 )
 
 // This host is 192.0.2.1 on eth0 in the audits, and the printer of locateAgents 192.0.2.50.
@@ -38,10 +42,12 @@ const (
 // audit runs one LAN audit as the command line does, at a time the test sets; the interval of loop-audit
 // moves the clock on and runs between, and arp-watch plays the frames of each interface.
 type audit struct {
-	clock   time.Time
-	t       *testing.T
-	agents  map[string]*snmpfake.Agent
-	cfg     *config.Config
+	clock  time.Time
+	t      *testing.T
+	agents map[string]*snmpfake.Agent
+	cfg    *config.Config
+	// managed is what the devices show management-audit.
+	managed managedFakes
 	between func()
 	played  map[string][]played
 	// lost is how many ARP frames the kernel dropped on each interface, which its capture tells once, and
@@ -70,6 +76,17 @@ type audit struct {
 	// probe is what poison-audit hears when it asks names, and sources the addresses it asked from.
 	probe   *nameProbe
 	sources []nameSource
+}
+
+// managedFakes are what the devices show management-audit, by address: the factory communities their agent
+// answers, the ports that take connections (host:port), their SSH host key, their HTTPS certificate and
+// whether their web only redirects to HTTPS.
+type managedFakes struct {
+	factory   map[string][]string
+	ports     map[string]bool
+	keys      map[string]sshclient.HostKey
+	certs     map[string]web.Certificate
+	redirects map[string]bool
 }
 
 // played is a frame an interface takes at a time.
@@ -110,6 +127,9 @@ func (p *playedFrames) dropped() (int, error) {
 
 var errNoCapture = errors.New("operation not permitted")
 
+// errNoService is a port that takes no connection.
+var errNoService = errors.New("connection refused")
+
 func newAudit(t *testing.T, configText string) *audit {
 	t.Helper()
 
@@ -127,6 +147,10 @@ func newAudit(t *testing.T, configText string) *audit {
 		extra: nil, knocked: nil, answers: nil, knockErr: nil, offers: map[string][]dhcpprobe.Offer{},
 		dnsAnswers: map[netip.Addr]int{}, dhcpErr: nil, asked: nil, probe: &nameProbe{answers: nil, notes: nil},
 		sources: nil, heard6: map[string]*dhcpprobe.Heard{}, ipv6Errs: map[string]error{},
+		managed: managedFakes{
+			factory: map[string][]string{}, ports: map[string]bool{}, keys: map[string]sshclient.HostKey{},
+			certs: map[string]web.Certificate{}, redirects: map[string]bool{},
+		},
 	}
 }
 
@@ -150,8 +174,9 @@ func (a *audit) table(lines ...string) {
 
 func (a *audit) functions() *functions {
 	return &functions{
-		connect: answering(a.agents), probe: func(context.Context, string, string) bool { return false },
-		arp: a.arp, vendorFiles: nil, own: func() ([]ownInterface, error) {
+		connect: a.agent, probe: a.managed.probe, hostKey: a.managed.hostKey, certificate: a.managed.certificate,
+		redirects: func(_ context.Context, host, _ string) bool { return a.managed.redirects[host] },
+		arp:       a.arp, vendorFiles: nil, own: func() ([]ownInterface, error) {
 			return append([]ownInterface{{
 				name: testInterface, mac: testOwnMAC, addrs: addrList(testOwnAddress, testOwnAddress6, testOwnLink),
 				nets: []netip.Prefix{netip.MustParsePrefix(testNetwork)},
@@ -202,6 +227,40 @@ func (a *audit) functions() *functions {
 			return nil
 		},
 	}
+}
+
+// agent answers the configured community as the agents of the audit do, and the factory communities of
+// managedFakes.
+//
+//nolint:ireturn // A Connect returns the Agent interface.
+func (a *audit) agent(host string, options *snmpclient.Options) snmpclient.Agent {
+	if slices.Contains(a.managed.factory[host], options.Community) {
+		return snmpfake.With(map[string]string{})
+	}
+
+	return answering(a.agents)(host, options)
+}
+
+func (m *managedFakes) probe(_ context.Context, host, port string) bool {
+	return m.ports[net.JoinHostPort(host, port)]
+}
+
+func (m *managedFakes) hostKey(_ context.Context, host string, _ *sshclient.Options) (sshclient.HostKey, error) {
+	key, found := m.keys[host]
+	if !found {
+		return key, errNoService
+	}
+
+	return key, nil
+}
+
+func (m *managedFakes) certificate(_ context.Context, host, _ string) (web.Certificate, error) {
+	certificate, found := m.certs[host]
+	if !found {
+		return certificate, errNoService
+	}
+
+	return certificate, nil
 }
 
 func (a *audit) run(args map[string]any) (string, error) {

@@ -40,7 +40,8 @@ const (
 // where.
 type Monitor struct {
 	// Audits are the LAN audits to run, by function, with the parameters of each; empty runs all of them with
-	// their defaults. Values keep their YAML type, as an MCP client gives them.
+	// their defaults, but management-audit, and rogue-audit only with a list of servers. Values keep their YAML
+	// type, as an MCP client gives them.
 	Audits map[string]map[string]any `yaml:"audits"`
 	Slack  Slack                     `yaml:"slack"`
 	// Severity is the lowest severity notified, alert or warning; the history keeps both.

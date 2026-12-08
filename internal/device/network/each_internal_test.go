@@ -56,11 +56,12 @@ func runEachFunction(t *testing.T, function string, limit config.Level, args map
 	t.Helper()
 
 	tested := &functions{
-		knock:       nil,
-		dhcp:        nil,
-		dns:         nil,
-		poison:      nil,
-		ipv6:        nil,
+		knock:   nil,
+		dhcp:    nil,
+		dns:     nil,
+		poison:  nil,
+		ipv6:    nil,
+		hostKey: nil, certificate: nil, redirects: nil,
 		connect:     nil,
 		probe:       nil,
 		arp:         "",

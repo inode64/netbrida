@@ -9,14 +9,15 @@ import (
 )
 
 // The LAN audits the monitor runs, in the order it runs them: arp-audit right after arp-watch reports what
-// the capture stored, and rogue-audit last, so the addresses it asks for DNS do not crowd the ARP table
-// arp-audit reads.
+// the capture stored, and rogue-audit after the others, so the addresses it asks for DNS do not crowd the ARP
+// table arp-audit reads. management-audit asks the devices, not the LAN.
 const (
-	auditARPWatch    = "arp-watch"
-	auditARPAudit    = "arp-audit"
-	auditLoopAudit   = "loop-audit"
-	auditPoisonAudit = "poison-audit"
-	auditRogueAudit  = "rogue-audit"
+	auditARPWatch        = "arp-watch"
+	auditARPAudit        = "arp-audit"
+	auditLoopAudit       = "loop-audit"
+	auditPoisonAudit     = "poison-audit"
+	auditRogueAudit      = "rogue-audit"
+	auditManagementAudit = "management-audit"
 )
 
 // cleanRuns is how many runs in a row must not see a problem before it is resolved: what a sample of a few
@@ -27,17 +28,27 @@ const cleanRuns = 3
 const noLongerRuns = "the audit no longer runs"
 
 func audits() []string {
-	return []string{auditARPWatch, auditARPAudit, auditLoopAudit, auditPoisonAudit, auditRogueAudit}
+	return []string{
+		auditARPWatch, auditARPAudit, auditLoopAudit, auditPoisonAudit, auditRogueAudit, auditManagementAudit,
+	}
 }
 
 // byDefault tells whether the monitor runs an audit when the configuration lists none. rogue-audit sends a
 // DHCP discover and asks every address for DNS on each run, which is only worth it when the configuration sets
-// a list of the servers it checks, even an empty one.
+// a list of the servers it checks, even an empty one. management-audit connects to every device, which some
+// count as failed logins or SNMP requests, so it runs only when listed.
 func byDefault(cfg *config.Config, name string) bool {
 	lan := &cfg.Global.LAN
 
-	return name != auditRogueAudit || lan.DHCPServers != nil || lan.DNSServers != nil || lan.IPv6Routers != nil ||
-		lan.DHCPv6Servers != nil || lan.Gateways != nil || lan.Prefixes != nil
+	switch name {
+	case auditManagementAudit:
+		return false
+	case auditRogueAudit:
+		return lan.DHCPServers != nil || lan.DNSServers != nil || lan.IPv6Routers != nil ||
+			lan.DHCPv6Servers != nil || lan.Gateways != nil || lan.Prefixes != nil
+	default:
+		return true
+	}
 }
 
 // tracked tells whether the monitor follows the findings of an audit. arp-watch keeps its findings in the

@@ -76,7 +76,8 @@ clients:
   `access` and the MCP call `log`, the `server` address devices use to reach this host (default: the source address of the
   route to each device), the `backups` directory, the `state` directory of the LAN audits (default
   `/var/lib/netbrida/state`), the SNMP `community` (or `community_file`), the `management` addresses
-  allowed after hardening, and under `lan` what the LAN audits take as normal: `expected` lists the
+  allowed after hardening, the `closed_services`, `telnet` and `http`, that `management-audit` reports open on
+  any device, and under `lan` what the LAN audits take as normal: `expected` lists the
   `macs` that may hold some `ips` (IPv4 or IPv6 addresses or prefixes), and `uplinks` the `switch` and `port` toward
   this host, `shared_ports` those where several hosts hang on purpose and `max_port_macs` how many MAC
   addresses any other access port may hold, `stp_root` the root of the spanning tree and
@@ -91,10 +92,10 @@ clients:
   `qnap`; a `printer` without it is `printer-mib`, and `sharp` reads a Sharp through its web),
   `description`, `tags` (words in lowercase, such as a rack, site or role, that `--tag` selects on the
   functions acting on several devices), its own `user` and `password`/`password_file`, its own
-  `mcp.access`, `ssh.known_hosts`, `tls.ca_file` or `tls.skip_verify`, and `telnet.eol` or `ssh` algorithm
-  overrides for consoles that need them. Printers and NAS are read by SNMP with the community; a Sharp
-  printer or a QNAP NAS whose entry has a `password` or `password_file` of its own is read through its web
-  instead. The global password, meant for
+  `mcp.access`, `ssh.known_hosts`, `tls.ca_file` or `tls.skip_verify`, `telnet.eol` or `ssh` algorithm
+  overrides for consoles that need them, and the `open_services` of `closed_services` it may keep open.
+  Printers and NAS are read by SNMP with the community; a Sharp printer or a QNAP NAS whose entry has a
+  `password` or `password_file` of its own is read through its web instead. The global password, meant for
   the other types, is never tried on their web.
 - **`clients`** names the MCP clients that `mcp --client NAME` serves, such as the SSH key of one
   person: its `access`, when set, is the level of the client on every device and on the network
@@ -163,6 +164,7 @@ netbrida net loop-audit --ports          # broadcast storms, loops and spanning 
 netbrida net arp-watch --duration 4m     # listen to ARP and NDP: spoofing, conflicts, redirects
 netbrida net rogue-audit --strict        # DHCP, DNS and DHCPv6 servers and IPv6 routers not allowed
 netbrida net poison-audit --strict       # hosts that answer LLMNR, NBT-NS or mDNS for any name or wpad
+netbrida net management-audit --strict   # factory SNMP communities, telnet or HTTP open, changed SSH keys
 netbrida net monitor-events --open       # what netbrida monitor found that still lasts
 netbrida net inventory --tag rack-1      # model, serial, firmware and latest backup
 netbrida net clock --type switch --max-drift 5s
@@ -193,7 +195,8 @@ netbrida completion fish | source        # ~/.config/fish/config.fish
 
 `netbrida monitor` runs the LAN audits on its own, `arp-watch`, `arp-audit`, `loop-audit`, `poison-audit` and,
 when `global.lan.dhcp_servers`, `dns_servers`, `ipv6_routers`, `dhcpv6_servers`, `gateways` or `prefixes` is
-set, even empty, `rogue-audit` one after the other, every `global.monitor.every`. It follows the problems they find, notifies
+set, even empty, `rogue-audit` one after the other, every `global.monitor.every`; `management-audit` runs too,
+last, only when `audits` lists it. It follows the problems they find, notifies
 them by Slack and mail when they start, last and end, and keeps a history in `monitor.json` in the `state`
 directory, owner-only:
 
@@ -206,6 +209,7 @@ global:
       arp-audit: {}
       loop-audit: {interval: 10s}
       poison-audit: {}
+      management-audit: {checks: [snmp, https, services]}   # only when listed
     severity: alert              # lowest severity notified: alert (default) or warning
     remind: 6h                   # notify again while a problem lasts; 0 (default) never
     retention: 720h              # history kept (default 30 days)
@@ -226,13 +230,14 @@ monitor reads the JSON object and refuses `json`, `strict`, `warnings`, `station
 `arp-audit` runs right after it, so what the capture stored is reported at once. `recent` must be at least
 twice `every`; when it is not given and the period is longer than half an hour, it becomes twice `every`.
 
-An alert or warning of `arp-audit`, `loop-audit`, `poison-audit` or `rogue-audit` opens a problem, which the
+An alert or warning of `arp-audit`, `loop-audit`, `poison-audit`, `rogue-audit` or `management-audit` opens a
+problem, which the
 monitor follows by its `problem` name. What `arp-watch` finds reaches the state of `arp-audit`, which reports
 it, so only the failures of `arp-watch` are followed. A problem is notified when it opens at `severity` or
 above, when it rises above what was notified (an alert that turns into a warning and back, as a spanning tree
 change does, is not notified again), every `remind` while it lasts and, if it was notified, when it ends:
-after three runs in a row of its audit that do not see it. A run where a switch did not answer, which lists it
-in `unanswered`, ends no problem. An audit that fails is notified at its first failure in a row and when it
+after three runs in a row of its audit that do not see it. A run where a switch or device did not answer, which
+lists it in `unanswered`, ends no problem. An audit that fails is notified at its first failure in a row and when it
 works again; a run that a signal cuts short counts as nothing.
 
 `slack` takes an `https` incoming webhook in `webhook` or, owner-only, in `webhook_file`. `email` sends by
@@ -1057,12 +1062,53 @@ from the multicast or broadcast address asked. mDNS answers sent to the group ne
 responder of this host such as Avahi shares; when it cannot be shared, a note says those answers are not
 heard.
 
-In the JSON object of `arp-audit`, `arp-watch`, `loop-audit`, `poison-audit` and `rogue-audit` each finding
+`management-audit` checks, read only, how the configured devices are managed, the devices `--devices`, `--type`
+and `--tag` choose, by default every one, `--parallel` at once (8 by default). `--checks` picks among the four
+checks, by default all of them:
+
+- `snmp`: it asks the agent of each device for sysObjectID with the factory communities `public` and
+  `private`, a GET and nothing else, and reports one it answers as an alert, `factory-community`: anyone on the
+  network can read the device with it, and with `private` often change its configuration. The community of
+  `global.snmp` is not asked, with a note when it is one of them. A device counts each community it refuses as a
+  failed SNMP request, and may send an `authenticationFailure` trap.
+- `services`: telnet (tcp/23) and HTTP (tcp/80) taking connections on a device `global.closed_services` tells
+  to keep them closed, but those its `open_services` lists, as a UPS card whose only web is HTTP, are alerts,
+  `telnet-open` and `http-open`: their logins cross the network in clear. A port 80 that answers `GET /` only
+  with a redirect to `https://` is closed. Telnet is probed only where it must be closed, since TP-Link
+  switches count bare telnet connections as failed logins: one left open is probed, and counted, on every run.
+- `ssh`: it reads the SSH host key of each device on tcp/22, with the `ssh` algorithms of its configuration,
+  and ends the connection within the key exchange, before any login, so the server logs a connection closed
+  before authentication. The key is not checked against `known_hosts`, which logins do.
+- `https`: it reads the certificate the device presents on the port of its `address`, or else tcp/443,
+  without trusting it or not, so a self-signed or expired one is read as any other.
+
+`management.json` in the `state` directory records the first key and certificate each device presents at
+its address, with a note naming the devices recorded; a different one later is an alert, `ssh-host-key` or
+`https-certificate`, with the fingerprint recorded in `previous`, which stays reported for `--recent` (1 hour
+by default) while the new one takes its place: a reset or replaced device, new firmware, a renewed certificate
+or a host in the middle. A device whose address changes in the configuration starts again, and a device that
+offers several key types may present another one after a firmware update, which is a change too. A device that
+answers none of the checks, nor SNMP with the configured community nor TCP on its web port, is listed in
+`unanswered`.
+
+```yaml
+global:
+  closed_services: [telnet, http]
+devices:
+  rack-ups:
+    address: 192.0.2.20
+    type: ups
+    open_services: [http]        # its only web
+```
+
+In the JSON object of `arp-audit`, `arp-watch`, `loop-audit`, `poison-audit`, `rogue-audit` and
+`management-audit` each finding
 has a `problem`: a name that stays the same from run to run while the problem lasts, for monitoring to follow
 it. It leaves out what changes meanwhile, such as which of two MAC addresses claimed an address first, the
 port a flapping MAC address was last seen on or the rates of a storm, so a loop that moves many MAC addresses
 is one problem of its switch. `unanswered` lists the switches that did not answer, whose findings are missing;
-for `loop-audit`, also one that answered the first reading and not the second.
+for `loop-audit`, also one that answered the first reading and not the second, and for `management-audit` the
+devices.
 
 These functions have been tested against real devices, read-only unless the table says otherwise (the
 switch functions that changed a real device follow it). The rest have only been tested against simulated
@@ -1130,6 +1176,8 @@ answer without credentials (the Digest challenge) comes from a real one.
 - Passwords never appear on a command line: netbrida reads them from the configuration or from
   owner-only files.
 - SSH host keys are verified against `known_hosts` before authentication, including SCP transfers.
+  `management-audit` reads host keys and certificates without verifying them, to compare them with those it
+  recorded, and logs in nowhere; the CodeQL finding on reading certificates carries a `codeql[...]` comment.
 - HTTPS verifies certificates against the system trust store or the device's `tls.ca_file`, except on
   devices whose configuration sets `tls.skip_verify`. The CodeQL finding on that setting carries a
   `codeql[...]` comment recording that review.

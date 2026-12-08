@@ -87,7 +87,7 @@ func (f *functions) poisonAudit(ctx context.Context, req *action.Request) error 
 
 	report := settled(found, nil)
 
-	return report.finish(req, &report, notes, nil, false)
+	return report.finish(req, &report, notes, nil, "")
 }
 
 // nameSources are the first address of each interface audited, with the broadcast address of its network,

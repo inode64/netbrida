@@ -92,9 +92,9 @@ func settled(found []finding, unanswered []string) lanReport {
 }
 
 // finish writes whole, the report of an audit that starts with r, with the notes of the run: as JSON, or the
-// tables of the audit, the findings and the totals, which name the state file when kept tells the audit keeps
+// tables of the audit, the findings and the totals, which name kept, the state file of the audit, when it keeps
 // one. A strict run that found problems then fails.
-func (r *lanReport) finish(req *action.Request, whole any, notes *noter, tables func() error, kept bool) error {
+func (r *lanReport) finish(req *action.Request, whole any, notes *noter, tables func() error, kept string) error {
 	r.Notes = notes.notes
 
 	if req.Args.Bool(paramJSON) {
@@ -119,8 +119,8 @@ func (r *lanReport) finish(req *action.Request, whole any, notes *noter, tables 
 		return err
 	}
 
-	if kept {
-		req.Printf("%d alerts, %d warnings; state %s", r.Alerts, r.Warnings, filepath.Join(req.State(), stateFile))
+	if kept != "" {
+		req.Printf("%d alerts, %d warnings; state %s", r.Alerts, r.Warnings, filepath.Join(req.State(), kept))
 	} else {
 		req.Printf("%d alerts, %d warnings", r.Alerts, r.Warnings)
 	}
@@ -158,7 +158,9 @@ func problem(item *finding) string {
 	case kindStorm:
 		// A capture tells an ARP storm on an interface, loop-audit a broadcast storm on a switch port.
 		parts = append(parts, item.Interface, item.Where)
-	case kindReflection, kindMulticast, kindSTPBroken, kindCrowdedPort, kindMACFlood:
+	case kindReflection, kindMulticast, kindSTPBroken, kindCrowdedPort, kindMACFlood, kindFactory, kindSSHKey,
+		kindCertificate, kindTelnetOpen, kindHTTPOpen:
+		// Where is the port of a switch, or the device of management-audit, which a new address does not change.
 		parts = append(parts, item.Where)
 	case kindOwnMAC:
 		parts = append(parts, item.MAC, item.Where)

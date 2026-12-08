@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -275,6 +276,26 @@ func TestTaggedNeedsEveryTag(t *testing.T) {
 	}
 }
 
+func TestClosedOnLeavesOutTheOpenServicesOfTheDevice(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := config.Parse([]byte("global:\n  user: a\n  closed_services: [telnet, http]\ndevices:\n" +
+		"  ups: {address: 192.0.2.1, type: ups, open_services: [http]}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ups, err := cfg.Device("ups")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if closed := cfg.Global.ClosedOn(ups); !slices.Equal(closed, []string{config.ServiceTelnet}) ||
+		len(cfg.Global.ClosedServices) != 2 {
+		t.Fatalf("ClosedOn(ups) = %q of %q", closed, cfg.Global.ClosedServices)
+	}
+}
+
 func TestLoadRefusesReadableFiles(t *testing.T) {
 	t.Parallel()
 
@@ -332,7 +353,10 @@ func TestParseRejectsInvalidDefinitions(t *testing.T) {
 			"devices:\n  ups: {address: 192.0.2.1, type: ups}\n",
 		"STP instance root": "global:\n  user: a\n  lan: {stp_instance_roots: {1: ups}}\n" +
 			"devices:\n  ups: {address: 192.0.2.1, type: ups}\n",
-		"STP instance":         "global:\n  lan: {stp_instance_roots: {4095: '00:00:5e:00:53:01'}}\n",
+		"STP instance":   "global:\n  lan: {stp_instance_roots: {4095: '00:00:5e:00:53:01'}}\n",
+		"closed service": "global:\n  closed_services: [ssh]\n",
+		"open service": "global:\n  user: a\ndevices:\n  sw: {address: 192.0.2.1, type: switch, " +
+			"open_services: [ftp]}\n",
 		"client name":          "clients:\n  Help Desk: {access: read}\n",
 		"client empty":         "clients:\n  helpdesk:\n",
 		"client access level":  "clients:\n  helpdesk: {access: root}\n",

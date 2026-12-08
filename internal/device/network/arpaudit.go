@@ -69,7 +69,7 @@ func (r *arpReport) finish(req *action.Request, notes *noter) error {
 		}
 
 		return printStations(req, r.Stations)
-	}, true)
+	}, stateFile)
 }
 
 // station is an address of the ARP table of this host.

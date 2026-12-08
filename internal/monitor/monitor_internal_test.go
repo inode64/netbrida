@@ -138,7 +138,7 @@ func newMonitorTest(t *testing.T, configText string) *monitorTest {
 
 	catalog, err := action.NewCatalog(nil, []*action.Spec{
 		fake.spec(auditARPWatch), fake.spec(auditARPAudit), fake.spec(auditLoopAudit), fake.spec(auditPoisonAudit),
-		fake.spec(auditRogueAudit),
+		fake.spec(auditRogueAudit), fake.spec(auditManagementAudit),
 		(&history{now: func() time.Time { return test.clock }}).spec(),
 	})
 	if err != nil {
@@ -382,6 +382,7 @@ func TestMonitorKeepsNoticesForAChannelThatFails(t *testing.T) {
 	test.wantSubjects(test.slack, "1 new alert")
 }
 
+// rogue-audit runs by default with a list of servers, management-audit only when listed.
 func TestMonitorLooksForRogueServersWhenTheConfigurationListsThem(t *testing.T) {
 	t.Parallel()
 
@@ -394,6 +395,8 @@ func TestMonitorLooksForRogueServersWhenTheConfigurationListsThem(t *testing.T) 
 		monitorConfig + "  lan:\n    gateways: [192.0.2.1]\n": "arp-watch,arp-audit,loop-audit,poison-audit," +
 			"rogue-audit",
 		monitorConfig + "  monitor:\n    audits:\n      rogue-audit: {}\n": "rogue-audit",
+		monitorConfig + "  monitor:\n    audits:\n      management-audit: {}\n      loop-audit: {}\n": "loop-audit," +
+			"management-audit",
 	} {
 		if names := newMonitorTest(t, text).plan.names(); names != want {
 			t.Errorf("audits = %s; want %s\n%s", names, want, text)

@@ -141,7 +141,7 @@ func (f *functions) rogueAudit(ctx context.Context, req *action.Request) error {
 
 	report.withHeard(state.recentRogue(f.now(), scope))
 
-	return report.finish(req, report, notes, func() error { return printServers(req, report.Servers) }, false)
+	return report.finish(req, report, notes, func() error { return printServers(req, report.Servers) }, "")
 }
 
 // withHeard adds the alerts and warnings arp-watch made of the servers it heard within recent, but those the

@@ -77,7 +77,7 @@ func dial(ctx context.Context, address string, options *Options) (*Client, error
 		return nil, err
 	}
 
-	config := new(ssh.ClientConfig)
+	config := clientConfig(options)
 	config.User = options.User
 	config.Auth = []ssh.AuthMethod{
 		ssh.Password(options.Password),
@@ -90,10 +90,83 @@ func dial(ctx context.Context, address string, options *Options) (*Client, error
 			return answers, nil
 		}),
 	}
+	config.HostKeyCallback = verify
+
+	conn, err := connect(ctx, address)
+	if err != nil {
+		return nil, err
+	}
+
+	client, err := handshake(ctx, conn, address, config)
+	// x/crypto/ssh reports a refused login only in the text of its error.
+	if err != nil && strings.Contains(err.Error(), "unable to authenticate") {
+		return nil, fmt.Errorf("%w: %w", ErrAuth, err)
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	return &Client{client: client}, nil
+}
+
+// HostKey is the host key a server presents: its algorithm and its SHA256 fingerprint, as ssh-keygen -l
+// prints it.
+type HostKey struct {
+	Type, Fingerprint string
+}
+
+// ErrNoHostKey reports a server that took the connection and gave no host key, as one that offers none of
+// the algorithms of the device configuration.
+var ErrNoHostKey = errors.New("no host key")
+
+// errKeyRead ends a handshake once the host key is read.
+var errKeyRead = errors.New("host key read")
+
+// ReadHostKey reads the host key of host without logging in: the connection ends within the key exchange,
+// before authentication, so the server sees no login. Only the algorithms of options matter.
+func ReadHostKey(ctx context.Context, host string, options *Options) (HostKey, error) {
+	return readHostKey(ctx, net.JoinHostPort(host, port), options)
+}
+
+func readHostKey(ctx context.Context, address string, options *Options) (HostKey, error) {
+	// A login takes the time the device needs, but a key exchange that has not ended by then never will.
+	ctx, cancel := context.WithTimeout(ctx, connectTimeout)
+	defer cancel()
+
+	conn, err := connect(ctx, address)
+	if err != nil {
+		return HostKey{Type: "", Fingerprint: ""}, err
+	}
+
+	// The callback runs in the key exchange of the library; the channel hands its key over safely.
+	read := make(chan HostKey, 1)
+	config := clientConfig(options)
+	config.HostKeyCallback = func(_ string, _ net.Addr, key ssh.PublicKey) error {
+		read <- HostKey{Type: key.Type(), Fingerprint: ssh.FingerprintSHA256(key)}
+
+		return errKeyRead
+	}
+
+	client, err := handshake(ctx, conn, address, config)
+	if err == nil {
+		_ = client.Close() //nolint:errcheck // The key ends the handshake; this cannot happen.
+	}
+
+	select {
+	case key := <-read:
+		return key, nil
+	default:
+		return HostKey{Type: "", Fingerprint: ""}, fmt.Errorf("%w: %w", ErrNoHostKey, err)
+	}
+}
+
+// clientConfig is the configuration of a connection with the algorithms of options.
+func clientConfig(options *Options) *ssh.ClientConfig {
+	config := new(ssh.ClientConfig)
 	// The cryptlib server of APC NMC cards drops the handshake when the client calls itself exactly
 	// "SSH-2.0-Go", the library default; any other name works.
 	config.ClientVersion = ClientVersion
-	config.HostKeyCallback = verify
 	config.HostKeyAlgorithms = options.HostKeyAlgorithms
 
 	if len(config.HostKeyAlgorithms) == 0 {
@@ -103,6 +176,10 @@ func dial(ctx context.Context, address string, options *Options) (*Client, error
 	config.KeyExchanges = options.KeyExchanges
 	config.Ciphers = options.Ciphers
 
+	return config
+}
+
+func connect(ctx context.Context, address string) (net.Conn, error) {
 	dialer := new(net.Dialer)
 	dialer.Timeout = connectTimeout
 
@@ -111,6 +188,11 @@ func dial(ctx context.Context, address string, options *Options) (*Client, error
 		return nil, fmt.Errorf("ssh %s: %w", address, err)
 	}
 
+	return conn, nil
+}
+
+// handshake runs the SSH handshake over conn, which it closes when the handshake fails.
+func handshake(ctx context.Context, conn net.Conn, address string, config *ssh.ClientConfig) (*ssh.Client, error) {
 	// The handshake watches no context, and ClientConfig.Timeout is read only by ssh.Dial: closing the
 	// connection when ctx ends is what stops a server that takes it and never answers.
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() }) //nolint:errcheck // ctx's error is reported.
@@ -123,15 +205,10 @@ func dial(ctx context.Context, address string, options *Options) (*Client, error
 	if err != nil {
 		_ = conn.Close() //nolint:errcheck // The handshake error is the one to report.
 
-		// x/crypto/ssh reports a refused login only in the text of its error.
-		if strings.Contains(err.Error(), "unable to authenticate") {
-			return nil, fmt.Errorf("ssh %s: %w: %w", address, ErrAuth, err)
-		}
-
 		return nil, fmt.Errorf("ssh %s: %w", address, err)
 	}
 
-	return &Client{client: ssh.NewClient(clientConn, channels, requests)}, nil
+	return ssh.NewClient(clientConn, channels, requests), nil
 }
 
 func hostKeyCallback(file string) (ssh.HostKeyCallback, error) {

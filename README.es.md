@@ -76,7 +76,8 @@ clients:
   por defecto y el `log` de llamadas MCP, la dirección `server` por la que los equipos llegan a este
   servidor (por defecto, la de origen de la ruta hacia cada equipo), el directorio `backups`, el
   directorio `state` de las auditorías de la LAN (por defecto `/var/lib/netbrida/state`), la `community`
-  SNMP (o `community_file`), las direcciones `management` que quedan autorizadas al endurecer, y en `lan`
+  SNMP (o `community_file`), las direcciones `management` que quedan autorizadas al endurecer, los
+  `closed_services`, `telnet` y `http`, que `management-audit` informa abiertos en cualquier equipo, y en `lan`
   lo que las auditorías de la LAN dan por normal: `expected` lista las `macs` que pueden tener ciertas
   `ips` (direcciones o prefijos IPv4 o IPv6), y `uplinks` el `switch` y el `port` hacia este servidor, `shared_ports`
   aquellos de los que cuelgan varios equipos a propósito y `max_port_macs` cuántas MAC puede tener cualquier
@@ -91,8 +92,9 @@ clients:
   `qnap`; una `printer` sin ella es `printer-mib`, y `sharp` lee una Sharp por su web), `description`, `tags`
   (palabras en minúscula, como un rack, una sede o una función, que `--tag` selecciona en las funciones
   que actúan sobre varios equipos), su propio `user` y `password`/`password_file`, su propio
-  `mcp.access`, `ssh.known_hosts`, `tls.ca_file` o `tls.skip_verify` y los ajustes `telnet.eol` o de
-  algoritmos `ssh` para las consolas que los necesitan. Las impresoras y los NAS se leen por SNMP con la
+  `mcp.access`, `ssh.known_hosts`, `tls.ca_file` o `tls.skip_verify`, los ajustes `telnet.eol` o de
+  algoritmos `ssh` para las consolas que los necesitan y los `open_services` de `closed_services` que puede
+  dejar abiertos. Las impresoras y los NAS se leen por SNMP con la
   comunidad; una impresora Sharp o un NAS QNAP cuya entrada tiene `password` o `password_file` propios se
   lee en su lugar por su web. La contraseña global, pensada para los demás tipos, nunca se prueba en su web.
 - **`clients`** nombra los clientes MCP que sirve `mcp --client NOMBRE`, como la clave SSH de una
@@ -163,6 +165,7 @@ netbrida net loop-audit --ports          # tormentas de broadcast, bucles y span
 netbrida net arp-watch --duration 4m     # escucha ARP y NDP: spoofing, conflictos, redirects
 netbrida net rogue-audit --strict        # servidores DHCP, DNS y DHCPv6 y routers IPv6 no permitidos
 netbrida net poison-audit --strict       # equipos que contestan por LLMNR, NBT-NS o mDNS a cualquier nombre
+netbrida net management-audit --strict   # comunidades SNMP de fábrica, telnet o HTTP abiertos, claves SSH cambiadas
 netbrida net monitor-events --open       # lo que encontró netbrida monitor y sigue abierto
 netbrida net inventory --tag rack-1      # modelo, número de serie, firmware y última copia
 netbrida net clock --type switch --max-drift 5s
@@ -196,7 +199,8 @@ netbrida completion fish | source        # ~/.config/fish/config.fish
 `netbrida monitor` ejecuta por su cuenta las auditorías de la LAN, `arp-watch`, `arp-audit`, `loop-audit`,
 `poison-audit` y, si está definida alguna de `global.lan.dhcp_servers`, `dns_servers`, `ipv6_routers`,
 `dhcpv6_servers`, `gateways` o `prefixes`, aunque esté vacía, `rogue-audit`, una tras otra, cada
-`global.monitor.every`. Sigue los problemas que encuentran, los avisa por Slack y correo cuando empiezan,
+`global.monitor.every`; `management-audit` también, la última, solo si `audits` la lista. Sigue los problemas
+que encuentran, los avisa por Slack y correo cuando empiezan,
 cuando duran y cuando terminan, y guarda un historial en `monitor.json` del directorio `state`, solo para el propietario:
 
 ```yaml
@@ -208,6 +212,7 @@ global:
       arp-audit: {}
       loop-audit: {interval: 10s}
       poison-audit: {}
+      management-audit: {checks: [snmp, https, services]}   # solo si se lista
     severity: alert              # severidad mínima que se avisa: alert (por defecto) o warning
     remind: 6h                   # volver a avisar mientras dura un problema; 0 (por defecto) nunca
     retention: 720h              # historial que se conserva (por defecto 30 días)
@@ -229,12 +234,12 @@ MCP. El monitor lee el objeto JSON y rechaza `json`, `strict`, `warnings`, `stat
 ser al menos el doble de `every`; si no se da y el periodo pasa de media hora, pasa a ser el doble de
 `every`.
 
-Una alerta o un aviso de `arp-audit`, `loop-audit`, `poison-audit` o `rogue-audit` abre un problema, que el
-monitor sigue por su nombre `problem`. Lo que encuentra `arp-watch` llega al estado de `arp-audit`, que lo
-informa, así que de `arp-watch` solo se siguen sus fallos. Un problema se avisa cuando se abre con `severity`
-o más, cuando sube por encima de lo avisado (una alerta que pasa a aviso y vuelve, como hace un cambio del
-spanning tree, no se avisa otra vez), cada `remind` mientras dura y, si se avisó, cuando termina: tras tres
-pasadas seguidas de su auditoría que no lo ven. Una pasada en la que un switch no respondió, que lo lista en
+Una alerta o un aviso de `arp-audit`, `loop-audit`, `poison-audit`, `rogue-audit` o `management-audit` abre un
+problema, que el monitor sigue por su nombre `problem`. Lo que encuentra `arp-watch` llega al estado de `arp-audit`,
+que lo informa, así que de `arp-watch` solo se siguen sus fallos. Un problema se avisa cuando se abre con `severity`
+o más, cuando sube por encima de lo avisado (una alerta que pasa a aviso y vuelve, como hace un cambio del spanning
+tree, no se avisa otra vez), cada `remind` mientras dura y, si se avisó, cuando termina: tras tres pasadas seguidas
+de su auditoría que no lo ven. Una pasada en la que un switch o un equipo no respondió, que lo lista en
 `unanswered`, no termina ningún problema. Una auditoría que falla se avisa en el primer fallo seguido y cuando
 vuelve a funcionar; una pasada que una señal interrumpe no cuenta.
 
@@ -1095,12 +1100,54 @@ contesta, no desde la dirección de multidifusión o difusión preguntada. Las r
 necesitan el puerto 5353, que comparte un respondedor mDNS de este servidor como Avahi; si no se puede
 compartir, una nota dice que esas respuestas no se oyen.
 
-En el objeto JSON de `arp-audit`, `arp-watch`, `loop-audit`, `poison-audit` y `rogue-audit` cada hallazgo
+`management-audit` comprueba, de solo lectura, cómo se gestionan los equipos de la configuración, los que eligen
+`--devices`, `--type` y `--tag`, por defecto todos, `--parallel` a la vez (8 por defecto). `--checks` elige entre
+las cuatro comprobaciones, por defecto todas:
+
+- `snmp`: pide al agente de cada equipo sysObjectID con las comunidades de fábrica `public` y `private`, un GET
+  y nada más, y da como alerta, `factory-community`, una que contesta: con ella cualquiera en la red lee el
+  equipo, y con `private` a menudo cambia su configuración. La comunidad de `global.snmp` no se pregunta, con
+  una nota si es una de ellas. Un equipo cuenta cada comunidad que rechaza como una petición SNMP fallida, y
+  puede enviar un trap `authenticationFailure`.
+- `services`: telnet (tcp/23) y HTTP (tcp/80) que aceptan conexiones en un equipo que según
+  `global.closed_services` debe tenerlos cerrados, salvo los que lista su `open_services`, como una tarjeta de
+  SAI cuya única web es HTTP, son alertas, `telnet-open` y `http-open`: sus logins cruzan la red en claro. Un
+  puerto 80 que a `GET /` solo contesta con una redirección a `https://` está cerrado. Telnet solo se sondea
+  donde debe estar cerrado, porque los switches TP-Link cuentan las conexiones telnet sin login como logins
+  fallidos: uno que se deja abierto se sondea, y se cuenta, en cada pasada.
+- `ssh`: lee la clave SSH de cada equipo en tcp/22, con los algoritmos `ssh` de su configuración, y corta la
+  conexión dentro del intercambio de claves, antes de cualquier login, así que el servidor anota una conexión
+  cerrada antes de autenticarse. La clave no se comprueba con `known_hosts`, que sí usan los logins.
+- `https`: lee el certificado que presenta el equipo en el puerto de su `address`, o si no en tcp/443, sin
+  fiarse ni desconfiar de él, así que uno autofirmado o caducado se lee como cualquier otro.
+
+`management.json` en el directorio `state` guarda la primera clave y el primer certificado que presenta cada
+equipo en su dirección, con una nota que nombra los equipos guardados; uno distinto después es una alerta,
+`ssh-host-key` o `https-certificate`, con la huella guardada en `previous`, que sigue informándose durante
+`--recent` (1 hora por defecto) mientras el nuevo ocupa su lugar: un equipo reiniciado de fábrica o sustituido,
+un firmware nuevo, un certificado renovado o un equipo en medio. Un equipo cuya dirección cambia en la
+configuración empieza de nuevo, y uno que ofrece varios tipos de clave puede presentar otro tras actualizar el
+firmware, que también es un cambio. Un equipo que no contesta a ninguna comprobación, ni por SNMP con la
+comunidad configurada ni por TCP en el puerto de su web, aparece en `unanswered`.
+
+```yaml
+global:
+  closed_services: [telnet, http]
+devices:
+  rack-ups:
+    address: 192.0.2.20
+    type: ups
+    open_services: [http]        # su única web
+```
+
+En el objeto JSON de `arp-audit`, `arp-watch`, `loop-audit`, `poison-audit`, `rogue-audit` y `management-audit`
+cada hallazgo
 lleva un `problem`: un nombre que se mantiene de una pasada a otra mientras dura el problema, para que una
 vigilancia lo siga. Deja fuera lo que cambia entretanto, como cuál de dos MAC reclamó antes una dirección, el
 puerto donde se vio por última vez una MAC que salta o las tasas de una tormenta, así que un bucle que mueve
 muchas MAC es un solo problema de su switch. `unanswered` lista los switches que no respondieron, cuyos
-hallazgos faltan; en `loop-audit`, también el que respondió a la primera lectura y no a la segunda.
+hallazgos faltan; en `loop-audit`, también el que respondió a la primera lectura y no a la segunda, y en
+`management-audit` los equipos.
 
 Estas funciones se han probado con equipos reales, de lectura salvo que la tabla diga otra cosa (las de
 switch que cambiaron un equipo real van después). El resto solo se ha probado con equipos simulados,
@@ -1170,6 +1217,8 @@ probado con cámaras simuladas; su respuesta sin credenciales (el desafío Diges
 - Las contraseñas nunca van en la línea de órdenes: netbrida las lee de la configuración o de
   ficheros accesibles solo por su dueño.
 - Las claves SSH se verifican con `known_hosts` antes de autenticarse, también en las copias SCP.
+  `management-audit` lee claves y certificados sin verificarlos, para compararlos con los que guardó, y no
+  inicia sesión en ningún sitio; el aviso de CodeQL al leer certificados lleva un comentario `codeql[...]`.
 - HTTPS verifica los certificados con el almacén del sistema o el `tls.ca_file` del equipo, salvo en los
   equipos cuya configuración pone `tls.skip_verify`. El hallazgo de CodeQL de ese ajuste lleva un
   comentario `codeql[...]` que deja constancia de esa revisión.

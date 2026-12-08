@@ -73,15 +73,20 @@ type observation struct {
 	mac, iface, where string
 }
 
-// updateState reads the state in dir, lets change update it and writes it back, under a lock of dir so the
-// runs of monitoring and of MCP clients never lose each other's changes.
+// updateState reads the state in dir, lets change update it and writes it back.
 func updateState(dir string, change func(*lanState)) error {
+	return updateFile(dir, stateFile, loadState, change)
+}
+
+// updateFile reads a state file of dir with load, lets change update it and writes it back, under a lock of
+// the file so the runs of monitoring and of MCP clients never lose each other's changes.
+func updateFile[T any](dir, file string, load func(dir string) (T, error), change func(*T)) error {
 	err := os.MkdirAll(dir, stateDirMode)
 	if err != nil {
 		return fmt.Errorf("create the state directory: %w", err)
 	}
 
-	path := filepath.Join(dir, stateFile)
+	path := filepath.Join(dir, file)
 
 	unlock, err := filelock.Dir(path)
 	if err != nil {
@@ -90,7 +95,7 @@ func updateState(dir string, change func(*lanState)) error {
 
 	defer unlock()
 
-	state, err := loadState(dir)
+	state, err := load(dir)
 	if err != nil {
 		return err
 	}

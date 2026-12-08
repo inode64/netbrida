@@ -421,6 +421,17 @@ func TestDialEndsWithTheRunOnASilentServer(t *testing.T) {
 	if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 2*time.Second {
 		t.Fatalf("Dial() to a silent server = %v after %s; want the end of the run", err, time.Since(start))
 	}
+
+	ctx, cancel = context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+
+	start = time.Now()
+
+	_, err = sshclient.ReadHostKeyAddress(ctx, listener.Addr().String(), new(sshclient.Options))
+	if !errors.Is(err, sshclient.ErrNoHostKey) || !errors.Is(err, context.DeadlineExceeded) ||
+		time.Since(start) > 2*time.Second {
+		t.Fatalf("ReadHostKey() of a silent server = %v after %s; want the end of the run", err, time.Since(start))
+	}
 }
 
 func TestDialRejectsUntrustedHostKeysBeforeAuthentication(t *testing.T) {
@@ -532,5 +543,43 @@ func TestDialUsesDefaultKnownHostsWithHashedNames(t *testing.T) {
 	if !errors.Is(err, os.ErrNotExist) || fake.authCalls.Load() != 1 {
 		t.Fatalf("Dial with missing default known_hosts = %v, authentication calls = %d; want no second login",
 			err, fake.authCalls.Load())
+	}
+}
+
+func TestReadHostKeyLogsInNowhere(t *testing.T) {
+	t.Parallel()
+
+	fake, address := startDevice(t)
+
+	options := new(sshclient.Options)
+
+	key, err := sshclient.ReadHostKeyAddress(t.Context(), address, options)
+	if err != nil || key.Type != ssh.KeyAlgoED25519 || key.Fingerprint != ssh.FingerprintSHA256(fake.key) ||
+		fake.authCalls.Load() != 0 {
+		t.Fatalf("ReadHostKey = %+v, %v after %d logins", key, err, fake.authCalls.Load())
+	}
+
+	// A server without a key of the algorithms asked for gives none.
+	options.HostKeyAlgorithms = []string{ssh.KeyAlgoRSA}
+
+	_, err = sshclient.ReadHostKeyAddress(t.Context(), address, options)
+	if !errors.Is(err, sshclient.ErrNoHostKey) {
+		t.Fatalf("ReadHostKey with ssh-rsa only = %v", err)
+	}
+
+	// A port that takes no connection is no server, not one without a key.
+	var listenConfig net.ListenConfig
+
+	listener, err := listenConfig.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	closed := listener.Addr().String()
+	_ = listener.Close() //nolint:errcheck // Only its port is wanted, closed.
+
+	_, err = sshclient.ReadHostKeyAddress(t.Context(), closed, new(sshclient.Options))
+	if err == nil || errors.Is(err, sshclient.ErrNoHostKey) {
+		t.Fatalf("ReadHostKey on a closed port = %v", err)
 	}
 }

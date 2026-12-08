@@ -3,8 +3,10 @@ package web_test
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"errors"
 	"math/big"
 	"net"
@@ -198,5 +200,45 @@ func TestTLSRefusesCAFileWithSkipVerify(t *testing.T) {
 	_, err := web.NewWithTLS("device.example", "/etc/netbrida/certs/device.pem", true)
 	if !errors.Is(err, web.ErrTrust) {
 		t.Fatalf("CA file and skip verify: %v; want ErrTrust", err)
+	}
+}
+
+// An expired self-signed certificate is read as any other, and nothing is requested.
+func TestReadCertificateReadsAnyCertificate(t *testing.T) {
+	t.Parallel()
+
+	template := new(x509.Certificate)
+	template.SerialNumber = big.NewInt(1)
+	template.Subject.CommonName = "ups"
+	template.NotBefore = time.Now().Add(-time.Hour)
+	template.NotAfter = time.Now().Add(-time.Minute).Truncate(time.Second)
+	server, requests := certificateServer(t, template)
+
+	hostName, port, err := net.SplitHostPort(host(server))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	read, err := web.ReadCertificate(t.Context(), hostName, port)
+
+	want := sha256.Sum256(server.TLS.Certificates[0].Certificate[0])
+	if err != nil || read.Fingerprint != "SHA256:"+base64.RawStdEncoding.EncodeToString(want[:]) ||
+		read.Subject != "CN=ups" || read.Issuer != "CN=ups" || !read.NotAfter.Equal(template.NotAfter) ||
+		requests.Load() != 0 {
+		t.Fatalf("ReadCertificate = %+v, %v after %d requests", read, err, requests.Load())
+	}
+
+	// Plain HTTP is no certificate.
+	plain := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(plain.Close)
+
+	hostName, port, err = net.SplitHostPort(plain.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = web.ReadCertificate(t.Context(), hostName, port)
+	if err == nil {
+		t.Fatal("ReadCertificate read a certificate from plain HTTP")
 	}
 }

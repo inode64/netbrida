@@ -357,6 +357,7 @@ func fake() *functions {
 		dns:     nil,
 		poison:  nil,
 		ipv6:    nil,
+		hostKey: nil, certificate: nil, redirects: nil,
 		connect: answering(agents), probe: func(context.Context, string, string) bool { return false },
 		arp: "", vendorFiles: nil, own: nil, now: nil, wait: nil, sys: "", listen: nil,
 	}
