@@ -77,10 +77,9 @@ func updateState(dir string, change func(*lanState)) error {
 	return filelock.Update(dir, stateFile, loadState, change)
 }
 
-// loadState reads the state in dir: empty when there is none yet, and an error, never a fresh baseline, when
-// the file is not one this version writes.
-func loadState(dir string) (lanState, error) {
-	state := lanState{
+// emptyState is the state before the first run.
+func emptyState() lanState {
+	return lanState{
 		Updated:      time.Time{},
 		DevicesSince: time.Time{},
 		Pairs:        []pair{},
@@ -91,6 +90,12 @@ func loadState(dir string) (lanState, error) {
 		Devices:      []learnedMAC{},
 		Version:      stateVersion,
 	}
+}
+
+// loadState reads the state in dir: empty when there is none yet, and an error, never a fresh baseline, when
+// the file is not one this version writes.
+func loadState(dir string) (lanState, error) {
+	state := emptyState()
 
 	var read lanState
 

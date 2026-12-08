@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"net/netip"
 	"os"
 	"regexp"
 	"slices"
@@ -118,7 +117,7 @@ func (*functions) sadp(ctx context.Context, req *action.Request) error {
 	}
 
 	slices.SortFunc(found, func(left, right sadpDevice) int {
-		return cmp.Or(compareAddress(left.fields["IPv4Address"], right.fields["IPv4Address"]),
+		return cmp.Or(addrOrder(left.fields["IPv4Address"], right.fields["IPv4Address"]),
 			strings.Compare(left.key(), right.key()))
 	})
 
@@ -129,17 +128,6 @@ func (*functions) sadp(ctx context.Context, req *action.Request) error {
 	req.Printf("%d devices answered", len(found))
 
 	return nil
-}
-
-func compareAddress(left, right string) int {
-	leftAddress, leftErr := netip.ParseAddr(left)
-	rightAddress, rightErr := netip.ParseAddr(right)
-
-	if leftErr != nil || rightErr != nil {
-		return strings.Compare(left, right)
-	}
-
-	return leftAddress.Compare(rightAddress)
 }
 
 // localInterface is an interface to ask from and its address, which labels the answers.

@@ -122,17 +122,8 @@ func (w *watcher) offered(frame captured, offer *dhcpprobe.Offer) {
 
 // tooManyServers warns of more servers on an interface than a capture follows.
 func (w *watcher) tooManyServers(frame captured) {
-	w.note(&finding{
-		At:        frame.at,
-		Severity:  severityWarning,
-		Kind:      kindFlood,
-		IP:        "",
-		MAC:       "",
-		Previous:  "",
-		Interface: frame.iface,
-		Where:     "",
-		Detail:    fmt.Sprintf("more than %d IPv6 routers or DHCP servers: new ones are not followed", mostHeard),
-	}, "servers")
+	w.note(flood(frame.at, frame.iface, fmt.Sprintf("more than %d IPv6 routers or DHCP servers: new ones are not "+
+		"followed", mostHeard)), "servers")
 }
 
 // starvations are the interfaces where more DHCP clients than starvation asked for an address within a

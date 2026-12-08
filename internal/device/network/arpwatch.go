@@ -671,12 +671,8 @@ func (w *watcher) full(frame captured) bool {
 	if w.pairs >= mostWatched {
 		if !w.flooded {
 			w.flooded = true
-			w.note(&finding{
-				At: frame.at, Severity: severityWarning, Kind: kindFlood, IP: "", MAC: "", Previous: "",
-				Interface: frame.iface, Where: "",
-				Detail: fmt.Sprintf("more than %d address and MAC address pairs: new ones are not followed",
-					mostWatched),
-			}, "")
+			w.note(flood(frame.at, frame.iface, fmt.Sprintf("more than %d address and MAC address pairs: new "+
+				"ones are not followed", mostWatched)), "")
 		}
 
 		return true
@@ -687,26 +683,22 @@ func (w *watcher) full(frame captured) bool {
 	return false
 }
 
+// flood warns that an interface gave a capture more of something than it follows, as detail tells.
+func flood(at time.Time, iface, detail string) *finding {
+	return &finding{
+		At: at, Severity: severityWarning, Kind: kindFlood, IP: "", MAC: "", Previous: "", Interface: iface,
+		Where: "", Detail: detail,
+	}
+}
+
 // note keeps a finding once, by its kind, address, MAC address, interface and extra, and counts it.
 func (w *watcher) note(item *finding, extra string) {
 	key := strings.Join([]string{item.Kind, item.IP, item.MAC, item.Interface, extra}, "|")
 	if _, known := w.found[key]; !known {
 		if len(w.found) >= mostWatched {
 			if w.overflow == nil {
-				w.overflow = &finding{
-					At:        item.At,
-					Severity:  severityWarning,
-					Kind:      kindFlood,
-					IP:        "",
-					MAC:       "",
-					Previous:  "",
-					Interface: item.Interface,
-					Where:     "",
-					Detail: fmt.Sprintf(
-						"more than %d distinct findings: further new findings were not kept",
-						mostWatched,
-					),
-				}
+				w.overflow = flood(item.At, item.Interface, fmt.Sprintf("more than %d distinct findings: "+
+					"further new findings were not kept", mostWatched))
 			}
 
 			return
