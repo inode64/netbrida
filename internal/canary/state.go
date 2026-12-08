@@ -3,7 +3,6 @@ package canary
 import (
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"time"
@@ -14,12 +13,11 @@ import (
 // The connections are kept in one file of the state directory, bounded in size, time and count.
 const (
 	// File is the name of the state file.
-	File         = "canary.json"
-	version      = 1
-	limit        = 4 << 20
-	retention    = 7 * 24 * time.Hour
-	mostHits     = 4096
-	stateDirMode = 0o700
+	File      = "canary.json"
+	version   = 1
+	limit     = 4 << 20
+	retention = 7 * 24 * time.Hour
+	mostHits  = 4096
 )
 
 // ErrState tells that the state file is not one this version writes.
@@ -49,7 +47,7 @@ func Load(dir string) (State, error) {
 	var read State
 
 	found, err := filelock.ReadJSON(filepath.Join(dir, File), limit, &read, true)
-	if errors.Is(err, filelock.ErrNotJSON) || found && err == nil && read.Version != version {
+	if filelock.Foreign(found, err, read.Version, version) {
 		return state, fmt.Errorf("%w: %s in %s is not a state this netbrida writes; move it away", ErrState, File, dir)
 	}
 
@@ -71,35 +69,11 @@ func Load(dir string) (State, error) {
 // Update reads the state in dir, lets change update it and writes it back without the connections older than
 // the retention, under a lock of the file.
 func Update(dir string, now time.Time, change func(*State)) error {
-	err := os.MkdirAll(dir, stateDirMode)
-	if err != nil {
-		return fmt.Errorf("create the state directory: %w", err)
-	}
+	return filelock.Update(dir, File, Load, func(state *State) {
+		change(state)
 
-	path := filepath.Join(dir, File)
-
-	unlock, err := filelock.Dir(path)
-	if err != nil {
-		return fmt.Errorf("canary state: %w", err)
-	}
-
-	defer unlock()
-
-	state, err := Load(dir)
-	if err != nil {
-		return err
-	}
-
-	change(&state)
-
-	state.Updated = now
-	state.Hits = slices.DeleteFunc(state.Hits, func(hit Hit) bool { return now.Sub(hit.Last) > retention })
-	state.Hits = state.Hits[max(len(state.Hits)-mostHits, 0):]
-
-	err = filelock.WriteJSON(path, state)
-	if err != nil {
-		return fmt.Errorf("canary state: %w", err)
-	}
-
-	return nil
+		state.Updated = now
+		state.Hits = slices.DeleteFunc(state.Hits, func(hit Hit) bool { return now.Sub(hit.Last) > retention })
+		state.Hits = state.Hits[max(len(state.Hits)-mostHits, 0):]
+	})
 }

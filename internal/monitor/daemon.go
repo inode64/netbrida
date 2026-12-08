@@ -150,7 +150,7 @@ func (d *daemon) serve(ctx context.Context, once bool) error {
 		return err
 	}
 
-	err = os.MkdirAll(d.dir, stateDirMode)
+	err = os.MkdirAll(d.dir, filelock.StateDirMode)
 	if err != nil {
 		return fmt.Errorf("state directory: %w", err)
 	}

@@ -103,7 +103,7 @@ func historySourceAllowed(entry resolvedAddress, settings config.DHCP) bool {
 func updateAddressHistory(dir string, entries []resolvedAddress) ([]resolvedAddress, error) {
 	path := filepath.Join(dir, resolveHistoryFile)
 
-	err := os.MkdirAll(dir, stateDirMode)
+	err := os.MkdirAll(dir, filelock.StateDirMode)
 	if err != nil {
 		return nil, fmt.Errorf("create address history directory: %w", err)
 	}

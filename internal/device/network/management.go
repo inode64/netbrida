@@ -15,6 +15,7 @@ import (
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/device/uniform"
+	"github.com/inode64/netbrida/internal/filelock"
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
 	"github.com/inode64/netbrida/internal/transport/sshclient"
 	"github.com/inode64/netbrida/internal/transport/web"
@@ -152,7 +153,7 @@ func (f *functions) managementAudit(ctx context.Context, req *action.Request) er
 
 	now := f.now()
 
-	err = updateFile(req.State(), managementFile, loadManagement, func(state *managementState) {
+	err = filelock.Update(req.State(), managementFile, loadManagement, func(state *managementState) {
 		first = state.record(devices, now)
 		found = append(found, state.recentChanges(devices, now, recent)...)
 	})

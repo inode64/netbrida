@@ -1,7 +1,6 @@
 package network
 
 import (
-	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -49,7 +48,7 @@ func loadManagement(dir string) (managementState, error) {
 	var read managementState
 
 	found, err := filelock.ReadJSON(filepath.Join(dir, managementFile), stateLimit, &read, true)
-	if errors.Is(err, filelock.ErrNotJSON) || found && err == nil && read.Version != managementVersion {
+	if filelock.Foreign(found, err, read.Version, managementVersion) {
 		return state, fmt.Errorf("%w: %s in %s is not a state this netbrida writes; move it away to start a new "+
 			"baseline", errState, managementFile, dir)
 	}

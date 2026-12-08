@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -23,7 +22,6 @@ const (
 	eventRetention = 7 * 24 * time.Hour
 	mostPairs      = 16384
 	mostEvents     = 4096
-	stateDirMode   = 0o700
 )
 
 var errState = errors.New("LAN state")
@@ -73,36 +71,10 @@ type observation struct {
 	mac, iface, where string
 }
 
-// updateState reads the state in dir, lets change update it and writes it back.
+// updateState reads the state in dir, lets change update it and writes it back, under its lock: the runs of
+// monitoring and of MCP clients never lose each other's changes.
 func updateState(dir string, change func(*lanState)) error {
-	return updateFile(dir, stateFile, loadState, change)
-}
-
-// updateFile reads a state file of dir with load, lets change update it and writes it back, under a lock of
-// the file so the runs of monitoring and of MCP clients never lose each other's changes.
-func updateFile[T any](dir, file string, load func(dir string) (T, error), change func(*T)) error {
-	err := os.MkdirAll(dir, stateDirMode)
-	if err != nil {
-		return fmt.Errorf("create the state directory: %w", err)
-	}
-
-	path := filepath.Join(dir, file)
-
-	unlock, err := filelock.Dir(path)
-	if err != nil {
-		return err
-	}
-
-	defer unlock()
-
-	state, err := load(dir)
-	if err != nil {
-		return err
-	}
-
-	change(&state)
-
-	return filelock.WriteJSON(path, state)
+	return filelock.Update(dir, stateFile, loadState, change)
 }
 
 // loadState reads the state in dir: empty when there is none yet, and an error, never a fresh baseline, when
@@ -123,7 +95,7 @@ func loadState(dir string) (lanState, error) {
 	var read lanState
 
 	found, err := filelock.ReadJSON(filepath.Join(dir, stateFile), stateLimit, &read, true)
-	if errors.Is(err, filelock.ErrNotJSON) || found && err == nil && read.Version != stateVersion {
+	if filelock.Foreign(found, err, read.Version, stateVersion) {
 		return state, fmt.Errorf("%w: %s in %s is not a state this netbrida writes; move it away to start a new "+
 			"baseline", errState, stateFile, dir)
 	}

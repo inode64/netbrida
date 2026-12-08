@@ -17,7 +17,6 @@ const (
 	lockFile     = "monitor.lock"
 	stateVersion = 1
 	stateMaxSize = 16 << 20
-	stateDirMode = 0o700
 	mostEvents   = 4096
 	// mostPending is how many notices a channel keeps while it cannot deliver them; older ones are dropped.
 	mostPending = 500
@@ -141,7 +140,7 @@ func loadState(path string, strict bool) (*state, error) {
 	var loaded state
 
 	found, err := filelock.ReadJSON(path, stateMaxSize, &loaded, strict)
-	if errors.Is(err, filelock.ErrNotJSON) || found && err == nil && loaded.Version != stateVersion {
+	if filelock.Foreign(found, err, loaded.Version, stateVersion) {
 		return nil, fmt.Errorf("%w: %s is not a monitor state of version %d, at most %d bytes; move it away to "+
 			"start anew", errState, path, stateVersion, stateMaxSize)
 	}
@@ -182,7 +181,7 @@ func (s *state) fill() {
 
 // save writes the state whole, so readers never see half of it.
 func (s *state) save(dir string, now time.Time) error {
-	err := os.MkdirAll(dir, stateDirMode)
+	err := os.MkdirAll(dir, filelock.StateDirMode)
 	if err != nil {
 		return fmt.Errorf("state directory: %w", err)
 	}
