@@ -12,6 +12,10 @@ import (
 	"github.com/inode64/netbrida/internal/secret"
 )
 
+// ParamDevices is the parameter that names the devices a function takes: the catalog turns each name the
+// caller gives, such as one of DNS, into the one of the configuration.
+const ParamDevices = "devices"
+
 // Resolver finds the family of a device whose configuration does not name one, such as a switch whose
 // web login page tells its family.
 type Resolver func(ctx context.Context, cfg *config.Config, name string, device *config.Device) (string, error)
@@ -336,11 +340,11 @@ func target(device string) string {
 }
 
 func (r *Request) resolveSelections(ctx context.Context) error {
-	if !r.Args.Has("devices") {
+	if !r.Args.Has(ParamDevices) {
 		return nil
 	}
 
-	names := slices.Clone(r.Args.Lines("devices"))
+	names := slices.Clone(r.Args.Lines(ParamDevices))
 	for index, name := range names {
 		canonical, _, err := hostlookup.Device(ctx, r.Config, name)
 		if err != nil {
@@ -351,7 +355,7 @@ func (r *Request) resolveSelections(ctx context.Context) error {
 	}
 
 	r.Args = r.Args.Clone()
-	r.Args.Set("devices", names)
+	r.Args.Set(ParamDevices, names)
 
 	return nil
 }

@@ -19,6 +19,9 @@ import (
 )
 
 const (
+	// paramDir names a directory, of the card or of this host, and paramRemote a file on the card.
+	paramDir     = "dir"
+	paramRemote  = "remote"
 	viaFTP       = "ftp"
 	viaSCP       = "scp"
 	copyTimeout  = 120 * time.Second
@@ -44,7 +47,7 @@ func filesSpec() *action.Spec {
 		Summary: "List the files of the card by FTP, such as config.ini, event.txt and data.txt.",
 		Params: []action.Param{
 			{
-				Name:        "dir",
+				Name:        paramDir,
 				Description: "Directory on the card (default the root).",
 				Type:        action.String,
 				Required:    false,
@@ -64,7 +67,7 @@ func downloadSpec() *action.Spec {
 		Summary: "Download a file of the card, such as config.ini or event.txt, into the backups directory " +
 			"with owner-only permissions.",
 		Params: []action.Param{
-			{Name: "remote", Description: "File on the card.", Type: action.String, Required: true},
+			{Name: paramRemote, Description: "File on the card.", Type: action.String, Required: true},
 			viaFiles(),
 		},
 	}
@@ -78,7 +81,7 @@ func uploadSpec() *action.Spec {
 		Params: []action.Param{
 			{Name: "file", Description: "File on this host.", Type: action.String, Required: true},
 			{
-				Name: "remote", Description: "Name on the card (default the name of file).",
+				Name: paramRemote, Description: "Name on the card (default the name of file).",
 				Type: action.String, Required: false,
 			},
 			viaFiles(),
@@ -92,7 +95,7 @@ func listFiles(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	names, err := client.List(req.Args.String("dir"))
+	names, err := client.List(req.Args.String(paramDir))
 	closeErr := client.Close()
 
 	if err != nil {
@@ -125,7 +128,7 @@ func remoteName(name string) (string, error) {
 }
 
 func download(ctx context.Context, req *action.Request) error {
-	remote, err := remoteName(req.Args.String("remote"))
+	remote, err := remoteName(req.Args.String(paramRemote))
 	if err != nil {
 		return err
 	}
@@ -239,7 +242,7 @@ func createBackup(req *action.Request, name string) (string, *os.File, error) {
 func upload(ctx context.Context, req *action.Request) error {
 	local := req.Args.String("file")
 
-	remote := req.Args.String("remote")
+	remote := req.Args.String(paramRemote)
 	if remote == "" {
 		remote = filepath.Base(local)
 	}

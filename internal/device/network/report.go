@@ -49,7 +49,7 @@ const (
 	paramJSON     = "json"
 	paramType     = "type"
 	paramTag      = "tag"
-	paramDevices  = "devices"
+	paramDevices  = action.ParamDevices
 	paramMAC      = "mac"
 	paramIP       = "ip"
 	paramStrict   = "strict"

@@ -20,6 +20,8 @@ import (
 
 // The server side of the BMC: its event log, power, identify light and clock, all by Redfish.
 const (
+	paramLimit      = "limit"
+	paramForce      = "force"
 	logServicesPath = systemPath + "/LogServices"
 	chassisPath     = "/redfish/v1/Chassis/1"
 	systemReset     = "#ComputerSystem.Reset"
@@ -57,7 +59,7 @@ func systemSpecs() []*action.Spec {
 			Summary: "Show the system event log (SEL) by Redfish, read only: time, severity and message of the " +
 				"newest entries, oldest first.",
 			Params: []action.Param{{
-				Name: "limit", Type: action.Integer, Required: false,
+				Name: paramLimit, Type: action.Integer, Required: false,
 				Description: "Newest entries to show (default 50; 0 shows all).",
 			}},
 		},
@@ -74,7 +76,7 @@ func systemSpecs() []*action.Spec {
 					Description: "show (default), on, off or cycle.",
 				},
 				{
-					Name: "force", Type: action.Boolean, Required: false,
+					Name: paramForce, Type: action.Boolean, Required: false,
 					Description: "With off, cut the power instead of asking the system to shut down.",
 				},
 			},
@@ -132,8 +134,8 @@ type logEntry struct {
 
 func events(ctx context.Context, req *action.Request) error {
 	limit := defaultEvents
-	if req.Args.Has("limit") {
-		limit = req.Args.Int("limit")
+	if req.Args.Has(paramLimit) {
+		limit = req.Args.Int(paramLimit)
 	}
 
 	if limit < 0 {
@@ -362,7 +364,7 @@ func powerWith(ctx context.Context, req *action.Request, wait powerWait) error {
 		return fmt.Errorf("%w: state must be show, on, off or cycle, not %q", action.ErrArguments, state)
 	}
 
-	if req.Args.Bool("force") && state != stateOff {
+	if req.Args.Bool(paramForce) && state != stateOff {
 		return fmt.Errorf("%w: force only goes with off", action.ErrArguments)
 	}
 
@@ -460,7 +462,7 @@ func (r *redfish) powerOff(ctx context.Context, req *action.Request, current *sy
 		return nil
 	}
 
-	if req.Args.Bool("force") {
+	if req.Args.Bool(paramForce) {
 		return r.reset(ctx, req, current, powerOff, wait.force, wait.poll, "ForceOff")
 	}
 

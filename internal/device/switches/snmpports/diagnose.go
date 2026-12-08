@@ -30,9 +30,9 @@ func (f *functions) diagnoseSpec() *action.Spec {
 		"speed, error growth over an interval, VLANs, LLDP neighbors, learned MACs, PoE and optics. "+
 		"Missing or failed optional readings are explicitly marked unavailable; absence is not proof of a fault.", f.diagnose)
 	result.Params = []action.Param{
-		{Name: "port", Type: action.String, Required: true, Description: "Exact SNMP ifName or numeric ifIndex."},
+		{Name: paramPort, Type: action.String, Required: true, Description: "Exact SNMP ifName or numeric ifIndex."},
 		{
-			Name:        "interval",
+			Name:        paramInterval,
 			Type:        action.String,
 			Required:    false,
 			Description: "Time between error readings, from 1s (the default) to 5m; a bare number is seconds.",
@@ -43,7 +43,7 @@ func (f *functions) diagnoseSpec() *action.Spec {
 }
 
 func (f *functions) diagnose(ctx context.Context, req *action.Request) error {
-	wait, err := interval(cmp.Or(req.Args.String("interval"), "1s"))
+	wait, err := interval(cmp.Or(req.Args.String(paramInterval), "1s"))
 	if err != nil {
 		return err
 	}
@@ -58,7 +58,7 @@ func (f *functions) diagnose(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	selected, err := selectPort(list, req.Args.String("port"))
+	selected, err := selectPort(list, req.Args.String(paramPort))
 	if err != nil {
 		return err
 	}
@@ -140,9 +140,9 @@ func diagnoseState(ctx context.Context, req *action.Request, client snmpclient.A
 
 	low, lowErr := strconv.ParseUint(values[2][key].Value, 10, 64)
 	if highErr == nil && high > 0 {
-		speed = strconv.FormatUint(high, 10) + " Mbit/s"
+		speed = strconv.FormatUint(high, 10) + megabits
 	} else if lowErr == nil && low > 0 {
-		speed = strconv.FormatFloat(float64(low)/megabit, 'f', -1, 64) + " Mbit/s"
+		speed = strconv.FormatFloat(float64(low)/megabit, 'f', -1, 64) + megabits
 	}
 
 	req.Printf(

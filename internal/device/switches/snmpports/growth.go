@@ -43,11 +43,11 @@ func errorsSpec(run func(context.Context, *action.Request) error) *action.Spec {
 		"and agent restarts make the growth unknown.", run)
 	counters.Params = []action.Param{
 		{
-			Name: "interval", Type: action.String, Required: false,
+			Name: paramInterval, Type: action.String, Required: false,
 			Description: "Time between the two readings, such as 10s or 1m, from 1s to 5m; a bare number is seconds.",
 		},
 		{
-			Name: "saturation", Type: action.Integer, Required: false,
+			Name: paramSaturation, Type: action.Integer, Required: false,
 			Description: "Percent of the port speed that counts as saturated, with interval (default 80).",
 		},
 	}
@@ -90,14 +90,14 @@ func interval(value string) (time.Duration, error) {
 
 // growth reads the counters twice, interval apart, and shows the ports that grew errors or are saturated.
 func (f *functions) growth(ctx context.Context, req *action.Request) error {
-	wait, err := interval(req.Args.String("interval"))
+	wait, err := interval(req.Args.String(paramInterval))
 	if err != nil {
 		return err
 	}
 
 	saturation := defaultSaturation
-	if req.Args.Has("saturation") {
-		saturation = req.Args.Int("saturation")
+	if req.Args.Has(paramSaturation) {
+		saturation = req.Args.Int(paramSaturation)
 		if saturation < 1 || saturation > percent {
 			return fmt.Errorf("%w: saturation must be between 1 and 100", action.ErrArguments)
 		}
@@ -231,7 +231,7 @@ func traffic(first, second snmpclient.Variable, wait time.Duration, speed float6
 	}
 
 	bits := float64(octets) * bitsPerOctet / wait.Seconds()
-	rate := strconv.FormatFloat(bits/megabit, 'f', 1, 64) + " Mbit/s"
+	rate := strconv.FormatFloat(bits/megabit, 'f', 1, 64) + megabits
 
 	if speed <= 0 {
 		return rate, false

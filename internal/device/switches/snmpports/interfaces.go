@@ -154,7 +154,7 @@ func interfaceSpeed(values []table, index int) string {
 
 	high, err := strconv.ParseUint(values[first][key].Value, 10, 32)
 	if err == nil && high > 0 {
-		return strconv.FormatUint(high, 10) + " Mbit/s"
+		return strconv.FormatUint(high, 10) + megabits
 	}
 
 	low, err := strconv.ParseUint(values[first+1][key].Value, 10, 32)
@@ -163,5 +163,5 @@ func interfaceSpeed(values []table, index int) string {
 		return ""
 	}
 
-	return strconv.FormatFloat(float64(low)/megabit, 'f', -1, 64) + " Mbit/s"
+	return strconv.FormatFloat(float64(low)/megabit, 'f', -1, 64) + megabits
 }

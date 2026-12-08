@@ -33,6 +33,18 @@ const (
 	flashBrief    = 80
 )
 
+// The parameters of firmware, of which each phase takes its own.
+const (
+	paramPhase    = "phase"
+	paramLock     = "lock"
+	paramOp       = "op"
+	paramData     = "data"
+	paramPath     = "path"
+	paramField    = "field"
+	paramImage    = "image"
+	paramOldStyle = "old_style"
+)
+
 var lockAnswer = regexp.MustCompile(`<LOCK_FW_UPLOAD[^>]*>`)
 
 func firmwareSpec() *action.Spec {
@@ -52,29 +64,34 @@ func firmwareSpec() *action.Spec {
 			"the upgrade progress.",
 		Params: []action.Param{
 			{
-				Name: "phase", Description: "prepare, ipmi, get, upload, flash or progress.",
+				Name: paramPhase, Description: "prepare, ipmi, get, upload, flash or progress.",
 				Type: action.String, Required: true,
 			},
 			{
-				Name: "lock", Type: action.String, Required: false,
+				Name: paramLock, Type: action.String, Required: false,
 				Description: "prepare: the lock request (default " + defaultLock + "; old 3.7x firmware " +
 					"sends LOCK_UPLOAD_FW.XML=(0,0) without op=).",
 			},
 			{
-				Name: "op", Type: action.String, Required: false,
+				Name: paramOp, Type: action.String, Required: false,
 				Description: "ipmi: the operation; one with = is sent as it is.",
 			},
-			{Name: "data", Description: "ipmi: more fields, such as r=(0,0).", Type: action.String, Required: false},
-			{Name: "path", Description: "get: the path to show.", Type: action.String, Required: false},
-			{Name: "field", Description: "upload: the form field of the image.", Type: action.String, Required: false},
+			{Name: paramData, Description: "ipmi: more fields, such as r=(0,0).", Type: action.String, Required: false},
+			{Name: paramPath, Description: "get: the path to show.", Type: action.String, Required: false},
 			{
-				Name:        "image",
+				Name:        paramField,
+				Description: "upload: the form field of the image.",
+				Type:        action.String,
+				Required:    false,
+			},
+			{
+				Name:        paramImage,
 				Description: "upload: the firmware file on this host.",
 				Type:        action.String,
 				Required:    false,
 			},
 			{
-				Name: "old_style", Type: action.Boolean, Required: false,
+				Name: paramOldStyle, Type: action.Boolean, Required: false,
 				Description: "flash: old 3.7x firmware, which takes the upgrade at oem_firmware_update.cgi.",
 			},
 		},
@@ -82,10 +99,10 @@ func firmwareSpec() *action.Spec {
 }
 
 func firmware(ctx context.Context, req *action.Request) error {
-	phase := req.Args.String("phase")
+	phase := req.Args.String(paramPhase)
 
 	required := map[string][]string{
-		phasePrepare: nil, phaseIPMI: {"op"}, phaseGet: {"path"}, phaseUpload: {"field", "image"},
+		phasePrepare: nil, phaseIPMI: {paramOp}, phaseGet: {paramPath}, phaseUpload: {paramField, paramImage},
 		phaseFlash: nil, phaseProgress: nil,
 	}
 
@@ -106,7 +123,7 @@ func firmware(ctx context.Context, req *action.Request) error {
 	}
 
 	if phase == phaseGet {
-		err := checkPath(req.Args.String("path"))
+		err := checkPath(req.Args.String(paramPath))
 		if err != nil {
 			return err
 		}
@@ -121,7 +138,7 @@ func firmware(ctx context.Context, req *action.Request) error {
 	case phaseIPMI:
 		err = session.ipmi(ctx, req)
 	case phaseGet:
-		err = session.page(ctx, req, req.Args.String("path"))
+		err = session.page(ctx, req, req.Args.String(paramPath))
 	case phaseUpload:
 		err = session.upload(ctx, req)
 	case phaseProgress:
@@ -167,7 +184,7 @@ func prepare(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	lock := req.Args.String("lock")
+	lock := req.Args.String(paramLock)
 	if lock == "" {
 		lock = defaultLock
 	}
@@ -222,10 +239,10 @@ func (c *cgi) page(ctx context.Context, req *action.Request, path string) error 
 }
 
 func (c *cgi) ipmi(ctx context.Context, req *action.Request) error {
-	body := req.Args.String("op")
+	body := req.Args.String(paramOp)
 	if !strings.Contains(body, "=") {
 		body = "op=" + body
-		if data := req.Args.String("data"); data != "" {
+		if data := req.Args.String(paramData); data != "" {
 			body += "&" + data
 		}
 	}
@@ -236,7 +253,7 @@ func (c *cgi) ipmi(ctx context.Context, req *action.Request) error {
 // upload sends the image with the CSRF_TOKEN field the web adds to its forms; without it, or with
 // Expect: 100-continue (which Go never sends), the BMC answers 403 or 417.
 func (c *cgi) upload(ctx context.Context, req *action.Request) error {
-	image := req.Args.String("image")
+	image := req.Args.String(paramImage)
 
 	info, err := os.Stat(image)
 	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
@@ -244,7 +261,7 @@ func (c *cgi) upload(ctx context.Context, req *action.Request) error {
 	}
 
 	response, err := c.web.PostMultipart(ctx, "/cgi/oem_firmware_upload.cgi", []web.Part{
-		{Name: req.Args.String("field"), Value: "", Path: image, File: "", Data: nil},
+		{Name: req.Args.String(paramField), Value: "", Path: image, File: "", Data: nil},
 		{Name: csrfField, Value: c.token, Path: "", File: "", Data: nil},
 	}, c.options(uploadTimeout)...)
 	if err != nil {
@@ -264,7 +281,7 @@ func (c *cgi) upload(ctx context.Context, req *action.Request) error {
 // firmware by Redfish. Old 3.7x firmware takes the same fields at oem_firmware_update.cgi.
 func (c *cgi) flash(ctx context.Context, req *action.Request) error {
 	path, body := "/cgi/op.cgi", "op=main_fwupdate&preserve_config=1&preserve_sdr=1&preserve_ssl=1"
-	if req.Args.Bool("old_style") {
+	if req.Args.Bool(paramOldStyle) {
 		path, body = "/cgi/oem_firmware_update.cgi", "preserve_config=1&preserve_sdr=1&preserve_ssl=1"
 	}
 

@@ -39,7 +39,7 @@ func firmwareSpec() *action.Spec {
 			"their version are skipped. The UPS output is not interrupted.",
 		Params: []action.Param{
 			{
-				Name: "dir", Type: action.String, Required: true,
+				Name: paramDir, Type: action.String, Required: true,
 				Description: "Directory on this host with the three Schneider images: apc_hwNN_bootmon_XYZ.bin, " +
 					"apc_hwNN_aos_XYZ.bin and the application, such as apc_hwNN_sumx_XYZ.bin.",
 			},
@@ -104,7 +104,7 @@ func steps(dir string) ([]step, error) {
 }
 
 func firmware(ctx context.Context, req *action.Request) error {
-	images, err := steps(req.Args.String("dir"))
+	images, err := steps(req.Args.String(paramDir))
 	if err != nil {
 		return err
 	}

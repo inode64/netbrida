@@ -26,6 +26,15 @@ const (
 	// getSize is how many objects one GET asks for: small enough for agents that refuse large requests.
 	getSize = 20
 	missing = "-"
+	// megabits follows the speed of a port and the traffic through it.
+	megabits = " Mbit/s"
+)
+
+// The parameters of counters and diagnose.
+const (
+	paramPort       = "port"
+	paramInterval   = "interval"
+	paramSaturation = "saturation"
 )
 
 // IF-MIB and EtherLike-MIB columns, indexed by ifIndex.
@@ -292,7 +301,7 @@ func onlyEnding(list []port, suffix string) string {
 }
 
 func (f *functions) counters(ctx context.Context, req *action.Request) error {
-	if req.Args.Has("interval") {
+	if req.Args.Has(paramInterval) {
 		return f.growth(ctx, req)
 	}
 
