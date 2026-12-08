@@ -39,6 +39,7 @@ const (
 	paramInterface = "interface"
 	paramRecent    = "recent"
 	paramWarnings  = "warnings"
+	paramStations  = "stations"
 	defaultRecent  = time.Hour
 	leastRecent    = time.Minute
 	mostRecent     = 7 * 24 * time.Hour

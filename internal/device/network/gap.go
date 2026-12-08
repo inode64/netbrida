@@ -19,6 +19,15 @@ import (
 // objects worth adding to it. Both work on files: collecting what LibreNMS reads (lnms dev:collect-snmprec)
 // needs LibreNMS itself and is left to the operator.
 
+// The parameters of snmp-gap and snmp-gap-defs.
+const (
+	paramWalk        = "walk"
+	paramIndex       = "index"
+	paramUsed        = "used"
+	paramPrefix      = "prefix"
+	paramDefinitions = "definitions"
+)
+
 const (
 	sampleCount  = 4
 	sampleLength = 28
@@ -344,17 +353,17 @@ func (f *functions) gapSpecs() []*action.Spec {
 			"improve LibreNMS. Objects are named by the longest prefix in an index made with snmptranslate "+
 			"-Tz over the LibreNMS MIBs. Walk .1.3.6.1.4.1 and the standard sensor, PoE, UPS, host and entity "+
 			"MIBs (.1.3.6.1.2.1.99, .105, .33, .25, .47). All files live in the backups directory.", f.gapUsed,
-			param("walk", action.String, true, "Walk of the agent."),
-			param("used", action.String, true, "snmprec of what LibreNMS reads."),
-			param("index", action.String, true, "snmptranslate -Tz output.")),
+			param(paramWalk, action.String, true, "Walk of the agent."),
+			param(paramUsed, action.String, true, "snmprec of what LibreNMS reads."),
+			param(paramIndex, action.String, true, "snmptranslate -Tz output.")),
 		spec("snmp-gap-defs", "Without module-by-module collection (older LibreNMS), approximate what it "+
 			"does not use: list the objects of a snmprec walk under prefix that no definition file (OS "+
 			"yaml, OS class, sensor includes) mentions by numeric OID or by its name or a table's, grouped by "+
 			"table, plus the subtrees no MIB names. All files live in the backups directory.", f.gapDefinitions,
-			param("walk", action.String, true, "snmprec walk of the agent."),
-			param("index", action.String, true, "snmptranslate -Tz output."),
-			param("prefix", action.String, true, "OID prefix to study, such as the vendor tree .1.3.6.1.4.1.11863."),
-			param("definitions", action.Lines, true, "Definition files, one per line.")),
+			param(paramWalk, action.String, true, "snmprec walk of the agent."),
+			param(paramIndex, action.String, true, "snmptranslate -Tz output."),
+			param(paramPrefix, action.String, true, "OID prefix to study, such as the vendor tree .1.3.6.1.4.1.11863."),
+			param(paramDefinitions, action.Lines, true, "Definition files, one per line.")),
 	}
 }
 
@@ -366,7 +375,7 @@ func (*functions) gapUsed(_ context.Context, req *action.Request) error {
 
 	defer files.Close() //nolint:errcheck // Read-only.
 
-	contents, err := readAll(files, req.Args.String("index"), req.Args.String("walk"), req.Args.String("used"))
+	contents, err := readAll(files, req.Args.String(paramIndex), req.Args.String(paramWalk), req.Args.String(paramUsed))
 	if err != nil {
 		return err
 	}
@@ -387,7 +396,7 @@ func (*functions) gapUsed(_ context.Context, req *action.Request) error {
 }
 
 func (*functions) gapDefinitions(_ context.Context, req *action.Request) error {
-	prefix, err := checkOID(req.Args.String("prefix"))
+	prefix, err := checkOID(req.Args.String(paramPrefix))
 	if err != nil {
 		return err
 	}
@@ -399,8 +408,8 @@ func (*functions) gapDefinitions(_ context.Context, req *action.Request) error {
 
 	defer files.Close() //nolint:errcheck // Read-only.
 
-	contents, err := readAll(files, append([]string{req.Args.String("index"), req.Args.String("walk")},
-		req.Args.Lines("definitions")...)...)
+	contents, err := readAll(files, append([]string{req.Args.String(paramIndex), req.Args.String(paramWalk)},
+		req.Args.Lines(paramDefinitions)...)...)
 	if err != nil {
 		return err
 	}

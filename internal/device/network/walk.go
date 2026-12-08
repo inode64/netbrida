@@ -16,6 +16,15 @@ import (
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
 )
 
+// The parameters of snmp-walk.
+const (
+	paramHost  = "host"
+	paramOIDs  = "oids"
+	paramBulk  = "bulk"
+	paramFile  = "file"
+	paramPrint = "print"
+)
+
 const (
 	walkRequestTimeout = 5 * time.Second
 	walkRetries        = 1
@@ -56,23 +65,23 @@ func (f *functions) walkSpec() *action.Spec {
 		"configuration, and save them as a snmprec (OID|type|value, sorted, for snmpsim) in the backups "+
 		"directory. Uses GETNEXT unless bulk is set: some agents, such as several TP-Link switches, do not "+
 		"answer GETBULK. Each subtree gets at most 15 minutes.", f.walk,
-		param("host", action.String, true, "Agent address: an IP address or host name, with :port when not 161."),
-		param("oids", action.Lines, true, "Subtrees to walk, one per line, such as .1.3.6.1.2.1.1."),
-		param("bulk", action.Boolean, false, "Walk with GETBULK."),
-		param("file", action.String, false, "snmprec file to create in the backups directory "+
+		param(paramHost, action.String, true, "Agent address: an IP address or host name, with :port when not 161."),
+		param(paramOIDs, action.Lines, true, "Subtrees to walk, one per line, such as .1.3.6.1.2.1.1."),
+		param(paramBulk, action.Boolean, false, "Walk with GETBULK."),
+		param(paramFile, action.String, false, "snmprec file to create in the backups directory "+
 			"(default snmp-HOST-DATE.snmprec)."),
-		param("print", action.Boolean, false, "Show the snmprec lines instead of saving them."))
+		param(paramPrint, action.Boolean, false, "Show the snmprec lines instead of saving them."))
 }
 
 func (f *functions) walk(ctx context.Context, req *action.Request) error {
-	host, port, err := target(req.Args.String("host"))
+	host, port, err := target(req.Args.String(paramHost))
 	if err != nil {
 		return err
 	}
 
-	roots := make([]string, 0, len(req.Args.Lines("oids")))
+	roots := make([]string, 0, len(req.Args.Lines(paramOIDs)))
 
-	for _, value := range req.Args.Lines("oids") {
+	for _, value := range req.Args.Lines(paramOIDs) {
 		root, oidErr := checkOID(value)
 		if oidErr != nil {
 			return oidErr
@@ -90,19 +99,19 @@ func (f *functions) walk(ctx context.Context, req *action.Request) error {
 		Community: secret, Timeout: walkRequestTimeout, Retries: walkRetries, Port: port,
 	})
 
-	lines, err := walkRoots(ctx, req, client, roots, req.Args.Bool("bulk"))
+	lines, err := walkRoots(ctx, req, client, roots, req.Args.Bool(paramBulk))
 	if err != nil {
 		return err
 	}
 
 	text := sortedLines(lines)
-	if req.Args.Bool("print") {
+	if req.Args.Bool(paramPrint) {
 		_, err = req.Write([]byte(text))
 
 		return err
 	}
 
-	return save(req, text, len(lines), strings.ReplaceAll(req.Args.String("host"), ":", "_"))
+	return save(req, text, len(lines), strings.ReplaceAll(req.Args.String(paramHost), ":", "_"))
 }
 
 // walkRoots walks each subtree in turn. A subtree that fails is reported and the walk goes on, as a part
@@ -160,7 +169,7 @@ func save(req *action.Request, text string, count int, host string) error {
 
 	defer files.Close() //nolint:errcheck // The file itself is closed by create.
 
-	name := req.Args.String("file")
+	name := req.Args.String(paramFile)
 	if name == "" {
 		name = "snmp-" + host + "-" + time.Now().Format("20060102-150405") + ".snmprec"
 	}

@@ -133,7 +133,7 @@ func (f *functions) arpWatchSpec() *action.Spec {
 				"or within recent across runs, before it is a scan (default 100)."),
 			param(paramStarvation, action.Integer, false, "DHCP clients that may ask for an address on an "+
 				"interface within a minute before it is a starvation (default 100)."),
-			param("stations", action.Boolean, false, "List every address seen: MAC address, maker, interface "+
+			param(paramStations, action.Boolean, false, "List every address seen: MAC address, maker, interface "+
 				"and since when."),
 		}, reportParams(), []action.Param{warningsParam()})...,
 	)

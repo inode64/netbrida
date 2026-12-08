@@ -20,6 +20,8 @@ import (
 // SADP is the discovery protocol of Hikvision cameras and recorders: an XML inquiry sent to a multicast
 // group, answered with a ProbeMatch per device.
 const (
+	paramWait    = "wait"
+	paramLocal   = "local"
 	sadpGroup    = "239.255.255.250"
 	sadpPort     = 37020
 	serialLength = 40
@@ -73,21 +75,30 @@ func (d sadpDevice) line() string {
 }
 
 func (f *functions) sadpSpec() *action.Spec {
-	return spec("sadp", "Discover Hikvision cameras and recorders with SADP, read only: send the inquiry to "+
-		"239.255.255.250:37020 from each local interface and show local address | IPv4 | MAC | model | "+
-		"type | firmware | DSP | activated | serial of every device that answers.", f.sadp,
-		param("local", action.Lines, false, "Local IPv4 addresses to ask from, one per line "+
+	return spec(
+		"sadp",
+		"Discover Hikvision cameras and recorders with SADP, read only: send the inquiry to "+
+			"239.255.255.250:37020 from each local interface and show local address | IPv4 | MAC | model | "+
+			"type | firmware | DSP | activated | serial of every device that answers.",
+		f.sadp,
+		param(paramLocal, action.Lines, false, "Local IPv4 addresses to ask from, one per line "+
 			"(default: every interface with multicast)."),
-		param("wait", action.Integer, false, "Seconds to wait for answers on each interface (default 4, at most 30)."))
+		param(
+			paramWait,
+			action.Integer,
+			false,
+			"Seconds to wait for answers on each interface (default 4, at most 30).",
+		),
+	)
 }
 
 func (*functions) sadp(ctx context.Context, req *action.Request) error {
-	wait, err := bounded(req, "wait", 4, 30) //nolint:mnd // Seconds; see the parameter.
+	wait, err := bounded(req, paramWait, 4, 30) //nolint:mnd // Seconds; see the parameter.
 	if err != nil {
 		return err
 	}
 
-	locals, err := interfaces(req.Args.Lines("local"))
+	locals, err := interfaces(req.Args.Lines(paramLocal))
 	if err != nil {
 		return err
 	}

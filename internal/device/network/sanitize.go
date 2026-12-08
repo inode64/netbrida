@@ -192,9 +192,9 @@ func (f *functions) sanitizeSpec() *action.Spec {
 		"drop OID prefixes, replace text in OIDs and values (also hex-encoded in hexadecimal values), fix "+
 		"values by OID, and refuse to write when a forbidden expression still matches, also in what a hexadecimal "+
 		"value decodes to.", f.sanitize,
-		param("input", action.String, true, "snmprec file in the backups directory."),
-		param("output", action.String, true, "Fixture file to create there."),
-		param("rules", action.String, true, `JSON rules, or the name of a .json file in the backups directory: `+
+		param(paramInput, action.String, true, "snmprec file in the backups directory."),
+		param(paramOutput, action.String, true, "Fixture file to create there."),
+		param(paramRules, action.String, true, `JSON rules, or the name of a .json file in the backups directory: `+
 			`{"keep": [OID prefixes, default all], "drop": [prefixes], "replace": [[old, new]], `+
 			`"set": {OID: value}, "forbid": [expressions]}.`))
 }
@@ -207,7 +207,7 @@ func (*functions) sanitize(_ context.Context, req *action.Request) error {
 
 	defer files.Close() //nolint:errcheck // Nothing was written through the root itself.
 
-	source := []byte(req.Args.String("rules"))
+	source := []byte(req.Args.String(paramRules))
 	if !strings.HasPrefix(strings.TrimSpace(string(source)), "{") {
 		source, err = files.Read(string(source))
 		if err != nil {
@@ -220,7 +220,7 @@ func (*functions) sanitize(_ context.Context, req *action.Request) error {
 		return err
 	}
 
-	data, err := files.Read(req.Args.String("input"))
+	data, err := files.Read(req.Args.String(paramInput))
 	if err != nil {
 		return err
 	}
@@ -230,7 +230,7 @@ func (*functions) sanitize(_ context.Context, req *action.Request) error {
 		return err
 	}
 
-	path, err := files.Create(req.Args.String("output"), []byte(text))
+	path, err := files.Create(req.Args.String(paramOutput), []byte(text))
 	if err != nil {
 		return err
 	}

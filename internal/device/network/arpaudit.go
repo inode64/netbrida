@@ -39,7 +39,7 @@ func (f *functions) arpAuditSpec() *action.Spec {
 		"those of global.lan.shared_ports but for a flood.",
 		f.arpAudit,
 		slices.Concat(lanParams(), selection("switch", false), []action.Param{
-			param("stations", action.Boolean, false, "List every station: address, MAC address, maker, "+
+			param(paramStations, action.Boolean, false, "List every station: address, MAC address, maker, "+
 				"interface, where a switch learned it and since when."),
 			locateParallel().param("Switches asked"),
 		}, reportParams(), []action.Param{warningsParam()})...,
@@ -65,7 +65,7 @@ type arpSeen struct {
 // finish writes the report, with the stations when asked.
 func (r *arpReport) finish(req *action.Request, notes *noter) error {
 	return r.lanReport.finish(req, r, notes, func() error {
-		if !req.Args.Bool("stations") {
+		if !req.Args.Bool(paramStations) {
 			return nil
 		}
 

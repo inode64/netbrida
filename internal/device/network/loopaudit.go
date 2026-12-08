@@ -66,6 +66,7 @@ const (
 	paramStorm     = "storm"
 	paramMulticast = "multicast"
 	paramReflected = "reflection"
+	paramPorts     = "ports"
 )
 
 // Kinds of findings of loop-audit.
@@ -130,7 +131,7 @@ func (f *functions) loopAuditSpec() *action.Spec {
 				"receives, for a reflection (default 10)."),
 			param(paramRecent, action.String, false, "How recent a topology change is a warning (default 1h, 1m "+
 				"to 168h)."),
-			param("ports", action.Boolean, false, "List every port: state, STP and broadcast and multicast a "+
+			param(paramPorts, action.Boolean, false, "List every port: state, STP and broadcast and multicast a "+
 				"second in and out."),
 			locateParallel().param("Switches asked"),
 		}, reportParams(), []action.Param{warningsParam()})...,
@@ -886,7 +887,7 @@ func (f *functions) hostBridges(now time.Time) []finding {
 
 // printPorts lists the ports with their rates, when asked.
 func printPorts(req *action.Request, ports []loopPort) error {
-	if !req.Args.Bool("ports") {
+	if !req.Args.Bool(paramPorts) {
 		return nil
 	}
 

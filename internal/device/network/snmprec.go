@@ -23,6 +23,11 @@ func netsnmpTypes() map[string]string {
 const (
 	typeString    = "STRING"
 	typeHexString = "Hex-STRING"
+	// paramInput and paramOutput name the file snmprec and sanitize read and the one they create; paramRules,
+	// what sanitize replaces.
+	paramInput  = "input"
+	paramOutput = "output"
+	paramRules  = "rules"
 )
 
 var (
@@ -115,9 +120,9 @@ func (f *functions) snmprecSpec() *action.Spec {
 			"into the snmprec format of snmpsim, sorted by OID, as a new file of the backups directory. "+
 			"snmp-walk already saves snmprec; this is for walks made elsewhere.",
 		f.snmprec,
-		param("input", action.String, true, "Walk file in the backups directory."),
+		param(paramInput, action.String, true, "Walk file in the backups directory."),
 		param(
-			"output",
+			paramOutput,
 			action.String,
 			false,
 			"snmprec file to create there (default: input with .txt replaced by .snmprec).",
@@ -133,14 +138,14 @@ func (*functions) snmprec(_ context.Context, req *action.Request) error {
 
 	defer files.Close() //nolint:errcheck // Nothing was written through the root itself.
 
-	input := req.Args.String("input")
+	input := req.Args.String(paramInput)
 
 	data, err := files.Read(input)
 	if err != nil {
 		return err
 	}
 
-	output := req.Args.String("output")
+	output := req.Args.String(paramOutput)
 	if output == "" {
 		output = strings.TrimSuffix(input, ".txt") + ".snmprec"
 	}

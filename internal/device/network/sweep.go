@@ -24,6 +24,13 @@ const (
 	ipv4Bits     = 32
 )
 
+// The parameters of snmp-sweep.
+const (
+	paramNetworks    = "networks"
+	paramTimeout     = "timeout"
+	paramConcurrency = "concurrency"
+)
+
 // The objects a sweep reads: sysObjectID, sysName and sysDescr.
 const (
 	sysObjectID = ".1.3.6.1.2.1.1.2.0"
@@ -98,24 +105,24 @@ func (f *functions) sweepSpec() *action.Spec {
 	return spec("snmp-sweep", "Sweep IPv4 networks with SNMP v2c, read only: a GET of sysObjectID, sysName and "+
 		"sysDescr to every address, many at once, with the community of the configuration. Shows "+
 		"address|sysObjectID|sysName|sysDescr for each agent that answers.", f.sweep,
-		param("networks", action.Lines, true, "IPv4 networks, /22 or smaller, such as 192.0.2.0/24, or "+
+		param(paramNetworks, action.Lines, true, "IPv4 networks, /22 or smaller, such as 192.0.2.0/24, or "+
 			"single addresses or unique DHCP/DNS names; one per line."),
-		param("timeout", action.Integer, false, "Seconds to wait for each address (default 1, at most 10)."),
-		param("concurrency", action.Integer, false, "Addresses queried at once (default 64, at most 256)."))
+		param(paramTimeout, action.Integer, false, "Seconds to wait for each address (default 1, at most 10)."),
+		param(paramConcurrency, action.Integer, false, "Addresses queried at once (default 64, at most 256)."))
 }
 
 func (f *functions) sweep(ctx context.Context, req *action.Request) error {
-	timeout, err := bounded(req, "timeout", 1, 10) //nolint:mnd // Seconds; see the parameter.
+	timeout, err := bounded(req, paramTimeout, 1, 10) //nolint:mnd // Seconds; see the parameter.
 	if err != nil {
 		return err
 	}
 
-	workers, err := bounded(req, "concurrency", 64, 256) //nolint:mnd // See the parameter.
+	workers, err := bounded(req, paramConcurrency, 64, 256) //nolint:mnd // See the parameter.
 	if err != nil {
 		return err
 	}
 
-	networks := slices.Clone(req.Args.Lines("networks"))
+	networks := slices.Clone(req.Args.Lines(paramNetworks))
 	for index, value := range networks {
 		if !strings.Contains(value, "/") {
 			host, lookupErr := hostlookup.Host(hostlookup.WithConfig(ctx, req.Config), strings.TrimSpace(value))
