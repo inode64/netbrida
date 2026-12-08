@@ -17,6 +17,11 @@ func (*Listener) Read() ([]byte, time.Time, error) {
 	return nil, time.Time{}, ErrUnsupported
 }
 
+// Dropped tells nothing.
+func (*Listener) Dropped() (int, error) {
+	return 0, ErrUnsupported
+}
+
 // Close does nothing.
 func (*Listener) Close() error {
 	return nil

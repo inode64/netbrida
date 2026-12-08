@@ -5,6 +5,7 @@ import (
 	"maps"
 	"net/netip"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/inode64/netbrida/internal/transport/arpcap"
@@ -19,7 +20,20 @@ const (
 	scanWindow = time.Minute
 	// mostAsked bounds the addresses the count keeps, those of the last minute of every sender.
 	mostAsked = 1 << 16
+	// mostTallied bounds the addresses the state keeps of what every sender asked for within recent.
+	mostTallied = 16384
 )
+
+// askedBy is what one MAC address asked for by ARP within recent, in this run of arp-watch and those before:
+// each address with when it was last asked for, so a scan slower than a minute adds up. It keeps no more than
+// one address past a scan, which is all it takes to tell one.
+type askedBy struct {
+	Last      time.Time            `json:"last"`
+	Asked     map[string]time.Time `json:"asked"`
+	MAC       string               `json:"mac"`
+	Sender    string               `json:"sender,omitempty"`
+	Interface string               `json:"interface"`
+}
 
 // sweep is what one MAC address asked for by ARP: the addresses of the last minute, in the order it first
 // asked for them, and the most it asked for within a minute.
@@ -44,6 +58,8 @@ func (w *watcher) ask(frame captured, packet *arpcap.Frame) {
 	if w.scanners.Allows(packet.SenderIP, packet.SenderMAC) {
 		return
 	}
+
+	w.remember(frame, packet)
 
 	if w.asked >= mostAsked || len(w.sweeps) >= mostWatched {
 		w.forget(frame.at)
@@ -155,4 +171,148 @@ func (w *watcher) scans() []finding {
 	}
 
 	return found
+}
+
+// remember keeps the addresses each MAC address asks for in the run, for a scan slower than a minute.
+func (w *watcher) remember(frame captured, packet *arpcap.Frame) {
+	current := w.tallies[packet.SenderMAC]
+	if current == nil {
+		if len(w.tallies) >= mostWatched || w.tallied >= mostTallied {
+			return
+		}
+
+		current = &askedBy{
+			Last: time.Time{}, Asked: map[string]time.Time{}, MAC: packet.SenderMAC, Sender: "", Interface: "",
+		}
+		w.tallies[packet.SenderMAC] = current
+	}
+
+	target := packet.TargetIP.String()
+
+	if _, known := current.Asked[target]; !known {
+		if len(current.Asked) > w.scan || w.tallied >= mostTallied {
+			return
+		}
+
+		w.tallied++
+	}
+
+	current.Asked[target], current.Last, current.Interface = frame.at, frame.at, frame.iface
+	if !packet.SenderIP.IsUnspecified() {
+		current.Sender = packet.SenderIP.String()
+	}
+}
+
+// fastScans are the MAC addresses found scanning within a minute.
+func fastScans(found []finding) map[string]bool {
+	fast := map[string]bool{}
+
+	for _, item := range found {
+		if item.Kind == kindARPScan {
+			fast[item.MAC] = true
+		}
+	}
+
+	return fast
+}
+
+// slowScans adds what each MAC address asked for in this run to what it asked for in the runs before, within
+// recent, and returns as arp-scan alerts those of this run that asked for more than scan addresses in all,
+// but those fast already reports.
+func (s *lanState) slowScans(run map[string]*askedBy, scope *lanScope, scan int, fast map[string]bool,
+	now time.Time,
+) []finding {
+	known := make(map[string]int, len(s.Tallies))
+	for index := range s.Tallies {
+		known[s.Tallies[index].MAC] = index
+	}
+
+	for _, mac := range slices.Sorted(maps.Keys(run)) {
+		current := run[mac]
+		if current == nil {
+			continue
+		}
+
+		index, kept := known[mac]
+		if !kept {
+			s.Tallies = append(s.Tallies, askedBy{
+				Last: current.Last, Asked: maps.Clone(current.Asked), MAC: mac, Sender: current.Sender,
+				Interface: current.Interface,
+			})
+
+			continue
+		}
+
+		s.Tallies[index].add(current)
+	}
+
+	s.pruneTallies(scope.recent, scan, now)
+
+	found := []finding{}
+
+	for _, item := range s.Tallies {
+		if run[item.MAC] == nil || fast[item.MAC] || len(item.Asked) <= scan {
+			continue
+		}
+
+		found = append(found, finding{
+			At: item.Last, Severity: severityAlert, Kind: kindARPScan, IP: item.Sender, MAC: item.MAC, Previous: "",
+			Interface: item.Interface, Where: "",
+			Detail: fmt.Sprintf("asked by ARP for more than %d addresses within %s, as a slow scan of the LAN does",
+				scan, compact(scope.recent)),
+		})
+	}
+
+	return found
+}
+
+// add takes what the same MAC address asked for in a later run.
+func (t *askedBy) add(later *askedBy) {
+	if t.Asked == nil {
+		t.Asked = map[string]time.Time{}
+	}
+
+	for addr, when := range later.Asked {
+		if when.After(t.Asked[addr]) {
+			t.Asked[addr] = when
+		}
+	}
+
+	t.Last, t.Interface = later.Last, later.Interface
+	if later.Sender != "" {
+		t.Sender = later.Sender
+	}
+}
+
+// pruneTallies drops the addresses asked for longer than recent ago, keeps of each sender the latest one past
+// scan, and of all of them the latest senders up to mostTallied addresses in all.
+func (s *lanState) pruneTallies(recent time.Duration, scan int, now time.Time) {
+	for index := range s.Tallies {
+		item := &s.Tallies[index]
+		maps.DeleteFunc(item.Asked, func(_ string, when time.Time) bool { return now.Sub(when) > recent })
+
+		if len(item.Asked) > scan+1 {
+			latest := slices.SortedFunc(maps.Keys(item.Asked), func(left, right string) int {
+				return item.Asked[right].Compare(item.Asked[left])
+			})
+			for _, addr := range latest[scan+1:] {
+				delete(item.Asked, addr)
+			}
+		}
+	}
+
+	s.Tallies = slices.DeleteFunc(s.Tallies, func(item askedBy) bool { return len(item.Asked) == 0 })
+	slices.SortStableFunc(s.Tallies, func(left, right askedBy) int { return right.Last.Compare(left.Last) })
+
+	total := 0
+	for index := range s.Tallies {
+		total += len(s.Tallies[index].Asked)
+		if total > mostTallied {
+			s.Tallies = s.Tallies[:index]
+
+			break
+		}
+	}
+
+	slices.SortFunc(s.Tallies, func(left, right askedBy) int { return strings.Compare(left.MAC, right.MAC) })
 }

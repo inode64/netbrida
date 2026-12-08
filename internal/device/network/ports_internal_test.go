@@ -221,6 +221,7 @@ func TestLearnedMACsExpireAndKeepTheNewest(t *testing.T) {
 		DevicesSince: start,
 		Pairs:        []pair{},
 		Tables:       []tablePair{},
+		Tallies:      []askedBy{},
 		Events:       []finding{},
 		OwnPorts:     []ownPort{},
 		Devices:      []learnedMAC{},

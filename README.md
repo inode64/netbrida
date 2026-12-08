@@ -865,8 +865,9 @@ advertisement, and reports:
   an IPv4 or IPv6 address within a minute (`conflict`) or the first one coming back (`flip-flop`, what ARP
   or neighbor spoofing in progress looks like), a frame of this host coming back on the interface that
   sent it (`own-frames`: a loop, or someone using its MAC address), an interface taking `--storm` ARP
-  frames in one second (50 by default), a MAC address asking for more than `--scan` addresses within a
-  minute (`arp-scan`, 100 by default) and an ICMP or ICMPv6 redirect toward a router that
+  frames in one second (50 by default; those the kernel dropped because the capture fell behind count in
+  the second it tells them), a MAC address asking for more than `--scan` addresses within a minute or
+  within `--recent` (`arp-scan`, 100 by default) and an ICMP or ICMPv6 redirect toward a router that
   `global.lan.gateways` (IPv4) or `ipv6_routers` (IPv6) does not list (`redirect`): a redirect moves the
   traffic of this host for a destination to another router, as a man in the middle wants;
 - warnings: a MAC address claiming several IPv4 addresses (`multi-ip`; an IPv6 host holds several by
@@ -896,8 +897,11 @@ global:
 A host asks by ARP for the few addresses it talks to; one that asks for many within a minute sweeps the
 LAN for hosts, as arp-scan, nmap or netdiscover do before an attack, by requests or by probes without a
 sender address. `arp-scan` counts the distinct addresses each MAC address asks for within any minute of the
-capture, so a slower scan goes unseen; hosts that scan on purpose, such as monitoring, or a router that
-asks for many hosts, go in `global.lan.scanners`, by MAC address or IPv4 address or prefix:
+capture, and adds them up in the state across runs for `--recent`, so a slower scan that asks for more than
+`--scan` within that time is an alert too, saying it is slow; the state keeps of each MAC address no more
+than one address past `--scan`, with when it last asked for it. Only what the captures hear adds up, not
+what happens between runs. Hosts that scan on purpose, such as monitoring, or a router that asks for many
+hosts, go in `global.lan.scanners`, by MAC address or IPv4 address or prefix:
 
 ```yaml
 global:

@@ -99,6 +99,17 @@ func (l *Listener) Read() ([]byte, time.Time, error) {
 	}
 }
 
+// Dropped returns how many frames the kernel dropped since the last call, because the socket buffer was full:
+// those a capture that falls behind, as in a storm, never reads.
+func (l *Listener) Dropped() (int, error) {
+	stats, err := unix.GetsockoptTpacketStats(l.fd, unix.SOL_PACKET, unix.PACKET_STATISTICS)
+	if err != nil {
+		return 0, fmt.Errorf("read the capture statistics: %w", err)
+	}
+
+	return int(stats.Drops), nil
+}
+
 // Close closes the socket; no Read may run at the same time.
 func (l *Listener) Close() error {
 	err := syscall.Close(l.fd)

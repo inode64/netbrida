@@ -44,6 +44,10 @@ type audit struct {
 	cfg     *config.Config
 	between func()
 	played  map[string][]played
+	// lost is how many ARP frames the kernel dropped on each interface, which its capture tells once, and
+	// lostErr how asking for them fails.
+	lost    map[string]int
+	lostErr error
 	// offers are the DHCP offers each interface hears, and dnsAnswers the response code of each address that
 	// answers DNS.
 	offers     map[string][]dhcpprobe.Offer
@@ -74,9 +78,12 @@ type played struct {
 	data []byte
 }
 
-// playedFrames is the capture of one interface: it gives its frames, then ends.
+// playedFrames is the capture of one interface: it gives its frames, then ends; lost is how many the kernel
+// dropped, and failure how asking for them fails.
 type playedFrames struct {
-	frames []played
+	failure error
+	frames  []played
+	lost    int
 }
 
 func (p *playedFrames) Read() ([]byte, time.Time, error) {
@@ -94,6 +101,13 @@ func (*playedFrames) Close() error {
 	return nil
 }
 
+func (p *playedFrames) dropped() (int, error) {
+	lost := p.lost
+	p.lost = 0
+
+	return lost, p.failure
+}
+
 var errNoCapture = errors.New("operation not permitted")
 
 func newAudit(t *testing.T, configText string) *audit {
@@ -109,6 +123,7 @@ func newAudit(t *testing.T, configText string) *audit {
 	return &audit{
 		t: t, agents: locateAgents(), cfg: cfg, arp: filepath.Join(t.TempDir(), "arp"), sys: t.TempDir(),
 		clock: time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC), between: func() {}, played: map[string][]played{},
+		lost: map[string]int{}, lostErr: nil,
 		extra: nil, knocked: nil, answers: nil, knockErr: nil, offers: map[string][]dhcpprobe.Offer{},
 		dnsAnswers: map[netip.Addr]int{}, dhcpErr: nil, asked: nil, probe: &nameProbe{answers: nil, notes: nil},
 		sources: nil, heard6: map[string]*dhcpprobe.Heard{}, ipv6Errs: map[string]error{},
@@ -177,7 +192,7 @@ func (a *audit) functions() *functions {
 				return nil, fmt.Errorf("capture ARP on %s: %w", name, errNoCapture)
 			}
 
-			return []frameSource{&playedFrames{frames: frames}}, nil
+			return []frameSource{&playedFrames{frames: frames, lost: a.lost[name], failure: a.lostErr}}, nil
 		},
 		now: func() time.Time { return a.clock }, sys: a.sys,
 		wait: func(_ context.Context, interval time.Duration) error {

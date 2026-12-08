@@ -895,8 +895,9 @@ como el ARP gratuito o un anuncio de vecino no solicitado, y avisa de:
   reclama una dirección IPv4 o IPv6 en menos de un minuto (`conflict`) o la primera que vuelve
   (`flip-flop`, que es como se ve un ARP o neighbor spoofing en marcha), una trama de este servidor que
   vuelve por la interfaz que la envió (`own-frames`: un bucle, o alguien que usa su MAC), una interfaz que
-  recibe `--storm` tramas ARP en un segundo (50 por defecto), una MAC que pide más de `--scan` direcciones
-  en un minuto (`arp-scan`, 100 por defecto) y un redirect ICMP o ICMPv6 hacia un router que
+  recibe `--storm` tramas ARP en un segundo (50 por defecto; las que el kernel descartó porque la captura
+  se quedó atrás cuentan en el segundo en que lo dice), una MAC que pide más de `--scan` direcciones en un
+  minuto o durante `--recent` (`arp-scan`, 100 por defecto) y un redirect ICMP o ICMPv6 hacia un router que
   `global.lan.gateways` (IPv4) o `ipv6_routers` (IPv6) no lista (`redirect`): un redirect lleva el tráfico
   de este servidor hacia un destino a otro router, que es lo que busca un man in the middle;
 - avisos: una MAC que reclama varias direcciones IPv4 (`multi-ip`; un equipo IPv6 tiene varias por
@@ -927,9 +928,12 @@ global:
 Un equipo pide por ARP las pocas direcciones con las que habla; uno que pide muchas en un minuto barre la
 LAN en busca de equipos, como hacen arp-scan, nmap o netdiscover antes de un ataque, con peticiones o con
 sondas sin dirección de origen. `arp-scan` cuenta las direcciones distintas que pide cada MAC en cualquier
-minuto de la captura, así que un barrido más lento pasa sin verse; los equipos que barren a propósito, como
-la monitorización, o un router que pregunta por muchos equipos, van en `global.lan.scanners`, por MAC o por
-dirección o prefijo IPv4:
+minuto de la captura, y las suma en el estado entre pasadas durante `--recent`, así que un barrido más lento
+que pide más de `--scan` en ese tiempo también es una alerta, que dice que es lento; el estado guarda de cada
+MAC como mucho una dirección más que `--scan`, con cuándo la pidió por última vez. Solo suma lo que oyen las
+capturas, no lo que pasa entre pasadas. Los equipos que barren a propósito, como la monitorización, o un
+router que pregunta por muchos equipos, van en `global.lan.scanners`, por MAC o por dirección o prefijo
+IPv4:
 
 ```yaml
 global:

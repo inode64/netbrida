@@ -19,16 +19,16 @@ func TestArpWatchBoundsFindingsWithoutLosingRepeatCounts(t *testing.T) {
 	watch := newWatcher(testScope())
 	observed := time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC)
 	first := arpcaptest.Request(testProberMAC, "0.0.0.0", testOwnAddress)
-	watch.see(captured{at: observed, iface: testInterface, data: first})
+	watch.see(captured{at: observed, iface: testInterface, data: first, dropped: 0})
 
 	for index := range 2 * mostWatched {
 		mac := fmt.Sprintf("02:00:00:%02x:%02x:%02x", byte(index>>16), byte(index>>8), byte(index))
 		watch.see(captured{
-			at: observed, iface: testInterface, data: arpcaptest.Request(mac, "0.0.0.0", testOwnAddress),
+			at: observed, iface: testInterface, data: arpcaptest.Request(mac, "0.0.0.0", testOwnAddress), dropped: 0,
 		})
 	}
 
-	watch.see(captured{at: observed, iface: testInterface, data: first})
+	watch.see(captured{at: observed, iface: testInterface, data: first, dropped: 0})
 
 	if len(watch.found) > mostWatched || len(watch.order) > mostWatched || len(watch.times) > mostWatched {
 		t.Fatalf("unbounded findings: %d stored, %d ordered, %d counted", len(watch.found), len(watch.order),
@@ -81,7 +81,7 @@ func TestArpWatchFindsClaimsConflictsAndLoops(t *testing.T) {
 	output, err := audit.watch(map[string]any{paramStrict: true, paramDuration: "5s"})
 
 	for _, want := range []string{
-		"eth0: 10 ARP frames in 5s, 2 stations; 2 probes, 0 gratuitous, 1 malformed",
+		"eth0: 10 ARP frames in 5s and 0 dropped by the kernel, 2 stations; 2 probes, 0 gratuitous, 1 malformed",
 		"first run: baseline of 2 stations recorded",
 		"alert     gateway-claimed  192.0.2.1   00:00:5e:00:53:66  -",
 		"claims an address of this host by an ARP reply (2 times)",
@@ -220,5 +220,34 @@ func TestArpWatchJSONIncludesEmptyCaptures(t *testing.T) {
 				t.Fatalf("stations = %v\n%s", err, output)
 			}
 		})
+	}
+}
+
+// The ARP frames the kernel dropped as the capture fell behind count toward a storm.
+func TestArpWatchCountsDroppedFramesInAStorm(t *testing.T) {
+	t.Parallel()
+
+	audit := newAudit(t, locateConfig)
+
+	frames := make([]played, 0, 20)
+	for index := range 20 {
+		frames = append(frames, audit.at(0, arpcaptest.Request(testPrinterMAC, testPrinter,
+			fmt.Sprintf("192.0.2.%d", 100+index))))
+	}
+
+	audit.played[testInterface], audit.lost[testInterface] = frames, 400
+
+	output, err := audit.watch(map[string]any{paramJSON: true})
+	if err != nil || !strings.Contains(output, "420 ARP frames in one second, 400 of them dropped by the kernel") ||
+		!strings.Contains(output, "20 ARP frames in 1m0s and 400 dropped by the kernel") {
+		t.Fatalf("arp-watch = %v\n%s", err, output)
+	}
+
+	// A capture that cannot tell what the kernel dropped ends with a note.
+	audit.played[testInterface], audit.lostErr = frames, errNoCapture
+
+	output, err = audit.watch(map[string]any{paramJSON: true})
+	if err != nil || !strings.Contains(output, testInterface+": "+errNoCapture.Error()) {
+		t.Fatalf("arp-watch failing statistics = %v\n%s", err, output)
 	}
 }

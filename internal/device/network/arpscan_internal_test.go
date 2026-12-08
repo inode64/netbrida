@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -25,8 +26,13 @@ const scanConfig = `global:
 // sweepFrames are the ARP requests of mac from sender for the addresses from 192.0.2.2 on, every step; the
 // senders are above them.
 func (a *audit) sweepFrames(mac, sender string, count int, step time.Duration) []played {
+	return a.askFrames(mac, sender, "192.0.2.2", count, step)
+}
+
+// askFrames are the ARP requests of mac from sender for count addresses from first on, every step.
+func (a *audit) askFrames(mac, sender, first string, count int, step time.Duration) []played {
 	frames := make([]played, 0, count)
-	target := netip.MustParseAddr("192.0.2.2")
+	target := netip.MustParseAddr(first)
 
 	for index := range count {
 		frames = append(frames, played{
@@ -43,8 +49,8 @@ func TestArpWatchReportsAScanOfTheLAN(t *testing.T) {
 	t.Parallel()
 
 	// The intruder asks for 149 addresses in 30s; the prober for 150 too, but one a second, so never more
-	// than 61 within a minute; the monitoring host, which may, for 150 in 15s; and a host announcing itself
-	// asks for its own address only.
+	// than 61 within a minute, a slow scan; the monitoring host, which may, for 150 in 15s; and a host
+	// announcing itself asks for its own address only.
 	audit := newAudit(t, scanConfig)
 	frames := audit.sweepFrames(testIntruderMAC, testScanner, 149, 200*time.Millisecond)
 	frames = append(frames, audit.sweepFrames(testProberMAC, "0.0.0.0", 150, time.Second)...)
@@ -57,7 +63,9 @@ func TestArpWatchReportsAScanOfTheLAN(t *testing.T) {
 	for _, want := range []string{
 		"alert     arp-scan  " + testScanner + "  " + testIntruderMAC,
 		"asked by ARP for 149 addresses within a minute, as a scan of the LAN does",
-		"1 alerts, 0 warnings",
+		"alert     arp-scan  -            " + testProberMAC,
+		"asked by ARP for more than 100 addresses within 1h0m, as a slow scan of the LAN does",
+		"2 alerts, 0 warnings",
 	} {
 		if !strings.Contains(output, want) {
 			t.Errorf("missing %q in\n%s", want, output)
@@ -68,11 +76,13 @@ func TestArpWatchReportsAScanOfTheLAN(t *testing.T) {
 		t.Errorf("strict error = %v", err)
 	}
 
-	// arp-audit reports it while it is recent, as one problem by its MAC address.
+	// arp-audit reports them while they are recent, as one problem each by its MAC address.
 	audit.table()
 
 	report := audit.report(map[string]any{paramJSON: true})
-	if problems := problemsOf(report.Findings); len(problems) != 1 || problems[0] != "alert arp-scan|"+testIntruderMAC {
+	if problems := problemsOf(report.Findings); !slices.Equal(problems, []string{
+		"alert arp-scan|" + testIntruderMAC, "alert arp-scan|" + testProberMAC,
+	}) {
 		t.Errorf("arp-audit after arp-watch = %q", problems)
 	}
 
@@ -94,7 +104,7 @@ func TestSweepCountsEachAddressOnceWithinAMinute(t *testing.T) {
 	ask := func(seconds int, mac, target string) {
 		watch.see(captured{
 			at:    start.Add(time.Duration(seconds) * time.Second),
-			iface: testInterface, data: arpcaptest.Request(mac, testWatched, target),
+			iface: testInterface, data: arpcaptest.Request(mac, testWatched, target), dropped: 0,
 		})
 	}
 
@@ -127,7 +137,9 @@ func TestSweepForgetsQuietSendersWhenFull(t *testing.T) {
 	start := time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC)
 	ask := func(at time.Time, index int) {
 		mac := fmt.Sprintf("02:00:00:00:%02x:%02x", index>>8, index&0xff)
-		watch.see(captured{at: at, iface: testInterface, data: arpcaptest.Request(mac, "0.0.0.0", testPrinter)})
+		watch.see(captured{
+			at: at, iface: testInterface, data: arpcaptest.Request(mac, "0.0.0.0", testPrinter), dropped: 0,
+		})
 	}
 
 	for index := range mostWatched + 1 {
@@ -144,5 +156,54 @@ func TestSweepForgetsQuietSendersWhenFull(t *testing.T) {
 
 	if len(watch.sweeps) != 1 || watch.asked != 1 {
 		t.Fatalf("two minutes later: %d senders, %d kept", len(watch.sweeps), watch.asked)
+	}
+}
+
+// A scan slower than a minute adds up across the runs of arp-watch, within recent: the intruder asks for 60
+// addresses a run, one a second, and the monitoring host, which may, as many.
+func TestArpWatchAddsUpASlowScanAcrossRuns(t *testing.T) {
+	t.Parallel()
+
+	audit := newAudit(t, scanConfig)
+	run := func(first string) string {
+		t.Helper()
+
+		audit.played[testInterface] = slices.Concat(
+			audit.askFrames(testIntruderMAC, testScanner, first, 60, time.Second),
+			audit.askFrames(testRadioMAC, "192.0.2.250", first, 60, time.Second),
+		)
+
+		output, err := audit.watch(map[string]any{paramJSON: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return output
+	}
+
+	if got := kinds(t, run("192.0.2.2")); len(got) != 0 {
+		t.Fatalf("first run = %q", got)
+	}
+
+	audit.clock = audit.clock.Add(10 * time.Minute)
+
+	output := run("192.0.2.62")
+	if got := kinds(t, output); !slices.Equal(got, []string{kindARPScan}) ||
+		!strings.Contains(output, `"problem": "arp-scan|`+testIntruderMAC) ||
+		!strings.Contains(output, "asked by ARP for more than 100 addresses within 1h0m, as a slow scan") {
+		t.Fatalf("second run = %q\n%s", got, output)
+	}
+
+	// The state keeps one address past a scan, of the intruder only.
+	state, err := loadState(audit.cfg.Global.State)
+	if err != nil || len(state.Tallies) != 1 || len(state.Tallies[0].Asked) != 101 {
+		t.Fatalf("state = %v, %+v", err, state.Tallies)
+	}
+
+	// After recent what it asked before no longer counts.
+	audit.clock = audit.clock.Add(2 * time.Hour)
+
+	if got := kinds(t, run("192.0.2.122")); len(got) != 0 {
+		t.Fatalf("after recent = %q", got)
 	}
 }

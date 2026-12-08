@@ -56,8 +56,15 @@ type frameSource interface {
 // listenLAN opens the captures of the interface name: ARP, and the IPv6 neighbor discovery and ICMP and ICMPv6
 // redirects, whose filters leave the rest of the IP traffic in the kernel.
 func listenLAN(name string) ([]frameSource, error) {
-	opens := []func(string) (*packetsock.Listener, error){arpcap.Listen, ipcap.Listen6, ipcap.Listen4}
-	sources := make([]frameSource, 0, len(opens))
+	opens := []func(string) (*packetsock.Listener, error){ipcap.Listen6, ipcap.Listen4}
+	sources := make([]frameSource, 0, 1+len(opens))
+
+	arp, err := arpcap.Listen(name)
+	if err != nil {
+		return nil, err
+	}
+
+	sources = append(sources, arpSource{Listener: arp})
 
 	for _, open := range opens {
 		listener, err := open(name)
@@ -71,6 +78,22 @@ func listenLAN(name string) ([]frameSource, error) {
 	}
 
 	return sources, nil
+}
+
+// droppingSource is a capture that tells how many frames the kernel dropped since it last asked, because the
+// capture fell behind.
+type droppingSource interface {
+	dropped() (int, error)
+}
+
+// arpSource is the ARP capture, whose frames the kernel dropped count toward a storm: in one the capture falls
+// behind, and the frames it reads alone would understate it. Those of the IP captures are no ARP.
+type arpSource struct {
+	*packetsock.Listener
+}
+
+func (s arpSource) dropped() (int, error) {
+	return s.Dropped()
 }
 
 // closeSources closes captures that are no longer read.
@@ -87,13 +110,15 @@ func (f *functions) arpWatchSpec() *action.Spec {
 		"(gratuitous ARP and unsolicited neighbor advertisements too), two MAC addresses claiming one IPv4 or "+
 		"IPv6 address within a minute (conflict) or an address going back to a MAC address it had (flip-flop), "+
 		"this host's own frames coming back (own-frames: a loop, or someone using its MAC address), an "+
-		"interface taking more than storm ARP frames a second, and an ICMP or ICMPv6 redirect toward a router "+
+		"interface taking more than storm ARP frames a second, those the kernel dropped as the capture fell "+
+		"behind included, and an ICMP or ICMPv6 redirect toward a router "+
 		"global.lan.gateways or ipv6_routers does not list (redirect, a warning when the list is not set); as "+
 		"warnings a MAC address claiming several IPv4 addresses, a device probing for an address of this host "+
 		"and more pairs, requests or distinct findings than it keeps; and as info frames whose Ethernet source "+
 		"is not the MAC address they claim for, such as those of a radio with ARP NAT, and frames of another "+
-		"interface of this host. A MAC address asking for more than scan addresses within a minute is an alert "+
-		"too (arp-scan), unless global.lan.scanners allows it, and more than starvation DHCP clients asking "+
+		"interface of this host. A MAC address asking for more than scan addresses within a minute, or within "+
+		"recent across runs, is an alert too (arp-scan), unless global.lan.scanners allows it, and more than "+
+		"starvation DHCP clients asking "+
 		"for an address on an interface within a minute (dhcp-starvation). The DHCP offers and "+
 		"acknowledgements and the router advertisements it hears are checked as rogue-audit checks the "+
 		"answers it gets. What it saw then joins the state of arp-audit, which reports its alerts and warnings "+
@@ -104,8 +129,8 @@ func (f *functions) arpWatchSpec() *action.Spec {
 			param(paramDuration, action.String, false, "How long to listen (default 1m, 5s to 30m)."),
 			param(paramStorm, action.Integer, false, "ARP frames a second an interface may take before it is a "+
 				"storm (default 50)."),
-			param(paramScan, action.Integer, false, "Addresses a MAC address may ask for by ARP within a minute "+
-				"before it is a scan (default 100)."),
+			param(paramScan, action.Integer, false, "Addresses a MAC address may ask for by ARP within a minute, "+
+				"or within recent across runs, before it is a scan (default 100)."),
 			param(paramStarvation, action.Integer, false, "DHCP clients that may ask for an address on an "+
 				"interface within a minute before it is a starvation (default 100)."),
 			param("stations", action.Boolean, false, "List every address seen: MAC address, maker, interface "+
@@ -147,10 +172,10 @@ func (f *functions) arpWatch(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	notes.notef("%s: %d ARP frames in %s, %d stations; %d probes, %d gratuitous, %d malformed; %d neighbor "+
-		"discovery messages, %d redirects, %d DHCP messages", scope.names(), watch.frames, window,
-		len(watch.claims), watch.probes, watch.gratuitous, watch.malformed, watch.discovery, watch.redirects,
-		watch.heard.messages)
+	notes.notef("%s: %d ARP frames in %s and %d dropped by the kernel, %d stations; %d probes, %d gratuitous, "+
+		"%d malformed; %d neighbor discovery messages, %d redirects, %d DHCP messages", scope.names(),
+		watch.frames, window, watch.dropped, len(watch.claims), watch.probes, watch.gratuitous, watch.malformed,
+		watch.discovery, watch.redirects, watch.heard.messages)
 
 	report, err := f.watchReport(req, scope, watch, storm, notes)
 	if err != nil {
@@ -215,7 +240,9 @@ func (f *functions) watchReport(req *action.Request, scope *lanScope, watch *wat
 		state.Events = append(state.Events, slices.DeleteFunc(slices.Clone(found), func(item finding) bool {
 			return item.Severity == severityInfo
 		})...)
-		seen = slices.Concat(found, state.merge(batch, scope, now))
+		slow := state.slowScans(watch.tallies, scope, watch.scan, fastScans(found), now)
+		state.Events = append(state.Events, slow...)
+		seen = slices.Concat(found, slow, state.merge(batch, scope, now))
 		stations = f.stations(state, batch)
 	})
 	if err != nil {
@@ -225,11 +252,12 @@ func (f *functions) watchReport(req *action.Request, scope *lanScope, watch *wat
 	return &arpReport{Frames: &watch.frames, Stations: stations, lanReport: settled(seen, nil)}, nil
 }
 
-// captured is a frame as it came in on an interface.
+// captured is a frame as it came in on an interface, or, with dropped, how many the kernel dropped there.
 type captured struct {
-	at    time.Time
-	iface string
-	data  []byte
+	at      time.Time
+	iface   string
+	data    []byte
+	dropped int
 }
 
 // namedSource is a capture of the interface name.
@@ -299,8 +327,12 @@ func (f *functions) capture(ctx context.Context, names []string, window time.Dur
 	return nil
 }
 
-// receive passes the frames of one source on until watching ends or the source does.
+// receive passes the frames of one source on until watching ends or the source does, and, about once a second
+// while frames come, how many the kernel dropped, for a source that tells it.
 func receive(watching context.Context, name string, source frameSource, frames chan<- captured) error {
+	counter, counts := source.(droppingSource)
+	polled := time.Time{}
+
 	for watching.Err() == nil {
 		data, came, err := source.Read()
 
@@ -313,13 +345,33 @@ func receive(watching context.Context, name string, source frameSource, frames c
 			return fmt.Errorf("%s: %w", name, err)
 		}
 
-		select {
-		case frames <- captured{at: came, iface: name, data: data}:
-		case <-watching.Done():
+		pass(watching, frames, captured{at: came, iface: name, data: data, dropped: 0})
+
+		if !counts || came.Sub(polled) < time.Second {
+			continue
+		}
+
+		polled = came
+
+		lost, err := counter.dropped()
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+
+		if lost > 0 {
+			pass(watching, frames, captured{at: came, iface: name, data: nil, dropped: lost})
 		}
 	}
 
 	return nil
+}
+
+// pass hands frame on, unless watching ends first.
+func pass(watching context.Context, frames chan<- captured, frame captured) {
+	select {
+	case frames <- frame:
+	case <-watching.Done():
+	}
 }
 
 // claim is the MAC address that last claimed an address in a capture, and those that did before.
@@ -329,11 +381,13 @@ type claim struct {
 	macs       []string
 }
 
-// rate counts the frames of an interface in the current second, and the most in any second.
+// rate counts the frames of an interface in the current second, and the most in any second; lost and
+// peakLost are those of them the kernel dropped.
 type rate struct {
-	at            time.Time
-	second        int64
-	count, peaked int
+	at             time.Time
+	second         int64
+	count, peaked  int
+	lost, peakLost int
 }
 
 // watcher is what a capture saw: the claims of each address and the findings, each kept once with how many
@@ -346,6 +400,8 @@ type watcher struct {
 	rates    map[string]rate
 	found    map[string]finding
 	times    map[string]int
+	// tallies are the addresses each MAC address asked for in the run, and tallied how many they hold.
+	tallies map[string]*askedBy
 	// sweeps counts the addresses each MAC address asks for, asked the addresses it keeps, forgot when it
 	// last dropped the old ones, and scan how many addresses within a minute make a scan by a host scanners
 	// does not allow.
@@ -363,10 +419,11 @@ type watcher struct {
 	asked    int
 	scan     int
 	flooded  bool
-	// probes, gratuitous and malformed count frames that are no finding, and discovery and redirects the
-	// IPv6 neighbor discovery messages and the redirects.
+	tallied  int
+	// probes, gratuitous and malformed count frames that are no finding, discovery and redirects the IPv6
+	// neighbor discovery messages and the redirects, and dropped the ARP frames the kernel dropped.
 	probes, gratuitous, malformed int
-	discovery, redirects          int
+	discovery, redirects, dropped int
 }
 
 func newWatcher(scope *lanScope) *watcher {
@@ -399,13 +456,24 @@ func newWatcher(scope *lanScope) *watcher {
 		probes:     0,
 		gratuitous: 0,
 		malformed:  0,
+		tallies:    map[string]*askedBy{},
+		tallied:    0,
+		dropped:    0,
 		discovery:  0,
 		redirects:  0,
 	}
 }
 
-// see takes one frame: an IPv6 neighbor discovery message or a redirect, or else an ARP frame.
+// see takes one frame: an IPv6 neighbor discovery message or a redirect, or else an ARP frame; or the ARP
+// frames the kernel dropped.
 func (w *watcher) see(frame captured) {
+	if frame.dropped > 0 {
+		w.dropped += frame.dropped
+		w.count(frame, frame.dropped, frame.dropped)
+
+		return
+	}
+
 	control, err := ipcap.Parse(frame.data)
 
 	switch {
@@ -420,7 +488,7 @@ func (w *watcher) see(frame captured) {
 	}
 
 	w.frames++
-	w.count(frame)
+	w.count(frame, 1, 0)
 
 	packet, err := arpcap.Parse(frame.data)
 	if err != nil {
@@ -478,17 +546,20 @@ func usable(addr netip.Addr, mac string) bool {
 		!addr.IsMulticast() && !addr.IsLoopback() && addr != netip.AddrFrom4([4]byte{255, 255, 255, 255})
 }
 
-// count follows the frames a second of the interface of frame.
-func (w *watcher) count(frame captured) {
+// count follows the ARP frames a second of the interface of frame: frames more, lost of them dropped by the
+// kernel.
+func (w *watcher) count(frame captured, frames, lost int) {
 	current := w.rates[frame.iface]
 
 	if second := frame.at.Unix(); second != current.second {
-		current.second, current.count = second, 0
+		current.second, current.count, current.lost = second, 0, 0
 	}
 
-	current.count++
+	current.count += frames
+	current.lost += lost
+
 	if current.count > current.peaked {
-		current.peaked, current.at = current.count, frame.at
+		current.peaked, current.peakLost, current.at = current.count, current.lost, frame.at
 	}
 
 	w.rates[frame.iface] = current
@@ -672,12 +743,22 @@ func (w *watcher) findings(storm int) []finding {
 		if peak := w.rates[name]; peak.peaked >= storm {
 			found = append(found, finding{
 				At: peak.at, Severity: severityAlert, Kind: kindStorm, IP: "", MAC: "", Previous: "",
-				Interface: name, Where: "", Detail: fmt.Sprintf("%d ARP frames in one second", peak.peaked),
+				Interface: name, Where: "", Detail: stormDetail(peak),
 			})
 		}
 	}
 
 	return found
+}
+
+// stormDetail tells the ARP frames of the busiest second, and how many of them the kernel dropped.
+func stormDetail(peak rate) string {
+	if peak.peakLost == 0 {
+		return fmt.Sprintf("%d ARP frames in one second", peak.peaked)
+	}
+
+	return fmt.Sprintf("%d ARP frames in one second, %d of them dropped by the kernel as the capture fell behind",
+		peak.peaked, peak.peakLost)
 }
 
 // batch is the last MAC address of each address the capture followed, as arp-audit observes them.

@@ -76,8 +76,8 @@ func TestArpWatchListensToNeighborDiscoveryAndRedirects(t *testing.T) {
 	}
 
 	for _, text := range []string{
-		"0 ARP frames in 1m0s, 3 stations; 1 probes, 0 gratuitous, 1 malformed; 8 neighbor discovery messages, " +
-			"3 redirects",
+		"0 ARP frames in 1m0s and 0 dropped by the kernel, 3 stations; 1 probes, 0 gratuitous, 1 malformed; " +
+			"8 neighbor discovery messages, 3 redirects",
 		"claims an address of this host by a neighbor advertisement",
 		"192.0.2.254 (00:00:5e:00:53:66) sends the traffic for 198.51.100.7 through it, not in lan.gateways",
 		"fe80::1 (00:00:5e:00:53:03) sends the traffic for 2001:db8:5::1 through it, not in lan.ipv6_routers",

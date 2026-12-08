@@ -37,7 +37,10 @@ type lanState struct {
 	DevicesSince time.Time `json:"devices_since,omitzero"`
 	Pairs        []pair    `json:"pairs"`
 	// Tables are the pairings the ARP tables of the switches gave, apart from those of this host.
-	Tables   []tablePair  `json:"arp_tables"`
+	Tables []tablePair `json:"arp_tables"`
+	// Tallies are the addresses each MAC address asked for by ARP within recent, for scans slower than a
+	// minute.
+	Tallies  []askedBy    `json:"arp_asked"`
 	Events   []finding    `json:"events"`
 	OwnPorts []ownPort    `json:"own_ports"`
 	Devices  []learnedMAC `json:"devices"`
@@ -101,8 +104,15 @@ func updateState(dir string, change func(*lanState)) error {
 // the file is not one this version writes.
 func loadState(dir string) (lanState, error) {
 	state := lanState{
-		Updated: time.Time{}, DevicesSince: time.Time{}, Pairs: []pair{}, Tables: []tablePair{}, Events: []finding{},
-		OwnPorts: []ownPort{}, Devices: []learnedMAC{}, Version: stateVersion,
+		Updated:      time.Time{},
+		DevicesSince: time.Time{},
+		Pairs:        []pair{},
+		Tables:       []tablePair{},
+		Tallies:      []askedBy{},
+		Events:       []finding{},
+		OwnPorts:     []ownPort{},
+		Devices:      []learnedMAC{},
+		Version:      stateVersion,
 	}
 
 	var read lanState
@@ -119,6 +129,7 @@ func loadState(dir string) (lanState, error) {
 
 	read.Pairs = orEmpty(read.Pairs)
 	read.Tables = orEmpty(read.Tables)
+	read.Tallies = orEmpty(read.Tallies)
 	read.Events = orEmpty(read.Events)
 	read.OwnPorts = orEmpty(read.OwnPorts)
 	read.Devices = orEmpty(read.Devices)
@@ -271,6 +282,7 @@ func (s *lanState) prune(now time.Time) {
 	s.Devices = s.Devices[:min(len(s.Devices), mostDevices)]
 	slices.SortFunc(s.Devices, func(left, right learnedMAC) int { return strings.Compare(left.MAC, right.MAC) })
 	s.Events = slices.DeleteFunc(s.Events, func(item finding) bool { return now.Sub(item.At) > eventRetention })
+	s.Tallies = slices.DeleteFunc(s.Tallies, func(item askedBy) bool { return now.Sub(item.Last) > eventRetention })
 
 	slices.SortStableFunc(s.Pairs, func(left, right pair) int { return right.LastSeen.Compare(left.LastSeen) })
 	s.Pairs = s.Pairs[:min(len(s.Pairs), mostPairs)]
