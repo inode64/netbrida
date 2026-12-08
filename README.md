@@ -1014,7 +1014,9 @@ and reads the answers for `--duration` (5s by default, 1s to 30s, which leaves r
 address before offering it, as dnsmasq does for 3s); it never requests the address offered, so
 no lease is taken, but the servers log the discover and the solicit. A packet socket sends them and reads the
 answers, which needs root or `CAP_NET_RAW` and tells the MAC address each came from: a relay's when the
-server is on another network. A DHCP offer is checked by its server identifier, and by the MAC address it
+server is on another network. It reads what this host sends too, so a DHCP server or a router that runs on
+this host, whose answers go out of the interface and never come in, is listed and checked as any other, by the
+MAC address of the interface. A DHCP offer is checked by its server identifier, and by the MAC address it
 came from when its server is on the network: one allowed by address whose offer comes from another MAC
 address than the ARP table of this host gives that address is a rogue server that took its identifier or
 shares its address, as a home router may. A DHCPv6 answer is checked by the address it came from, the

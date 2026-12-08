@@ -65,6 +65,7 @@ const (
 	offsetUDPDest  = 2
 	dhcpServer     = 67
 	dhcpClient     = 68
+	dhcpv6Client   = 546
 	icmpRedirect   = 5
 	// redirectCodes are those of a network, a host, and either for a type of service.
 	redirectCodes = 4

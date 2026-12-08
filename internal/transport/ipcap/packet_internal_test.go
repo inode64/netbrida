@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"net/netip"
+	"slices"
 	"testing"
 
 	"github.com/inode64/netbrida/internal/transport/ipcap/ipcaptest"
@@ -152,11 +153,53 @@ func FuzzParse(f *testing.F) {
 	})
 }
 
+// The probes read what the frames of every EtherType carry, without their Ethernet header.
+func TestAnswerFiltersKeepWhatServersAndRoutersAnswer(t *testing.T) {
+	t.Parallel()
+
+	offer := ipcaptest.DHCPOffer(testMAC, "192.0.2.3", testMAC, "192.0.2.100", "192.0.2.1", "192.0.2.3")[etherHeader:]
+	advertisement := ipcaptest.RouterAdvertisement(testMAC, "fe80::1")[etherHeader:]
+	solicitation := ipcaptest.NeighborSolicitation(testMAC, "fe80::66", testHost)[etherHeader:]
+
+	fragment := slices.Clone(offer)
+	binary.BigEndian.PutUint16(fragment[offsetFragment:], 1)
+
+	// A DHCPv6 server answers to the client port, and a client asks the port after it.
+	answer := make([]byte, ipv6Header+udpHeader)
+	answer[0], answer[offsetNext] = ipv6Version<<versionShift, protocolUDP
+	binary.BigEndian.PutUint16(answer[ipv6Header+offsetUDPDest:], dhcpv6Client)
+
+	asked := slices.Clone(answer)
+	binary.BigEndian.PutUint16(asked[ipv6Header+offsetUDPDest:], dhcpv6Client+1)
+
+	for name, test := range map[string]struct {
+		program []packetsock.Instruction
+		packet  []byte
+		kept    bool
+	}{
+		"DHCP offer":                 {program: Answers4(), packet: offer, kept: true},
+		"fragment of an offer":       {program: Answers4(), packet: fragment, kept: false},
+		"IPv6 on the IPv4 socket":    {program: Answers4(), packet: advertisement, kept: false},
+		"ARP on the IPv4 socket":     {program: Answers4(), packet: make([]byte, len(offer)), kept: false},
+		"router advertisement":       {program: Answers6(), packet: advertisement, kept: true},
+		"DHCPv6 answer":              {program: Answers6(), packet: answer, kept: true},
+		"DHCPv6 question":            {program: Answers6(), packet: asked, kept: false},
+		"neighbor solicitation":      {program: Answers6(), packet: solicitation, kept: false},
+		"IPv4 on the IPv6 socket":    {program: Answers6(), packet: offer, kept: false},
+		"short packet on the IPv6":   {program: Answers6(), packet: answer[:offsetNext], kept: false},
+		"nothing on the IPv4 socket": {program: Answers4(), packet: nil, kept: false},
+	} {
+		if kept := run(t, test.program, test.packet) != 0; kept != test.kept {
+			t.Errorf("%s: kept %t, want %t", name, kept, test.kept)
+		}
+	}
+}
+
 // filtered runs the filter of the family of frame on it, as the kernel would, and returns how much it keeps.
 func filtered(t *testing.T, frame []byte) uint32 {
 	t.Helper()
 
-	program := filter4()
+	program := filter4(etherHeader)
 	if binary.BigEndian.Uint16(frame[typeOffset:]) == etherIPv6 {
 		program = filter6()
 	}

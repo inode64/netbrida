@@ -1048,7 +1048,9 @@ DHCPv6 solicit, y lee las respuestas durante `--duration` (5s por defecto, de 1s
 servidor que hace ping a una dirección antes de ofrecerla, como dnsmasq durante 3s); nunca pide la
 dirección ofrecida, así que no se toma ninguna concesión, pero los servidores registran el discover y el
 solicit. Un socket de paquetes los envía y lee las respuestas, lo que necesita root o `CAP_NET_RAW` y dice la
-MAC de la que llegó cada una: la de un relay cuando el servidor está en otra red. Una oferta DHCP se comprueba
+MAC de la que llegó cada una: la de un relay cuando el servidor está en otra red. Lee también lo que envía este
+equipo, así que un servidor DHCP o un router que corre en él, cuyas respuestas salen por la interfaz y nunca
+entran, se lista y se comprueba como cualquier otro, con la MAC de la interfaz. Una oferta DHCP se comprueba
 por su identificador de servidor, y por la MAC de la que llega cuando su servidor está en la red: uno
 permitido por dirección cuya oferta llega desde otra MAC que la que da a esa dirección la tabla ARP de este
 servidor es un servidor ajeno que tomó su identificador o comparte su dirección, como puede hacer un router
