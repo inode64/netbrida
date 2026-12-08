@@ -2,7 +2,6 @@ package network
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -179,7 +178,7 @@ func holder(req *action.Request, view *switchView, entries []neighbour, addr net
 
 	for _, entry := range entries {
 		if entry.ip == addr {
-			holders[entry.mac] = append(holders[entry.mac], "this host")
+			holders[entry.mac] = append(holders[entry.mac], thisHost)
 		}
 	}
 
@@ -193,14 +192,14 @@ func holder(req *action.Request, view *switchView, entries []neighbour, addr net
 	case 0:
 		return "", refuse("no ARP table of this host or of the switches holds %s: give the mac of the device", addr)
 	case 1:
-		req.Printf("%s is %s (ARP table of %s)", addr, macs[0], listed(holders[macs[0]]))
+		req.Printf("%s is %s", addr, inTables(macs[0], listed(holders[macs[0]])))
 
 		return macs[0], nil
 	}
 
 	told := make([]string, 0, len(macs))
 	for _, held := range macs {
-		told = append(told, held+" (ARP table of "+listed(holders[held])+")")
+		told = append(told, inTables(held, listed(holders[held])))
 	}
 
 	return "", refuse("%s has the MAC addresses %s, so one may answer for the other: give the mac of the one to "+
@@ -279,7 +278,7 @@ func (c *contained) place(req *action.Request, view *switchView) error {
 	}
 
 	lan := &req.Config.Global.LAN
-	most := cmp.Or(lan.MaxPortMACs, defaultPortMACs)
+	most := portLimit(lan)
 
 	switch {
 	case listedPort(lan.Uplinks, where.device, where.port, where.number):

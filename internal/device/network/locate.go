@@ -214,7 +214,7 @@ func locateQuery(ctx context.Context, req *action.Request) (string, netip.Addr, 
 // resolve finds the MAC address of addr in the ARP table of this host, else of the switches, and returns
 // its digits; empty when no table holds it.
 func (f *functions) resolve(req *action.Request, addr netip.Addr, switches []member, bridges []bridge) string {
-	mac, source := localMAC(f.arp, addr), "this host"
+	mac, source := localMAC(f.arp, addr), thisHost
 
 	for index := range bridges {
 		if mac == "" && bridges[index].arp != "" {
@@ -229,7 +229,7 @@ func (f *functions) resolve(req *action.Request, addr netip.Addr, switches []mem
 		return ""
 	}
 
-	req.Printf("%s is %s (ARP table of %s)", addr, mac, source)
+	req.Printf("%s is %s", addr, inTables(mac, source))
 
 	return strings.ReplaceAll(mac, ":", "")
 }

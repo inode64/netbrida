@@ -8,8 +8,12 @@ import (
 	"time"
 )
 
-// arpTablePrefix starts where a finding of the ARP table of a switch comes from; the switch name follows.
-const arpTablePrefix = "ARP table of "
+const (
+	// arpTablePrefix starts where a finding of the ARP table of a switch comes from; the switch name follows.
+	arpTablePrefix = "ARP table of "
+	// thisHost names the host netbrida runs on where the name of a switch would go.
+	thisHost = "this host"
+)
 
 // tablePair is an address with a MAC address the ARP table of a switch gave it.
 type tablePair struct {
@@ -22,6 +26,9 @@ type tablePair struct {
 
 // tableWhere is where a finding of the ARP table of the switch name comes from.
 func tableWhere(name string) string { return arpTablePrefix + name }
+
+// inTables tells a MAC address with the hosts whose ARP tables give it to an address.
+func inTables(mac, tables string) string { return mac + " (" + arpTablePrefix + tables + ")" }
 
 // mergeTables records the ARP tables of the switches and returns what changed since earlier runs, as merge
 // does with the table of this host, for each switch apart: an address the table gives another MAC address

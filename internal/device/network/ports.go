@@ -124,10 +124,11 @@ func listedPort(list []config.Uplink, device, name string, number int) bool {
 	})
 }
 
+// portLimit is how many MAC addresses an access port takes: more make it a crowded one.
+func portLimit(lan *config.LAN) int { return cmp.Or(lan.MaxPortMACs, defaultPortMACs) }
+
 // floodLimit is how many MAC addresses make a flood on a port: never as few as a crowded port holds.
-func floodLimit(lan *config.LAN) int {
-	return max(floodMACs, cmp.Or(lan.MaxPortMACs, defaultPortMACs)+1)
-}
+func floodLimit(lan *config.LAN) int { return max(floodMACs, portLimit(lan)+1) }
 
 // portFindings reports the access ports that hold more MAC addresses than lan.max_port_macs, but the shared
 // ports, and as an alert those that hold as many as a flood leaves. A switch that did not answer leaves the
@@ -142,7 +143,7 @@ func portFindings(ports map[string]*accessPort, lan *config.LAN, view *switchVie
 		return nil
 	}
 
-	most := cmp.Or(lan.MaxPortMACs, defaultPortMACs)
+	most := portLimit(lan)
 	found := []finding{}
 
 	for _, port := range ports {

@@ -875,7 +875,7 @@ func (f *functions) hostBridges(now time.Time) []finding {
 
 			found = append(found, finding{
 				At: now, Severity: severityWarning, Kind: kindHostBridge, IP: "", MAC: "", Previous: "",
-				Interface: device.Name(), Where: "this host",
+				Interface: device.Name(), Where: thisHost,
 				Detail: "STP off on a bridge of " + strings.Join(names, ", "),
 			})
 		}
