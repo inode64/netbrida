@@ -5,7 +5,6 @@ package monitor
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -121,7 +120,7 @@ func Run(ctx context.Context, cfg *config.Config, catalog *action.Catalog, optio
 func newDaemon(cfg *config.Config, catalog *action.Catalog, log *slog.Logger) *daemon {
 	return &daemon{
 		catalog: catalog, cfg: cfg, masker: cfg.Masker(), state: nil, log: log, now: time.Now, wait: sleep.For,
-		senders: channels, listen: openCanary, canary: nil, dir: stateDir(cfg), host: hostname(), unheard: "",
+		senders: channels, listen: openCanary, canary: nil, dir: action.StateDir(cfg), host: hostname(), unheard: "",
 		watching: config.Canary{Addresses: nil, Ports: nil}, stamp: config.StampOf(cfg.Path),
 	}
 }
@@ -130,8 +129,6 @@ func newDaemon(cfg *config.Config, catalog *action.Catalog, log *slog.Logger) *d
 func openCanary(ctx context.Context, settings *config.Canary) (trap, error) {
 	return canary.Open(ctx, settings.Addresses, settings.Ports)
 }
-
-func stateDir(cfg *config.Config) string { return cmp.Or(cfg.Global.State, action.DefaultState) }
 
 // hostname names this host in the notices; one without a name still sends them.
 func hostname() string {
@@ -216,7 +213,7 @@ func (d *daemon) plan(cfg *config.Config) (*plan, error) {
 
 	for name := range settings.Audits {
 		if !slices.Contains(audits(), name) {
-			return nil, fmt.Errorf("%w: %s is not one of the audits %s", errPlan, name, strings.Join(audits(), ", "))
+			return nil, fmt.Errorf("%w: %s is not one of the audits %s", errPlan, name, auditList())
 		}
 
 		if name == auditCanaryAudit && len(settings.Canary.Ports) == 0 {
@@ -372,7 +369,7 @@ func (d *daemon) reload(current *plan) *plan {
 		err = d.catalog.CheckFamilies(cfg)
 	}
 
-	if err == nil && stateDir(cfg) != d.dir {
+	if err == nil && action.StateDir(cfg) != d.dir {
 		err = errStateMoved
 	}
 
@@ -463,7 +460,13 @@ func (d *daemon) watch(ctx context.Context) {
 
 	d.unheard, d.watching = reason, settings
 
-	err := canary.Update(d.dir, d.now(), func(kept *canary.State) { kept.Listening, kept.Error = listening, reason })
+	d.keep(d.now(), func(kept *canary.State) { kept.Listening, kept.Error = listening, reason })
+}
+
+// keep updates the state of the canary, which canary-audit reads. One that cannot be saved is logged and
+// tried again at the next cycle, as the state of the monitor is.
+func (d *daemon) keep(now time.Time, change func(*canary.State)) {
+	err := canary.Update(d.dir, now, change)
 	if err != nil {
 		d.log.Error("canary state not saved", "error", err.Error())
 	}
@@ -485,16 +488,13 @@ func (d *daemon) collect() {
 	hits, missed := d.canary.Take()
 	now := d.now()
 
-	err := canary.Update(d.dir, now, func(kept *canary.State) {
+	d.keep(now, func(kept *canary.State) {
 		kept.Hits = append(kept.Hits, hits...)
 
 		if missed > 0 {
 			kept.Missed, kept.MissedAt = kept.Missed+missed, now
 		}
 	})
-	if err != nil {
-		d.log.Error("canary state not saved", "error", err.Error())
-	}
 
 	for _, hit := range hits {
 		d.log.Warn("canary connection", "source", hit.Source, "port", hit.Port, "count", hit.Count)

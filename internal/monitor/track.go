@@ -3,6 +3,7 @@ package monitor
 import (
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/inode64/netbrida/internal/config"
@@ -34,6 +35,17 @@ func audits() []string {
 		auditARPWatch, auditARPAudit, auditCanaryAudit, auditLoopAudit, auditPoisonAudit, auditRogueAudit,
 		auditManagementAudit,
 	}
+}
+
+// auditList names the audits for an error that tells them all.
+func auditList() string { return strings.Join(audits(), ", ") }
+
+// auditChoice names the audits as the choice a parameter takes: the last one after "or".
+func auditChoice() string {
+	names := audits()
+	last := len(names) - 1
+
+	return strings.Join(names[:last], ", ") + " or " + names[last]
 }
 
 // runs tells whether the monitor runs an audit: those the configuration lists, or without a list the default

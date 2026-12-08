@@ -3,6 +3,7 @@
 package action
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -245,13 +246,10 @@ func (r *Request) Backups() string {
 }
 
 // State is the directory where LAN audits and address lookups keep their observations.
-func (r *Request) State() string {
-	if r.Config.Global.State != "" {
-		return r.Config.Global.State
-	}
+func (r *Request) State() string { return StateDir(r.Config) }
 
-	return DefaultState
-}
+// StateDir is the state directory of a configuration: the one it names, else DefaultState.
+func StateDir(cfg *config.Config) string { return cmp.Or(cfg.Global.State, DefaultState) }
 
 // Server is the address the device uses to reach this host: the configured one, else the source address
 // of the route to the device, as ip route get reports it.

@@ -61,8 +61,7 @@ func (h *history) spec() *action.Spec {
 			param(
 				paramAudit,
 				action.String,
-				"Only this audit: arp-watch, arp-audit, canary-audit, loop-audit, poison-audit, rogue-audit or "+
-					"management-audit.",
+				"Only this audit: "+auditChoice()+".",
 			),
 			param(paramSeverity, action.String, "Lowest severity of the problems shown: warning (default) or "+
 				"alert. Failures and deliveries always show."),
@@ -90,7 +89,7 @@ func readQuery(args action.Args) (*query, error) {
 	}
 
 	if asked.audit != "" && !slices.Contains(audits(), asked.audit) {
-		return nil, fmt.Errorf("%w: audit must be one of %s", action.ErrArguments, strings.Join(audits(), ", "))
+		return nil, fmt.Errorf("%w: audit must be one of %s", action.ErrArguments, auditList())
 	}
 
 	if config.SeverityRank(asked.severity) == 0 {
