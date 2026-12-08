@@ -78,12 +78,7 @@ func (d *dahua) system(ctx context.Context) (uniform.System, error) {
 }
 
 func (d *dahua) clock(ctx context.Context) (uniform.Answer, error) {
-	text, err := digestGet(ctx, d.req, dahuaTime)
-	if err != nil {
-		return uniform.Answer{}, err
-	}
-
-	return uniform.FindClock(text, time.Now())
+	return digestClock(ctx, d.req, dahuaTime)
 }
 
 // setTime takes the time by NTP from server in Central European time and sets the clock to this host's.

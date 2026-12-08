@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/xml"
 	"fmt"
-	"time"
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/device/uniform"
@@ -56,10 +55,5 @@ func (h *hikvision) system(ctx context.Context) (uniform.System, error) {
 // clock reads the date and time wherever the Time answer gives it, so it does not depend on its element
 // names; its UTC offset is taken when given.
 func (h *hikvision) clock(ctx context.Context) (uniform.Answer, error) {
-	text, err := digestGet(ctx, h.req, hikvisionTime)
-	if err != nil {
-		return uniform.Answer{}, err
-	}
-
-	return uniform.FindClock(text, time.Now())
+	return digestClock(ctx, h.req, hikvisionTime)
 }

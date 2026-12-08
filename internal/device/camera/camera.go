@@ -199,6 +199,17 @@ func setClock(ctx context.Context, req *action.Request, camera api) error {
 // hostNow is this host's time in its zone, the one the camera clocks are compared in.
 func hostNow() time.Time { return time.Now().In(uniform.HostZone()) }
 
+// digestClock reads the clock of the camera out of what it answers at path, wherever that gives the date and
+// time.
+func digestClock(ctx context.Context, req *action.Request, path string) (uniform.Answer, error) {
+	text, err := digestGet(ctx, req, path)
+	if err != nil {
+		return uniform.Answer{}, err
+	}
+
+	return uniform.FindClock(text, time.Now())
+}
+
 // digestGet asks the camera for path, answering its Digest challenge with the credentials of the device, and
 // returns the body of a 200 answer.
 func digestGet(ctx context.Context, req *action.Request, path string) (string, error) {
