@@ -51,6 +51,22 @@ func (a *audit) hit(source string, port, count int, ago time.Duration) canary.Hi
 	}
 }
 
+// learned records what arp-audit learned of the host that connects: its address, its MAC address and the
+// switch port it hangs on.
+func (a *audit) learned(address string) {
+	a.t.Helper()
+
+	err := updateState(a.cfg.Global.State, func(state *lanState) {
+		state.Pairs = append(state.Pairs, pair{
+			FirstSeen: a.clock, LastSeen: a.clock, IP: address, MAC: canaryMAC, Interface: testInterface,
+			Where: canaryPort,
+		})
+	})
+	if err != nil {
+		a.t.Fatal(err)
+	}
+}
+
 func (a *audit) canaryReport(args map[string]any) canaryReport {
 	a.t.Helper()
 
@@ -79,15 +95,7 @@ func intruded(t *testing.T) *audit {
 		t.Fatal(err)
 	}
 
-	err = updateState(audit.cfg.Global.State, func(state *lanState) {
-		state.Pairs = append(state.Pairs, pair{
-			FirstSeen: audit.clock, LastSeen: audit.clock, IP: canaryIntruder, MAC: canaryMAC,
-			Interface: testInterface, Where: canaryPort,
-		})
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	audit.learned(canaryIntruder)
 
 	return audit
 }
@@ -170,17 +178,9 @@ func TestCanaryAuditFindsALinkLocalSourceAndTellsOfAFlood(t *testing.T) {
 	audit := canaryAudit(t, canaryConfig)
 	audit.table()
 
-	err := updateState(audit.cfg.Global.State, func(state *lanState) {
-		state.Pairs = append(state.Pairs, pair{
-			FirstSeen: audit.clock, LastSeen: audit.clock, IP: linkLocal, MAC: canaryMAC, Interface: testInterface,
-			Where: canaryPort,
-		})
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	audit.learned(linkLocal)
 
-	err = canary.Update(audit.cfg.Global.State, audit.clock, func(state *canary.State) {
+	err := canary.Update(audit.cfg.Global.State, audit.clock, func(state *canary.State) {
 		state.Hits = []canary.Hit{audit.hit(linkLocal+"%"+testInterface, 23, 1, time.Minute)}
 		state.Missed, state.MissedAt = 7, audit.clock.Add(-30*time.Minute)
 	})

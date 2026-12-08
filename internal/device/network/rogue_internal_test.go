@@ -48,21 +48,26 @@ func addrList(texts ...string) []netip.Addr {
 // rogueLAN is a LAN with its DHCP server, a home router that also gives addresses and resolves, a printer
 // that resolves and a host that refuses queries. Over IPv6 its router advertises, the home router too and
 // answers DHCPv6, and another router advertises without giving hosts anything.
-func rogueLAN(t *testing.T, configText string) *audit {
-	t.Helper()
-
-	audit := newAudit(t, configText)
-	audit.table("192.0.2.50 00:00:5e:00:53:01 eth0")
-	audit.offers[testInterface] = []dhcpprobe.Offer{
+// rogueOffers are the offer of the DHCP server of the LAN, of the address offered, and that of a rogue one.
+func rogueOffers(offered string) []dhcpprobe.Offer {
+	return []dhcpprobe.Offer{
 		{
 			Server: netip.MustParseAddr(testDHCP), Source: netip.MustParseAddr(testDHCP), MAC: testRouterMAC,
-			Offered: netip.MustParseAddr("192.0.2.100"), Routers: addrList("192.0.2.254"), DNS: addrList(testDHCP),
+			Offered: netip.MustParseAddr(offered), Routers: addrList("192.0.2.254"), DNS: addrList(testDHCP),
 		},
 		{
 			Server: netip.MustParseAddr(testRogue), Source: netip.MustParseAddr(testRogue), MAC: testRogueMAC,
 			Offered: netip.MustParseAddr("198.51.100.100"), Routers: nil, DNS: addrList(testRogue),
 		},
 	}
+}
+
+func rogueLAN(t *testing.T, configText string) *audit {
+	t.Helper()
+
+	audit := newAudit(t, configText)
+	audit.table("192.0.2.50 00:00:5e:00:53:01 eth0")
+	audit.offers[testInterface] = rogueOffers("192.0.2.100")
 	audit.dnsAnswers = map[netip.Addr]int{
 		netip.MustParseAddr(testDHCP): 0, netip.MustParseAddr("192.0.2.3"): 0,
 		netip.MustParseAddr(testPrinter): dnsNameError, netip.MustParseAddr(testRefusing): dnsRefused,
@@ -385,16 +390,7 @@ func announcingLAN(t *testing.T) *audit {
 			Offered: addrList("2001:db8:1::100", "2001:db8:7::100"), DNS: nil,
 		}},
 	}
-	audit.offers[testInterface] = []dhcpprobe.Offer{
-		{
-			Server: netip.MustParseAddr(testDHCP), Source: netip.MustParseAddr(testDHCP), MAC: testRouterMAC,
-			Offered: netip.MustParseAddr("192.0.3.100"), Routers: addrList("192.0.2.254"), DNS: addrList(testDHCP),
-		},
-		{
-			Server: netip.MustParseAddr(testRogue), Source: netip.MustParseAddr(testRogue), MAC: testRogueMAC,
-			Offered: netip.MustParseAddr("198.51.100.100"), Routers: nil, DNS: addrList(testRogue),
-		},
-	}
+	audit.offers[testInterface] = rogueOffers("192.0.3.100")
 
 	return audit
 }
