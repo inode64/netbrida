@@ -21,24 +21,34 @@ import (
 const (
 	testTID      = "0123abcd89ef4567"
 	testPassword = switchtest.Password
+	configPage   = "/userRpm/Config.cfg"
+	// testConfig is a configuration as the switches write it: the mark and the model first.
+	testConfig = "!TL-SG3210\n#\nhostname \"SW-OLD\"\n#\nend\n"
+	// errorPage is what a switch whose web has no page of the backup answers, with HTTP 501.
+	errorPage = "Web Server Error Report:<HR>\n<H2>Server Error: 501 Not Implemented</H2><HR>\r\n" +
+		"<H2>File not found</H2><HR>\r\n<H2>/userRpm/Config.cfg</H2><HR>\r\n" +
+		"<HR>please mail problems to support@tp-link.com"
 )
 
 // fakeSwitch answers like the web of an older TP-Link: the session belongs to the client, not to a cookie.
 type fakeSwitch struct {
-	portStates   map[int]string
-	queries      map[string][]string
-	name         string
-	users        string
-	snmp         string
-	zone         string
-	summer       string
+	portStates map[int]string
+	queries    map[string][]string
+	name       string
+	users      string
+	snmp       string
+	zone       string
+	summer     string
+	// config is what the page of the backup answers, with configStatus as its HTTP status.
+	config       string
 	descriptions []string
 	// communities are the entries of bcListInfo: name, access and view.
-	communities []string
-	uploads     []map[string]string
-	loggedIn    bool
-	rows        bool
-	mu          sync.Mutex
+	communities  []string
+	uploads      []map[string]string
+	configStatus int
+	loggedIn     bool
+	rows         bool
+	mu           sync.Mutex
 }
 
 func newFakeSwitch(t *testing.T, users string) (*fakeSwitch, string) {
@@ -55,6 +65,8 @@ func newFakeSwitch(t *testing.T, users string) (*fakeSwitch, string) {
 		descriptions: []string{"Uplink", "", "", "Old trunk"},
 		communities:  []string{`"public", 2, "viewDefault"`},
 		uploads:      nil,
+		config:       testConfig,
+		configStatus: http.StatusOK,
 		loggedIn:     false,
 		rows:         false,
 		mu:           sync.Mutex{},
@@ -106,7 +118,7 @@ func (f *fakeSwitch) ServeHTTP(writer http.ResponseWriter, request *http.Request
 			page = `var tip = "ok";`
 		}
 	default:
-		page = f.uniformPage(request)
+		page = f.uniformPage(writer, request)
 	}
 
 	_, _ = writer.Write([]byte(page)) //nolint:errcheck // Test server.
@@ -223,6 +235,37 @@ func TestBackupWritesAnOwnerOnlyFile(t *testing.T) {
 	info, err := os.Stat(files[0])
 	if err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("backup mode = %v, %v", info, err)
+	}
+}
+
+// A switch without the page of the backup answered its error page, which was saved as the configuration.
+func TestBackupRefusesAnAnswerThatIsNoConfiguration(t *testing.T) {
+	t.Parallel()
+
+	for name, answer := range map[string]struct {
+		page   string
+		status int
+	}{
+		"the error page of the switch":   {page: errorPage, status: http.StatusNotImplemented},
+		"the error page with status 200": {page: errorPage, status: http.StatusOK},
+		"a configuration and an error":   {page: testConfig, status: http.StatusInternalServerError},
+		"a page of the web":              {page: "<HTML><body>login</body></HTML>", status: http.StatusOK},
+		"nothing":                        {page: "", status: http.StatusOK},
+	} {
+		fake, address := newFakeSwitch(t, flatUsers)
+		fake.config, fake.configStatus = answer.page, answer.status
+
+		req, out := switchtest.Request(t, switches.TPLinkLegacy, address, t.TempDir(), action.NewArgs())
+
+		err := switchtest.Run(t, Specs(), req, "backup")
+		if err == nil || !errors.Is(err, switches.ErrUnexpected) || !strings.Contains(err.Error(), "nothing saved") {
+			t.Errorf("%s: backup = %v; output %s", name, err, out)
+		}
+
+		files, err := filepath.Glob(filepath.Join(req.Backups(), "*"))
+		if err != nil || len(files) != 0 || fake.isLoggedIn() {
+			t.Errorf("%s: saved %v (%v), still logged in %t", name, files, err, fake.isLoggedIn())
+		}
 	}
 }
 

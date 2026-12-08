@@ -1,6 +1,7 @@
 package tplinklegacy
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"regexp"
@@ -22,8 +23,10 @@ const (
 	uploadTimeout      = 900 * time.Second
 	versionPoll        = 20 * time.Second
 	glimpse            = 300
-	pageLines          = 20
-	answerParts        = 5
+	// configMark starts a configuration: its first line is the mark and the model of the switch.
+	configMark  = "!"
+	pageLines   = 20
+	answerParts = 5
 
 	descriptionPage = "/userRpm/SystemDescriRpm.htm"
 	syslogPage      = "/userRpm/SyslogServerRpm.htm"
@@ -53,6 +56,13 @@ func Specs() []*action.Spec {
 	}
 }
 
+// isConfiguration tells whether data is a configuration as these switches write it. A switch whose web lacks
+// the page of the backup answers with an error page of its own that is not HTML, so no check of what a
+// download is not tells it from a configuration.
+func isConfiguration(data []byte) bool {
+	return bytes.HasPrefix(bytes.TrimSpace(data), []byte(configMark))
+}
+
 // backup downloads the running configuration as the Backup Config button does.
 func backup(ctx context.Context, req *action.Request) error {
 	return with(ctx, req, func(session *Session) error {
@@ -62,8 +72,9 @@ func backup(ctx context.Context, req *action.Request) error {
 			return err
 		}
 
-		if len(response.Body) == 0 || strings.Contains(strings.ToLower(response.Text()), "<html") {
-			return fmt.Errorf("%w: the download is not a configuration: %s", switches.ErrUnexpected,
+		if !response.Success() || !isConfiguration(response.Body) {
+			return fmt.Errorf("%w: the switch answered HTTP %d and no configuration, which starts with %s and its "+
+				"model; nothing saved: %s", switches.ErrUnexpected, response.Status, configMark,
 				switches.Brief(response.Text(), glimpse))
 		}
 

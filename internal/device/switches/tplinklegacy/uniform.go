@@ -572,6 +572,11 @@ func restoreWaiting(ctx context.Context, req *action.Request, down time.Duration
 		return err
 	}
 
+	if !isConfiguration(data) {
+		return fmt.Errorf("%w: %s is not a configuration of these switches, which starts with %s and its model; "+
+			"nothing sent", action.ErrArguments, name, configMark)
+	}
+
 	conn, err := switches.Open(ctx, req, Family())
 	if err != nil {
 		return err

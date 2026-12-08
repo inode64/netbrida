@@ -88,7 +88,7 @@ func (f *fakeSwitch) communityPage() string {
 }
 
 // uniformPage answers the pages of the uniform functions; the caller holds the lock.
-func (f *fakeSwitch) uniformPage(request *http.Request) string {
+func (f *fakeSwitch) uniformPage(writer http.ResponseWriter, request *http.Request) string {
 	query := request.URL.Query()
 
 	switch request.URL.Path {
@@ -129,8 +129,10 @@ func (f *fakeSwitch) uniformPage(request *http.Request) string {
 		f.recordUpload(request)
 
 		return `<script>var nextLocation = new Array("ConfFileTempRpm.htm", 0,0);</script>`
-	case "/userRpm/Config.cfg":
-		return "#TP-LINK config\nhostname SW-OLD\n"
+	case configPage:
+		writer.WriteHeader(f.configStatus)
+
+		return f.config
 	case "/userRpm/" + restoreNext:
 		return "<script>\r\nvar result = 0;\r\nlocation.href = \"SystemInfoRpm.htm\";\r\n</script>"
 	default:
@@ -398,13 +400,37 @@ func TestT2600GGoesToTheConsole(t *testing.T) {
 	}
 }
 
+// An error page saved as a backup before the switch was told apart must not go back into it.
+func TestRestoreSendsNoFileThatIsNoConfiguration(t *testing.T) {
+	t.Parallel()
+
+	fake, address := newFakeSwitch(t, flatUsers)
+	req, out := switchtest.Request(t, switches.TPLinkLegacy, address, t.TempDir(), action.NewArgs())
+
+	path, err := uniform.SaveBackup(req, ".cfg", []byte(errorPage))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req.Args.Set(uniform.ParamFile, filepath.Base(path))
+
+	err = restoreWaiting(t.Context(), req, time.Second)
+	if err == nil || !errors.Is(err, action.ErrArguments) || !strings.Contains(err.Error(), "nothing sent") {
+		t.Fatalf("restore = %v; output %s", err, out)
+	}
+
+	if _, _, uploads := fake.state(); len(uploads) != 0 || len(fake.query("/")) != 0 {
+		t.Fatalf("the switch was asked: uploads %q, logins %q", uploads, fake.query("/"))
+	}
+}
+
 func TestRestoreUploadsTheFormAndLoadsTheNextPage(t *testing.T) {
 	t.Parallel()
 
 	fake, address := newFakeSwitch(t, flatUsers)
 	req, out := switchtest.Request(t, switches.TPLinkLegacy, address, t.TempDir(), action.NewArgs())
 
-	path, err := uniform.SaveBackup(req, ".cfg", []byte("#TP-LINK config\nhostname SW-OLD\n"))
+	path, err := uniform.SaveBackup(req, ".cfg", []byte(testConfig))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -418,7 +444,7 @@ func TestRestoreUploadsTheFormAndLoadsTheNextPage(t *testing.T) {
 
 	_, _, uploads := fake.state()
 	if len(uploads) != 1 || uploads[0]["filename"] != filepath.Base(path) ||
-		uploads[0]["content"] != "#TP-LINK config\nhostname SW-OLD\n" || uploads[0]["Upgrade"] != "Restore Config" ||
+		uploads[0]["content"] != testConfig || uploads[0]["Upgrade"] != "Restore Config" ||
 		uploads[0]["_tid_"] != testTID || uploads[0]["unit"] != "" {
 		t.Fatalf("uploads = %q", uploads)
 	}
