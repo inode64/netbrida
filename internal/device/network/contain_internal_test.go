@@ -288,6 +288,24 @@ func TestContainRefusesWhenItCannotReadEverySwitch(t *testing.T) {
 	alone.wantRefused(err, "no switch was read")
 }
 
+// contain reads the switches as arp-audit does, whose name a cancelled contain gave.
+func TestContainNamesItselfWhenItIsCancelled(t *testing.T) {
+	t.Parallel()
+
+	test := newContainment(t, "")
+
+	req, _ := request(t, map[string]any{paramMAC: containThird})
+	req.Config = test.cfg
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	err := test.functions().contain(ctx, req)
+	if err == nil || !errors.Is(err, context.Canceled) || !strings.HasPrefix(err.Error(), "contain: ") {
+		t.Fatalf("cancelled contain = %v", err)
+	}
+}
+
 func TestContainGuessesNoPortName(t *testing.T) {
 	t.Parallel()
 

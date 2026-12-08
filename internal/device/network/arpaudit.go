@@ -91,7 +91,7 @@ func (f *functions) arpAudit(ctx context.Context, req *action.Request) error {
 
 	notes := &noter{req: req, notes: []string{}}
 
-	view, err := f.readSwitches(ctx, req, notes)
+	view, err := f.readSwitches(ctx, req, notes, "arp-audit")
 	if err != nil {
 		return err
 	}
@@ -236,8 +236,11 @@ type edge struct {
 type arpSighting struct{ mac, device string }
 
 // readSwitches reads the switches asked for, every one the caller may read by default. Without switches or
-// a community only this host's table is audited.
-func (f *functions) readSwitches(ctx context.Context, req *action.Request, notes *noter) (*switchView, error) {
+// a community only this host's table is audited. function is the one that reads them, which a read that is
+// cancelled names.
+func (f *functions) readSwitches(
+	ctx context.Context, req *action.Request, notes *noter, function string,
+) (*switchView, error) {
 	view := &switchView{
 		where: map[string]edge{}, arp: map[netip.Addr][]arpSighting{}, names: map[string][]string{},
 		asked: map[string]bool{}, unanswered: nil,
@@ -286,7 +289,7 @@ func (f *functions) readSwitches(ctx context.Context, req *action.Request, notes
 	})
 
 	if ctx.Err() != nil {
-		return view, fmt.Errorf("arp-audit: %w", ctx.Err())
+		return view, fmt.Errorf("%s: %w", function, ctx.Err())
 	}
 
 	for index := range switches {

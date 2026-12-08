@@ -76,7 +76,7 @@ func (f *functions) contain(ctx context.Context, req *action.Request) error {
 		return refuse("the configuration has no switch you may read, so the port of the device is not known")
 	}
 
-	view, err := f.readSwitches(ctx, req, &noter{req: req, notes: nil})
+	view, err := f.readSwitches(ctx, req, &noter{req: req, notes: nil}, "contain")
 	if err != nil {
 		return err
 	}
