@@ -40,14 +40,9 @@ func rootAudit(t *testing.T, root, next string) *audit {
 func (a *audit) loopReport() loopReport {
 	a.t.Helper()
 
-	output, err := a.loops(map[string]any{paramJSON: true})
-	if err != nil {
-		a.t.Fatalf("%v\n%s", err, output)
-	}
-
 	var report loopReport
 
-	decode(a.t, output, &report)
+	a.read("loop-audit", map[string]any{}, &report)
 
 	return report
 }

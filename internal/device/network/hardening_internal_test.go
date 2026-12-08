@@ -72,16 +72,9 @@ func hardenedAudit(t *testing.T) *audit {
 func (a *audit) hardeningReport(args map[string]any) hardeningReport {
 	a.t.Helper()
 
-	args[paramJSON] = true
-
-	output, err := a.function("hardening-audit", args)
-	if err != nil {
-		a.t.Fatalf("%v\n%s", err, output)
-	}
-
 	var report hardeningReport
 
-	decode(a.t, output, &report)
+	a.read("hardening-audit", args, &report)
 
 	return report
 }

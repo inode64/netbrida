@@ -79,7 +79,7 @@ func TestArpWatchReportsAScanOfTheLAN(t *testing.T) {
 	// arp-audit reports them while they are recent, as one problem each by its MAC address.
 	audit.table()
 
-	report := audit.report(map[string]any{paramJSON: true})
+	report := audit.report()
 	if problems := problemsOf(report.Findings); !slices.Equal(problems, []string{
 		"alert arp-scan|" + testIntruderMAC, "alert arp-scan|" + testProberMAC,
 	}) {

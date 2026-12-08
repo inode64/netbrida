@@ -44,16 +44,9 @@ func managedAudit(t *testing.T) *audit {
 func (a *audit) managementReport(args map[string]any) managementReport {
 	a.t.Helper()
 
-	args[paramJSON] = true
-
-	output, err := a.function("management-audit", args)
-	if err != nil {
-		a.t.Fatalf("%v\n%s", err, output)
-	}
-
 	var report managementReport
 
-	decode(a.t, output, &report)
+	a.read("management-audit", args, &report)
 
 	return report
 }

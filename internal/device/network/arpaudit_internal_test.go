@@ -289,6 +289,20 @@ func (a *audit) function(function string, args map[string]any) (string, error) {
 	})
 }
 
+// read runs a function for its JSON object, and reads it into report.
+func (a *audit) read(function string, args map[string]any, report any) {
+	a.t.Helper()
+
+	args[paramJSON] = true
+
+	output, err := a.function(function, args)
+	if err != nil {
+		a.t.Fatalf("%v\n%s", err, output)
+	}
+
+	decode(a.t, output, report)
+}
+
 func TestArpAuditRecordsABaselineThenReportsChanges(t *testing.T) {
 	t.Parallel()
 

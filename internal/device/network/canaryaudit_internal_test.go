@@ -54,16 +54,9 @@ func (a *audit) hit(source string, port, count int, ago time.Duration) canary.Hi
 func (a *audit) canaryReport(args map[string]any) canaryReport {
 	a.t.Helper()
 
-	args[paramJSON] = true
-
-	output, err := a.function("canary-audit", args)
-	if err != nil {
-		a.t.Fatalf("%v\n%s", err, output)
-	}
-
 	var report canaryReport
 
-	decode(a.t, output, &report)
+	a.read("canary-audit", args, &report)
 
 	return report
 }

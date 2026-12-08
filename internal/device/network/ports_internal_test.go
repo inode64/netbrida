@@ -87,17 +87,12 @@ func accessSwitch(flood int, more ...snmpclient.Variable) *snmpfake.Agent {
 	return &snmpfake.Agent{Variables: variables}
 }
 
-func (a *audit) report(args map[string]any) arpReport {
+func (a *audit) report() arpReport {
 	a.t.Helper()
-
-	output, err := a.run(args)
-	if err != nil {
-		a.t.Fatalf("%v\n%s", err, output)
-	}
 
 	var report arpReport
 
-	decode(a.t, output, &report)
+	a.read("arp-audit", map[string]any{}, &report)
 
 	return report
 }
@@ -130,7 +125,7 @@ func TestArpAuditReportsCrowdedAndFloodedAccessPorts(t *testing.T) {
 	audit.table("192.0.2.50 00:00:5e:00:53:01 eth0")
 
 	// The access point, the other switch and this host hold many MAC addresses, but no finding.
-	report := audit.report(map[string]any{paramJSON: true})
+	report := audit.report()
 	want := []string{"alert mac-flood|sw-a gi3", "warning crowded-port|sw-a gi2"}
 
 	if !slices.Equal(problemsOf(report.Findings), want) ||
@@ -148,7 +143,7 @@ func TestArpAuditReportsCrowdedAndFloodedAccessPorts(t *testing.T) {
 	audit.agents = map[string]*snmpfake.Agent{testSwitchAddress: accessSwitch(floodMACs - 1)}
 	audit.table()
 
-	report = audit.report(map[string]any{paramJSON: true})
+	report = audit.report()
 	if want = []string{"warning crowded-port|sw-a gi3"}; !slices.Equal(problemsOf(report.Findings), want) {
 		t.Errorf("max_port_macs 6 = %q; want %q", problemsOf(report.Findings), want)
 	}
@@ -156,7 +151,7 @@ func TestArpAuditReportsCrowdedAndFloodedAccessPorts(t *testing.T) {
 	// Without an answer from every switch the MAC addresses behind one could hang from the port toward it.
 	audit.agents[testSwitchAddress] = nil
 
-	report = audit.report(map[string]any{paramJSON: true})
+	report = audit.report()
 	if len(report.Findings) != 0 || !slices.Contains(report.Notes, "a switch did not answer: the MAC addresses "+
 		"of each access port are not counted, since those behind it hang from the port toward it") {
 		t.Errorf("unanswered = %+v", report)
@@ -170,7 +165,7 @@ func TestArpAuditReportsNewDevicesOnAccessPorts(t *testing.T) {
 	audit.agents = map[string]*snmpfake.Agent{testSwitchAddress: accessSwitch(floodMACs)}
 	audit.table("192.0.2.50 00:00:5e:00:53:01 eth0")
 
-	report := audit.report(map[string]any{paramJSON: true})
+	report := audit.report()
 	if slices.ContainsFunc(report.Findings, func(item reportedFinding) bool { return item.Kind == kindNewDevice }) {
 		t.Fatalf("baseline = %q", problemsOf(report.Findings))
 	}
@@ -182,7 +177,7 @@ func TestArpAuditReportsNewDevicesOnAccessPorts(t *testing.T) {
 		fdbEntry("00:00:5e:00:53:4f", 4), fdbEntry("02:00:00:00:ff:ff", floodedPort))
 	audit.table("192.0.2.50 00:00:5e:00:53:01 eth0", "192.0.2.51 "+newHostMAC+" eth0")
 
-	report = audit.report(map[string]any{paramJSON: true})
+	report = audit.report()
 
 	devices := map[string]reportedFinding{}
 
@@ -206,7 +201,7 @@ func TestArpAuditReportsNewDevicesOnAccessPorts(t *testing.T) {
 	// They stay reported for recent, an hour by default.
 	audit.clock = audit.clock.Add(time.Hour + time.Minute)
 
-	report = audit.report(map[string]any{paramJSON: true})
+	report = audit.report()
 	if slices.ContainsFunc(report.Findings, func(item reportedFinding) bool { return item.Kind == kindNewDevice }) {
 		t.Errorf("an hour later = %q", problemsOf(report.Findings))
 	}
@@ -258,7 +253,7 @@ func TestArpAuditTakesTheBaselineWhenEverySwitchAnswers(t *testing.T) {
 	audit.agents = map[string]*snmpfake.Agent{testSwitchAddress: accessSwitch(0)}
 	audit.table("192.0.2.50 00:00:5e:00:53:01 eth0")
 
-	report := audit.report(map[string]any{paramJSON: true})
+	report := audit.report()
 	if !slices.Contains(report.Notes, "a switch did not answer: no baseline of the MAC addresses is recorded "+
 		"until every switch answers") {
 		t.Fatalf("without sw-b = %q", report.Notes)
@@ -267,7 +262,7 @@ func TestArpAuditTakesTheBaselineWhenEverySwitchAnswers(t *testing.T) {
 	audit.clock = audit.clock.Add(10 * time.Minute)
 	audit.agents["192.0.2.25"] = accessSwitch(0, fdbEntry(newHostMAC, 1))
 
-	report = audit.report(map[string]any{paramJSON: true})
+	report = audit.report()
 	if slices.ContainsFunc(report.Findings, func(item reportedFinding) bool { return item.Kind == kindNewDevice }) ||
 		!slices.ContainsFunc(report.Notes, func(note string) bool { return strings.HasPrefix(note, "first run") }) {
 		t.Fatalf("with sw-b = %q\n%q", problemsOf(report.Findings), report.Notes)
