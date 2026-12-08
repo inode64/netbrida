@@ -28,6 +28,11 @@ const (
 	kindRogueRouter = "rogue-router"
 	// kindRogueDHCPv6 is a DHCPv6 server lan.dhcpv6_servers does not list that answered a solicit.
 	kindRogueDHCPv6 = "rogue-dhcpv6"
+	// kindRogueGateway is a router lan.gateways does not list that a DHCP offer announces.
+	kindRogueGateway = "rogue-gateway"
+	// kindRoguePrefix is a server the lists allow that gives hosts an address or a prefix lan.prefixes does not
+	// hold.
+	kindRoguePrefix = "rogue-prefix"
 )
 
 const (
@@ -40,6 +45,7 @@ const (
 	serviceDNS      = "dns"
 	serviceRouter   = "ipv6-router"
 	serviceDHCPv6   = "dhcpv6"
+	serviceGateway  = "gateway"
 	statusAllowed   = "allowed"
 	statusRogue     = "rogue"
 	statusUnchecked = "unchecked"
@@ -51,8 +57,10 @@ func (f *functions) rogueAuditSpec() *action.Spec {
 		"alerts. On each interface it audits it broadcasts a DHCP discover from the MAC address of the "+
 		"interface, as a client looking for an address does, and from its IPv6 link-local address a router "+
 		"solicitation and a DHCPv6 solicit, and reads the answers for duration, without requesting any address; "+
-		"that needs root or CAP_NET_RAW. The DNS servers the offers announce are checked, and it sends a DNS "+
-		"query to every address of the networks of those interfaces, up to /22 each, to find those that answer. "+
+		"that needs root or CAP_NET_RAW. The DNS servers the offers, the routers and the DHCPv6 servers announce "+
+		"are checked against dns_servers, the routers the offers announce against gateways, and the addresses "+
+		"and prefixes the servers allowed give hosts against prefixes. It sends a DNS query to every address of "+
+		"the networks of those interfaces, up to /22 each, to find those that answer. "+
 		"One that only refuses queries, a router that gives hosts no route, prefix or DNS server, and a DHCPv6 "+
 		"server that offers nothing are warnings. Every server heard is listed; a list that is not configured "+
 		"checks nothing, and one configured empty allows none.",
@@ -208,10 +216,11 @@ func (f *functions) servers(
 	}
 
 	now := f.now()
-	dhcpServers, dhcpFound := dhcpFindings(&lists.DHCP, heard.offers, held, now)
-	dnsServers, dnsFound := dnsFindings(&lists.DNS, heard.offers, answers, held, now)
-	routers, routersFound := routerFindings(&lists.Routers, heard.ipv6, now)
-	dhcpv6, dhcpv6Found := dhcpv6Findings(&lists.DHCPv6, heard.ipv6, now)
+	dhcpServers, dhcpFound := dhcpFindings(lists, heard.offers, held, now)
+	dnsServers, dnsFound := dnsFindings(&lists.DNS, announcedDNS(heard), answers, held, now)
+	gateways, gatewaysFound := gatewayFindings(&lists.Gateways, heard.offers, held, now)
+	routers, routersFound := routerFindings(lists, heard.ipv6, now)
+	dhcpv6, dhcpv6Found := dhcpv6Findings(lists, heard.ipv6, now)
 
 	notes.notef("%s: %d DHCP offers, %d addresses asked for DNS, %d answered", scope.names(), len(heard.offers),
 		len(targets), len(answers))
@@ -222,8 +231,8 @@ func (f *functions) servers(
 	}
 
 	return &rogueReport{
-		Servers:   orEmpty(slices.Concat(dhcpServers, dnsServers, routers, dhcpv6)),
-		lanReport: settled(slices.Concat(dhcpFound, dnsFound, routersFound, dhcpv6Found), nil),
+		Servers:   orEmpty(slices.Concat(dhcpServers, dnsServers, gateways, routers, dhcpv6)),
+		lanReport: settled(slices.Concat(dhcpFound, dnsFound, gatewaysFound, routersFound, dhcpv6Found), nil),
 	}, nil
 }
 
@@ -256,11 +265,12 @@ func dnsTargets(scope *lanScope, notes *noter) []netip.Addr {
 	return targets
 }
 
-// dhcpFindings lists the DHCP servers that made an offer and reports those list does not allow, and those
-// that take the identifier of one it allows by address.
+// dhcpFindings lists the DHCP servers that made an offer and reports those lan.dhcp_servers does not allow,
+// those that take the identifier of one it allows by address, and an address offered outside lan.prefixes.
 func dhcpFindings(
-	list *config.Allowed, offers []heardOffer, held map[netip.Addr]neighbour, now time.Time,
+	lists *config.ServerLists, offers []heardOffer, held map[netip.Addr]neighbour, now time.Time,
 ) ([]server, []finding) {
+	list := &lists.DHCP
 	servers := make([]server, 0, len(offers))
 
 	var found []finding
@@ -282,9 +292,30 @@ func dhcpFindings(
 		if item.Status == statusRogue {
 			found = append(found, rogueFinding(kindRogueDHCP, &item, now, why, true))
 		}
+
+		var outside []string
+		if !lists.Prefixes.Allows(heard.offer.Offered, "") {
+			outside = append(outside, heard.offer.Offered.String())
+		}
+
+		found = append(found, prefixFindings(&lists.Prefixes, &item, "offers", outside, now)...)
 	}
 
 	return servers, found
+}
+
+// prefixFindings reports what a server the lists do not take as rogue gives hosts outside lan.prefixes, when it
+// is set: a rogue server's own alert already tells what it gives.
+func prefixFindings(list *config.Allowed, item *server, verb string, outside []string, now time.Time) []finding {
+	if !list.Set || item.Status == statusRogue || len(outside) == 0 {
+		return nil
+	}
+
+	return []finding{{
+		At: now, Severity: severityAlert, Kind: kindRoguePrefix, IP: item.IP, MAC: item.MAC, Previous: "",
+		Interface: item.Interface, Where: "",
+		Detail: verb + " " + strings.Join(outside, ", ") + ", outside lan.prefixes: " + item.Detail,
+	}}
 }
 
 // impostor tells the MAC address the ARP table of this host gives the server identifier of an offer when
@@ -329,21 +360,40 @@ func joined[T fmt.Stringer](list []T) string {
 	return strings.Join(texts, ", ")
 }
 
-// dnsFindings lists the DNS servers that answered or that an offer announces, and reports those list does not
-// allow: as an alert when it answers or clients are told to use it, as a warning when it only refuses.
-func dnsFindings(
-	list *config.Allowed, offers []heardOffer, answers map[netip.Addr]int, held map[netip.Addr]neighbour,
-	now time.Time,
-) ([]server, []finding) {
+// announcedDNS tells, by address, the servers that tell hosts to use a DNS server: DHCP offers, IPv6 routers
+// and DHCPv6 servers.
+func announcedDNS(heard *heardAnswers) map[netip.Addr][]string {
 	announced := map[netip.Addr][]string{}
 
-	for _, heard := range offers {
-		for _, addr := range heard.offer.DNS {
-			announced[addr] = append(announced[addr], "announced by DHCP server "+heard.offer.Server.String()+
-				" on "+heard.iface)
+	tell := func(addrs []netip.Addr, by string, from netip.Addr, iface string) {
+		for _, addr := range addrs {
+			announced[addr] = append(announced[addr], "announced by "+by+" "+from.String()+" on "+iface)
 		}
 	}
 
+	for _, item := range heard.offers {
+		tell(item.offer.DNS, "DHCP server", item.offer.Server, item.iface)
+	}
+
+	for _, from := range heard.ipv6 {
+		for _, router := range from.heard.Routers {
+			tell(router.DNS, "IPv6 router", router.Source, from.iface)
+		}
+
+		for _, answer := range from.heard.Servers {
+			tell(answer.DNS, "DHCPv6 server", answer.Source, from.iface)
+		}
+	}
+
+	return announced
+}
+
+// dnsFindings lists the DNS servers that answered or that a server announces, and reports those list does not
+// allow: as an alert when it answers or clients are told to use it, as a warning when it only refuses.
+func dnsFindings(
+	list *config.Allowed, announced map[netip.Addr][]string, answers map[netip.Addr]int,
+	held map[netip.Addr]neighbour, now time.Time,
+) ([]server, []finding) {
 	addrs := slices.Concat(slices.Collect(maps.Keys(answers)), slices.Collect(maps.Keys(announced)))
 	slices.SortFunc(addrs, netip.Addr.Compare)
 
@@ -371,9 +421,43 @@ func dnsFindings(
 	return servers, found
 }
 
-// routerFindings lists the IPv6 routers that advertised themselves and reports those list does not allow: as an
-// alert when hosts would take a route, a prefix or a DNS server from it, as a warning otherwise.
-func routerFindings(list *config.Allowed, heard []heardIPv6, now time.Time) ([]server, []finding) {
+// gatewayFindings lists the routers the DHCP offers announce and reports those lan.gateways does not allow.
+func gatewayFindings(
+	list *config.Allowed, offers []heardOffer, held map[netip.Addr]neighbour, now time.Time,
+) ([]server, []finding) {
+	announced := map[netip.Addr][]string{}
+
+	for _, item := range offers {
+		for _, addr := range item.offer.Routers {
+			announced[addr] = append(announced[addr], "announced by DHCP server "+item.offer.Server.String()+" on "+
+				item.iface)
+		}
+	}
+
+	servers := make([]server, 0, len(announced))
+
+	var found []finding
+
+	for _, addr := range slices.SortedFunc(maps.Keys(announced), netip.Addr.Compare) {
+		item := server{
+			Service: serviceGateway, IP: addr.String(), MAC: held[addr].mac, Interface: held[addr].device,
+			Status: status(list, addr, held[addr].mac),
+			Detail: strings.Join(slices.Compact(slices.Sorted(slices.Values(announced[addr]))), "; "),
+		}
+		servers = append(servers, item)
+
+		if item.Status == statusRogue {
+			found = append(found, rogueFinding(kindRogueGateway, &item, now, "not in lan.gateways: ", true))
+		}
+	}
+
+	return servers, found
+}
+
+// routerFindings lists the IPv6 routers that advertised themselves and reports those lan.ipv6_routers does not
+// allow: as an alert when hosts would take a route, a prefix or a DNS server from it, as a warning otherwise.
+// A prefix outside lan.prefixes that one it allows advertises is an alert too.
+func routerFindings(lists *config.ServerLists, heard []heardIPv6, now time.Time) ([]server, []finding) {
 	var (
 		servers []server
 		found   []finding
@@ -383,7 +467,7 @@ func routerFindings(list *config.Allowed, heard []heardIPv6, now time.Time) ([]s
 		for _, router := range from.heard.Routers {
 			item := server{
 				Service: serviceRouter, IP: router.Source.String(), MAC: router.MAC, Interface: from.iface,
-				Status: status(list, router.Source, router.MAC), Detail: describeRouter(&router),
+				Status: status(&lists.Routers, router.Source, router.MAC), Detail: describeRouter(&router),
 			}
 			servers = append(servers, item)
 
@@ -391,15 +475,26 @@ func routerFindings(list *config.Allowed, heard []heardIPv6, now time.Time) ([]s
 				found = append(found, rogueFinding(kindRogueRouter, &item, now, "not in lan.ipv6_routers: ",
 					router.Lifetime > 0 || len(router.Prefixes) > 0 || len(router.DNS) > 0))
 			}
+
+			var outside []string
+
+			for _, prefix := range router.Prefixes {
+				if !lists.Prefixes.Covers(prefix) {
+					outside = append(outside, prefix.String())
+				}
+			}
+
+			found = append(found, prefixFindings(&lists.Prefixes, &item, "advertises", outside, now)...)
 		}
 	}
 
 	return servers, found
 }
 
-// dhcpv6Findings lists the DHCPv6 servers that answered and reports those list does not allow: as an alert
-// when it offers an address or a DNS server, as a warning otherwise.
-func dhcpv6Findings(list *config.Allowed, heard []heardIPv6, now time.Time) ([]server, []finding) {
+// dhcpv6Findings lists the DHCPv6 servers that answered and reports those lan.dhcpv6_servers does not allow: as
+// an alert when it offers an address or a DNS server, as a warning otherwise. An address outside lan.prefixes
+// that one it allows offers is an alert too.
+func dhcpv6Findings(lists *config.ServerLists, heard []heardIPv6, now time.Time) ([]server, []finding) {
 	var (
 		servers []server
 		found   []finding
@@ -409,7 +504,7 @@ func dhcpv6Findings(list *config.Allowed, heard []heardIPv6, now time.Time) ([]s
 		for _, answer := range from.heard.Servers {
 			item := server{
 				Service: serviceDHCPv6, IP: answer.Source.String(), MAC: answer.MAC, Interface: from.iface,
-				Status: status(list, answer.Source, answer.MAC), Detail: describeAdvertise(&answer),
+				Status: status(&lists.DHCPv6, answer.Source, answer.MAC), Detail: describeAdvertise(&answer),
 			}
 			servers = append(servers, item)
 
@@ -417,6 +512,16 @@ func dhcpv6Findings(list *config.Allowed, heard []heardIPv6, now time.Time) ([]s
 				found = append(found, rogueFinding(kindRogueDHCPv6, &item, now, "not in lan.dhcpv6_servers: ",
 					len(answer.Offered) > 0 || len(answer.DNS) > 0))
 			}
+
+			var outside []string
+
+			for _, addr := range answer.Offered {
+				if !lists.Prefixes.Allows(addr, "") {
+					outside = append(outside, addr.String())
+				}
+			}
+
+			found = append(found, prefixFindings(&lists.Prefixes, &item, "offers", outside, now)...)
 		}
 	}
 
@@ -486,7 +591,7 @@ func answer(answered bool, code int) []string {
 
 func printServers(req *action.Request, servers []server) error {
 	if len(servers) == 0 {
-		req.Printf("no DHCP or DNS server answered")
+		req.Printf("no DHCP, DNS, DHCPv6 server or IPv6 router answered")
 
 		return nil
 	}

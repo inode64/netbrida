@@ -82,7 +82,8 @@ clients:
   aquellos de los que cuelgan varios equipos a propósito y `max_port_macs` cuántas MAC puede tener cualquier
   otro puerto de acceso, `stp_root` la raíz del spanning tree, `scanners` los equipos a los que `arp-watch`
   deja barrer, `hosts` los equipos cuya dirección y MAC comprueba `arp-audit`, `dhcp_servers`,
-  `dns_servers`, `ipv6_routers` y `dhcpv6_servers` los servidores que permite `rogue-audit`, y en `monitor`
+  `dns_servers`, `ipv6_routers` y `dhcpv6_servers` los servidores que permite `rogue-audit`, `gateways` y
+  `prefixes` los routers y las redes que esos servidores pueden dar a los equipos, y en `monitor`
   cómo [`netbrida monitor`](#monitor) ejecuta las auditorías de la LAN y avisa.
 - **`devices`** tiene una entrada por equipo: `address`, `type` (`switch`, `ups`, `bmc`, `radio`,
   `camera`, `printer` o `nas`), `family` opcional (los switches se reconocen por su página de login si
@@ -193,10 +194,10 @@ netbrida completion fish | source        # ~/.config/fish/config.fish
 ## Monitor
 
 `netbrida monitor` ejecuta por su cuenta las auditorías de la LAN, `arp-watch`, `arp-audit`, `loop-audit`,
-`poison-audit` y, si está definida alguna de `global.lan.dhcp_servers`, `dns_servers`, `ipv6_routers` o
-`dhcpv6_servers`, aunque esté vacía, `rogue-audit`, una tras otra, cada `global.monitor.every`. Sigue los
-problemas que encuentran, los avisa por Slack y correo cuando empiezan, cuando duran y cuando terminan, y
-guarda un historial en `monitor.json` del directorio `state`, solo para el propietario:
+`poison-audit` y, si está definida alguna de `global.lan.dhcp_servers`, `dns_servers`, `ipv6_routers`,
+`dhcpv6_servers`, `gateways` o `prefixes`, aunque esté vacía, `rogue-audit`, una tras otra, cada
+`global.monitor.every`. Sigue los problemas que encuentran, los avisa por Slack y correo cuando empiezan,
+cuando duran y cuando terminan, y guarda un historial en `monitor.json` del directorio `state`, solo para el propietario:
 
 ```yaml
 global:
@@ -964,33 +965,45 @@ por su identificador de servidor, y por la MAC de la que llega cuando su servido
 permitido por dirección cuya oferta llega desde otra MAC que la que da a esa dirección la tabla ARP de este
 servidor es un servidor ajeno que tomó su identificador o comparte su dirección, como puede hacer un router
 doméstico. Una respuesta DHCPv6 se comprueba por la dirección de la que llega, la del relay si la reenvía.
-También se comprueban los DNS que anuncian las ofertas, y se envía una consulta DNS (los servidores
-de nombres de la raíz) a cada dirección de las redes de esas interfaces, unas cien por segundo y hasta /22
-cada una, para ver quién responde; un detector de intrusiones puede tomarlo por un escaneo.
+Un servidor de las listas, o uno comprometido, puede dar a los equipos otra pasarela u otro resolver, así que
+también se comprueba lo que anuncian: los DNS de las ofertas, de los anuncios de router (RDNSS) y de las
+respuestas DHCPv6 contra `dns_servers`, los routers de las ofertas (opción 3) contra `gateways`, y la
+dirección que da una oferta o una respuesta DHCPv6 y los prefijos que anuncia un router contra `prefixes`. Se
+envía una consulta DNS (los servidores de nombres de la raíz) a cada dirección de las redes de esas
+interfaces, unas cien por segundo y hasta /22 cada una, para ver quién responde; un detector de intrusiones
+puede tomarlo por un escaneo.
 
 Sus hallazgos son alertas: `rogue-dhcp` para un servidor DHCP que no figura, con lo que ofrece, `rogue-dns`
-para un DNS que no figura y responde o que anuncia una oferta, `rogue-router` para un router que no figura y
+para un DNS que no figura y responde o que anuncia un servidor, `rogue-gateway` para un router que no está en
+`gateways` y anuncia una oferta, `rogue-prefix` para un servidor que permiten las listas y da a los equipos una
+dirección o un prefijo fuera de `prefixes` (uno que no figura ya dice lo que da en su propia alerta),
+`rogue-router` para un router que no figura y
 se anuncia, con la ruta, los prefijos y los DNS que da a los equipos, y `rogue-dhcpv6` para un servidor DHCPv6
 que no figura y contesta, con las direcciones y los DNS que ofrece: lo que hace mitm6 para quedarse con el
 servidor de nombres de los Windows, que prefieren IPv6. Un DNS que solo rechaza consultas, un router que no da
 a los equipos ruta, prefijo ni DNS y un servidor DHCPv6 que no ofrece nada son avisos. Se lista cada servidor
-oído, con `allowed`, `rogue`, o `unchecked` si su lista no está definida, y su MAC (la de un DNS, si la tiene
-la tabla ARP); `netbrida net locate --mac` encuentra luego su puerto de switch.
+oído, con las pasarelas que anuncian las ofertas, con `allowed`, `rogue`, o `unchecked` si su lista no está
+definida, y su MAC (la de un DNS o una pasarela, si la tiene la tabla ARP); `netbrida net locate --mac`
+encuentra luego su puerto de switch.
 
 `dhcp_servers` admite MAC o direcciones o prefijos IPv4, y un servidor que figura por su MAC no se comprueba
 contra la tabla ARP, como necesita uno que ofrece desde otra MAC que la de su identificador, por ejemplo una
-pareja de routers que comparten una dirección VRRP; `dns_servers` admite direcciones o prefijos IPv4;
-`ipv6_routers` y `dhcpv6_servers`, MAC o direcciones o prefijos IPv6, porque los routers se anuncian desde
-direcciones de enlace local, que a menudo se forman con la MAC. Una lista que no está definida no comprueba
-nada; una definida pero vacía no permite ninguno, como `dhcpv6_servers: []` en una LAN sin DHCPv6. Los DNS IPv6
-que anuncian un router o un servidor DHCPv6 se muestran, sin comprobarlos contra `dns_servers`. Una interfaz
-sin dirección IPv6 de enlace local solo se pregunta por DHCP, con una nota.
+pareja de routers que comparten una dirección VRRP; `dns_servers` admite direcciones o prefijos IPv4 e IPv6,
+así que los resolvers IPv6 que anuncian los routers también deben figurar ahí; `gateways`, direcciones o
+prefijos IPv4; `prefixes`, prefijos IPv4 e IPv6, los de las redes y los que anuncian los routers, así que una
+LAN que da direcciones IPv6 lista ambos; `ipv6_routers` y `dhcpv6_servers`, MAC o direcciones o prefijos IPv6,
+porque los routers se anuncian desde direcciones de enlace local, que a menudo se forman con la MAC. Una lista
+que no está definida no comprueba nada; una definida pero vacía no permite ninguno, como `dhcpv6_servers: []`
+en una LAN sin DHCPv6. Una interfaz sin dirección IPv6 de enlace local solo se pregunta por DHCP, con una
+nota.
 
 ```yaml
 global:
   lan:
     dhcp_servers: [192.0.2.2]
-    dns_servers: [192.0.2.2, 192.0.2.3]
+    dns_servers: [192.0.2.2, 192.0.2.3, '2001:db8:1::53']
+    gateways: [192.0.2.1]
+    prefixes: [192.0.2.0/24, '2001:db8:1::/48']
     ipv6_routers: ['00:00:5e:00:53:01']
     dhcpv6_servers: []
 ```

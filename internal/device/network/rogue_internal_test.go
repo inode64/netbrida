@@ -120,11 +120,12 @@ func TestRogueAuditReportsTheServersTheConfigurationDoesNotList(t *testing.T) {
 		"alert rogue-dhcpv6|fe80::66|" + testRogueMAC + "|eth0|",
 		"alert rogue-dns|192.0.2.50",
 		"alert rogue-dns|198.51.100.1",
+		"alert rogue-dns|2001:db8::66",
 		"alert rogue-router|fe80::66|" + testRogueMAC + "|eth0|",
 		"warning rogue-dns|192.0.2.60",
 		"warning rogue-router|fe80::77|00:00:5e:00:53:77|eth0|",
 	}
-	if !slices.Equal(problems, want) || report.Alerts != 5 || report.Warnings != 2 {
+	if !slices.Equal(problems, want) || report.Alerts != 6 || report.Warnings != 2 {
 		t.Errorf("problems = %q; want %q\n%s", problems, want, output)
 	}
 
@@ -142,7 +143,7 @@ func TestRogueAuditReportsTheServersTheConfigurationDoesNotList(t *testing.T) {
 
 	output, err = audit.rogue(map[string]any{paramStrict: true})
 	if !errors.Is(err, action.ErrFindings) ||
-		!strings.Contains(output, "dhcp         198.51.100.1  "+testRogueMAC+"  eth0       rogue    offers "+
+		!strings.Contains(output, "dhcp         198.51.100.1  "+testRogueMAC+"  eth0       rogue      offers "+
 			"198.51.100.100; DNS 198.51.100.1") ||
 		!strings.Contains(output, "not in lan.dhcp_servers: offers 198.51.100.100; DNS 198.51.100.1") ||
 		!strings.Contains(output, "not in lan.dns_servers: refuses DNS queries") {
@@ -157,7 +158,7 @@ func TestRogueAuditReportsTheIPv6RoutersAndDHCPv6ServersNotListed(t *testing.T) 
 	output, err := rogueLAN(t, serversConfig).rogue(map[string]any{paramStrict: true})
 	if !errors.Is(err, action.ErrFindings) ||
 		!strings.Contains(output, "eth0: 3 IPv6 router advertisements, 1 DHCPv6 answers") ||
-		!strings.Contains(output, "ipv6-router  fe80::1       "+testRouterMAC+"  eth0       allowed  default router "+
+		!strings.Contains(output, "ipv6-router  fe80::1       "+testRouterMAC+"  eth0       allowed    default router "+
 			"for 30m0s; prefix 2001:db8:1::/64") ||
 		!strings.Contains(output, "not in lan.ipv6_routers: default router for 30m0s; prefix 2001:db8:66::/64; "+
 			"DNS 2001:db8::66; other configuration by DHCPv6") ||
@@ -301,4 +302,99 @@ func TestRogueAuditListsNoServerAsAnEmptyList(t *testing.T) {
 	if err != nil || !strings.Contains(output, `"servers": []`) {
 		t.Fatalf("nobody answering = %v\n%s", err, output)
 	}
+}
+
+// A server the lists allow can still hand hosts another gateway, another resolver or addresses of another
+// network: what it announces is checked against gateways, dns_servers and prefixes.
+func TestRogueAuditChecksWhatTheAllowedServersAnnounce(t *testing.T) {
+	t.Parallel()
+
+	output, err := announcingLAN(t).rogue(map[string]any{paramJSON: true})
+	if output == "" {
+		t.Fatal(err)
+	}
+
+	var report rogueReport
+
+	decode(t, output, &report)
+
+	problems := problemsOf(report.Findings)
+
+	// The rogue servers' own alerts already tell what they give: they get no prefix alert of their own.
+	for _, want := range []string{
+		"alert rogue-dns|2001:db8::bad",
+		"alert rogue-gateway|192.0.2.254",
+		"alert rogue-prefix|192.0.2.2|" + testRouterMAC + "|eth0|",
+		"alert rogue-prefix|fe80::1|" + testRouterMAC + "|eth0|",
+		"alert rogue-prefix|fe80::5|00:00:5e:00:53:05|eth0|",
+	} {
+		if !slices.Contains(problems, want) {
+			t.Errorf("no %q in %q", want, problems)
+		}
+	}
+
+	if slices.Contains(problems, "alert rogue-dns|2001:db8:1::53") ||
+		slices.ContainsFunc(problems, func(problem string) bool {
+			return strings.HasPrefix(problem, "alert rogue-prefix|"+testRogue)
+		}) {
+		t.Errorf("problems = %q", problems)
+	}
+
+	for _, detail := range []string{
+		"offers 192.0.3.100, outside lan.prefixes: offers 192.0.3.100; router 192.0.2.254; DNS 192.0.2.2",
+		"advertises 2001:db8:9::/64, outside lan.prefixes",
+		"offers 2001:db8:7::100, outside lan.prefixes",
+		"not in lan.gateways: announced by DHCP server 192.0.2.2 on eth0",
+		"not in lan.dns_servers: announced by IPv6 router fe80::1 on eth0",
+	} {
+		if !strings.Contains(output, detail) {
+			t.Errorf("no %q in\n%s", detail, output)
+		}
+	}
+}
+
+// announcingLAN is the LAN of rogueLAN where the servers allowed give hosts what the lists do not allow: the
+// DHCP server another network and gateway, the router another prefix and resolver, and a DHCPv6 server another
+// prefix besides one allowed.
+func announcingLAN(t *testing.T) *audit {
+	t.Helper()
+
+	audit := rogueLAN(t, strings.NewReplacer(
+		"dhcpv6_servers: []", "dhcpv6_servers: ['fe80::5']\n    gateways: [192.0.2.1]\n"+
+			"    prefixes: [192.0.2.0/24, '2001:db8:1::/48']",
+		"dns_servers: [192.0.2.2, 192.0.2.3]", "dns_servers: [192.0.2.2, 192.0.2.3, '2001:db8:1::53']",
+	).Replace(serversConfig))
+	audit.heard6[testInterface] = &dhcpprobe.Heard{
+		Routers: []dhcpprobe.Router{
+			{
+				Source: netip.MustParseAddr(
+					"fe80::1",
+				),
+				MAC: testRouterMAC,
+				DNS: addrList("2001:db8:1::53", "2001:db8::bad"),
+				Prefixes: []netip.Prefix{
+					netip.MustParsePrefix("2001:db8:1::/64"), netip.MustParsePrefix("2001:db8:9::/64"),
+				},
+				Lifetime: 30 * time.Minute,
+				Managed:  false,
+				Other:    false,
+			},
+		},
+		Servers: []dhcpprobe.Advertise{{
+			Source: netip.MustParseAddr("fe80::5"), MAC: "00:00:5e:00:53:05",
+			Offered: addrList("2001:db8:1::100", "2001:db8:7::100"), DNS: nil,
+		}},
+	}
+	audit.offers[testInterface] = []dhcpprobe.Offer{
+		{
+			Server: netip.MustParseAddr(testDHCP), Source: netip.MustParseAddr(testDHCP), MAC: testRouterMAC,
+			Offered: netip.MustParseAddr("192.0.3.100"), Routers: addrList("192.0.2.254"), DNS: addrList(testDHCP),
+		},
+		{
+			Server: netip.MustParseAddr(testRogue), Source: netip.MustParseAddr(testRogue), MAC: testRogueMAC,
+			Offered: netip.MustParseAddr("198.51.100.100"), Routers: nil, DNS: addrList(testRogue),
+		},
+	}
+
+	return audit
 }

@@ -81,7 +81,8 @@ clients:
   this host, `shared_ports` those where several hosts hang on purpose and `max_port_macs` how many MAC
   addresses any other access port may hold, `stp_root` the root of the spanning tree, `scanners` the hosts
   `arp-watch` lets scan, `hosts` the stations whose address and MAC address `arp-audit` checks,
-  `dhcp_servers`, `dns_servers`, `ipv6_routers` and `dhcpv6_servers` the servers `rogue-audit` allows, and
+  `dhcp_servers`, `dns_servers`, `ipv6_routers` and `dhcpv6_servers` the servers `rogue-audit` allows,
+  `gateways` and `prefixes` the routers and the networks those servers may hand hosts, and
   under `monitor` how [`netbrida monitor`](#monitor) runs the LAN audits and notifies.
 - **`devices`** has one entry per device: `address`, `type` (`switch`, `ups`, `bmc`, `radio`,
   `camera`, `printer` or `nas`), optional `family` (switches are recognized from their login page when it
@@ -190,8 +191,8 @@ netbrida completion fish | source        # ~/.config/fish/config.fish
 ## Monitor
 
 `netbrida monitor` runs the LAN audits on its own, `arp-watch`, `arp-audit`, `loop-audit`, `poison-audit` and,
-when `global.lan.dhcp_servers`, `dns_servers`, `ipv6_routers` or `dhcpv6_servers` is set, even empty,
-`rogue-audit` one after the other, every `global.monitor.every`. It follows the problems they find, notifies
+when `global.lan.dhcp_servers`, `dns_servers`, `ipv6_routers`, `dhcpv6_servers`, `gateways` or `prefixes` is
+set, even empty, `rogue-audit` one after the other, every `global.monitor.every`. It follows the problems they find, notifies
 them by Slack and mail when they start, last and end, and keeps a history in `monitor.json` in the `state`
 directory, owner-only:
 
@@ -931,33 +932,44 @@ server is on another network. A DHCP offer is checked by its server identifier, 
 came from when its server is on the network: one allowed by address whose offer comes from another MAC
 address than the ARP table of this host gives that address is a rogue server that took its identifier or
 shares its address, as a home router may. A DHCPv6 answer is checked by the address it came from, the
-relay's when relayed. The DNS servers the offers announce are checked too, and a DNS query (the name servers
-of the root) goes to every address of the networks of those interfaces, about a hundred a second and up to
-/22 each, to find who answers; an intrusion detector may take it for a scan.
+relay's when relayed. A server on the lists, or one taken over, can still hand hosts another gateway or
+resolver, so what the servers announce is checked too: the DNS servers of the offers, of the router
+advertisements (RDNSS) and of the DHCPv6 answers against `dns_servers`, the routers of the offers (option 3)
+against `gateways`, and the address an offer or a DHCPv6 answer gives and the prefixes a router advertises
+against `prefixes`. A DNS query (the name servers of the root) goes to every address of the networks of those
+interfaces, about a hundred a second and up to /22 each, to find who answers; an intrusion detector may take
+it for a scan.
 
 Its findings are alerts: `rogue-dhcp` for a DHCP server not listed, with what it offers, `rogue-dns` for a
-DNS server not listed that answers or that an offer announces, `rogue-router` for a router not listed that
+DNS server not listed that answers or that a server announces, `rogue-gateway` for a router not in `gateways`
+that an offer announces, `rogue-prefix` for a server the lists allow that gives hosts an address or a prefix
+outside `prefixes` (a server not listed already tells what it gives in its own alert), `rogue-router` for a
+router not listed that
 advertises itself, with the route, prefixes and DNS servers it gives hosts, and `rogue-dhcpv6` for a DHCPv6
 server not listed that answers, with the addresses and DNS servers it offers: what mitm6 does to take over
 the name server of Windows hosts, which prefer IPv6. A DNS server that only refuses queries, a router that
 gives hosts no route, prefix or DNS server and a DHCPv6 server that offers nothing are warnings. Every server
-heard is listed, with `allowed`, `rogue`, or `unchecked` when its list is not set, and its MAC address (for a
-DNS server, when the ARP table has it); `netbrida net locate --mac` then finds its switch port.
+heard is listed, with the gateways the offers announce, with `allowed`, `rogue`, or `unchecked` when its list
+is not set, and its MAC address (for a DNS server or a gateway, when the ARP table has it); `netbrida net
+locate --mac` then finds its switch port.
 
 `dhcp_servers` takes MAC addresses or IPv4 addresses or prefixes, and a server listed by its MAC address is not
 checked against the ARP table, as one that offers from another MAC address than that of its identifier, such
-as a router pair sharing a VRRP address, needs; `dns_servers` takes IPv4 addresses or prefixes;
-`ipv6_routers` and `dhcpv6_servers` take MAC addresses or IPv6 addresses or prefixes, since routers
-advertise from link-local addresses, which are often made from the MAC address. A list that is not set
-checks nothing; one set but empty allows none, such as `dhcpv6_servers: []` on a LAN without DHCPv6. The
-IPv6 DNS servers a router or a DHCPv6 server announces are shown, not checked against `dns_servers`. An
-interface without an IPv6 link-local address is asked for DHCP only, with a note.
+as a router pair sharing a VRRP address, needs; `dns_servers` takes IPv4 and IPv6 addresses or prefixes, so
+the IPv6 resolvers the routers announce must be listed there too; `gateways` takes IPv4 addresses or prefixes;
+`prefixes` takes IPv4 and IPv6 prefixes, those of the networks and those the routers advertise, so a LAN that
+gives IPv6 addresses lists both; `ipv6_routers` and `dhcpv6_servers` take MAC addresses or IPv6 addresses or
+prefixes, since routers advertise from link-local addresses, which are often made from the MAC address. A list
+that is not set checks nothing; one set but empty allows none, such as `dhcpv6_servers: []` on a LAN without
+DHCPv6. An interface without an IPv6 link-local address is asked for DHCP only, with a note.
 
 ```yaml
 global:
   lan:
     dhcp_servers: [192.0.2.2]
-    dns_servers: [192.0.2.2, 192.0.2.3]
+    dns_servers: [192.0.2.2, 192.0.2.3, '2001:db8:1::53']
+    gateways: [192.0.2.1]
+    prefixes: [192.0.2.0/24, '2001:db8:1::/48']
     ipv6_routers: ['00:00:5e:00:53:01']
     dhcpv6_servers: []
 ```

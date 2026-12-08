@@ -195,8 +195,9 @@ func lanProblem() prompt {
 				"hosts that sweep the LAN by ARP. " +
 				"It needs root or CAP_NET_RAW; if it fails for that, say so and go on.\n" +
 				"5. network_rogue_audit" + asked + ": DHCP, DNS or DHCPv6 servers and IPv6 routers the " +
-				"configuration does not allow, which give hosts a wrong address, gateway or name server. It " +
-				"needs root or CAP_NET_RAW too.\n" +
+				"configuration does not allow, which give hosts a wrong address, gateway or name server, and " +
+				"the gateways, name servers and prefixes the allowed ones announce. It needs root or " +
+				"CAP_NET_RAW too.\n" +
 				"6. network_poison_audit" + asked + ": hosts that answer LLMNR, NBT-NS or mDNS queries for " +
 				"names they do not hold, which sends the hosts that ask, and their logins, to them.\n" +
 				"7. For each port the findings name, switch_diagnose_port with interval 30s; and " +

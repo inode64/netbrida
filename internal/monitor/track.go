@@ -37,7 +37,7 @@ func byDefault(cfg *config.Config, name string) bool {
 	lan := &cfg.Global.LAN
 
 	return name != auditRogueAudit || lan.DHCPServers != nil || lan.DNSServers != nil || lan.IPv6Routers != nil ||
-		lan.DHCPv6Servers != nil
+		lan.DHCPv6Servers != nil || lan.Gateways != nil || lan.Prefixes != nil
 }
 
 // tracked tells whether the monitor follows the findings of an audit. arp-watch keeps its findings in the

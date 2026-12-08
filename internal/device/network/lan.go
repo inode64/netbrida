@@ -146,9 +146,10 @@ func problem(item *finding) string {
 	case kindMultiIP, kindHostIP, kindNewDevice, kindSTPRoot, kindARPScan:
 		// A root that took over is one problem whichever switches report it.
 		parts = append(parts, item.MAC)
-	case kindHostMAC, kindRogueDNS, kindNamePoison:
+	case kindHostMAC, kindRogueDNS, kindRogueGateway, kindNamePoison:
 		// Any MAC address but the one of the host on its address is the same problem; a DNS server stays one
-		// whether it answers or an offer announces it, and a poisoner whatever protocols it answers by and on
+		// whether it answers or a server announces it, a gateway whichever offers announce it, and a poisoner
+		// whatever protocols it answers by and on
 		// whichever interface; neither changes with whether the ARP table gives its MAC address.
 		parts = append(parts, item.IP)
 	case kindOwnFrames, kindFlood, kindHostBridge:

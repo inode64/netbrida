@@ -189,20 +189,32 @@ func TestLANServersAreAddressesOrPrefixes(t *testing.T) {
 	t.Parallel()
 
 	cfg, err := config.Parse([]byte("global:\n  lan:\n    dhcp_servers: [192.0.2.2]\n" +
-		"    dns_servers: [192.0.2.3/31, 198.51.100.53]\n"))
+		"    dns_servers: [192.0.2.3/31, 198.51.100.53, '2001:db8::53']\n    gateways: [192.0.2.1]\n" +
+		"    prefixes: [192.0.2.0/24, '2001:db8:1::/48']\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	lists, err := cfg.Global.LAN.Servers()
 	if err != nil || fmt.Sprint(lists.DHCP.Prefixes) != "[192.0.2.2/32]" || !lists.DHCP.Set ||
-		fmt.Sprint(lists.DNS.Prefixes) != "[192.0.2.2/31 198.51.100.53/32]" ||
+		fmt.Sprint(lists.DNS.Prefixes) != "[192.0.2.2/31 198.51.100.53/32 2001:db8::53/128]" ||
+		fmt.Sprint(lists.Gateways.Prefixes) != "[192.0.2.1/32]" ||
 		fmt.Sprint(lists.Unset) != "[ipv6_routers dhcpv6_servers]" {
 		t.Fatalf("servers = %+v, %v", lists, err)
 	}
 
+	// A prefix covers those inside it, not those that hold more than it.
+	prefixes := &lists.Prefixes
+	if !prefixes.Covers(netip.MustParsePrefix("2001:db8:1:5::/64")) ||
+		prefixes.Covers(netip.MustParsePrefix("2001:db8::/32")) ||
+		prefixes.Covers(netip.MustParsePrefix("2001:db8:2::/64")) ||
+		!prefixes.Allows(netip.MustParseAddr("192.0.2.7"), "") {
+		t.Errorf("prefixes = %+v", prefixes)
+	}
+
 	for _, text := range []string{
-		"dhcp_servers: [dhcp.example.net]", "dns_servers: ['2001:db8::53']", "ipv6_routers: [192.0.2.1]",
+		"dhcp_servers: [dhcp.example.net]", "dns_servers: [dns.example.net]", "ipv6_routers: [192.0.2.1]",
+		"gateways: ['2001:db8::1']", "gateways: [00:00:5e:00:53:01]", "prefixes: ['::ffff:192.0.2.0/120']",
 		"dhcpv6_servers: ['fe80::1%eth0']", "ipv6_routers: [00:00:5e:00:53]", "scanners: ['2001:db8::1']",
 		"scanners: [scanner.example.net]",
 	} {

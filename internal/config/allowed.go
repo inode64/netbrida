@@ -22,11 +22,20 @@ func (a *Allowed) Allows(addr netip.Addr, mac string) bool {
 		slices.ContainsFunc(a.Prefixes, func(prefix netip.Prefix) bool { return prefix.Contains(addr) })
 }
 
+// Covers tells whether a prefix of the list holds the whole of prefix.
+func (a *Allowed) Covers(prefix netip.Prefix) bool {
+	return slices.ContainsFunc(a.Prefixes, func(listed netip.Prefix) bool {
+		return listed.Bits() <= prefix.Bits() && listed.Contains(prefix.Addr())
+	})
+}
+
 // ServerLists are what the lists of the servers rogue-audit checks allow, and the names under global.lan of
 // those that are not set.
 type ServerLists struct {
 	Unset                      []string
 	DHCP, DNS, Routers, DHCPv6 Allowed
+	// Gateways are the IPv4 routers DHCP may announce, and Prefixes those hosts may take addresses from.
+	Gateways, Prefixes Allowed
 }
 
 // Servers reads the lists of the servers rogue-audit checks.
@@ -40,9 +49,11 @@ func (l *LAN) Servers() (*ServerLists, error) {
 		texts []string
 	}{
 		{&lists.DHCP, ipv4Hosts, "dhcp_servers", l.DHCPServers},
-		{&lists.DNS, ipv4Allowed, "dns_servers", l.DNSServers},
+		{&lists.DNS, ipAllowed, "dns_servers", l.DNSServers},
 		{&lists.Routers, ipv6Allowed, "ipv6_routers", l.IPv6Routers},
 		{&lists.DHCPv6, ipv6Allowed, "dhcpv6_servers", l.DHCPv6Servers},
+		{&lists.Gateways, ipv4Allowed, "gateways", l.Gateways},
+		{&lists.Prefixes, ipAllowed, "prefixes", l.Prefixes},
 	} {
 		allowed, err := list.read(list.texts)
 		if err != nil {
@@ -83,6 +94,24 @@ func ipv4Allowed(texts []string) (Allowed, error) {
 	}
 
 	return Allowed{MACs: nil, Prefixes: prefixes, Set: texts != nil}, nil
+}
+
+// ipAllowed reads IPv4 and IPv6 addresses or prefixes.
+func ipAllowed(texts []string) (Allowed, error) {
+	allowed := Allowed{MACs: nil, Prefixes: nil, Set: texts != nil}
+
+	for _, text := range texts {
+		prefix, isPrefix := addressOrPrefix(text)
+		if !isPrefix || prefix.Addr().Is4In6() {
+			return Allowed{MACs: nil, Prefixes: nil, Set: false}, fmt.Errorf(
+				"%w: %q is not an IPv4 or IPv6 address or prefix", ErrInvalid, text,
+			)
+		}
+
+		allowed.Prefixes = append(allowed.Prefixes, prefix.Masked())
+	}
+
+	return allowed, nil
 }
 
 func ipv4Hosts(texts []string) (Allowed, error) { return hostsAllowed(texts, netip.Addr.Is4, "IPv4") }

@@ -155,8 +155,14 @@ type LAN struct {
 	// addresses: rogue-audit reports any other that answers. A list that is set but empty allows none; one that
 	// is not set checks nothing.
 	DHCPServers []string `yaml:"dhcp_servers"`
-	// DNSServers are those of the DNS servers that may answer on the LAN and that DHCP may announce.
+	// DNSServers are those of the DNS servers that may answer on the LAN and that DHCP, IPv6 routers and DHCPv6
+	// servers may announce, by IPv4 or IPv6 address or prefix.
 	DNSServers []string `yaml:"dns_servers"`
+	// Gateways are the IPv4 routers DHCP servers may announce, by address or prefix.
+	Gateways []string `yaml:"gateways"`
+	// Prefixes are the IPv4 and IPv6 prefixes hosts may take addresses from: those DHCP and DHCPv6 servers offer
+	// and those IPv6 routers advertise.
+	Prefixes []string `yaml:"prefixes"`
 	// IPv6Routers are the routers that may advertise themselves, and DHCPv6Servers the DHCPv6 servers that may
 	// answer, by MAC address or IPv6 address or prefix.
 	IPv6Routers   []string `yaml:"ipv6_routers"`
