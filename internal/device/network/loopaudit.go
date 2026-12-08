@@ -46,14 +46,17 @@ const (
 
 // Values of dot1dStpPortState and dot1dStpPortEnable.
 const (
-	stpDisabled      = "1"
-	stpBlocking      = "2"
-	stpBroken        = "6"
-	stpPortDisabled  = "2"
-	defaultLoopWait  = 10 * time.Second
-	leastLoopWait    = time.Second
-	mostLoopWait     = 5 * time.Minute
-	defaultStorm     = 500
+	stpDisabled     = "1"
+	stpBlocking     = "2"
+	stpBroken       = "6"
+	stpPortDisabled = "2"
+	defaultLoopWait = 10 * time.Second
+	leastLoopWait   = time.Second
+	mostLoopWait    = 5 * time.Minute
+	defaultStorm    = 500
+	// defaultMulticast is lower than a broadcast storm: every host takes mDNS and SSDP, and IGMP loads the
+	// switches, so a multicast storm hurts at fewer frames a second.
+	defaultMulticast = 200
 	defaultReflected = 10
 	mostRate         = 1_000_000
 	// reflectedShare is how near the broadcast a port sends back must come to what it receives for a
@@ -61,12 +64,14 @@ const (
 	reflectedShare = 0.9
 	paramInterval  = "interval"
 	paramStorm     = "storm"
+	paramMulticast = "multicast"
 	paramReflected = "reflection"
 )
 
 // Kinds of findings of loop-audit.
 const (
 	kindStorm       = "storm"
+	kindMulticast   = "multicast-storm"
 	kindReflection  = "reflection"
 	kindMACFlap     = "mac-flap"
 	kindOwnMAC      = "own-mac"
@@ -101,14 +106,17 @@ func loopCounters() []string {
 func (f *functions) loopAuditSpec() *action.Spec {
 	return spec("loop-audit", "Audit the switches for network loops, read only, by SNMP: it never changes the "+
 		"spanning tree or the loop detection of a switch. It reads every switch you may read twice, interval "+
-		"apart, and reports as alerts a port taking more than storm broadcasts a second, a port without an LLDP "+
+		"apart, and reports as alerts a port taking more than storm broadcasts or multicast multicasts a "+
+		"second (multicast-storm: mDNS, SSDP or IGMP flooding), a port without an LLDP "+
 		"neighbor that sends back nearly as many broadcasts as it receives (reflection, the mark of a loop "+
 		"behind it), a MAC address that moved between ports in the interval (mac-flap), a MAC address of this "+
 		"host learned on another port than the way toward it (own-mac: global.lan.uplinks, an LLDP neighbor, "+
 		"or the first port seen), a topology change during the interval, a broken STP port and a spanning tree "+
 		"root other than global.lan.stp_root (stp-root: a switch of the configuration or a MAC address; the "+
-		"root each switch reports is noted), and an LLDP neighbor that advertises itself as a bridge or a "+
-		"router on a port global.lan.uplinks and shared_ports do not list, but the switches read and phones "+
+		"root each switch reports is noted), or than the root global.lan.stp_instance_roots names for an MSTP "+
+		"instance (IEEE8021-MSTP-MIB, where a switch gives it), and an LLDP neighbor that advertises itself "+
+		"as a bridge or a router on a port global.lan.uplinks and shared_ports do not list, but the switches "+
+		"read and phones "+
 		"(lldp-bridge); as warnings STP off on ports that are up, a topology change within recent, and a "+
 		"bridge of this host with STP off and two ports or more.",
 		f.loopAudit,
@@ -116,6 +124,8 @@ func (f *functions) loopAuditSpec() *action.Spec {
 			param(paramInterval, action.String, false, "Time between the two readings (default 10s, 1s to 5m)."),
 			param(paramStorm, action.Integer, false, "Broadcasts a second a port may take before it is a storm "+
 				"(default 500)."),
+			param(paramMulticast, action.Integer, false, "Multicasts a second a port may take before it is a "+
+				"multicast storm (default 200)."),
 			param(paramReflected, action.Integer, false, "Broadcasts a second a port must send back, near what it "+
 				"receives, for a reflection (default 10)."),
 			param(paramRecent, action.String, false, "How recent a topology change is a warning (default 1h, 1m "+
@@ -129,12 +139,12 @@ func (f *functions) loopAuditSpec() *action.Spec {
 
 // loopSettings are the thresholds of a run.
 type loopSettings struct {
-	interval, recent  time.Duration
-	storm, reflection float64
+	interval, recent             time.Duration
+	storm, multicast, reflection float64
 }
 
 func loopSettingsOf(req *action.Request) (loopSettings, error) {
-	settings := loopSettings{interval: 0, recent: 0, storm: 0, reflection: 0}
+	settings := loopSettings{interval: 0, recent: 0, storm: 0, multicast: 0, reflection: 0}
 
 	interval, err := duration(req, paramInterval, defaultLoopWait, leastLoopWait, mostLoopWait)
 	if err != nil {
@@ -146,12 +156,18 @@ func loopSettingsOf(req *action.Request) (loopSettings, error) {
 		return settings, err
 	}
 
+	multicast, err := bounded(req, paramMulticast, defaultMulticast, mostRate)
+	if err != nil {
+		return settings, err
+	}
+
 	reflection, err := bounded(req, paramReflected, defaultReflected, mostRate)
 	if err != nil {
 		return settings, err
 	}
 
 	settings.interval, settings.storm, settings.reflection = interval, float64(storm), float64(reflection)
+	settings.multicast = float64(multicast)
 
 	return settings, nil
 }
@@ -170,10 +186,13 @@ type loopSwitch struct {
 	up  map[int]bool
 	// members maps the bridge ports that belong to a link aggregation to the bridge port of the aggregation,
 	// read only when a port that is up has STP off.
-	members       map[int]int
+	members map[int]int
+	// instances are the roots of the MSTP instances, which mstp tells the switch gives.
+	instances     map[int]bridgeID
 	name          string
 	first, second loopSample
 	later         []sighting
+	mstp          bool
 }
 
 // loopReport is the JSON object of loop-audit.
@@ -237,6 +256,7 @@ func (f *functions) loopAudit(ctx context.Context, req *action.Request) error {
 	}
 
 	all = append(all, rootFindings(read, &req.Config.Global.LAN, notes, now)...)
+	all = append(all, instanceRootFindings(read, &req.Config.Global.LAN, notes, now)...)
 	all = append(all, bridgeFindings(read, &req.Config.Global.LAN, now)...)
 
 	err = updateState(req.State(), func(state *lanState) {
@@ -312,7 +332,7 @@ func (f *functions) firstReading(ctx context.Context, client snmpclient.Agent, n
 	item := loopSwitch{
 		first: loopSample{at: time.Time{}, values: nil}, second: loopSample{at: time.Time{}, values: nil},
 		found: readBridge(ctx, client, netip.Addr{}), stp: map[int][2]string{}, up: map[int]bool{}, members: nil,
-		later: nil, name: name,
+		later: nil, name: name, instances: nil, mstp: false,
 	}
 	if item.found.err != nil {
 		return item
@@ -345,6 +365,7 @@ func (f *functions) firstReading(ctx context.Context, client snmpclient.Agent, n
 		}
 	}
 
+	item.instances, item.mstp = mstpRoots(ctx, client)
 	item.first = f.sample(ctx, client, item.found.interfaces)
 
 	return item
@@ -468,7 +489,8 @@ func (s *loopSwitch) port(number int, elapsed time.Duration, restarted bool) loo
 	return result
 }
 
-// rateFindings tells a storm on a port and a reflection on a port without an LLDP neighbor.
+// rateFindings tells a storm and a multicast storm on a port, and a reflection on a port without an LLDP
+// neighbor.
 func rateFindings(port *loopPort, settings *loopSettings, now time.Time) []finding {
 	found := []finding{}
 	if !port.Rates {
@@ -483,6 +505,15 @@ func rateFindings(port *loopPort, settings *loopSettings, now time.Time) []findi
 
 	if port.BroadcastIn >= settings.storm {
 		found = append(found, item)
+	}
+
+	// The counters do not tell the group: mDNS, SSDP and IGMP are the usual ones.
+	if port.MulticastIn >= settings.multicast {
+		multicast := item
+		multicast.Kind = kindMulticast
+		multicast.Detail = fmt.Sprintf("%.1f multicasts/s in, %.1f out, such as mDNS, SSDP or IGMP", port.MulticastIn,
+			port.MulticastOut)
+		found = append(found, multicast)
 	}
 
 	low, high := min(port.BroadcastIn, port.BroadcastOut), max(port.BroadcastIn, port.BroadcastOut)

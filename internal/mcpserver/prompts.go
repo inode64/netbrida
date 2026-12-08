@@ -182,7 +182,7 @@ func lanProblem() prompt {
 				"1. network_monitor_events: what netbrida monitor saw lately, if it runs on this host: the " +
 				"problems still open, when each started and the audits that fail. Go on with the steps below " +
 				"to see the LAN now.\n" +
-				"2. network_loop_audit with ports true: broadcast storms, ports that send back what they " +
+				"2. network_loop_audit with ports true: broadcast and multicast storms, ports that send back what they " +
 				"receive, MAC addresses that move between ports, this host's MAC address on a port that is " +
 				"not the way toward it, the spanning tree and its root, and switches or routers that LLDP " +
 				"shows on access ports. A storm or a reflection names the port that " +

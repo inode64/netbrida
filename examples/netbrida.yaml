@@ -94,6 +94,8 @@ global:
     # The root of the spanning tree, a switch above or the MAC address of its bridge: loop-audit reports any
     # other root the switches know as an alert.
     stp_root: core-switch
+    # The root of an MSTP instance that has another, by its number, as when two switches split the load.
+    # stp_instance_roots: {2: core-switch}
     # Hosts that may ask by ARP for many addresses, such as monitoring, by MAC address or IPv4 address or
     # prefix: arp-watch reports any other that asks for more than 100 within a minute as a scan.
     scanners: [192.0.2.5]

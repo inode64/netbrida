@@ -330,6 +330,9 @@ func TestParseRejectsInvalidDefinitions(t *testing.T) {
 			"switch: ups, port: '1'}]}\ndevices:\n  ups: {address: 192.0.2.1, type: ups}\n",
 		"STP root": "global:\n  user: a\n  lan: {stp_root: ups}\n" +
 			"devices:\n  ups: {address: 192.0.2.1, type: ups}\n",
+		"STP instance root": "global:\n  user: a\n  lan: {stp_instance_roots: {1: ups}}\n" +
+			"devices:\n  ups: {address: 192.0.2.1, type: ups}\n",
+		"STP instance":         "global:\n  lan: {stp_instance_roots: {4095: '00:00:5e:00:53:01'}}\n",
 		"client name":          "clients:\n  Help Desk: {access: read}\n",
 		"client empty":         "clients:\n  helpdesk:\n",
 		"client access level":  "clients:\n  helpdesk: {access: root}\n",

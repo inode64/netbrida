@@ -158,7 +158,7 @@ func problem(item *finding) string {
 	case kindStorm:
 		// A capture tells an ARP storm on an interface, loop-audit a broadcast storm on a switch port.
 		parts = append(parts, item.Interface, item.Where)
-	case kindReflection, kindSTPBroken, kindCrowdedPort, kindMACFlood:
+	case kindReflection, kindMulticast, kindSTPBroken, kindCrowdedPort, kindMACFlood:
 		parts = append(parts, item.Where)
 	case kindOwnMAC:
 		parts = append(parts, item.MAC, item.Where)

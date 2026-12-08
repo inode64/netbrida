@@ -451,3 +451,28 @@ func TestLoopAuditFindsABridgeOnAnAccessPort(t *testing.T) {
 		t.Fatalf("loop-audit = %v\n%s", err, output)
 	}
 }
+
+// gi3 takes 300 multicasts a second, as a device flooding mDNS or SSDP sends, far below a broadcast storm.
+func TestLoopAuditFindsAMulticastStorm(t *testing.T) {
+	t.Parallel()
+
+	for threshold, want := range map[int]string{0: "1 alerts, 0 warnings", 400: "no finding"} {
+		audit, agent := newLoopAudit(t)
+		audit.between = func() {
+			agent.Set(sysUpTime, "2000")
+			agent.Set(ifHCInMulticastPkts+".3", "4000")
+		}
+
+		args := map[string]any{}
+		if threshold > 0 {
+			args[paramMulticast] = threshold
+		}
+
+		output, err := audit.loops(args)
+		if err != nil || !strings.Contains(output, want) || threshold == 0 && (!strings.Contains(output,
+			"alert     multicast-storm  -   -    -         -          sw-a gi3") ||
+			!strings.Contains(output, "300.0 multicasts/s in, 0.0 out, such as mDNS, SSDP or IGMP")) {
+			t.Errorf("multicast %d = %v\n%s", threshold, err, output)
+		}
+	}
+}

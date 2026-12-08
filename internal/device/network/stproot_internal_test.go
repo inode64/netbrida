@@ -104,3 +104,40 @@ func TestLoopAuditTellsWhenTheRootIsNotChecked(t *testing.T) {
 		t.Errorf("STP off = %+v", report)
 	}
 }
+
+// sw-a gives the roots of its MSTP instances: instance 1 is sw-a, as stp_root says, and a host with priority 0
+// took instance 2 over, unless stp_instance_roots names it.
+func TestLoopAuditChecksTheRootOfEachMSTPInstance(t *testing.T) {
+	t.Parallel()
+
+	mstpAudit := func(lan string) *audit {
+		audit := newAudit(t, strings.Replace(loopConfig, "    community: fixture-ro\n",
+			"    community: fixture-ro\n  lan:\n"+lan, 1))
+		values := loopValuesA()
+		values[stpDesignatedRoot], values[baseBridgeAddress] = rootID, "0x00005e0053a0"
+		values[mstpDesignatedRoot+".1.0"], values[mstpDesignatedRoot+".1.1"] = rootID, rootID
+		values[mstpDesignatedRoot+".1.2"] = rogueRoot
+		audit.agents = map[string]*snmpfake.Agent{testSwitchAddress: snmpfake.With(values)}
+
+		return audit
+	}
+
+	report := mstpAudit("    stp_root: sw-a\n").loopReport()
+	if len(report.Findings) != 1 || report.Findings[0].Problem != "stp-root|00:00:5e:00:53:66" ||
+		report.Findings[0].Detail != "root bridge of MSTP instance 2 with priority 0, not sw-a (global.lan.stp_root)" ||
+		!slices.Contains(report.Notes, "spanning tree root of MSTP instance 1 "+rootMAC+", priority 32768: sw-a") {
+		t.Errorf("instance 2 taken over = %+v", report)
+	}
+
+	report = mstpAudit("    stp_root: sw-a\n    stp_instance_roots: {2: '00:00:5e:00:53:66'}\n").loopReport()
+	if len(report.Findings) != 0 {
+		t.Errorf("stp_instance_roots = %+v", report)
+	}
+
+	// A switch without IEEE8021-MSTP-MIB is noted.
+	report = rootAudit(t, testSwitchA, "").loopReport()
+	if !slices.Contains(report.Notes, "sw-a: no IEEE8021-MSTP-MIB, so only the root of the common spanning tree "+
+		"is read, not those of MSTP instances or of each VLAN") {
+		t.Errorf("without the MIB = %+v", report.Notes)
+	}
+}

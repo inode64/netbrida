@@ -79,7 +79,8 @@ clients:
   allowed after hardening, and under `lan` what the LAN audits take as normal: `expected` lists the
   `macs` that may hold some `ips` (IPv4 or IPv6 addresses or prefixes), and `uplinks` the `switch` and `port` toward
   this host, `shared_ports` those where several hosts hang on purpose and `max_port_macs` how many MAC
-  addresses any other access port may hold, `stp_root` the root of the spanning tree, `scanners` the hosts
+  addresses any other access port may hold, `stp_root` the root of the spanning tree and
+  `stp_instance_roots` that of an MSTP instance that has another, `scanners` the hosts
   `arp-watch` lets scan, `hosts` the stations whose address, MAC address and switch port `arp-audit` checks,
   `dhcp_servers`, `dns_servers`, `ipv6_routers` and `dhcpv6_servers` the servers `rogue-audit` allows,
   `gateways` and `prefixes` the routers and the networks those servers may hand hosts, and
@@ -925,7 +926,9 @@ from a made-up MAC address, looks like; many hosts starting at once after a powe
 detection of a switch, which changes the topology and is left to you. It reads every switch you may read
 twice, `--interval` apart (10s by default, 1s to 5m), and reports:
 
-- alerts: a port taking `--storm` broadcasts a second or more (500 by default); a port without an LLDP
+- alerts: a port taking `--storm` broadcasts a second or more (500 by default), or `--multicast` multicasts
+  a second or more (`multicast-storm`, 200 by default: mDNS, SSDP and IGMP floods hurt at fewer frames, since
+  every host takes them; the counters do not tell the group); a port without an LLDP
   neighbor that sends back nearly as many broadcasts as it receives, at least `--reflection` a second (10
   by default), which is what a loop behind an access port looks like; a MAC address on two ports in the
   interval (`mac-flap`); a MAC address of this host learned on a port that is not the way toward it
@@ -955,7 +958,7 @@ second in and out. A switch that gives no forwarding table by SNMP, such as the 
 no MAC flapping check, which the notes tell. Nor does one whose table never names a port-channel that is
 up, such as the TP-Link SG3428: it puts the addresses learned there on access ports, so `arp-audit` and
 `locate` leave its table out too, with a note. The rates are a sample of a few seconds: a loop that comes and
-goes may fall between two runs. MSTP instances and the loop detection MIBs of each maker are not read.
+goes may fall between two runs. The loop detection MIBs of each maker are not read.
 
 Each switch on which STP runs tells the root bridge of its spanning tree, which a note shows with its
 priority and the switches that report it. `global.lan.stp_root` names the one that must be root, a switch of
@@ -963,13 +966,20 @@ the configuration or the MAC address of its bridge; any other root is an alert, 
 whichever switches report it. A host that sends bridge IDs better than the root's, such as yersinia does
 with priority 0, becomes root and draws the traffic between the switches through itself; so does a switch
 plugged in with a lower priority, which cuts links when the tree changes. A switch of `stp_root` that does
-not answer leaves the root unchecked, with a note. Switches with per-VLAN spanning tree give the root of one
-VLAN only.
+not answer leaves the root unchecked, with a note.
+
+With MSTP each instance has a root of its own, which IEEE8021-MSTP-MIB gives (`ieee8021MstpDesignatedRoot`):
+where a switch gives it, a note shows the root of each instance and the switches that report it, and one
+other than the root `stp_instance_roots` names for the instance, or else `stp_root`, is an `stp-root` alert
+too, as when the instances split the load between two switches. A switch on which STP runs that does not
+give that MIB, as one with a spanning tree per VLAN (PVST) or a maker's own MSTP MIB, is noted: only its
+common root is read.
 
 ```yaml
 global:
   lan:
     stp_root: core-switch
+    stp_instance_roots: {2: core-switch-b}
 ```
 
 `rogue-audit` looks for DHCP and DNS servers, IPv6 routers and DHCPv6 servers that `global.lan.dhcp_servers`,

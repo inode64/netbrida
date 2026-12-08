@@ -2,14 +2,17 @@ package network
 
 import (
 	"cmp"
+	"context"
 	"encoding/binary"
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/transport/snmpclient"
 )
 
 // The root of the spanning tree a switch knows, by BRIDGE-MIB: dot1dStpDesignatedRoot, the bridge ID of the
@@ -18,8 +21,11 @@ import (
 const (
 	stpDesignatedRoot = ".1.3.6.1.2.1.17.2.5.0"
 	baseBridgeAddress = ".1.3.6.1.2.1.17.1.1.0"
-	bridgeIDLength    = 8
-	priorityLength    = 2
+	// mstpDesignatedRoot is ieee8021MstpDesignatedRoot (IEEE8021-MSTP-MIB), the root of each MSTP instance,
+	// indexed by the bridge component and the instance; instance 0 is the common spanning tree.
+	mstpDesignatedRoot = ".1.3.111.2.802.1.1.4.1.2.1.7"
+	bridgeIDLength     = 8
+	priorityLength     = 2
 	// kindSTPRoot is a spanning tree whose root is not global.lan.stp_root.
 	kindSTPRoot = "stp-root"
 )
@@ -30,26 +36,60 @@ type bridgeID struct {
 	priority uint16
 }
 
-// rootOf reads the root bridge of the spanning tree the switch knows, when STP runs on a port of it that is up:
-// with STP off a switch reports itself as root.
-func (s *loopSwitch) rootOf() (bridgeID, bool) {
-	none := bridgeID{mac: "", priority: 0}
+// instanceRoot is the root bridge a switch reports for an MSTP instance.
+type instanceRoot struct {
+	root     bridgeID
+	instance int
+}
 
-	runs := slices.ContainsFunc(slices.Collect(maps.Keys(s.stp)), func(port int) bool {
+// runsSTP tells whether STP runs on a port of the switch that is up: with STP off a switch reports itself, or
+// anything, as root.
+func (s *loopSwitch) runsSTP() bool {
+	return s.found.err == nil && slices.ContainsFunc(slices.Collect(maps.Keys(s.stp)), func(port int) bool {
 		return s.up[s.found.interfaces[port]] && !s.stpOff(port)
 	})
-	if s.found.err != nil || !runs {
-		return none, false
+}
+
+// rootOf reads the root bridge of the spanning tree the switch knows, when STP runs on it.
+func (s *loopSwitch) rootOf() (bridgeID, bool) {
+	if !s.runsSTP() {
+		return bridgeID{mac: "", priority: 0}, false
 	}
 
-	data, isOctets := octetsOf(s.second.values[stpDesignatedRoot])
+	return parseBridgeID(s.second.values[stpDesignatedRoot])
+}
+
+// parseBridgeID reads a bridge ID: two bytes of priority and the MAC address of the bridge.
+func parseBridgeID(variable snmpclient.Variable) (bridgeID, bool) {
+	data, isOctets := octetsOf(variable)
 	if !isOctets || len(data) != bridgeIDLength {
-		return none, false
+		return bridgeID{mac: "", priority: 0}, false
 	}
 
 	mac, isMAC := macText(data[priorityLength:])
 
 	return bridgeID{mac: mac, priority: binary.BigEndian.Uint16(data)}, isMAC
+}
+
+// mstpRoots reads the root of each MSTP instance but the common spanning tree, which dot1dStpDesignatedRoot
+// gives; false when the switch gives no IEEE8021-MSTP-MIB.
+func mstpRoots(ctx context.Context, client snmpclient.Agent) (map[int]bridgeID, bool) {
+	roots, given := map[int]bridgeID{}, false
+
+	err := client.Walk(ctx, mstpDesignatedRoot, false, func(variable snmpclient.Variable) error {
+		given = true
+		index := strings.TrimPrefix(variable.OID, strings.TrimPrefix(mstpDesignatedRoot, ".")+".")
+		_, instance, indexed := strings.Cut(index, ".")
+		number, err := strconv.Atoi(instance)
+
+		if root, isRoot := parseBridgeID(variable); indexed && err == nil && number > 0 && isRoot {
+			roots[number] = root
+		}
+
+		return nil
+	})
+
+	return roots, err == nil && given
 }
 
 // rootFindings tells the spanning tree roots the switches report: a note each, and an alert for each that is
@@ -97,6 +137,75 @@ func rootFindings(read []loopSwitch, lan *config.LAN, notes *noter, now time.Tim
 	}
 
 	return found
+}
+
+// instanceRootFindings tells the roots of the MSTP instances the switches report, as rootFindings does for the
+// common spanning tree: a note each, and an alert for each that is not the root global.lan.stp_instance_roots
+// names for the instance, or else stp_root. The switches on which STP runs that give no IEEE8021-MSTP-MIB are
+// noted: their instances, or VLANs with a spanning tree each, may have other roots, which are not read.
+func instanceRootFindings(read []loopSwitch, lan *config.LAN, notes *noter, now time.Time) []finding {
+	roots := map[instanceRoot][]string{}
+
+	var without []string
+
+	for index := range read {
+		item := &read[index]
+
+		switch {
+		case !item.runsSTP():
+		case !item.mstp:
+			without = append(without, item.name)
+		default:
+			for instance, root := range item.instances {
+				key := instanceRoot{root: root, instance: instance}
+				roots[key] = append(roots[key], item.name)
+			}
+		}
+	}
+
+	if len(without) > 0 {
+		notes.notef("%s: no IEEE8021-MSTP-MIB, so only the root of the common spanning tree is read, not those of "+
+			"MSTP instances or of each VLAN", strings.Join(without, ", "))
+	}
+
+	found := []finding{}
+
+	for _, key := range slices.SortedFunc(maps.Keys(roots), func(left, right instanceRoot) int {
+		return cmp.Or(cmp.Compare(left.instance, right.instance), cmp.Compare(left.root.priority, right.root.priority),
+			strings.Compare(left.root.mac, right.root.mac))
+	}) {
+		where := strings.Join(roots[key], ", ")
+		notes.notef("spanning tree root of MSTP instance %d %s, priority %d: %s", key.instance, key.root.mac,
+			key.root.priority, where)
+
+		if item, isRogue := rogueInstanceRoot(read, lan, key, notes); isRogue {
+			item.At, item.Where = now, where
+			found = append(found, item)
+		}
+	}
+
+	return found
+}
+
+// rogueInstanceRoot is the alert of the root of an instance that is not the one the configuration names.
+func rogueInstanceRoot(read []loopSwitch, lan *config.LAN, key instanceRoot, notes *noter) (finding, bool) {
+	name, setting := lan.STPInstanceRoots[key.instance], fmt.Sprintf("stp_instance_roots %d", key.instance)
+	if name == "" {
+		name, setting = lan.STPRoot, "stp_root"
+	}
+
+	expected, known := expectedRoot(read, name)
+	if name != "" && !known {
+		notes.notef("global.lan.%s %s was not read: the root of MSTP instance %d is not checked", setting, name,
+			key.instance)
+	}
+
+	return finding{
+		At: time.Time{}, Severity: severityAlert, Kind: kindSTPRoot, IP: "", MAC: key.root.mac, Previous: expected,
+		Interface: "", Where: "",
+		Detail: fmt.Sprintf("root bridge of MSTP instance %d with priority %d, not %s (global.lan.%s)",
+			key.instance, key.root.priority, name, setting),
+	}, name != "" && known && key.root.mac != expected
 }
 
 // expectedRoot is the MAC address of the bridge of global.lan.stp_root: the switch of that name, which must

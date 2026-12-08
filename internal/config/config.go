@@ -141,6 +141,9 @@ type LAN struct {
 	// STPRoot is the root bridge of the spanning tree, a switch of the configuration or the MAC address of its
 	// bridge: loop-audit reports any other root the switches know.
 	STPRoot string `yaml:"stp_root"`
+	// STPInstanceRoots names the root of an MSTP instance, by its number, where it is not STPRoot, as when the
+	// instances split the load between two switches.
+	STPInstanceRoots map[int]string `yaml:"stp_instance_roots"`
 	// Expected lists addresses that share or swap MAC addresses on purpose.
 	Expected []Expected `yaml:"expected"`
 	// Uplinks are the switch ports toward this host, where the switches may learn its MAC addresses.
@@ -533,15 +536,31 @@ func (c *Config) validate() error {
 	return c.validateClients()
 }
 
-// validateSwitches checks that the ports and the root of the spanning tree of global.lan name configured
+// mostMSTInstance is the highest MSTP instance identifier (IEEE 802.1Q).
+const mostMSTInstance = 4094
+
+// validateSwitches checks that the ports and the roots of the spanning tree of global.lan name configured
 // switches.
 func (c *Config) validateSwitches() error {
+	roots := map[string]string{}
 	if root := c.Global.LAN.STPRoot; root != "" {
+		roots["stp_root"] = root
+	}
+
+	for instance, root := range c.Global.LAN.STPInstanceRoots {
+		if instance < 1 || instance > mostMSTInstance {
+			return fmt.Errorf("%w: lan stp_instance_roots: %d is not an MSTP instance", ErrInvalid, instance)
+		}
+
+		roots[fmt.Sprintf("stp_instance_roots %d", instance)] = root
+	}
+
+	for name, root := range roots {
 		device, err := c.Device(root)
 		_, isMAC := EthernetMAC(root)
 
 		if (err != nil || device.Type != KindSwitch) && !isMAC {
-			return fmt.Errorf("%w: lan stp_root %q is neither a configured switch nor a MAC address", ErrInvalid,
+			return fmt.Errorf("%w: lan %s %q is neither a configured switch nor a MAC address", ErrInvalid, name,
 				root)
 		}
 	}
