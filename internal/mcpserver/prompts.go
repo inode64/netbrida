@@ -201,8 +201,9 @@ func lanProblem() prompt {
 				"the gateways, name servers and prefixes the allowed ones announce, also those arp-watch heard. " +
 				"It needs root or " +
 				"CAP_NET_RAW too.\n" +
-				"6. network_poison_audit" + asked + ": hosts that answer LLMNR, NBT-NS or mDNS queries for " +
-				"names they do not hold, which sends the hosts that ask, and their logins, to them.\n" +
+				"6. network_poison_audit" + asked + ": hosts that answer LLMNR, NBT-NS or mDNS queries, over " +
+				"IPv4 or IPv6, for names they do not hold or for wpad, which sends the hosts that ask, their " +
+				"logins and their web traffic, to them.\n" +
 				"7. For each port the findings name, switch_diagnose_port with interval 30s; and " +
 				"network_locate with each MAC address involved.\n" +
 				"End with what is happening, the port or device at fault and what to do on site, such as " +

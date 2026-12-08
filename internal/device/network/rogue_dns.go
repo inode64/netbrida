@@ -114,7 +114,7 @@ func dnsQuery(identifier uint16) []byte {
 func readAnswers(conn net.PacketConn, identifier uint16) map[netip.Addr]int {
 	codes := map[netip.Addr]int{}
 
-	for _, reply := range readReplies(conn) {
+	for _, reply := range readReplies(nameConn{conn: conn, iface: ""}) {
 		if binary.BigEndian.Uint16(reply.message) == identifier {
 			codes[reply.from] = int(binary.BigEndian.Uint16(reply.message[offsetDNSFlag:]) & dnsCodeMask)
 		}

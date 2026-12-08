@@ -1060,14 +1060,20 @@ la LAN, y el envenenador que contesta se lleva su conexión y las credenciales q
 dirección de cada interfaz que audita pregunta un nombre aleatorio por LLMNR (224.0.0.252), por mDNS
 (224.0.0.251, escuchando también en el grupo, donde contestan algunos envenenadores) y por NBT-NS, en difusión
 en su red (no en una /31 ni /32), y lee las respuestas durante `--duration` (2s por defecto, de 1s a 30s).
-Ningún equipo tiene ese nombre, así que cada respuesta es una alerta, `name-poison`, con los protocolos por
-los que llegó y la MAC del equipo, al que pregunta por ARP si la tabla ARP no la tiene; una respuesta que
-repite la pregunta y contesta con el nombre de su propio equipo, como hacen algunos respondedores mDNS a
-cualquier consulta, no es una respuesta. No necesita privilegios, pero un cortafuegos de este servidor debe
-dejar pasar las respuestas: llegan desde el equipo que contesta, no desde la dirección de multidifusión o
-difusión preguntada. Las respuestas mDNS enviadas al grupo necesitan el puerto 5353, que comparte un
-respondedor mDNS de este servidor como Avahi; si no se puede compartir, una nota dice que esas respuestas no
-se oyen. Solo IPv4.
+Pregunta también por `wpad` de las mismas formas: un navegador o Windows lo pide para encontrar el proxy web de
+la LAN, así que un envenenador que solo contesta a ese nombre, como se puede configurar Responder, sigue
+llevándose el tráfico web de los equipos. Desde la dirección IPv6 de enlace local de la interfaz, si la tiene,
+vuelve a preguntar ambos nombres por LLMNR (ff02::1:3) y mDNS (ff02::fb), pidiendo direcciones IPv6, como hacen
+los equipos que prefieren IPv6. Ningún equipo tiene ese nombre, así que cada respuesta es una alerta,
+`name-poison`, con los protocolos por los que llegó para cada nombre y la MAC del equipo, al que pregunta por
+ARP si la tabla ARP no la tiene, o para una dirección IPv6 la que se lee de ella cuando se formó con la MAC
+(EUI-64); una respuesta que repite la pregunta y contesta con el nombre de su propio equipo, como hacen algunos
+respondedores mDNS a cualquier consulta, no es una respuesta. Un equipo que de verdad se llama `wpad` también
+contesta, y los equipos toman de él su proxy: si debe serlo, mejor que lo den el DNS o el DHCP. No necesita
+privilegios, pero un cortafuegos de este servidor debe dejar pasar las respuestas: llegan desde el equipo que
+contesta, no desde la dirección de multidifusión o difusión preguntada. Las respuestas mDNS enviadas al grupo
+necesitan el puerto 5353, que comparte un respondedor mDNS de este servidor como Avahi; si no se puede
+compartir, una nota dice que esas respuestas no se oyen.
 
 En el objeto JSON de `arp-audit`, `arp-watch`, `loop-audit`, `poison-audit` y `rogue-audit` cada hallazgo
 lleva un `problem`: un nombre que se mantiene de una pasada a otra mientras dura el problema, para que una

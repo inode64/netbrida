@@ -161,7 +161,7 @@ netbrida net arp-audit --strict          # ARP spoofing and changed addresses si
 netbrida net loop-audit --ports          # broadcast storms, loops and spanning tree of the switches
 netbrida net arp-watch --duration 4m     # listen to ARP and NDP: spoofing, conflicts, redirects
 netbrida net rogue-audit --strict        # DHCP, DNS and DHCPv6 servers and IPv6 routers not allowed
-netbrida net poison-audit --strict       # hosts that answer LLMNR, NBT-NS or mDNS for any name
+netbrida net poison-audit --strict       # hosts that answer LLMNR, NBT-NS or mDNS for any name or wpad
 netbrida net monitor-events --open       # what netbrida monitor found that still lasts
 netbrida net inventory --tag rack-1      # model, serial, firmware and latest backup
 netbrida net clock --type switch --max-drift 5s
@@ -1023,13 +1023,19 @@ such as Responder do: a Windows host that cannot resolve a name by DNS asks the 
 answers draws its connection and the credentials it sends. From the first address of each interface it audits
 it asks a random name by LLMNR (224.0.0.252), by mDNS (224.0.0.251, listening on the group as well, where some
 poisoners answer) and by NBT-NS, broadcast on its network (not on a /31 or /32), and reads the answers for
-`--duration` (2s by default, 1s to 30s). No host holds such a name, so every answer is an alert,
-`name-poison`, with the protocols it came by and the MAC address of the host, asked by ARP when the ARP table
-lacks it; a reply that repeats the question and answers with the name of its own host, as some mDNS responders
-do to any query, is no answer. It needs no privileges, but a firewall on this host must let the answers in:
-they come from the host that answers, not from the multicast or broadcast address asked. mDNS answers sent to
-the group need port 5353, which an mDNS responder of this host such as Avahi shares; when it cannot be shared,
-a note says those answers are not heard. Only IPv4.
+`--duration` (2s by default, 1s to 30s). It asks for `wpad` the same ways: a browser or Windows asks for it to
+find the web proxy of the LAN, so a poisoner that answers only for it, as Responder can be set to, still draws
+the web traffic of the hosts. From the IPv6 link-local address of the interface, when it has one, it asks both
+names again by LLMNR (ff02::1:3) and mDNS (ff02::fb), for IPv6 addresses, as hosts that prefer IPv6 do. No host
+holds such a name, so every answer is an alert, `name-poison`, with the protocols it came by for each name and
+the MAC address of the host, asked by ARP when the ARP table lacks it, or for an IPv6 address read from it when
+it was made from the MAC address (EUI-64); a reply that repeats the question and answers with the name of its
+own host, as some mDNS responders do to any query, is no answer. A host really named `wpad` answers for it too,
+and the hosts take their proxy from it: one that is meant to should be given by DNS or DHCP instead. It needs
+no privileges, but a firewall on this host must let the answers in: they come from the host that answers, not
+from the multicast or broadcast address asked. mDNS answers sent to the group need port 5353, which an mDNS
+responder of this host such as Avahi shares; when it cannot be shared, a note says those answers are not
+heard.
 
 In the JSON object of `arp-audit`, `arp-watch`, `loop-audit`, `poison-audit` and `rogue-audit` each finding
 has a `problem`: a name that stays the same from run to run while the problem lasts, for monitoring to follow

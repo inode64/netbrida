@@ -3,6 +3,7 @@ package network
 import (
 	"context"
 	"maps"
+	"net"
 	"net/netip"
 	"slices"
 	"strings"
@@ -18,13 +19,17 @@ const kindNamePoison = "name-poison"
 // defaultNameWait is how long poison-audit waits for answers, which come within a second.
 const defaultNameWait = 2 * time.Second
 
+// universalBit is the bit of the first octet of a MAC address that modified EUI-64 flips.
+const universalBit = 0x02
+
 func (f *functions) poisonAuditSpec() *action.Spec {
 	return spec("poison-audit", "Look for hosts that answer LLMNR, NBT-NS or mDNS queries for names no host "+
-		"holds, as poisoners such as Responder do to draw the logins of the hosts that ask, and report each as "+
-		"an alert. From the first address of each interface it audits it asks a random name by LLMNR and mDNS, "+
-		"to their multicast groups, and by NBT-NS, broadcast on its network, and reads the answers for "+
-		"duration. It needs no privileges, but a firewall on this host must let the answers in: they come "+
-		"from the address of the host that answers, not from the one asked. IPv4 only.",
+		"holds, or for wpad, as poisoners such as Responder do to draw the logins and the web traffic of the "+
+		"hosts that ask, and report each as an alert. From the first address of each interface it audits it "+
+		"asks a random name and wpad by LLMNR and mDNS, to their multicast groups, and by NBT-NS, broadcast on "+
+		"its network, and from its IPv6 link-local address by LLMNR and mDNS to their IPv6 groups, and reads "+
+		"the answers for duration. It needs no privileges, but a firewall on this host must let the answers "+
+		"in: they come from the address of the host that answers, not from the one asked.",
 		f.poisonAudit,
 		slices.Concat([]action.Param{
 			interfaceParam(),
@@ -68,7 +73,7 @@ func (f *functions) poisonAudit(ctx context.Context, req *action.Request) error 
 			asked = "LLMNR, NBT-NS and mDNS"
 		}
 
-		notes.notef("%s: names no host holds asked by %s from %s", source.iface, asked, source.addr)
+		notes.notef("%s: names no host holds and wpad asked by %s from %s", source.iface, asked, source.addr)
 	}
 
 	for _, note := range probe.notes {
@@ -85,7 +90,8 @@ func (f *functions) poisonAudit(ctx context.Context, req *action.Request) error 
 	return report.finish(req, &report, notes, nil, false)
 }
 
-// nameSources are the first address of each interface audited and the broadcast address of its network.
+// nameSources are the first address of each interface audited, with the broadcast address of its network,
+// and its IPv6 link-local address, when it has one.
 func (f *functions) nameSources(scope *lanScope) ([]nameSource, error) {
 	owned, err := f.own()
 	if err != nil {
@@ -108,6 +114,12 @@ func (f *functions) nameSources(scope *lanScope) ([]nameSource, error) {
 		}
 
 		sources = append(sources, source)
+
+		if link := slices.IndexFunc(local.addrs, netip.Addr.IsLinkLocalUnicast); link >= 0 && local.addrs[link].Is6() {
+			sources = append(sources, nameSource{
+				iface: local.name, addr: local.addrs[link].WithZone(local.name), broadcast: netip.Addr{},
+			})
+		}
 	}
 
 	return sources, nil
@@ -121,13 +133,23 @@ func (f *functions) poisoners(
 		return nil, nil
 	}
 
-	byHost := map[nameHost][]string{}
+	// Each host has the protocols it answered by for names no host holds, and those for wpad.
+	byHost := map[nameHost][2][]string{}
 
 	var addrs []netip.Addr
 
 	for _, answer := range answers {
 		host := nameHost{iface: answer.iface, addr: answer.from}
-		byHost[host] = append(byHost[host], answer.protocol)
+
+		asked := 0
+		if answer.wpad {
+			asked = 1
+		}
+
+		heard := byHost[host]
+		heard[asked] = append(heard[asked], answer.protocol)
+		byHost[host] = heard
+
 		addrs = append(addrs, answer.from)
 	}
 
@@ -142,15 +164,56 @@ func (f *functions) poisoners(
 	for _, host := range slices.SortedFunc(maps.Keys(byHost), func(left, right nameHost) int {
 		return strings.Compare(left.iface, right.iface)
 	}) {
-		protocols := slices.Compact(slices.Sorted(slices.Values(byHost[host])))
+		mac := held[host.addr].mac
+		if mac == "" {
+			mac = eui64MAC(host.addr)
+		}
+
 		found = append(found, finding{
-			At: now, Severity: severityAlert, Kind: kindNamePoison, IP: host.addr.String(), MAC: held[host.addr].mac,
-			Previous: "", Interface: host.iface, Where: "",
-			Detail: "answers " + listed(protocols) + " queries for names no host holds",
+			At: now, Severity: severityAlert, Kind: kindNamePoison, IP: host.addr.String(), MAC: mac, Previous: "",
+			Interface: host.iface, Where: "", Detail: poisonDetail(byHost[host]),
 		})
 	}
 
 	return found, nil
+}
+
+// poisonDetail tells the protocols a host answered by for names no host holds, and those it answered by for
+// wpad.
+func poisonDetail(protocols [2][]string) string {
+	var parts []string
+
+	names, wpad := protocols[0], protocols[1]
+	if len(names) > 0 {
+		parts = append(parts, "answers "+listed(slices.Compact(slices.Sorted(slices.Values(names))))+
+			" queries for names no host holds")
+	}
+
+	if len(wpad) > 0 {
+		parts = append(parts, "answers "+listed(slices.Compact(slices.Sorted(slices.Values(wpad))))+
+			" queries for wpad, which draws the web traffic of the hosts that take it as their proxy")
+	}
+
+	return strings.Join(parts, "; ")
+}
+
+// eui64MAC is the MAC address an IPv6 address was made from by modified EUI-64 (RFC 4291, appendix A): ff:fe in
+// the middle of the interface identifier, and the universal bit flipped. Empty for an address made otherwise,
+// such as the random ones of Windows.
+func eui64MAC(addr netip.Addr) string {
+	octets := addr.As16()
+	if !addr.Is6() || addr.Is4In6() || string(octets[11:13]) != "\xff\xfe" {
+		return ""
+	}
+
+	return net.HardwareAddr{
+		octets[8] ^ universalBit,
+		octets[9],
+		octets[10],
+		octets[13],
+		octets[14],
+		octets[15],
+	}.String()
 }
 
 // macsOf gives the MAC address the ARP table holds for each address. Those on the networks audited that it

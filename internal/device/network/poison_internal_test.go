@@ -18,6 +18,8 @@ import (
 const (
 	poisonAuditFn = "poison-audit"
 	testPoisoner  = "192.0.2.66"
+	// testPoisoner6 is the link-local address of the poisoner, made from its MAC address, testRogueMAC.
+	testPoisoner6 = "fe80::200:5eff:fe00:5366"
 	// testFarPoisoner answers from beyond the networks of this host, where ARP does not reach.
 	testFarPoisoner = "198.51.100.7"
 	nameAnswerWait  = 300 * time.Millisecond
@@ -36,14 +38,9 @@ func TestPoisonAuditReportsHostsThatAnswerForAnyName(t *testing.T) {
 	audit.table("192.0.2.50 00:00:5e:00:53:01 eth0")
 	audit.answers = []string{"192.0.2.50 00:00:5e:00:53:01 eth0", testPoisoner + " " + testRogueMAC + " eth0"}
 
-	poisoner, far := netip.MustParseAddr(testPoisoner), netip.MustParseAddr(testFarPoisoner)
-	audit.probe.answers = []nameAnswer{
-		{iface: testInterface, protocol: protocolMDNS, from: poisoner},
-		{iface: testInterface, protocol: protocolLLMNR, from: poisoner},
-		{iface: testInterface, protocol: protocolNBTNS, from: poisoner},
-		{iface: testInterface, protocol: protocolLLMNR, from: far},
-	}
-	audit.probe.notes = []string{"eth0: mDNS answers sent to the group are not heard: address already in use"}
+	poisoner := netip.MustParseAddr(testPoisoner)
+	audit.probe.answers = poisonAnswers()
+	audit.probe.notes = []string{"eth0: IPv4 mDNS answers sent to the group are not heard: address already in use"}
 
 	output, err := audit.poison(map[string]any{paramJSON: true})
 	if err != nil {
@@ -59,25 +56,34 @@ func TestPoisonAuditReportsHostsThatAnswerForAnyName(t *testing.T) {
 		findings = append(findings, strings.Join([]string{item.Severity, item.Problem, item.MAC, item.Detail}, " "))
 	}
 
+	wpadDetail := " queries for wpad, which draws the web traffic of the hosts that take it as their proxy"
+
 	want := []string{
 		"alert name-poison|192.0.2.66 " + testRogueMAC + " answers LLMNR, NBT-NS and mDNS queries for names no " +
-			"host holds",
+			"host holds; answers NBT-NS" + wpadDetail,
 		"alert name-poison|198.51.100.7  answers LLMNR queries for names no host holds",
+		"alert name-poison|" + testPoisoner6 + " " + testRogueMAC + " answers LLMNR" + wpadDetail,
 	}
-	if !slices.Equal(findings, want) || report.Alerts != 2 {
+	if !slices.Equal(findings, want) || report.Alerts != 3 {
 		t.Errorf("findings = %q; want %q\n%s", findings, want, output)
 	}
 
-	// Only the poisoner on the network of this host is asked by ARP; the sources are this host's address.
-	wantSource := nameSource{
-		iface: testInterface, addr: netip.MustParseAddr(testOwnAddress), broadcast: netip.MustParseAddr("192.0.2.255"),
+	// Only the poisoner on the network of this host is asked by ARP; the sources are this host's address and
+	// its link-local address.
+	wantSources := []nameSource{
+		{
+			iface: testInterface, addr: netip.MustParseAddr(testOwnAddress),
+			broadcast: netip.MustParseAddr("192.0.2.255"),
+		},
+		{iface: testInterface, addr: netip.MustParseAddr(testOwnLink + "%" + testInterface), broadcast: netip.Addr{}},
 	}
-	if !slices.Equal(audit.knocked, []netip.Addr{poisoner}) || !slices.Equal(audit.sources, []nameSource{wantSource}) {
+	if !slices.Equal(audit.knocked, []netip.Addr{poisoner}) || !slices.Equal(audit.sources, wantSources) {
 		t.Errorf("knocked %v, asked from %+v", audit.knocked, audit.sources)
 	}
 
 	if !slices.Equal(report.Notes, []string{
-		"eth0: names no host holds asked by LLMNR, NBT-NS and mDNS from 192.0.2.1", audit.probe.notes[0],
+		"eth0: names no host holds and wpad asked by LLMNR, NBT-NS and mDNS from 192.0.2.1",
+		"eth0: names no host holds and wpad asked by LLMNR and mDNS from fe80::fe%eth0", audit.probe.notes[0],
 	}) {
 		t.Errorf("notes = %q", report.Notes)
 	}
@@ -85,8 +91,24 @@ func TestPoisonAuditReportsHostsThatAnswerForAnyName(t *testing.T) {
 	// Now that the ARP table holds the poisoner, nobody is asked by ARP again.
 	output, err = audit.poison(map[string]any{paramStrict: true})
 	if !errors.Is(err, action.ErrFindings) || len(audit.knocked) != 1 ||
-		!strings.Contains(output, "alert     name-poison  192.0.2.66    "+testRogueMAC) {
+		!strings.Contains(output, "alert     name-poison  192.0.2.66                "+testRogueMAC) {
 		t.Fatalf("strict = %v, knocked %v\n%s", err, audit.knocked, output)
+	}
+}
+
+// poisonAnswers are the answers of a poisoner on the network of this host, also over IPv6 from a link-local
+// address made from its MAC address, and of one beyond it.
+func poisonAnswers() []nameAnswer {
+	poisoner, far := netip.MustParseAddr(testPoisoner), netip.MustParseAddr(testFarPoisoner)
+	poisoner6 := netip.MustParseAddr(testPoisoner6)
+
+	return []nameAnswer{
+		{iface: testInterface, protocol: protocolMDNS, from: poisoner, wpad: false},
+		{iface: testInterface, protocol: protocolLLMNR, from: poisoner, wpad: false},
+		{iface: testInterface, protocol: protocolNBTNS, from: poisoner, wpad: false},
+		{iface: testInterface, protocol: protocolNBTNS, from: poisoner, wpad: true},
+		{iface: testInterface, protocol: protocolLLMNR, from: far, wpad: false},
+		{iface: testInterface, protocol: protocolLLMNR, from: poisoner6, wpad: true},
 	}
 }
 
@@ -101,8 +123,8 @@ func TestPoisonAuditFindsNothingWhereNobodyAnswers(t *testing.T) {
 	}}
 
 	output, err := audit.poison(map[string]any{paramStrict: true})
-	if err != nil || audit.knocked != nil || len(audit.sources) != 2 || audit.sources[1].broadcast.IsValid() ||
-		!strings.Contains(output, "eth2: names no host holds asked by LLMNR and mDNS from 198.51.100.1") ||
+	if err != nil || audit.knocked != nil || len(audit.sources) != 3 || audit.sources[2].broadcast.IsValid() ||
+		!strings.Contains(output, "eth2: names no host holds and wpad asked by LLMNR and mDNS from 198.51.100.1") ||
 		!strings.Contains(output, "no finding") {
 		t.Fatalf("clean LAN = %v, knocked %v, sources %+v\n%s", err, audit.knocked, audit.sources, output)
 	}
@@ -196,8 +218,9 @@ func TestNameAskerHearsWhoAnswersForTheNames(t *testing.T) {
 
 	loopback := netip.MustParseAddr("127.0.0.1")
 	asker := &nameAsker{
-		wait: sleep.For, group: func(string) (net.PacketConn, error) { return group, nil },
+		wait: sleep.For, group: func(string, string) (net.PacketConn, error) { return group, nil },
 		llmnr: addrPort(t, llmnr), mdns: addrPort(t, mdns), nbns: addrPort(t, nbns).Port(),
+		llmnr6: netip.AddrPort{}, mdns6: netip.AddrPort{},
 	}
 
 	probe, err := asker.ask(t.Context(), []nameSource{{iface: "lo", addr: loopback, broadcast: loopback}},
@@ -207,9 +230,9 @@ func TestNameAskerHearsWhoAnswersForTheNames(t *testing.T) {
 	}
 
 	want := []nameAnswer{
-		{iface: "lo", protocol: protocolLLMNR, from: loopback},
-		{iface: "lo", protocol: protocolNBTNS, from: loopback},
-		{iface: "lo", protocol: protocolMDNS, from: loopback},
+		{iface: "lo", protocol: protocolLLMNR, from: loopback, wpad: false},
+		{iface: "lo", protocol: protocolNBTNS, from: loopback, wpad: false},
+		{iface: "lo", protocol: protocolMDNS, from: loopback, wpad: false},
 	}
 
 	slices.SortFunc(
@@ -263,15 +286,15 @@ func TestNameAskerGoesOnWithoutTheGroup(t *testing.T) {
 
 	nobody := netip.MustParseAddrPort("127.0.0.1:9")
 	asker := &nameAsker{
-		wait: sleep.For, group: func(string) (net.PacketConn, error) { return nil, errNoCapture },
-		llmnr: nobody, mdns: nobody, nbns: nobody.Port(),
+		wait: sleep.For, group: func(string, string) (net.PacketConn, error) { return nil, errNoCapture },
+		llmnr: nobody, mdns: nobody, nbns: nobody.Port(), llmnr6: nobody, mdns6: nobody,
 	}
 
 	probe, err := asker.ask(t.Context(), []nameSource{
 		{iface: "lo", addr: netip.MustParseAddr("127.0.0.1"), broadcast: netip.Addr{}},
 	}, nameAnswerWait)
 	if err != nil || probe.answers != nil || len(probe.notes) != 1 ||
-		!strings.HasPrefix(probe.notes[0], "lo: mDNS answers sent to the group are not heard: ") {
+		!strings.HasPrefix(probe.notes[0], "lo: IPv4 mDNS answers sent to the group are not heard: ") {
 		t.Fatalf("without the group = %+v, %v", probe, err)
 	}
 }
@@ -280,8 +303,8 @@ func TestMatchAnswersNeedsARecordForTheName(t *testing.T) {
 	t.Parallel()
 
 	name := randomName()
-	asked := []askedName{{iface: testInterface, protocol: protocolMDNS, owner: name + ".local"}}
-	question := nameQuestion(0, name, mdnsDomain)[dnsHeader:]
+	asked := []askedName{{iface: testInterface, protocol: protocolMDNS, owner: name + ".local", wpad: false}}
+	question := nameQuestion(0, name, mdnsDomain, dnsTypeA)[dnsHeader:]
 	owner := question[:len(question)-questionTail]
 	from := netip.MustParseAddr(testPoisoner)
 
@@ -289,8 +312,10 @@ func TestMatchAnswersNeedsARecordForTheName(t *testing.T) {
 		"a pointer to the question":      response(1, 1, question, []byte{namePointer, dnsHeader}, addressRecord()),
 		"the name copied, in upper case": response(0, 1, bytes.ToUpper(owner), addressRecord()),
 	} {
-		answers := matchAnswers(asked, []heardReply{{from: from, message: message}})
-		if !slices.Equal(answers, []nameAnswer{{iface: testInterface, protocol: protocolMDNS, from: from}}) {
+		answers := matchAnswers(asked, []heardReply{{from: from, iface: "eth9", message: message}})
+		if !slices.Equal(answers, []nameAnswer{
+			{iface: testInterface, protocol: protocolMDNS, from: from, wpad: false},
+		}) {
 			t.Errorf("%s: answers = %+v", text, answers)
 		}
 	}
@@ -303,8 +328,102 @@ func TestMatchAnswersNeedsARecordForTheName(t *testing.T) {
 		"a record cut short":   response(1, 1, question, owner),
 		"no header":            question,
 	} {
-		if answers := matchAnswers(asked, []heardReply{{from: from, message: message}}); answers != nil {
+		reply := heardReply{from: from, iface: testInterface, message: message}
+		if answers := matchAnswers(asked, []heardReply{reply}); answers != nil {
 			t.Errorf("%s: answers = %+v", text, answers)
 		}
+	}
+}
+
+// Every interface asks for wpad, so an answer for it counts only on the interface that heard it.
+func TestMatchAnswersTakesWpadOnTheInterfaceThatHeardIt(t *testing.T) {
+	t.Parallel()
+
+	const otherInterface = "eth1"
+
+	asked := []askedName{
+		{iface: testInterface, protocol: protocolLLMNR, owner: wpadName, wpad: true},
+		{iface: otherInterface, protocol: protocolLLMNR, owner: wpadName, wpad: true},
+	}
+	question := nameQuestion(0, wpadName, "\x00", dnsTypeAAAA)[dnsHeader:]
+	from := netip.MustParseAddr(testPoisoner6)
+	reply := heardReply{
+		from:    from,
+		iface:   otherInterface,
+		message: response(1, 1, question, []byte{namePointer, dnsHeader}, addressRecord()),
+	}
+
+	answers := matchAnswers(asked, []heardReply{reply})
+	if !slices.Equal(answers, []nameAnswer{{iface: otherInterface, protocol: protocolLLMNR, from: from, wpad: true}}) {
+		t.Errorf("answers = %+v", answers)
+	}
+}
+
+func TestEUI64MACReadsTheMACAddressOfAnIPv6Address(t *testing.T) {
+	t.Parallel()
+
+	for addr, want := range map[string]string{
+		testPoisoner6:                  testRogueMAC,
+		"2001:db8::200:5eff:fe00:5366": testRogueMAC,
+		"fe80::1":                      "",
+		"fe80::a1b2:c3d4:e5f6:789":     "",
+		testPoisoner:                   "",
+	} {
+		if got := eui64MAC(netip.MustParseAddr(addr)); got != want {
+			t.Errorf("eui64MAC(%s) = %q; want %q", addr, got, want)
+		}
+	}
+}
+
+// From an IPv6 source the asker asks the IPv6 groups by LLMNR and mDNS for IPv6 addresses, and never by
+// NBT-NS; a responder that answers for wpad answers.
+func TestNameAskerAsksOverIPv6(t *testing.T) {
+	t.Parallel()
+
+	loopback := netip.MustParseAddr("::1")
+
+	responder, err := new(net.ListenConfig).ListenPacket(t.Context(), udp6, "[::1]:0")
+	if err != nil {
+		t.Skipf("no IPv6 loopback: %v", err)
+	}
+
+	t.Cleanup(func() { _ = responder.Close() }) //nolint:errcheck // Test cleanup.
+
+	go answerWpad(responder)
+
+	nobody := netip.MustParseAddrPort("127.0.0.1:9")
+	asker := &nameAsker{
+		wait: sleep.For, group: func(string, string) (net.PacketConn, error) { return nil, errNoCapture },
+		llmnr: nobody, mdns: nobody, nbns: nobody.Port(), llmnr6: addrPort(t, responder),
+		mdns6: netip.AddrPortFrom(loopback, 9),
+	}
+
+	probe, err := asker.ask(t.Context(), []nameSource{{iface: "lo", addr: loopback, broadcast: netip.Addr{}}},
+		nameAnswerWait)
+	if err != nil || !slices.Equal(probe.answers, []nameAnswer{
+		{iface: "lo", protocol: protocolLLMNR, from: loopback, wpad: true},
+	}) || len(probe.notes) != 1 || !strings.HasPrefix(probe.notes[0], "lo: IPv6 mDNS answers") {
+		t.Fatalf("over IPv6 = %+v, %v", probe, err)
+	}
+}
+
+// answerWpad answers the queries for wpad, of IPv6 addresses, that reach conn, until it closes.
+func answerWpad(conn net.PacketConn) {
+	buffer := make([]byte, mdnsLongest)
+
+	for {
+		size, from, err := conn.ReadFrom(buffer)
+		if err != nil {
+			return
+		}
+
+		query := buffer[:size]
+		if size <= dnsHeader || !bytes.HasSuffix(query, []byte{0, dnsTypeAAAA, 0, dnsClassIN}) ||
+			!bytes.Contains(query, []byte("\x04wpad\x00")) {
+			continue
+		}
+
+		answer := response(1, 1, query[dnsHeader:], []byte{namePointer, dnsHeader}, addressRecord())
+		_, _ = conn.WriteTo(answer, from) //nolint:errcheck // Test server.
 	}
 }
