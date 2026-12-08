@@ -1,7 +1,6 @@
 package network
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -81,16 +80,9 @@ func runResolve(t *testing.T, tested *functions, cfg *config.Config, args map[st
 func runResolver(t *testing.T, tested *resolveFunctions, cfg *config.Config, args map[string]any) (string, error) {
 	t.Helper()
 
-	catalog, err := action.NewCatalog(nil, []*action.Spec{tested.spec()})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	var out bytes.Buffer
-
-	err = catalog.Run(t.Context(), &action.Invocation{
+	return invoke(t, nil, []*action.Spec{tested.spec()}, &action.Invocation{
 		Config:   cfg,
-		Out:      &out,
+		Out:      nil,
 		Progress: nil,
 		Access:   cfg.Access,
 		Args:     testArgs(args),
@@ -98,8 +90,6 @@ func runResolver(t *testing.T, tested *resolveFunctions, cfg *config.Config, arg
 		Function: "resolve",
 		Limit:    config.LevelRead,
 	})
-
-	return out.String(), err
 }
 
 func TestResolveBothDirectionsPreservesSourcesAndConflicts(t *testing.T) {

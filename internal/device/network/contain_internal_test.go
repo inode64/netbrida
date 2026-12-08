@@ -1,7 +1,6 @@
 package network
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"slices"
@@ -102,17 +101,10 @@ func (c *containment) specs() []*action.Spec {
 func (c *containment) contain(limit config.Level, args map[string]any) (string, error) {
 	c.t.Helper()
 
-	catalog, err := action.NewCatalog([]action.Kind{
+	return invoke(c.t, []action.Kind{
 		{Resolve: fixedFamily(famX), Kind: config.KindSwitch, Families: []string{famX}},
-	}, append(c.functions().specs(), c.specs()...))
-	if err != nil {
-		c.t.Fatal(err)
-	}
-
-	var out bytes.Buffer
-
-	err = catalog.Run(c.t.Context(), &action.Invocation{
-		Config: c.cfg, Out: &out, Progress: nil, Args: testArgs(args), Device: "", Function: "contain", Limit: limit,
+	}, append(c.functions().specs(), c.specs()...), &action.Invocation{
+		Config: c.cfg, Out: nil, Progress: nil, Args: testArgs(args), Device: "", Function: "contain", Limit: limit,
 		Access: func(device *config.Device) config.Level {
 			for name, level := range c.access {
 				found, deviceErr := c.cfg.Device(name)
@@ -124,8 +116,6 @@ func (c *containment) contain(limit config.Level, args map[string]any) (string, 
 			return limit
 		},
 	})
-
-	return out.String(), err
 }
 
 func TestContainProposesThePortOfADeviceAndChangesNothing(t *testing.T) {

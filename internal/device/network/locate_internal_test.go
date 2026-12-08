@@ -152,19 +152,10 @@ func runLocate(t *testing.T, args map[string]any) (string, error) {
 		listen:      nil,
 	}
 
-	catalog, err := action.NewCatalog(nil, functions.specs())
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	var out bytes.Buffer
-
-	err = catalog.Run(t.Context(), &action.Invocation{
-		Config: cfg, Out: &out, Progress: nil, Access: nil, Args: testArgs(args), Device: "", Function: "locate",
+	return invoke(t, nil, functions.specs(), &action.Invocation{
+		Config: cfg, Out: nil, Progress: nil, Access: nil, Args: testArgs(args), Device: "", Function: "locate",
 		Limit: config.LevelRead,
 	})
-
-	return out.String(), err
 }
 
 const locateHeader = "MAC                VENDOR                  SWITCH  PORT  STATE  VLAN  DESCRIPTION   NOTE\n"

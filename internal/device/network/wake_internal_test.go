@@ -41,19 +41,10 @@ func runWake(
 ) (string, error) {
 	t.Helper()
 
-	catalog, err := action.NewCatalog(nil, []*action.Spec{wake.spec()})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	var out bytes.Buffer
-
-	err = catalog.Run(t.Context(), &action.Invocation{
+	return invoke(t, nil, []*action.Spec{wake.spec()}, &action.Invocation{
 		Config: cfg, Device: "", Function: "wake", Args: testArgs(args),
-		Limit: level, Access: cfg.Access, Out: &out, Progress: nil,
+		Limit: level, Access: cfg.Access, Out: nil, Progress: nil,
 	})
-
-	return out.String(), err
 }
 
 func TestWakePacketAndIPResolution(t *testing.T) {

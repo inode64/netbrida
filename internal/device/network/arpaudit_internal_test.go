@@ -1,7 +1,6 @@
 package network
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -284,19 +283,10 @@ func (a *audit) loops(args map[string]any) (string, error) {
 func (a *audit) function(function string, args map[string]any) (string, error) {
 	a.t.Helper()
 
-	catalog, err := action.NewCatalog(nil, a.functions().specs())
-	if err != nil {
-		a.t.Fatal(err)
-	}
-
-	var out bytes.Buffer
-
-	err = catalog.Run(a.t.Context(), &action.Invocation{
-		Config: a.cfg, Out: &out, Progress: nil, Access: nil, Args: testArgs(args), Device: "",
+	return invoke(a.t, nil, a.functions().specs(), &action.Invocation{
+		Config: a.cfg, Out: nil, Progress: nil, Access: nil, Args: testArgs(args), Device: "",
 		Function: function, Limit: config.LevelRead,
 	})
-
-	return out.String(), err
 }
 
 func TestArpAuditRecordsABaselineThenReportsChanges(t *testing.T) {

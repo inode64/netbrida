@@ -1,7 +1,6 @@
 package network
 
 import (
-	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
@@ -272,27 +271,20 @@ func TestHardeningAuditReadsOnlyWithBackupAccess(t *testing.T) {
 
 	audit := hardenedAudit(t)
 
-	catalog, err := action.NewCatalog(nil, audit.functions().specs())
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	var out bytes.Buffer
-
-	err = catalog.Run(t.Context(), &action.Invocation{
-		Config: audit.cfg, Out: &out, Progress: nil,
+	output, err := invoke(t, nil, audit.functions().specs(), &action.Invocation{
+		Config: audit.cfg, Out: nil, Progress: nil,
 		Access:   func(*config.Device) config.Level { return config.LevelRead },
 		Args:     testArgs(map[string]any{paramJSON: true, paramDevices: []string{bare}}),
 		Device:   "",
 		Function: "hardening-audit", Limit: config.LevelRead,
 	})
 	if err != nil {
-		t.Fatalf("%v\n%s", err, out.String())
+		t.Fatalf("%v\n%s", err, output)
 	}
 
 	var report hardeningReport
 
-	decode(t, out.String(), &report)
+	decode(t, output, &report)
 
 	if len(report.Findings) != 0 || !slices.Equal(report.Unanswered, []string{bare}) ||
 		!slices.Equal(report.Notes, []string{"not read, no backup access: " + bare}) {

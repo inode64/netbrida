@@ -1,7 +1,6 @@
 package network
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -93,19 +92,10 @@ func runInventory(t *testing.T, args map[string]any) (string, error) {
 		own: nil, now: nil, wait: nil, sys: "", listen: nil,
 	}
 
-	catalog, err := action.NewCatalog(nil, append(functions.specs(), inventoryUptimes()...))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	var out bytes.Buffer
-
-	err = catalog.Run(t.Context(), &action.Invocation{
-		Config: cfg, Out: &out, Progress: nil, Access: nil, Args: testArgs(args), Device: "", Function: "inventory",
+	return invoke(t, nil, append(functions.specs(), inventoryUptimes()...), &action.Invocation{
+		Config: cfg, Out: nil, Progress: nil, Access: nil, Args: testArgs(args), Device: "", Function: "inventory",
 		Limit: config.LevelRead,
 	})
-
-	return out.String(), err
 }
 
 // inventoryUptimes stand for the uptime functions inventory logs in with. The cameras have no SNMP: the uptime

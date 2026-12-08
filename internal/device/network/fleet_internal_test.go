@@ -1,7 +1,6 @@
 package network
 
 import (
-	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -104,19 +103,12 @@ func runInFleet(t *testing.T, tested *functions, extra []*action.Spec, function 
 	cfg.Global.DNS.Disabled = true
 	cfg.Global.DHCP.Type = config.DHCPNone
 
-	catalog, err := action.NewCatalog([]action.Kind{
+	return invoke(t, []action.Kind{
 		{Resolve: fixedFamily(famX), Kind: config.KindSwitch, Families: []string{famX}},
 		{Resolve: fixedFamily(apcNMC), Kind: config.KindUPS, Families: []string{apcNMC}},
 		{Resolve: nil, Kind: config.KindBMC, Families: []string{testBMCFamily}},
-	}, append(tested.specs(), extra...))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	var out bytes.Buffer
-
-	err = catalog.Run(t.Context(), &action.Invocation{
-		Config: cfg, Out: &out, Args: testArgs(args), Device: "", Function: function, Limit: limit,
+	}, append(tested.specs(), extra...), &action.Invocation{
+		Config: cfg, Out: nil, Args: testArgs(args), Device: "", Function: function, Limit: limit,
 		Progress: progress,
 		Access: func(device *config.Device) config.Level {
 			if device.Address == testBMCAddress {
@@ -126,8 +118,6 @@ func runInFleet(t *testing.T, tested *functions, extra []*action.Spec, function 
 			return limit
 		},
 	})
-
-	return out.String(), err
 }
 
 func fixedFamily(name string) action.Resolver {

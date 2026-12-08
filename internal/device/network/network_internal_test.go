@@ -375,6 +375,24 @@ func answering(agents map[string]*snmpfake.Agent) func(string, *snmpclient.Optio
 	}
 }
 
+// invoke runs call on a catalog of kinds and specs, and returns what it printed.
+func invoke(t *testing.T, kinds []action.Kind, specs []*action.Spec, call *action.Invocation) (string, error) {
+	t.Helper()
+
+	catalog, err := action.NewCatalog(kinds, specs)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+
+	call.Out = &out
+
+	err = catalog.Run(t.Context(), call)
+
+	return out.String(), err
+}
+
 // testArgs are the arguments of a run, by name.
 func testArgs(args map[string]any) action.Args {
 	values := action.NewArgs()
