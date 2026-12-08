@@ -81,7 +81,7 @@ func rememberAddress(entry resolvedAddress) bool {
 
 	// SNMP history is not persisted: device ACLs and selectors may change between calls.
 	return entry.Source == localARPSource || entry.Source == linuxNeighbor || entry.Source == linuxAddress ||
-		strings.HasPrefix(entry.Source, "dhcp:")
+		strings.HasPrefix(entry.Source, leases.SourcePrefix)
 }
 
 func historySourceAllowed(entry resolvedAddress, settings config.DHCP) bool {
@@ -89,7 +89,7 @@ func historySourceAllowed(entry resolvedAddress, settings config.DHCP) bool {
 		return false
 	}
 
-	if !strings.HasPrefix(entry.Source, "dhcp:") {
+	if !strings.HasPrefix(entry.Source, leases.SourcePrefix) {
 		return true
 	}
 
@@ -97,7 +97,7 @@ func historySourceAllowed(entry resolvedAddress, settings config.DHCP) bool {
 		return false
 	}
 
-	return settings.Type == "" || settings.Type == config.DHCPAuto || entry.Source == "dhcp:"+settings.Type
+	return settings.Type == "" || settings.Type == config.DHCPAuto || entry.Source == leases.SourcePrefix+settings.Type
 }
 
 func updateAddressHistory(dir string, entries []resolvedAddress) ([]resolvedAddress, error) {

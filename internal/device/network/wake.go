@@ -51,7 +51,7 @@ func (w *wakeFunctions) spec() *action.Spec {
 			param(paramUDPPort, action.Integer, false, "Destination UDP port (default 9)."),
 			param(paramDryRun, action.Boolean, false, "Resolve and show the packet destination without sending it."),
 			param(paramLocalOnly, action.Boolean, false, "With ip, read only the local ARP cache, without SNMP."),
-		}, selection("switch", false), []action.Param{locateParallel().param("Switches asked for ip"), jsonParam()})...)
+		}, switchSelection(), []action.Param{locateParallel().param("Switches asked for ip"), jsonParam()})...)
 	result.Change = &action.Change{
 		Asked: func(args action.Args) bool { return !args.Bool(paramDryRun) },
 		Level: config.LevelWrite,

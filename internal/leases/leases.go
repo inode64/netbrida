@@ -30,6 +30,9 @@ const (
 	Superseded = "lease-superseded"
 )
 
+// SourcePrefix starts the source of an address a DHCP database gives; the type of the database follows.
+const SourcePrefix = "dhcp:"
+
 // ErrInvalid marks a malformed or oversized address database.
 var ErrInvalid = errors.New("invalid address database")
 
@@ -97,7 +100,7 @@ func Read(
 		}
 
 		for i := range leases {
-			leases[i].Source, leases[i].Database = "dhcp:"+file.Type, file.DB
+			leases[i].Source, leases[i].Database = SourcePrefix+file.Type, file.DB
 		}
 
 		sources = append(sources, Source{Type: file.Type, DB: file.DB, Leases: len(leases)})

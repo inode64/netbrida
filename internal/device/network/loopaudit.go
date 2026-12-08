@@ -121,7 +121,7 @@ func (f *functions) loopAuditSpec() *action.Spec {
 		"(lldp-bridge); as warnings STP off on ports that are up, a topology change within recent, and a "+
 		"bridge of this host with STP off and two ports or more.",
 		f.loopAudit,
-		slices.Concat(selection("switch", false), []action.Param{
+		slices.Concat(switchSelection(), []action.Param{
 			param(paramInterval, action.String, false, "Time between the two readings (default 10s, 1s to 5m)."),
 			param(paramStorm, action.Integer, false, "Broadcasts a second a port may take before it is a storm "+
 				"(default 500)."),
@@ -133,7 +133,7 @@ func (f *functions) loopAuditSpec() *action.Spec {
 				"to 168h)."),
 			param(paramPorts, action.Boolean, false, "List every port: state, STP and broadcast and multicast a "+
 				"second in and out."),
-			locateParallel().param("Switches asked"),
+			switchesAsked(),
 		}, reportParams(), []action.Param{warningsParam()})...,
 	)
 }

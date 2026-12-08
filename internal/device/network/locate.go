@@ -82,6 +82,9 @@ var (
 
 func locateParallel() parallel { return parallel{fallback: locateAtOnce, most: locateMost} }
 
+// switchesAsked is the parallel parameter of the functions that ask the switches as locate does.
+func switchesAsked() action.Param { return locateParallel().param("Switches asked") }
+
 func (f *functions) locateSpec() *action.Spec {
 	return spec("locate", "Find where a device is and which switches are neighbors, by SNMP over the "+
 		"configured switches you may read, without logging in: the forwarding table (Q-BRIDGE-MIB, else "+
@@ -95,8 +98,8 @@ func (f *functions) locateSpec() *action.Spec {
 			param(paramMAC, action.String, false, "MAC address, or part of it (any separators); without it or "+
 				"ip, only the neighbors and how many addresses each switch learned."),
 			param(paramIP, action.String, false, "IP address or unique DHCP/DNS name of the device, instead of mac."),
-		}, selection("switch", false), []action.Param{
-			locateParallel().param("Switches asked"),
+		}, switchSelection(), []action.Param{
+			switchesAsked(),
 		})...,
 	)
 }

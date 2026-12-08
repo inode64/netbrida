@@ -35,8 +35,10 @@ const (
 	kindFactory     = "factory-community"
 	kindSSHKey      = "ssh-host-key"
 	kindCertificate = "https-certificate"
-	kindTelnetOpen  = config.ServiceTelnet + "-open"
-	kindHTTPOpen    = config.ServiceHTTP + "-open"
+	// openSuffix follows a service in the kind of the finding of one that is open.
+	openSuffix     = "-open"
+	kindTelnetOpen = config.ServiceTelnet + openSuffix
+	kindHTTPOpen   = config.ServiceHTTP + openSuffix
 )
 
 // The ports management-audit asks: those of a device whose address names no web port.
@@ -66,7 +68,7 @@ func (f *functions) managementAuditSpec() *action.Spec {
 		"must be closed: TP-Link switches count bare telnet connections as failed logins. Devices count each "+
 		"factory community they refuse as a failed SNMP request, and may send an authenticationFailure trap.",
 		f.managementAudit,
-		slices.Concat(selection("device", true), []action.Param{
+		slices.Concat(deviceSelection(), []action.Param{
 			param(paramChecks, action.Lines, false, "Checks to run, one per line: snmp, ssh, https and services "+
 				"(default every one)."),
 			param(paramRecent, action.String, false, "How long a changed SSH host key or HTTPS certificate stays "+
@@ -379,7 +381,7 @@ func managementFindings(devices []managedDevice, notes *noter) ([]finding, []str
 		}
 
 		for _, service := range item.Open {
-			base.Kind, base.Detail = service+"-open", serviceDetail(service)
+			base.Kind, base.Detail = service+openSuffix, serviceDetail(service)
 			found = append(found, base)
 		}
 	}

@@ -34,6 +34,7 @@ const (
 	namesAsked = 6
 	// socketsPerSource are its own socket and that of the mDNS group of its interface.
 	socketsPerSource = 2
+	udp4             = "udp4"
 	udp6             = "udp6"
 	// wpadName is the name a browser or Windows asks for to find the web proxy of the LAN (WPAD); one that
 	// answers for it draws the web traffic of the hosts, as Responder does, even when it answers no other.
@@ -207,7 +208,7 @@ func (a *nameAsker) open(
 	readers := make([]nameConn, 0, socketsPerSource*len(sources))
 
 	for _, source := range sources {
-		network, family := "udp4", "IPv4"
+		network, family := udp4, "IPv4"
 		if source.addr.Is6() {
 			network, family = udp6, "IPv6"
 		}

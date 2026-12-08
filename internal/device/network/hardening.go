@@ -38,7 +38,7 @@ func (f *functions) hardeningAuditSpec() *action.Spec {
 		"a configuration, as the binary one of a D-Link DGS-1210, is listed as not read. A protection on some "+
 		"ports counts as on: the table tells on how many. Take the backups first with net backup.",
 		f.hardeningAudit,
-		slices.Concat(selection("switch", false), []action.Param{
+		slices.Concat(switchSelection(), []action.Param{
 			param(paramChecks, action.Lines, false, "Protections to look for, one per line: "+
 				strings.Join(hardeningChecks(), ", ")+" (default every one)."),
 		}, reportParams(), []action.Param{warningsParam()})...,

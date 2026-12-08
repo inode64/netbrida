@@ -88,7 +88,7 @@ func (f *functions) fleetSpec() *action.Spec {
 		"and the ports with a description that are down while enabled, and on UPS cards any alarm "+
 		"(PowerNet-MIB and UPS-MIB). The family of a device that does not name one in the configuration "+
 		"comes from its web root page, as runs on it find it.", f.fleet,
-		slices.Concat(selection("device", true), []action.Param{
+		slices.Concat(deviceSelection(), []action.Param{
 			fleetParallel().param("Devices asked"),
 		}, reportParams())...,
 	)
@@ -110,6 +110,12 @@ func selection(what string, typed bool) []action.Param {
 
 	return params
 }
+
+// deviceSelection chooses the devices of a function that takes those of any type.
+func deviceSelection() []action.Param { return selection("device", true) }
+
+// switchSelection chooses the switches a function asks.
+func switchSelection() []action.Param { return selection("switch", false) }
 
 // member is a device of the fleet summary.
 type member struct {

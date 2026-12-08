@@ -195,7 +195,7 @@ func pick(iface *net.Interface, wanted []string) (string, bool) {
 func discover(ctx context.Context, local localInterface, wait time.Duration, devices map[string]sadpDevice) error {
 	group := &net.UDPAddr{IP: net.ParseIP(sadpGroup), Port: sadpPort, Zone: ""}
 
-	conn, err := net.ListenMulticastUDP("udp4", local.iface, group)
+	conn, err := net.ListenMulticastUDP(udp4, local.iface, group)
 	if err != nil {
 		return fmt.Errorf("sadp on %s: %w", local.address, err)
 	}

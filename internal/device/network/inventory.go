@@ -61,7 +61,7 @@ func (f *functions) inventorySpec() *action.Spec {
 		"uptime function shows, which logs in to it; one whose agent publishes no serial, such as a D-Link "+
 		"DGS-1210 switch, gets the serial of its uptime. A dash is what neither gives.",
 		f.inventory,
-		slices.Concat(selection("device", true), []action.Param{
+		slices.Concat(deviceSelection(), []action.Param{
 			fleetParallel().param("Devices asked"),
 			jsonParam(),
 		})...,

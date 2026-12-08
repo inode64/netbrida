@@ -38,10 +38,10 @@ func (f *functions) arpAuditSpec() *action.Spec {
 		"and as an alert one with 256 or more (mac-flood); the ports of global.lan.uplinks are left out, and "+
 		"those of global.lan.shared_ports but for a flood.",
 		f.arpAudit,
-		slices.Concat(lanParams(), selection("switch", false), []action.Param{
+		slices.Concat(lanParams(), switchSelection(), []action.Param{
 			param(paramStations, action.Boolean, false, "List every station: address, MAC address, maker, "+
 				"interface, where a switch learned it and since when."),
-			locateParallel().param("Switches asked"),
+			switchesAsked(),
 		}, reportParams(), []action.Param{warningsParam()})...,
 	)
 }

@@ -42,7 +42,7 @@ type dnsSweeper struct {
 
 // ask sends a query to every target and returns the response code of each address that answered.
 func (s *dnsSweeper) ask(ctx context.Context, targets []netip.Addr) (map[netip.Addr]int, error) {
-	conn, err := new(net.ListenConfig).ListenPacket(ctx, "udp4", ":0")
+	conn, err := new(net.ListenConfig).ListenPacket(ctx, udp4, ":0")
 	if err != nil {
 		return nil, fmt.Errorf("ask DNS: %w", err)
 	}

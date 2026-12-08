@@ -31,7 +31,7 @@ func sendUDP(ctx context.Context, destination netip.AddrPort, packet []byte) err
 
 	var dialer net.Dialer
 
-	conn, err := dialer.DialContext(ctx, "udp4", destination.String())
+	conn, err := dialer.DialContext(ctx, udp4, destination.String())
 	if err != nil {
 		return fmt.Errorf("open a UDP socket: %w", err)
 	}

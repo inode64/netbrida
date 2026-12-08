@@ -54,7 +54,7 @@ func runEach(
 func eachParallel() parallel { return parallel{fallback: eachAtOnce, most: eachMost} }
 
 func eachParams(what string) []action.Param {
-	return append(selection("device", true), eachParallel().param("Devices "+what))
+	return append(deviceSelection(), eachParallel().param("Devices "+what))
 }
 
 func (f *functions) backupSpec() *action.Spec {

@@ -59,7 +59,7 @@ func (r *resolveFunctions) spec() *action.Spec {
 			param(paramLocalOnly, action.Boolean, false, "Read local Linux data, DHCP and history, without SNMP."),
 			param(paramDHCPType, action.String, false, "DHCP format: auto (default), isc-dhcpd, dnsmasq or none."),
 			param(paramDHCPDB, action.String, false, "Absolute lease database path; requires an explicit DHCP type."),
-		}, selection("switch", false), []action.Param{locateParallel().param("Switches asked"), jsonParam()})...)
+		}, switchSelection(), []action.Param{switchesAsked(), jsonParam()})...)
 }
 
 type addressMatch struct {
