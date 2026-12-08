@@ -9,9 +9,14 @@ import (
 
 // control takes an IPv6 neighbor discovery message, which claims an address as ARP does, or a redirect.
 func (w *watcher) control(frame captured, packet *ipcap.Packet) {
-	if packet.Kind == ipcap.Redirect {
+	switch packet.Kind {
+	case ipcap.Redirect:
 		w.redirects++
 		w.redirect(frame, packet)
+
+		return
+	case ipcap.DHCP:
+		w.dhcp(frame, packet)
 
 		return
 	}
@@ -23,6 +28,10 @@ func (w *watcher) control(frame captured, packet *ipcap.Packet) {
 		w.own(frame, addr, mac, packet.EtherSource)
 
 		return
+	}
+
+	if packet.Kind == ipcap.RouterAdvertisement {
+		w.advertised(frame, packet)
 	}
 
 	w.mismatch(frame, addr, mac, packet.EtherSource)
@@ -62,9 +71,9 @@ func claimedBy(packet *ipcap.Packet) (netip.Addr, string, string) {
 // for IPv4, or ipv6_routers, for IPv6, does not list, a warning when the list is not set, and info toward a
 // router it lists or when the destination is on the link.
 func (w *watcher) redirect(frame captured, packet *ipcap.Packet) {
-	list, name := &w.gateways, "lan.gateways"
+	list, name := &w.lists.Gateways, "lan.gateways"
 	if packet.Gateway.Is6() {
-		list, name = &w.routers, "lan.ipv6_routers"
+		list, name = &w.lists.Routers, "lan.ipv6_routers"
 	}
 
 	item := finding{

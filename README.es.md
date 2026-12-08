@@ -937,6 +937,19 @@ global:
     scanners: [192.0.2.5]
 ```
 
+Mientras escucha, `arp-watch` oye también los mensajes DHCP que pasan y los anuncios de router, que
+`rogue-audit` solo oye unos segundos: un socket de paquetes por interfaz cuyo filtro se queda solo con UDP a
+los puertos de DHCP. Las ofertas y confirmaciones que un servidor envía por difusión y cada anuncio de router
+se comprueban con las listas de `rogue-audit`, más abajo, y sus alertas y avisos (`rogue-dhcp`, `rogue-dns`,
+`rogue-gateway`, `rogue-prefix`, `rogue-router`, indicando que los oyó `arp-watch`) se unen al estado, donde
+`rogue-audit` los muestra durante su `--recent` y `arp-audit` los deja fuera, así que la vigilancia avisa una
+sola vez de cada uno; sin ninguna lista no se comprueba nada. Los servidores responden a la mayoría de los
+clientes por unicast, que nunca llega a este servidor, así que solo se oyen las respuestas por difusión. Los
+discover y request de los clientes también cuentan: más de `--starvation` MAC de cliente distintas pidiendo
+dirección en una interfaz en un minuto (100 por defecto) es una alerta, `dhcp-starvation`, que es como se ve
+una herramienta que se queda con todas las direcciones del pool de un servidor, cada una desde una MAC
+inventada; muchos equipos arrancando a la vez tras un corte de luz pueden parecerlo también.
+
 `loop-audit` busca bucles de red por SNMP, solo leyendo: nunca activa el spanning tree ni la detección de
 bucles de un switch, que cambia la topología y queda a tu cargo. Lee dos veces cada switch que puedes leer,
 separadas por `--interval` (10s por defecto, de 1s a 5m), y avisa de:
@@ -1022,7 +1035,9 @@ LAN que da direcciones IPv6 lista ambos; `ipv6_routers` y `dhcpv6_servers`, MAC 
 porque los routers se anuncian desde direcciones de enlace local, que a menudo se forman con la MAC. Una lista
 que no está definida no comprueba nada; una definida pero vacía no permite ninguno, como `dhcpv6_servers: []`
 en una LAN sin DHCPv6. Una interfaz sin dirección IPv6 de enlace local solo se pregunta por DHCP, con una
-nota.
+nota. Las alertas y avisos que `arp-watch` sacó de los servidores que oyó mientras escuchaba también se
+muestran durante `--recent` (una hora por defecto), salvo los que ya dice esta pasada, así que no se escapa
+un servidor que responde solo de vez en cuando.
 
 ```yaml
 global:

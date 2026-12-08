@@ -43,7 +43,7 @@ global:
   #   # when one of lan.dhcp_servers, dns_servers, ipv6_routers, dhcpv6_servers, gateways or prefixes is
   #   # set, even empty.
   #   audits:
-  #     arp-watch: {}
+  #     arp-watch: {starvation: 100}
   #     arp-audit: {}
   #     loop-audit: {interval: 10s}
   #     poison-audit: {}

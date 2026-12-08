@@ -93,8 +93,12 @@ func (f *functions) arpWatchSpec() *action.Spec {
 		"and more pairs, requests or distinct findings than it keeps; and as info frames whose Ethernet source "+
 		"is not the MAC address they claim for, such as those of a radio with ARP NAT, and frames of another "+
 		"interface of this host. A MAC address asking for more than scan addresses within a minute is an alert "+
-		"too (arp-scan), unless global.lan.scanners allows it. What it saw then joins the state of arp-audit, "+
-		"which reports its alerts and warnings for recent. Pairings global.lan.expected lists are no finding.",
+		"too (arp-scan), unless global.lan.scanners allows it, and more than starvation DHCP clients asking "+
+		"for an address on an interface within a minute (dhcp-starvation). The DHCP offers and "+
+		"acknowledgements and the router advertisements it hears are checked as rogue-audit checks the "+
+		"answers it gets. What it saw then joins the state of arp-audit, which reports its alerts and warnings "+
+		"for recent, but those of servers, which rogue-audit reports. Pairings global.lan.expected lists are "+
+		"no finding.",
 		f.arpWatch,
 		slices.Concat(lanParams(), []action.Param{
 			param(paramDuration, action.String, false, "How long to listen (default 1m, 5s to 30m)."),
@@ -102,6 +106,8 @@ func (f *functions) arpWatchSpec() *action.Spec {
 				"storm (default 50)."),
 			param(paramScan, action.Integer, false, "Addresses a MAC address may ask for by ARP within a minute "+
 				"before it is a scan (default 100)."),
+			param(paramStarvation, action.Integer, false, "DHCP clients that may ask for an address on an "+
+				"interface within a minute before it is a starvation (default 100)."),
 			param("stations", action.Boolean, false, "List every address seen: MAC address, maker, interface "+
 				"and since when."),
 		}, reportParams(), []action.Param{warningsParam()})...,
@@ -119,21 +125,6 @@ func (f *functions) arpWatch(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	scan, err := bounded(req, paramScan, defaultScan, mostRate)
-	if err != nil {
-		return err
-	}
-
-	scanners, err := req.Config.Global.LAN.AllowedScanners()
-	if err != nil {
-		return err
-	}
-
-	lists, err := req.Config.Global.LAN.Servers()
-	if err != nil {
-		return err
-	}
-
 	scope, err := f.scope(req)
 	if err != nil {
 		return err
@@ -144,10 +135,12 @@ func (f *functions) arpWatch(ctx context.Context, req *action.Request) error {
 			len(scope.interfaces), mostCaptured)
 	}
 
+	watch, err := configuredWatcher(req, scope)
+	if err != nil {
+		return err
+	}
+
 	notes := &noter{req: req, notes: []string{}}
-	watch := newWatcher(scope)
-	watch.scan, watch.scanners = scan, scanners
-	watch.gateways, watch.routers = lists.Gateways, lists.Routers
 
 	err = f.capture(ctx, slices.Sorted(maps.Keys(scope.interfaces)), window, watch.see, notes)
 	if err != nil {
@@ -155,8 +148,9 @@ func (f *functions) arpWatch(ctx context.Context, req *action.Request) error {
 	}
 
 	notes.notef("%s: %d ARP frames in %s, %d stations; %d probes, %d gratuitous, %d malformed; %d neighbor "+
-		"discovery messages, %d redirects", scope.names(), watch.frames, window, len(watch.claims), watch.probes,
-		watch.gratuitous, watch.malformed, watch.discovery, watch.redirects)
+		"discovery messages, %d redirects, %d DHCP messages", scope.names(), watch.frames, window,
+		len(watch.claims), watch.probes, watch.gratuitous, watch.malformed, watch.discovery, watch.redirects,
+		watch.heard.messages)
 
 	report, err := f.watchReport(req, scope, watch, storm, notes)
 	if err != nil {
@@ -166,18 +160,54 @@ func (f *functions) arpWatch(ctx context.Context, req *action.Request) error {
 	return report.finish(req, notes)
 }
 
+// configuredWatcher is a watcher with the thresholds of the request and the lists of global.lan.
+func configuredWatcher(req *action.Request, scope *lanScope) (*watcher, error) {
+	scan, err := bounded(req, paramScan, defaultScan, mostRate)
+	if err != nil {
+		return nil, err
+	}
+
+	starvation, err := bounded(req, paramStarvation, defaultStarvation, mostRate)
+	if err != nil {
+		return nil, err
+	}
+
+	scanners, err := req.Config.Global.LAN.AllowedScanners()
+	if err != nil {
+		return nil, err
+	}
+
+	lists, err := req.Config.Global.LAN.Servers()
+	if err != nil {
+		return nil, err
+	}
+
+	watch := newWatcher(scope)
+	watch.scan, watch.scanners = scan, scanners
+	watch.lists, watch.heard.starvation = lists, starvation
+
+	return watch, nil
+}
+
 // watchReport merges what the capture saw into the state, whose events keep its alerts and warnings.
 func (f *functions) watchReport(req *action.Request, scope *lanScope, watch *watcher, storm int,
 	notes *noter,
 ) (*arpReport, error) {
 	now := f.now()
 	batch := watch.batch()
-	found := slices.Concat(watch.findings(storm), multiAddress(batch, scope, now))
+
+	held, err := watch.heard.heldIfOffered(f.arp)
+	if err != nil {
+		return nil, err
+	}
+
+	found := slices.Concat(watch.findings(storm), multiAddress(batch, scope, now),
+		watch.heard.serverFindings(watch.lists, held, now))
 	stations := []station{}
 
 	var seen []finding
 
-	err := updateState(req.State(), func(state *lanState) {
+	err = updateState(req.State(), func(state *lanState) {
 		if state.Updated.IsZero() {
 			notes.notef("first run: baseline of %d stations recorded; later runs report the changes", len(batch))
 		}
@@ -319,17 +349,20 @@ type watcher struct {
 	// sweeps counts the addresses each MAC address asks for, asked the addresses it keeps, forgot when it
 	// last dropped the old ones, and scan how many addresses within a minute make a scan by a host scanners
 	// does not allow.
-	forgot   time.Time
-	sweeps   map[string]*sweep
-	order    []string
+	forgot time.Time
+	sweeps map[string]*sweep
+	order  []string
+	// lists are those of global.lan: the routers toward which a redirect may send traffic, and the servers
+	// rogue-audit allows, against which what the capture hears is checked.
+	lists *config.ServerLists
+	// heard is what the servers of each interface and the DHCP clients said.
+	heard    heardServers
 	scanners config.Allowed
-	// gateways and routers are the routers global.lan allows, toward which a redirect may send traffic.
-	gateways, routers config.Allowed
-	pairs             int
-	frames            int
-	asked             int
-	scan              int
-	flooded           bool
+	pairs    int
+	frames   int
+	asked    int
+	scan     int
+	flooded  bool
 	// probes, gratuitous and malformed count frames that are no finding, and discovery and redirects the
 	// IPv6 neighbor discovery messages and the redirects.
 	probes, gratuitous, malformed int
@@ -338,18 +371,26 @@ type watcher struct {
 
 func newWatcher(scope *lanScope) *watcher {
 	return &watcher{
-		scope:      scope,
-		overflow:   nil,
-		claims:     map[netip.Addr]*claim{},
-		rates:      map[string]rate{},
-		found:      map[string]finding{},
-		times:      map[string]int{},
-		forgot:     time.Time{},
-		sweeps:     map[string]*sweep{},
-		order:      nil,
-		scanners:   config.Allowed{MACs: nil, Prefixes: nil, Set: false},
-		gateways:   config.Allowed{MACs: nil, Prefixes: nil, Set: false},
-		routers:    config.Allowed{MACs: nil, Prefixes: nil, Set: false},
+		scope:    scope,
+		overflow: nil,
+		claims:   map[netip.Addr]*claim{},
+		rates:    map[string]rate{},
+		found:    map[string]finding{},
+		times:    map[string]int{},
+		forgot:   time.Time{},
+		sweeps:   map[string]*sweep{},
+		order:    nil,
+		scanners: config.Allowed{MACs: nil, Prefixes: nil, Set: false},
+		lists: &config.ServerLists{
+			Unset: nil, DHCP: config.Allowed{MACs: nil, Prefixes: nil, Set: false}, DNS: config.Allowed{
+				MACs: nil, Prefixes: nil, Set: false,
+			},
+			Routers:  config.Allowed{MACs: nil, Prefixes: nil, Set: false},
+			DHCPv6:   config.Allowed{MACs: nil, Prefixes: nil, Set: false},
+			Gateways: config.Allowed{MACs: nil, Prefixes: nil, Set: false},
+			Prefixes: config.Allowed{MACs: nil, Prefixes: nil, Set: false},
+		},
+		heard:      newHeardServers(),
 		pairs:      0,
 		frames:     0,
 		asked:      0,
@@ -625,6 +666,7 @@ func (w *watcher) findings(storm int) []finding {
 	}
 
 	found = append(found, w.scans()...)
+	found = append(found, w.heard.starvations()...)
 
 	for _, name := range slices.Sorted(maps.Keys(w.rates)) {
 		if peak := w.rates[name]; peak.peaked >= storm {

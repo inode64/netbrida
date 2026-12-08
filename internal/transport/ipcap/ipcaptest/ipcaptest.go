@@ -15,19 +15,37 @@ const (
 	protocolICMP   = 1
 	protocolICMPv6 = 58
 	protocolUDP    = 17
-	ipv4Header     = 20
-	ipv6Header     = 40
-	neighborHops   = 255
-	optionUnit     = 1
-	sourceLink     = 1
-	targetLink     = 2
-	quotedData     = 8
-	offsetHops     = 7
-	etherHeader    = 14
-	ipv4HeaderWord = 0x45
-	defaultTTL     = 64
-	ipv6VersionTag = 0x60
-	flagOverride   = 0x20
+	udpHeader      = 8
+	dhcpServer     = 67
+	dhcpClient     = 68
+	// The BOOTP message of DHCP, RFC 2131, and the options of RFC 2132 the frames carry.
+	bootRequest      = 1
+	bootReply        = 2
+	hardwareEthernet = 1
+	bootpLength      = 236
+	offsetYiaddr     = 16
+	offsetChaddr     = 28
+	magicCookie      = 0x63825363
+	optionRouter     = 3
+	optionDNS        = 6
+	optionType       = 53
+	optionServerID   = 54
+	optionEnd        = 255
+	typeDiscover     = 1
+	typeOffer        = 2
+	ipv4Header       = 20
+	ipv6Header       = 40
+	neighborHops     = 255
+	optionUnit       = 1
+	sourceLink       = 1
+	targetLink       = 2
+	quotedData       = 8
+	offsetHops       = 7
+	etherHeader      = 14
+	ipv4HeaderWord   = 0x45
+	defaultTTL       = 64
+	ipv6VersionTag   = 0x60
+	flagOverride     = 0x20
 )
 
 // allNodes is the group of every IPv6 host, where unsolicited advertisements go.
@@ -79,6 +97,44 @@ func Redirect4(etherSource, source, gateway, destination string) []byte {
 
 	return slices.Concat(mac("00:00:5e:00:53:fe"), mac(etherSource), binary.BigEndian.AppendUint16(nil, etherIPv4),
 		ipv4Packet(source, "192.0.2.254", protocolICMP, icmp))
+}
+
+// DHCPDiscover is a client of MAC address client asking for an address, broadcast from the unspecified address.
+func DHCPDiscover(client string) []byte {
+	message := bootp(bootRequest, client, "0.0.0.0", []byte{optionType, 1, typeDiscover})
+
+	return dhcpFrame(client, "0.0.0.0", dhcpClient, dhcpServer, message)
+}
+
+// DHCPOffer is a server at etherSource and server offering offered to the client of MAC address client,
+// broadcast, with a router and a DNS server.
+func DHCPOffer(etherSource, server, client, offered, router, dns string) []byte {
+	options := slices.Concat([]byte{optionType, 1, typeOffer, optionServerID, net.IPv4len}, addr4(server),
+		[]byte{optionRouter, net.IPv4len}, addr4(router), []byte{optionDNS, net.IPv4len}, addr4(dns))
+
+	return dhcpFrame(etherSource, server, dhcpServer, dhcpClient, bootp(bootReply, client, offered, options))
+}
+
+// bootp is a BOOTP message of op for the client of MAC address client, giving it offered, with the DHCP options.
+func bootp(op byte, client, offered string, options []byte) []byte {
+	message := make([]byte, bootpLength)
+	message[0], message[1], message[2] = op, hardwareEthernet, macLength
+	copy(message[offsetYiaddr:], addr4(offered))
+	copy(message[offsetChaddr:], mac(client))
+
+	return slices.Concat(message, binary.BigEndian.AppendUint32(nil, magicCookie), options, []byte{optionEnd})
+}
+
+// dhcpFrame puts a DHCP message in a broadcast UDP datagram from source and port from to port to; checksums
+// are left at zero.
+func dhcpFrame(etherSource, source string, from, to uint16, message []byte) []byte {
+	udp := binary.BigEndian.AppendUint16(nil, from)
+	udp = binary.BigEndian.AppendUint16(udp, to)
+	udp = binary.BigEndian.AppendUint16(udp, uint16(udpHeader+len(message))) //nolint:gosec // Short.
+	udp = append(udp, 0, 0)
+
+	return slices.Concat(mac("ff:ff:ff:ff:ff:ff"), mac(etherSource), binary.BigEndian.AppendUint16(nil, etherIPv4),
+		ipv4Packet(source, "255.255.255.255", protocolUDP, slices.Concat(udp, message)))
 }
 
 // WithHops is frame, of an IPv6 packet, with another hop limit, as a packet a router forwarded has.

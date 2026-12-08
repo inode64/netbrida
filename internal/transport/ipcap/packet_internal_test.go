@@ -51,6 +51,13 @@ func TestParseReadsNeighborDiscoveryAndRedirects(t *testing.T) {
 				Gateway: netip.MustParseAddr("fe80::66"), EtherSource: testMAC, LinkAddress: testMAC, Kind: Redirect,
 			},
 		},
+		"DHCP": {
+			frame: ipcaptest.DHCPDiscover(testMAC),
+			want: Packet{
+				Source: netip.IPv4Unspecified(), Target: netip.Addr{}, Gateway: netip.Addr{}, EtherSource: testMAC,
+				LinkAddress: "", Kind: DHCP,
+			},
+		},
 		"redirect4": {
 			frame: ipcaptest.Redirect4(testMAC, "192.0.2.1", "192.0.2.66", "198.51.100.7"),
 			want: Packet{
@@ -103,8 +110,17 @@ func TestParseRefusesWhatHostsDoNotTake(t *testing.T) {
 	unreachable[etherHeader+ipv4Header] = 3
 	binary.BigEndian.PutUint16(fragment[etherHeader+offsetFragment:], 1)
 
-	if filtered(t, unreachable) != 0 || filtered(t, fragment) != 0 {
-		t.Error("the filter keeps an unreachable or a fragment")
+	// Nor UDP to another port than DHCP's.
+	query := ipcaptest.DHCPDiscover(testMAC)
+	binary.BigEndian.PutUint16(query[etherHeader+ipv4Header+2:], 53)
+
+	if filtered(t, unreachable) != 0 || filtered(t, fragment) != 0 || filtered(t, query) != 0 {
+		t.Error("the filter keeps an unreachable, a fragment or a DNS query")
+	}
+
+	_, err := Parse(query)
+	if !errors.Is(err, ErrNotControl) {
+		t.Errorf("DNS query: Parse() error = %v; want ErrNotControl", err)
 	}
 }
 
@@ -193,6 +209,8 @@ func (m *bpfMachine) execute(code packetsock.Instruction) (bool, bool, bool) {
 		return false, false, m.load(code.K, 2)
 	case loadByteAfter:
 		return false, false, m.load(m.index+code.K, 1)
+	case loadHalfAfter:
+		return false, false, m.load(m.index+code.K, 2)
 	case loadHeader:
 		if int(code.K) >= len(m.frame) {
 			return false, false, false

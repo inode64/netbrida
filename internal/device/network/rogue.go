@@ -63,10 +63,10 @@ func (f *functions) rogueAuditSpec() *action.Spec {
 		"the networks of those interfaces, up to /22 each, to find those that answer. "+
 		"One that only refuses queries, a router that gives hosts no route, prefix or DNS server, and a DHCPv6 "+
 		"server that offers nothing are warnings. Every server heard is listed; a list that is not configured "+
-		"checks nothing, and one configured empty allows none.",
+		"checks nothing, and one configured empty allows none. The alerts and warnings arp-watch made of the "+
+		"DHCP servers and IPv6 routers it heard while it listened are reported too, for recent.",
 		f.rogueAudit,
-		slices.Concat([]action.Param{
-			interfaceParam(),
+		slices.Concat(lanParams(), []action.Param{
 			param(paramDuration, action.String, false, "How long to wait for DHCP offers (default 5s, 1s to 30s)."),
 		}, reportParams(), []action.Param{warningsParam()})...,
 	)
@@ -134,7 +134,36 @@ func (f *functions) rogueAudit(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
+	state, err := loadState(req.State())
+	if err != nil {
+		return err
+	}
+
+	report.withHeard(state.recentRogue(f.now(), scope))
+
 	return report.finish(req, report, notes, func() error { return printServers(req, report.Servers) }, false)
+}
+
+// withHeard adds the alerts and warnings arp-watch made of the servers it heard within recent, but those the
+// report already tells.
+func (r *rogueReport) withHeard(heard []finding) {
+	found := make([]finding, 0, len(r.Findings)+len(heard))
+	known := map[string]bool{}
+
+	for _, item := range r.Findings {
+		found = append(found, item.finding)
+		known[item.Problem] = true
+	}
+
+	for _, item := range heard {
+		if name := problem(&item); !known[name] {
+			known[name] = true
+
+			found = append(found, item)
+		}
+	}
+
+	r.lanReport = settled(found, r.Unanswered)
 }
 
 // status tells whether list allows the server of address addr and MAC address mac.
@@ -293,9 +322,10 @@ func dhcpFindings(
 			found = append(found, rogueFinding(kindRogueDHCP, &item, now, why, true))
 		}
 
+		// An acknowledgement of a client that only asks for its configuration gives no address.
 		var outside []string
-		if !lists.Prefixes.Allows(heard.offer.Offered, "") {
-			outside = append(outside, heard.offer.Offered.String())
+		if offered := heard.offer.Offered; !offered.IsUnspecified() && !lists.Prefixes.Allows(offered, "") {
+			outside = append(outside, offered.String())
 		}
 
 		found = append(found, prefixFindings(&lists.Prefixes, &item, "offers", outside, now)...)

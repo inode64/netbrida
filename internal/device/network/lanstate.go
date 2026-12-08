@@ -291,12 +291,26 @@ func (s *lanState) prune(now time.Time) {
 }
 
 // recentEvents are the events still recent on the interfaces this run audits and in the ARP tables of the
-// switches it asked.
+// switches it asked, but those of rogue servers, which rogue-audit reports.
 func (s *lanState) recentEvents(now time.Time, scope *lanScope, asked map[string]bool) []finding {
 	found := []finding{}
 
 	for _, item := range s.Events {
-		if (scope.interfaces[item.Interface] || fromTable(&item, asked)) && now.Sub(item.At) <= scope.recent {
+		if (scope.interfaces[item.Interface] || fromTable(&item, asked)) && now.Sub(item.At) <= scope.recent &&
+			!rogueKind(item.Kind) {
+			found = append(found, item)
+		}
+	}
+
+	return found
+}
+
+// recentRogue are the events of rogue servers arp-watch heard on the interfaces this run audits, still recent.
+func (s *lanState) recentRogue(now time.Time, scope *lanScope) []finding {
+	found := []finding{}
+
+	for _, item := range s.Events {
+		if scope.interfaces[item.Interface] && now.Sub(item.At) <= scope.recent && rogueKind(item.Kind) {
 			found = append(found, item)
 		}
 	}

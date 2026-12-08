@@ -4,7 +4,6 @@
 package dhcpprobe
 
 import (
-	"bytes"
 	"encoding/binary"
 	"errors"
 	"net"
@@ -153,50 +152,103 @@ func checksum(data []byte) uint16 {
 	return ^uint16(sum)
 }
 
+// Message is a DHCP message that went by on the LAN: one of a server, whose Offer tells what it gives the
+// client, or one of a client, which asks for an address.
+type Message struct {
+	// Client is the MAC address of the client the message is from or for, and Offer what a server gives it.
+	Client string
+	Offer  Offer
+	xid    uint32
+	// Type is the DHCP message type, such as TypeDiscover or TypeOffer; Reply tells a message of a server, and
+	// toServer one that goes to the server port, as a relay sends a reply on to another.
+	Type     byte
+	Reply    bool
+	toServer bool
+}
+
+// DHCP message types, RFC 2132.
+const (
+	TypeDiscover = 1
+	TypeOffer    = 2
+	TypeRequest  = 3
+	TypeAck      = 5
+)
+
 // parseOffer reads an IPv4 packet as an offer to transaction xid; anything else is no offer.
 func parseOffer(packet []byte, xid uint32) (Offer, bool) {
-	none := Offer{
-		Server: netip.Addr{}, Source: netip.Addr{}, Offered: netip.Addr{}, MAC: "", Routers: nil, DNS: nil,
+	message, isMessage := ParseMessage(packet)
+	if !isMessage || !message.Reply || message.toServer || message.Type != messageOffer || message.xid != xid {
+		return Offer{
+			Server: netip.Addr{}, Source: netip.Addr{}, Offered: netip.Addr{}, MAC: "", Routers: nil, DNS: nil,
+		}, false
 	}
 
-	if len(packet) < ipv4Header || packet[0]>>versionShift != ipv4Version || packet[offsetProto] != protocolUDP {
-		return none, false
+	return message.Offer, true
+}
+
+// ParseMessage reads an IPv4 packet as a DHCP message between the client and server ports, from a client or a
+// server or a relay; the MAC address of its Offer is left for the caller, which knows the Ethernet source.
+func ParseMessage(packet []byte) (Message, bool) {
+	none := Message{
+		Client: "", Offer: Offer{
+			Server: netip.Addr{}, Source: netip.Addr{}, Offered: netip.Addr{}, MAC: "", Routers: nil, DNS: nil,
+		},
+		xid: 0, Type: 0, Reply: false, toServer: false,
 	}
 
-	header := int(packet[0]&ihlMask) * ipv4Length
-	if len(packet) < header+udpHeader {
-		return none, false
-	}
-
-	segment := packet[header:]
-	if binary.BigEndian.Uint16(segment) != serverPort || binary.BigEndian.Uint16(segment[2:]) != clientPort {
-		return none, false
-	}
-
-	message := segment[udpHeader:]
-	if len(message) < bootpLength+cookieSize || message[0] != opReply ||
-		binary.BigEndian.Uint32(message[offsetXID:]) != xid ||
+	source, toServer, message := datagram(packet)
+	if len(message) < bootpLength+cookieSize || message[0] != opRequest && message[0] != opReply ||
+		message[1] != hardwareEthernet || message[2] != macLength ||
 		binary.BigEndian.Uint32(message[bootpLength:]) != magicCookie {
 		return none, false
 	}
 
 	options := parseOptions(message[bootpLength+cookieSize:])
-	if !bytes.Equal(options[optionMessageType], []byte{messageOffer}) {
+	if len(options[optionMessageType]) != 1 {
 		return none, false
 	}
 
-	source := netip.AddrFrom4([ipv4Length]byte(packet[offsetFrom : offsetFrom+ipv4Length]))
-	offer := Offer{
-		Server: source, Source: source, MAC: "", Routers: addresses(options[optionRouter], ipv4Length),
-		Offered: netip.AddrFrom4([ipv4Length]byte(message[offsetYiaddr : offsetYiaddr+ipv4Length])),
-		DNS:     addresses(options[optionDNS], ipv4Length),
+	read := Message{
+		Client: net.HardwareAddr(message[offsetChaddr : offsetChaddr+macLength]).String(),
+		Offer: Offer{
+			Server: source, Source: source, MAC: "", Routers: addresses(options[optionRouter], ipv4Length),
+			Offered: netip.AddrFrom4([ipv4Length]byte(message[offsetYiaddr : offsetYiaddr+ipv4Length])),
+			DNS:     addresses(options[optionDNS], ipv4Length),
+		},
+		xid: binary.BigEndian.Uint32(message[offsetXID:]), Type: options[optionMessageType][0],
+		Reply: message[0] == opReply, toServer: toServer,
 	}
 
 	if servers := addresses(options[optionServerID], ipv4Length); len(servers) > 0 {
-		offer.Server = servers[0]
+		read.Offer.Server = servers[0]
 	}
 
-	return offer, true
+	return read, true
+}
+
+// datagram reads an IPv4 packet as a UDP datagram of DHCP: clients and relays send to the server port, and
+// servers answer to the client port. It returns where the datagram came from, whether it goes to the server
+// port, and what it carries; nil for any other packet.
+func datagram(packet []byte) (netip.Addr, bool, []byte) {
+	if len(packet) < ipv4Header || packet[0]>>versionShift != ipv4Version || packet[offsetProto] != protocolUDP {
+		return netip.Addr{}, false, nil
+	}
+
+	header := int(packet[0]&ihlMask) * ipv4Length
+	if header < ipv4Header || len(packet) < header+udpHeader {
+		return netip.Addr{}, false, nil
+	}
+
+	segment := packet[header:]
+	sourcePort, destPort := binary.BigEndian.Uint16(segment), binary.BigEndian.Uint16(segment[2:])
+
+	if destPort != serverPort && (sourcePort != serverPort || destPort != clientPort) {
+		return netip.Addr{}, false, nil
+	}
+
+	source := netip.AddrFrom4([ipv4Length]byte(packet[offsetFrom : offsetFrom+ipv4Length]))
+
+	return source, destPort == serverPort, segment[udpHeader:]
 }
 
 // parseOptions reads the options of a message, joining the parts of a long one, RFC 3396. A truncated option

@@ -121,7 +121,7 @@ func TestAdvertisementsTellTheRouterItsPrefixesAndDNS(t *testing.T) {
 	packet := advertisement(testRouter6, neighborHops, flagOther, prefixOption(testPrefix6, flagAutonomous),
 		prefixOption("2001:db8:2::/64", 0), dnsOption(dnsLifetime, testDNS6), dnsOption(0, "2001:db8::54"))
 
-	router, isRouter := parseAdvertisement(packet)
+	router, isRouter := ParseRouter(packet)
 	if !isRouter || router.Source.String() != testRouter6 || router.Lifetime != routerLifetime*time.Second ||
 		!slices.Equal(router.Prefixes, []netip.Prefix{netip.MustParsePrefix(testPrefix6)}) ||
 		!slices.Equal(router.DNS, addrs(testDNS6)) || router.Managed || !router.Other {
@@ -136,7 +136,7 @@ func TestAdvertisementsTellTheRouterItsPrefixesAndDNS(t *testing.T) {
 		"truncated":      packet[:ipv6Header+advertisementHead-1],
 		"an IPv4 offer":  offerPacket(testXID, testServer, "192.0.2.100"),
 	} {
-		if found, isAdvertisement := parseAdvertisement(ignored); isAdvertisement {
+		if found, isAdvertisement := ParseRouter(ignored); isAdvertisement {
 			t.Errorf("%s = %+v", name, found)
 		}
 	}
@@ -144,7 +144,7 @@ func TestAdvertisementsTellTheRouterItsPrefixesAndDNS(t *testing.T) {
 	// An option of length 0 ends the options.
 	zero := advertisement(testRouter6, neighborHops, 0, []byte{optionPrefix, 0, 0, 0, 0, 0, 0, 0},
 		prefixOption(testPrefix6, flagAutonomous))
-	if found, isAdvertisement := parseAdvertisement(zero); !isAdvertisement || found.Prefixes != nil {
+	if found, isAdvertisement := ParseRouter(zero); !isAdvertisement || found.Prefixes != nil {
 		t.Errorf("zero-length option = %+v, %t", found, isAdvertisement)
 	}
 }

@@ -190,7 +190,7 @@ func option6(message []byte, code, length uint16) []byte {
 // add keeps packet, which came from the MAC address from, when it is an advertisement of a router or an answer
 // to transaction xid, once per address and MAC address.
 func (h *Heard) add(packet []byte, from net.HardwareAddr, xid [xidLength]byte) {
-	if router, isRouter := parseAdvertisement(packet); isRouter {
+	if router, isRouter := ParseRouter(packet); isRouter {
 		router.MAC = from.String()
 		if !slices.ContainsFunc(h.Routers, func(known Router) bool {
 			return known.Source == router.Source && known.MAC == router.MAC
@@ -223,8 +223,9 @@ func payload6(packet []byte, next byte) (netip.Addr, []byte, bool) {
 	return netip.AddrFrom16([ipv6AddrLength]byte(packet[offsetSource:offsetDest])), packet[ipv6Header:end], true
 }
 
-// parseAdvertisement reads an IPv6 packet as a router advertisement hosts would take.
-func parseAdvertisement(packet []byte) (Router, bool) {
+// ParseRouter reads an IPv6 packet as a router advertisement hosts would take; the MAC address of the router is
+// left for the caller, which knows the Ethernet source.
+func ParseRouter(packet []byte) (Router, bool) {
 	none := Router{
 		Source: netip.Addr{}, MAC: "", Prefixes: nil, DNS: nil, Lifetime: 0, Managed: false, Other: false,
 	}

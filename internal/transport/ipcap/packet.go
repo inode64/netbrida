@@ -23,6 +23,8 @@ const (
 	NeighborAdvertisement
 	// Redirect sends the traffic for Target through Gateway, over IPv4 or IPv6.
 	Redirect
+	// DHCP is a UDP datagram to the DHCP server port, or from it to the client port, which dhcpprobe reads.
+	DHCP
 )
 
 var (
@@ -58,6 +60,11 @@ const (
 	offsetSource4  = 12
 	offsetDest4    = 16
 	protocolICMP   = 1
+	protocolUDP    = 17
+	udpHeader      = 8
+	offsetUDPDest  = 2
+	dhcpServer     = 67
+	dhcpClient     = 68
 	icmpRedirect   = 5
 	// redirectCodes are those of a network, a host, and either for a type of service.
 	redirectCodes = 4
@@ -107,8 +114,8 @@ type Packet struct {
 	Kind                     int
 }
 
-// Parse reads an Ethernet II frame with at most one 802.1Q tag that carries a neighbor discovery message or an
-// ICMP or ICMPv6 redirect.
+// Parse reads an Ethernet II frame with at most one 802.1Q tag that carries a neighbor discovery message, an
+// ICMP or ICMPv6 redirect or a DHCP message.
 func Parse(frame []byte) (Packet, error) {
 	packet := Packet{
 		Source: netip.Addr{}, Target: netip.Addr{}, Gateway: netip.Addr{}, EtherSource: "", LinkAddress: "", Kind: 0,
@@ -118,13 +125,7 @@ func Parse(frame []byte) (Packet, error) {
 		return packet, fmt.Errorf("%w: %d bytes", ErrNotIP, len(frame))
 	}
 
-	offset := etherHeader
-	kind := binary.BigEndian.Uint16(frame[typeOffset:])
-
-	if kind == etherVLAN && len(frame) >= etherHeader+vlanTag {
-		kind = binary.BigEndian.Uint16(frame[etherHeader+2:])
-		offset += vlanTag
-	}
+	kind, data := split(frame)
 
 	packet.EtherSource = net.HardwareAddr(frame[macOffset : macOffset+macLength]).String()
 
@@ -132,9 +133,9 @@ func Parse(frame []byte) (Packet, error) {
 
 	switch kind {
 	case etherIPv4:
-		known = packet.read4(frame[offset:])
+		known = packet.read4(data)
 	case etherIPv6:
-		known = packet.read6(frame[offset:])
+		known = packet.read6(data)
 	default:
 		return packet, fmt.Errorf("%w: ethertype %#04x", ErrNotIP, kind)
 	}
@@ -146,9 +147,31 @@ func Parse(frame []byte) (Packet, error) {
 	return packet, nil
 }
 
-// read4 reads an IPv4 packet that carries an ICMP redirect.
+// IPPacket is the IPv4 or IPv6 packet an Ethernet frame carries, after its 802.1Q tag; empty for a frame too
+// short to carry one.
+func IPPacket(frame []byte) []byte {
+	_, data := split(frame)
+
+	return data
+}
+
+// split reads the EtherType of a frame and what it carries, after one 802.1Q tag; empty for a frame too short.
+func split(frame []byte) (uint16, []byte) {
+	if len(frame) < etherHeader {
+		return 0, []byte{}
+	}
+
+	kind := binary.BigEndian.Uint16(frame[typeOffset:])
+	if kind == etherVLAN && len(frame) >= etherHeader+vlanTag {
+		return binary.BigEndian.Uint16(frame[etherHeader+2:]), frame[etherHeader+vlanTag:]
+	}
+
+	return kind, frame[etherHeader:]
+}
+
+// read4 reads an IPv4 packet that carries an ICMP redirect or a DHCP message.
 func (p *Packet) read4(data []byte) bool {
-	if len(data) < ipv4Header || data[0]>>versionShift != ipv4Version || data[offsetProtocol] != protocolICMP ||
+	if len(data) < ipv4Header || data[0]>>versionShift != ipv4Version ||
 		binary.BigEndian.Uint16(data[offsetFragment:])&fragmentMask != 0 {
 		return false
 	}
@@ -156,12 +179,42 @@ func (p *Packet) read4(data []byte) bool {
 	header := int(data[0]&ihlMask) * ipv4Length
 	total := int(binary.BigEndian.Uint16(data[offsetTotal:]))
 
-	// The redirect quotes the IPv4 header of the packet it redirects, whose destination it reads.
-	if header < ipv4Header || total > len(data) || total < header+icmpHeader+ipv4Header {
+	if header < ipv4Header || total > len(data) || total < header {
 		return false
 	}
 
-	icmp := data[header:total]
+	p.Source = netip.AddrFrom4([ipv4Length]byte(data[offsetSource4:]))
+
+	switch data[offsetProtocol] {
+	case protocolUDP:
+		return p.readDHCP(data[header:total])
+	case protocolICMP:
+		return p.readRedirect(data[header:total])
+	default:
+		return false
+	}
+}
+
+// readDHCP reads a UDP datagram as one of DHCP: clients and relays send to the server port, and servers answer
+// to the client port.
+func (p *Packet) readDHCP(udp []byte) bool {
+	if len(udp) < udpHeader {
+		return false
+	}
+
+	sourcePort, destPort := binary.BigEndian.Uint16(udp), binary.BigEndian.Uint16(udp[offsetUDPDest:])
+	p.Kind = DHCP
+
+	return destPort == dhcpServer || sourcePort == dhcpServer && destPort == dhcpClient
+}
+
+// readRedirect reads an ICMP message as a redirect, which quotes the IPv4 header of the packet it redirects,
+// whose destination it reads.
+func (p *Packet) readRedirect(icmp []byte) bool {
+	if len(icmp) < icmpHeader+ipv4Header {
+		return false
+	}
+
 	quoted := icmp[icmpHeader:]
 
 	if icmp[0] != icmpRedirect || icmp[1] >= redirectCodes || quoted[0]>>versionShift != ipv4Version {
@@ -169,7 +222,6 @@ func (p *Packet) read4(data []byte) bool {
 	}
 
 	p.Kind = Redirect
-	p.Source = netip.AddrFrom4([ipv4Length]byte(data[offsetSource4:]))
 	p.Gateway = netip.AddrFrom4([ipv4Length]byte(icmp[offsetGateway:]))
 	p.Target = netip.AddrFrom4([ipv4Length]byte(quoted[offsetDest4:]))
 

@@ -905,6 +905,18 @@ global:
     scanners: [192.0.2.5]
 ```
 
+While it listens `arp-watch` also hears the DHCP messages that go by and the router advertisements, which
+`rogue-audit` only hears for a few seconds: a packet socket per interface whose filter keeps only UDP to the
+DHCP ports. The offers and acknowledgements a server broadcasts and every router advertisement are checked
+with the lists of `rogue-audit`, below, and their alerts and warnings (`rogue-dhcp`, `rogue-dns`,
+`rogue-gateway`, `rogue-prefix`, `rogue-router`, noting that `arp-watch` heard them) join the state, where
+`rogue-audit` reports them for its `--recent` and `arp-audit` leaves them out, so monitoring notifies each
+once; with no list set nothing is checked. Servers answer most clients by unicast, which never reaches this
+host, so only the broadcast answers are heard. The discovers and requests of the clients count too: more than
+`--starvation` distinct client MAC addresses asking for an address on an interface within a minute (100 by
+default) is an alert, `dhcp-starvation`, what a tool that takes every address of the pool of a server, each
+from a made-up MAC address, looks like; many hosts starting at once after a power cut may look like it too.
+
 `loop-audit` looks for network loops by SNMP, read only: it never turns on the spanning tree or the loop
 detection of a switch, which changes the topology and is left to you. It reads every switch you may read
 twice, `--interval` apart (10s by default, 1s to 5m), and reports:
@@ -987,7 +999,9 @@ the IPv6 resolvers the routers announce must be listed there too; `gateways` tak
 gives IPv6 addresses lists both; `ipv6_routers` and `dhcpv6_servers` take MAC addresses or IPv6 addresses or
 prefixes, since routers advertise from link-local addresses, which are often made from the MAC address. A list
 that is not set checks nothing; one set but empty allows none, such as `dhcpv6_servers: []` on a LAN without
-DHCPv6. An interface without an IPv6 link-local address is asked for DHCP only, with a note.
+DHCPv6. An interface without an IPv6 link-local address is asked for DHCP only, with a note. The alerts and
+warnings `arp-watch` made of the servers it heard while it listened are reported too for `--recent` (one hour by
+default), but those this run already tells, so a server that answers only now and then is not missed.
 
 ```yaml
 global:

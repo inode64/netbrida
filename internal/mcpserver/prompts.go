@@ -194,11 +194,12 @@ func lanProblem() prompt {
 				"4. If step 3 found a claimed or changing address, network_arp_watch with duration 2m" + asked +
 				", to see it happen: who sends the frames, gratuitous ARP and IPv6 neighbor advertisements, " +
 				"redirects toward another router, this host's frames coming back, hosts that sweep the LAN by " +
-				"ARP. " +
+				"ARP, DHCP servers and IPv6 routers heard meanwhile and DHCP starvation. " +
 				"It needs root or CAP_NET_RAW; if it fails for that, say so and go on.\n" +
 				"5. network_rogue_audit" + asked + ": DHCP, DNS or DHCPv6 servers and IPv6 routers the " +
 				"configuration does not allow, which give hosts a wrong address, gateway or name server, and " +
-				"the gateways, name servers and prefixes the allowed ones announce. It needs root or " +
+				"the gateways, name servers and prefixes the allowed ones announce, also those arp-watch heard. " +
+				"It needs root or " +
 				"CAP_NET_RAW too.\n" +
 				"6. network_poison_audit" + asked + ": hosts that answer LLMNR, NBT-NS or mDNS queries for " +
 				"names they do not hold, which sends the hosts that ask, and their logins, to them.\n" +

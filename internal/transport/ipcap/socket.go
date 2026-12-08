@@ -9,8 +9,8 @@ import (
 // frameBuffer holds a frame of the largest Ethernet payload with a VLAN tag.
 const frameBuffer = 1522
 
-// Listen4 opens a packet socket bound to the IPv4 frames of the interface name that carry an ICMP redirect,
-// which needs root or CAP_NET_RAW. It only reads: the socket never sends.
+// Listen4 opens a packet socket bound to the IPv4 frames of the interface name that carry an ICMP redirect or
+// a DHCP message, which needs root or CAP_NET_RAW. It only reads: the socket never sends.
 func Listen4(name string) (*packetsock.Listener, error) {
 	return listen(name, "IPv4", etherIPv4, filter4())
 }

@@ -18,7 +18,7 @@ const (
 // offerPacket is the IPv4 packet of a reply from source with the options given, as a server sends it.
 func offerPacket(xid uint32, source, offered string, options ...byte) []byte {
 	message := make([]byte, bootpLength, leastBOOTP)
-	message[0] = opReply
+	message[0], message[1], message[2] = opReply, hardwareEthernet, macLength
 	binary.BigEndian.PutUint32(message[offsetXID:], xid)
 	copy(message[offsetYiaddr:], netip.MustParseAddr(offered).AsSlice())
 
@@ -99,8 +99,9 @@ func TestParseOfferIgnoresWhatIsNoOfferToThisDiscover(t *testing.T) {
 	offer := offerPacket(testXID, testServer, "192.0.2.120", optionMessageType, 1, messageOffer)
 	tcp := slices.Clone(offer)
 	tcp[offsetProto] = 6
-	toServer := slices.Clone(offer)
+	toServer, fromClient := slices.Clone(offer), slices.Clone(offer)
 	binary.BigEndian.PutUint16(toServer[ipv4Header+2:], serverPort)
+	binary.BigEndian.PutUint16(fromClient[ipv4Header:], clientPort)
 
 	for name, packet := range map[string][]byte{
 		"another transaction": offerPacket(testXID+1, testServer, "192.0.2.120", optionMessageType, 1, messageOffer),
@@ -108,11 +109,32 @@ func TestParseOfferIgnoresWhatIsNoOfferToThisDiscover(t *testing.T) {
 		"no message type":     offerPacket(testXID, testServer, "192.0.2.120"),
 		"TCP":                 tcp,
 		"to a server":         toServer,
+		"between clients":     fromClient,
 		"truncated":           offer[:ipv4Header+udpHeader+bootpLength],
 		"short":               offer[:ipv4Header-1],
 	} {
 		if _, isOffer := parseOffer(packet, testXID); isOffer {
 			t.Errorf("%s is an offer", name)
 		}
+	}
+}
+
+func TestParseMessageReadsClientsAndServers(t *testing.T) {
+	t.Parallel()
+
+	client := net.HardwareAddr{0x00, 0x00, 0x5e, 0x00, 0x53, 0x66}
+
+	message, isMessage := ParseMessage(discoverPacket(client, testXID))
+	if !isMessage || message.Reply || message.Type != TypeDiscover || message.Client != client.String() {
+		t.Errorf("discover = %+v, %v", message, isMessage)
+	}
+
+	message, isMessage = ParseMessage(offerPacket(testXID, testServer, "192.0.2.120", optionMessageType, 1, TypeAck))
+	if !isMessage || !message.Reply || message.Type != TypeAck || message.Offer.Offered.String() != "192.0.2.120" {
+		t.Errorf("acknowledgement = %+v, %v", message, isMessage)
+	}
+
+	if _, isMessage = ParseMessage(offerPacket(testXID, testServer, "192.0.2.120")); isMessage {
+		t.Error("a message without a type is a DHCP message")
 	}
 }
