@@ -531,6 +531,7 @@ Las demás funciones dependen de la familia:
 | camera | `reolink` | time |
 | printer | `printer-mib` | status |
 | printer | `sharp` | status, check, uptime, users, user-add, user-delete |
+| printer | `sharp` | address-book-fields, address-book, address-book-add, address-book-delete |
 | printer | `kyocera` | status, address-book-fields, address-book, address-book-add, address-book-delete |
 | nas | `synology` | status |
 | nas | `qnap` | status, check, uptime |
@@ -611,6 +612,21 @@ netbrida sharp-printer user-add --name 'Jane Doe' --login jdoe --email jdoe@exam
 netbrida sharp-printer user-delete --id 17 --name 'Jane Doe'
 ```
 
+El panel de una Sharp ofrece como destinos para escanear los contactos de su libreta, que van aparte de sus
+cuentas de usuario: un usuario dado de alta con `user-add` no aparece entre ellos hasta que tiene también un
+contacto. Una Sharp con contraseña propia atiende por su web las funciones de libreta de abajo. En ella
+`address-book` lista los contactos de la primera vista de la libreta, todos de tipo `contact`, con su ID,
+número de búsqueda, nombre y correo predeterminado. `address-book-add` admite solo un nombre y un correo; la
+impresora da al contacto el primer número de búsqueda libre y los valores predeterminados de su formulario, y
+los destinos SMB se rechazan. `address-book-delete` pide el ID y el nombre exacto que da `address-book`, y
+marca solo esa fila.
+
+```sh
+netbrida sharp-printer address-book
+netbrida sharp-printer address-book-add --name 'Jane Doe' --email jdoe@example.invalid
+netbrida sharp-printer address-book-delete --id 16 --name 'Jane Doe'
+```
+
 En Kyocera con Command Center RX, configura `family: kyocera` y `user` y `password_file` propios de la
 impresora. `status` sigue usando SNMP. La libreta se gestiona por HTTPS con la confianza TLS configurada
 en el dispositivo. `address-book` requiere acceso read y devuelve todas las páginas como JSON:
@@ -641,7 +657,7 @@ campos que falten en la línea de comandos; deja vacíos los opcionales. El alta
 elige un número libre y comprueba los datos guardados. El borrado exige el ID y nombre exactos del
 listado, rechaza grupos y comprueba que el contacto haya desaparecido. Las escrituras no se reintentan
 automáticamente: si el resultado queda incierto, consulta la libreta antes de repetirlas. El adaptador
-admite firmware Command Center RX compatible; las libretas de Sharp, Brother y HP aún no están implementadas.
+admite firmware Command Center RX compatible; las libretas de Brother y HP aún no están implementadas.
 
 En NAS, `status` lee por SNMP con acceso read el modelo, el número de serie y el firmware, el estado
 general (estado, temperatura, fuentes de alimentación y ventiladores), cada volumen con su estado y su
@@ -1351,7 +1367,8 @@ y el DGS-1210 vienen de switches reales, así que `clock` muestra la línea que 
 
 `status` de impresoras se ha ejecutado en diez impresoras reales, nueve Kyocera y un HP Designjet; la
 familia `sharp` (`check`, `uptime`, `status`, `users`, `user-add` y `user-delete` por la web), en una Sharp
-BP-50C26 real con firmware 03.01. Las
+BP-50C26 real con firmware 03.01, y `users`, `user-add`, `user-delete` y las cuatro funciones de libreta en ella
+y en una BP-50M26 con firmware 05.13. Las
 familias de NAS por SNMP solo se han probado con agentes simulados construidos a partir de sus MIB; la
 API web de QTS (`check`, `uptime` y `status`), en un QNAP TS-431XeU real con QTS 4.5.4. `check`,
 `uptime` y `clock` se han ejecutado en cámaras Dahua (firmware 2.820 y 2.622) y Reolink (RLC-820A 3.1 y

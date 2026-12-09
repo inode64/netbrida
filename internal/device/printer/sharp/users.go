@@ -43,7 +43,7 @@ const (
 	rowField = "ggt_table(4,0)"
 	// selectionField marks, a bit per user, the users chosen on other pages of the list.
 	selectionField = "ggt_hidden(10)"
-	// maxListPages bounds the walk through the list, ten users a page.
+	// maxListPages bounds the walk through a list, of ten users or fifty contacts a page.
 	maxListPages = 200
 	// Kinds of form controls besides the types of inputs.
 	kindSelect   = "select"
@@ -69,6 +69,21 @@ var (
 	errorBlock = regexp.MustCompile(`(?is)<(\w+)\b[^>]*\b(?:class|id)="[^"]*err[^"]*"[^>]*>(.*?)</`)
 )
 
+// listing is a list of the web shown a page at a time, with a check box per row, whose buttons post its form
+// back to it.
+type listing struct {
+	path, form string
+	// row is the check box of a row; its value starts with the row on the page and the id of the entry.
+	row string
+	// chosen are the fields that keep the entries chosen on other pages: zeros when there are none.
+	chosen []string
+}
+
+// userList is the list of the user accounts.
+func userList() listing {
+	return listing{path: userListPage, form: userListForm, row: rowField, chosen: []string{selectionField}}
+}
+
 // account is a user of the printer.
 type account struct {
 	id, name, email, authority string
@@ -78,41 +93,43 @@ type account struct {
 type formControl struct {
 	kind, name, value string
 	options           [][2]string
+	// maxLength is the length the browser lets a text field take, 0 without a limit.
+	maxLength         int
 	checked, disabled bool
+}
+
+// webSpec is a function of the family done through the web of the printer.
+func webSpec(families []string, name string, level config.Level, run func(context.Context, *action.Request) error,
+	summary string, params ...action.Param,
+) *action.Spec {
+	return &action.Spec{
+		Run: run, Kind: config.KindPrinter, Name: name, Families: families, Change: nil, Level: level,
+		Params: params, Summary: summary,
+	}
 }
 
 func userSpecs(families []string) []*action.Spec {
 	return []*action.Spec{
-		{
-			Run: listUsers, Kind: config.KindPrinter, Name: "users", Families: families, Change: nil,
-			Level: config.LevelRead, Params: nil,
-			Summary: "List the user accounts of a Sharp through its web, only for an entry with a password of its " +
-				"own: number, name, email and authority group, as the printer words them. The web hides login " +
-				"names and passwords.",
-		},
-		{
-			Run: addUser, Kind: config.KindPrinter, Name: "user-add", Families: families, Change: nil,
-			Level: config.LevelWrite, Params: addUserParams(),
-			Summary: "Add a user account to a Sharp through its web, and check it in the list. An existing name is " +
-				"refused. With like, the new user takes the groups and authentication of that user; otherwise " +
-				"the defaults of the printer.",
-		},
-		{
-			Run: deleteUser, Kind: config.KindPrinter, Name: "user-delete", Families: families, Change: nil,
-			Level: config.LevelWrite,
-			Summary: "Delete one user account of a Sharp after matching its number and name, then check it is " +
-				"gone from the list.",
-			Params: []action.Param{
-				{
-					Name: idParam, Type: action.String, Required: true,
-					Description: "Number of the user, as users lists it.",
-				},
-				{
-					Name: nameParam, Type: action.String, Required: true,
-					Description: "Exact name of the user, to guard against deleting another.",
-				},
+		webSpec(families, "users", config.LevelRead, listUsers,
+			"List the user accounts of a Sharp through its web, only for an entry with a password of its own: "+
+				"number, name, email and authority group, as the printer words them. The web hides login names "+
+				"and passwords."),
+		webSpec(families, "user-add", config.LevelWrite, addUser,
+			"Add a user account to a Sharp through its web, and check it in the list. An existing name is "+
+				"refused. With like, the new user takes the groups and authentication of that user; otherwise the "+
+				"defaults of the printer.",
+			addUserParams()...),
+		webSpec(families, "user-delete", config.LevelWrite, deleteUser,
+			"Delete one user account of a Sharp after matching its number and name, then check it is gone from "+
+				"the list.",
+			action.Param{
+				Name: idParam, Type: action.String, Required: true,
+				Description: "Number of the user, as users lists it.",
 			},
-		},
+			action.Param{
+				Name: nameParam, Type: action.String, Required: true,
+				Description: "Exact name of the user, to guard against deleting another.",
+			}),
 	}
 }
 
@@ -291,7 +308,7 @@ func (s *session) openUserForm(ctx context.Context) ([]formControl, error) {
 		return nil, err
 	}
 
-	page, err := s.press(ctx, list, userListForm, addButton)
+	page, err := s.press(ctx, userList(), list, addButton)
 	if err != nil {
 		return nil, err
 	}
@@ -427,7 +444,7 @@ func deleteUser(ctx context.Context, req *action.Request) error {
 func (s *session) deleteListed(ctx context.Context, target account) (bool, error) {
 	found := false
 
-	err := s.walk(ctx, func(page string) (bool, error) {
+	err := s.walk(ctx, userList(), func(page string) (bool, error) {
 		listed := listedUsers(page)
 
 		index := slices.IndexFunc(listed, func(user account) bool { return user.id == target.id })
@@ -442,15 +459,15 @@ func (s *session) deleteListed(ctx context.Context, target account) (bool, error
 
 		found = true
 
-		return true, s.deleteRow(ctx, page, target.id)
+		return true, s.deleteRow(ctx, userList(), page, target.id)
 	})
 
 	return found, err
 }
 
-// deleteRow ticks the row of user number on page, and only that row, and presses delete.
-func (s *session) deleteRow(ctx context.Context, page, number string) error {
-	controls, err := formControls(page, userListForm)
+// deleteRow ticks the row of entry target on page of list, and only that row, and presses delete.
+func (s *session) deleteRow(ctx context.Context, list listing, page, target string) error {
+	controls, err := formControls(page, list.form)
 	if err != nil {
 		return err
 	}
@@ -461,12 +478,12 @@ func (s *session) deleteRow(ctx context.Context, page, number string) error {
 		current := &controls[index]
 
 		switch {
-		case current.name == selectionField && strings.Trim(current.value, "0,") != "":
-			return fmt.Errorf("%w: users of other pages are already chosen in the list", errUnexpected)
-		case current.name == rowField && current.kind == kindCheckbox:
-			_, user, _ := strings.Cut(current.value, ",")
+		case slices.Contains(list.chosen, current.name) && strings.Trim(current.value, "0,") != "":
+			return fmt.Errorf("%w: entries of other pages are already chosen in the list", errUnexpected)
+		case current.name == list.row && current.kind == kindCheckbox:
+			fields := strings.Split(current.value, ",")
 
-			current.checked = user == number
+			current.checked = len(fields) > 1 && fields[1] == target
 			if current.checked {
 				ticked++
 			}
@@ -474,12 +491,12 @@ func (s *session) deleteRow(ctx context.Context, page, number string) error {
 	}
 
 	if ticked != 1 {
-		return fmt.Errorf("%w: user %s has %d rows on its page", errUnexpected, number, ticked)
+		return fmt.Errorf("%w: entry %s has %d rows on its page", errUnexpected, target, ticked)
 	}
 
 	setValue(controls, actionField, deleteButton)
 
-	response, err := s.web.Post(ctx, userListPage, submission(controls), web.Referer(s.web.URL(userListPage)))
+	response, err := s.web.Post(ctx, list.path, submission(controls), web.Referer(s.web.URL(list.path)))
 	if err != nil {
 		return err
 	}
@@ -495,7 +512,7 @@ func (s *session) deleteRow(ctx context.Context, page, number string) error {
 func (s *session) users(ctx context.Context) ([]account, error) {
 	var users []account
 
-	err := s.walk(ctx, func(page string) (bool, error) {
+	err := s.walk(ctx, userList(), func(page string) (bool, error) {
 		users = append(users, listedUsers(page)...)
 
 		return false, nil
@@ -504,10 +521,10 @@ func (s *session) users(ctx context.Context) ([]account, error) {
 	return users, err
 }
 
-// walk shows visit each page of the list from the first, until visit is done or the list ends. The web
-// keeps the page of the list in the session, so it goes back to the first one before.
-func (s *session) walk(ctx context.Context, visit func(page string) (bool, error)) error {
-	page, err := s.page(ctx, userListPage)
+// walk shows visit each page of list from the first, until visit is done or the list ends. The web keeps the
+// page of a list in the session, so it goes back to the first one before.
+func (s *session) walk(ctx context.Context, list listing, visit func(page string) (bool, error)) error {
+	page, err := s.page(ctx, list.path)
 	if err != nil {
 		return err
 	}
@@ -517,7 +534,7 @@ func (s *session) walk(ctx context.Context, visit func(page string) (bool, error
 			break
 		}
 
-		page, err = s.press(ctx, page, userListForm, previousButton)
+		page, err = s.press(ctx, list, page, previousButton)
 		if err != nil {
 			return err
 		}
@@ -529,25 +546,26 @@ func (s *session) walk(ctx context.Context, visit func(page string) (bool, error
 			return err
 		}
 
-		page, err = s.press(ctx, page, userListForm, nextButton)
+		page, err = s.press(ctx, list, page, nextButton)
 		if err != nil {
 			return err
 		}
 	}
 
-	return fmt.Errorf("%w: the user list has more than %d pages", errUnexpected, maxListPages)
+	return fmt.Errorf("%w: the list %s has more than %d pages", errUnexpected, list.path, maxListPages)
 }
 
-// press sends form of page with button as its action and returns the page the printer answers.
-func (s *session) press(ctx context.Context, page, form, button string) (string, error) {
-	controls, err := formControls(page, form)
+// press sends the form of list shown in page with button as its action and returns the page the printer
+// answers.
+func (s *session) press(ctx context.Context, list listing, page, button string) (string, error) {
+	controls, err := formControls(page, list.form)
 	if err != nil {
 		return "", err
 	}
 
 	setValue(controls, actionField, button)
 
-	response, err := s.web.Post(ctx, userListPage, submission(controls), web.Referer(s.web.URL(userListPage)))
+	response, err := s.web.Post(ctx, list.path, submission(controls), web.Referer(s.web.URL(list.path)))
 	if err != nil {
 		return "", err
 	}
@@ -624,8 +642,11 @@ func formControls(page, name string) ([]formControl, error) {
 		current := formControl{
 			kind: cmp.Or(strings.ToLower(attributeValue(attributes, "type")), fieldText),
 			name: attributeValue(attributes, "name"), value: attributeValue(attributes, "value"), options: nil,
-			checked: flagged(attributes, "checked"), disabled: flagged(attributes, "disabled"),
+			checked: flagged(attributes, "checked"), disabled: flagged(attributes, "disabled"), maxLength: 0,
 		}
+
+		// A missing or broken limit leaves the field unlimited, as the browser does.
+		current.maxLength, _ = strconv.Atoi(attributeValue(attributes, "maxlength")) //nolint:errcheck // Unlimited.
 
 		if found[1] != "" {
 			current.kind, current.value = kindSelect, ""

@@ -519,6 +519,7 @@ The other functions depend on the family:
 | camera | `reolink` | time |
 | printer | `printer-mib` | status |
 | printer | `sharp` | status, check, uptime, users, user-add, user-delete |
+| printer | `sharp` | address-book-fields, address-book, address-book-add, address-book-delete |
 | printer | `kyocera` | status, address-book-fields, address-book, address-book-add, address-book-delete |
 | nas | `synology` | status |
 | nas | `qnap` | status, check, uptime |
@@ -598,6 +599,20 @@ netbrida sharp-printer user-add --name 'Jane Doe' --login jdoe --email jdoe@exam
 netbrida sharp-printer user-delete --id 17 --name 'Jane Doe'
 ```
 
+The panel of a Sharp offers as destinations to scan to the contacts of its address book, which are apart from
+its user accounts: a user added with `user-add` is not among them until it has a contact too. A Sharp with a
+password of its own answers the address book functions below through its web. There `address-book` lists the
+contacts of the first view of the book, all of kind `contact`, with their ID, search number, name and default
+email. `address-book-add` takes only a name and an email address; the printer gives the contact the first free
+search number and the defaults of its form, and SMB destinations are refused. `address-book-delete` needs the
+ID and the exact name from `address-book`, and ticks only that row.
+
+```sh
+netbrida sharp-printer address-book
+netbrida sharp-printer address-book-add --name 'Jane Doe' --email jdoe@example.invalid
+netbrida sharp-printer address-book-delete --id 16 --name 'Jane Doe'
+```
+
 For Kyocera printers with Command Center RX, set `family: kyocera` and the printer's own `user` and
 `password_file`. `status` still uses SNMP. Address book operations use HTTPS and the device's configured
 TLS trust. `address-book` requires read access and returns all pages as JSON: contact ID, address number,
@@ -627,7 +642,7 @@ asks for fields omitted from the command line; leave optional fields empty. The 
 existing names, chooses a free address number and verifies the stored fields. Deletion requires the
 exact ID and name from the listing, refuses groups and verifies absence. Writes are never retried
 automatically; if their outcome is uncertain, read the book before retrying. This adapter supports
-compatible Command Center RX firmware; address books on Sharp, Brother and HP are not implemented.
+compatible Command Center RX firmware; address books on Brother and HP are not implemented.
 
 On NAS, `status` reads by SNMP with read access the model, serial and firmware, the general state
 (status, temperature, power supplies and fans), each volume with its state and free space, and each disk
@@ -1311,7 +1326,8 @@ come from real switches, so
 
 Printer `status` has been run on ten real printers, nine Kyocera and an HP Designjet; the `sharp` family
 (`check`, `uptime`, `status`, `users`, `user-add` and `user-delete` through the web) on a real Sharp BP-50C26
-with firmware 03.01. The NAS
+with firmware 03.01, and `users`, `user-add`, `user-delete` and the four address book functions on it and on a
+BP-50M26 with firmware 05.13. The NAS
 families have only been tested by SNMP against simulated agents built from their MIBs; the QTS web API
 (`check`, `uptime` and `status`), on a real QNAP TS-431XeU with QTS 4.5.4. `check`, `uptime` and
 `clock` have been run on real Dahua cameras (firmware 2.820 and 2.622) and Reolink cameras (RLC-820A 3.1

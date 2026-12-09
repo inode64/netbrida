@@ -1,0 +1,99 @@
+package printer
+
+import (
+	"context"
+
+	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/config"
+)
+
+// Parameters of the address book functions. Every family that keeps an address book offers the same functions
+// with the same parameters, so the CLI and MCP give one tool for all; address-book-fields tells which of them a
+// printer takes.
+const (
+	ContactID           = "id"
+	ContactName         = "name"
+	ContactEmail        = "email"
+	ContactHost         = "host"
+	ContactUser         = "user"
+	ContactPath         = "path"
+	ContactPasswordFile = "password_file"
+)
+
+// AddressBook is how a family reads and changes the address book of a printer.
+type AddressBook struct {
+	Fields, List, Add, Delete func(ctx context.Context, req *action.Request) error
+}
+
+// AddressBookSpecs returns the address book functions of families, done as book does them.
+func AddressBookSpecs(families []string, book AddressBook) []*action.Spec {
+	return []*action.Spec{
+		{
+			Run: book.Fields, Kind: config.KindPrinter, Name: "address-book-fields", Families: families,
+			Level: config.LevelRead, Change: nil, Params: nil,
+			Summary: "Read this printer's address book form and capabilities. Return the parameters netbrida can " +
+				"add, their length limits and destination requirements as JSON. Query before address-book-add; " +
+				"fields vary by device.",
+		},
+		{
+			Run: book.List, Kind: config.KindPrinter, Name: "address-book", Families: families,
+			Level: config.LevelRead, Change: nil, Params: nil,
+			Summary: "List every machine address book contact and group, including email and SMB destinations, " +
+				"as JSON: the destinations the panel offers to scan to. Through the printer's web over HTTPS " +
+				"with its own credentials; passwords are never listed.",
+		},
+		{
+			Run: book.Add, Kind: config.KindPrinter, Name: "address-book-add", Families: families,
+			Level: config.LevelWrite, Change: nil, Params: AddressBookAddParams(),
+			Summary: "Add one address book contact with email and/or SMB, and verify it by reading it back. " +
+				"Does not create a printer login account. Existing names are refused. CLI: --prompt asks for " +
+				"missing fields.",
+		},
+		{
+			Run: book.Delete, Kind: config.KindPrinter, Name: "address-book-delete", Families: families,
+			Level: config.LevelWrite, Change: nil,
+			Summary: "Delete one contact after matching its ID and name, then verify its absence. Groups are " +
+				"refused.",
+			Params: []action.Param{
+				{
+					Name: ContactID, Type: action.String, Required: true,
+					Description: "Exact contact ID from address-book, not its display number.",
+				},
+				{
+					Name: ContactName, Type: action.String, Required: true,
+					Description: "Exact current display name, to guard against deleting another contact.",
+				},
+			},
+		},
+	}
+}
+
+// AddressBookAddParams returns the parameters of address-book-add.
+func AddressBookAddParams() []action.Param {
+	return []action.Param{
+		{
+			Name: ContactName, Type: action.String, Required: true,
+			Description: "Contact display name; query address-book-fields for this printer's length limit.",
+		},
+		{
+			Name: ContactEmail, Type: action.String, Required: false,
+			Description: "Email destination; optional with an SMB host.",
+		},
+		{
+			Name: ContactHost, Type: action.String, Required: false,
+			Description: "SMB server hostname or IP (port 445); optional with email.",
+		},
+		{
+			Name: ContactUser, Type: action.String, Required: false,
+			Description: "SMB username, required with host; not a printer account.",
+		},
+		{
+			Name: ContactPath, Type: action.String, Required: false,
+			Description: "SMB share and folder, required with host.",
+		},
+		{
+			Name: ContactPasswordFile, Type: action.String, Required: false,
+			Description: "Owner-only file containing the SMB password; optional for a passwordless share.",
+		},
+	}
+}

@@ -12,7 +12,6 @@ import (
 	"unicode/utf16"
 
 	"github.com/inode64/netbrida/internal/action"
-	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/device/printer"
 	"github.com/inode64/netbrida/internal/transport/web"
 )
@@ -24,15 +23,6 @@ var (
 	inputAttribute = regexp.MustCompile(`(?i)\b(name|maxlength|type)\s*=\s*(?:"([^"]*)"|'([^']*)')`)
 	disabledInput  = regexp.MustCompile(`(?i)\sdisabled(?:\s|=|/?>)`)
 )
-
-func fieldsSpec() *action.Spec {
-	return &action.Spec{
-		Run: contactFields, Kind: config.KindPrinter, Name: "address-book-fields", Families: []string{printer.Kyocera},
-		Params: nil, Change: nil, Level: config.LevelRead,
-		Summary: "Read this printer's address book form and capabilities. Return the parameters netbrida can add, " +
-			"their length limits and destination requirements as JSON. Query before address-book-add; fields vary by device.",
-	}
-}
 
 func contactFields(ctx context.Context, req *action.Request) error {
 	return withSession(ctx, req, func(login *session) error {
@@ -125,7 +115,7 @@ func describeFields(device, data model, page string) (printer.ContactFields, err
 	inputs := formInputs(page)
 
 	params := map[string]action.Param{}
-	for _, param := range addParams() {
+	for _, param := range printer.AddressBookAddParams() {
 		params[param.Name] = param
 	}
 
@@ -223,7 +213,7 @@ func checkFields(fields printer.ContactFields, args action.Args, password string
 		byName[field.Name] = field
 	}
 
-	for _, param := range addParams() {
+	for _, param := range printer.AddressBookAddParams() {
 		value := args.String(param.Name)
 		if value == "" {
 			continue

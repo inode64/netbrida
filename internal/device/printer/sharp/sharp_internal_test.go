@@ -80,7 +80,9 @@ func sharpPages() map[string]string {
 type fakeSharp struct {
 	server *httptest.Server
 	// users answers the pages of the user accounts; nil leaves them unknown.
-	users    *fakeUsers
+	users *fakeUsers
+	// contacts answers the pages of the address book; nil leaves them unknown.
+	contacts *fakeContacts
 	session  string
 	requests []string
 	mutex    sync.Mutex
@@ -89,7 +91,7 @@ type fakeSharp struct {
 func newSharp(t *testing.T) *fakeSharp {
 	t.Helper()
 
-	fake := &fakeSharp{server: nil, users: nil, session: "", requests: nil, mutex: sync.Mutex{}}
+	fake := &fakeSharp{server: nil, users: nil, contacts: nil, session: "", requests: nil, mutex: sync.Mutex{}}
 	fake.server = httptest.NewTLSServer(http.HandlerFunc(fake.serve))
 	t.Cleanup(fake.server.Close)
 
@@ -117,9 +119,22 @@ func (f *fakeSharp) serve(writer http.ResponseWriter, request *http.Request) {
 		f.session = ""
 
 		redirect(writer, "/login.html?/main.html")
-	case cookie != nil && cookie.Value == f.session && f.session != "" && sharpPages()[target] != "":
+	case cookie != nil && cookie.Value == f.session && f.session != "":
+		f.serveLoggedIn(writer, request, target)
+	default:
+		redirect(writer, "/login.html?"+target)
+	}
+}
+
+// serveLoggedIn answers a request of the session: the pages of the fixture, then the address book and the user
+// accounts when the test has them.
+func (f *fakeSharp) serveLoggedIn(writer http.ResponseWriter, request *http.Request, target string) {
+	switch {
+	case sharpPages()[target] != "":
 		writeText(writer, sharpPages()[target])
-	case cookie != nil && cookie.Value == f.session && f.session != "" && f.users != nil:
+	case f.contacts != nil && (request.URL.Path == contactListPage || request.URL.Path == contactEntryPage):
+		f.contacts.serve(writer, request)
+	case f.users != nil:
 		f.users.serve(writer, request)
 	default:
 		redirect(writer, "/login.html?"+target)
