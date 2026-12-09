@@ -1,7 +1,7 @@
 // Package sharp reads Sharp multifunction printers through their web, with the password of the device: the
 // pages the web shows an administrator, read as tables and printed as the printer words them, since their
 // words follow the language of the web. A Sharp without a password of its own is read by SNMP, as any printer.
-// It only reads.
+// Through the same web it lists, adds and deletes the user accounts of the printer.
 package sharp
 
 import (
@@ -63,7 +63,7 @@ var (
 func Specs() []*action.Spec {
 	families := []string{printer.Sharp}
 
-	return []*action.Spec{
+	return append([]*action.Spec{
 		{
 			Run: status, Kind: config.KindPrinter, Name: "status", Families: families, Change: nil,
 			Level: config.LevelRead, Params: nil,
@@ -76,7 +76,7 @@ func Specs() []*action.Spec {
 			"password of its own; a single attempt.", check),
 		uniform.UptimeSpec(config.KindPrinter, families, " Sharp: model, serial number and firmware from its web, "+
 			"only for a printer whose entry has a password of its own; the web shows no uptime.", uptime),
-	}
+	}, userSpecs(families)...)
 }
 
 // section is a table of a page with its heading.

@@ -530,7 +530,7 @@ Las demás funciones dependen de la familia:
 | camera | `hikvision` | |
 | camera | `reolink` | time |
 | printer | `printer-mib` | status |
-| printer | `sharp` | status, check, uptime |
+| printer | `sharp` | status, check, uptime, users, user-add, user-delete |
 | printer | `kyocera` | status, address-book-fields, address-book, address-book-add, address-book-delete |
 | nas | `synology` | status |
 | nas | `qnap` | status, check, uptime |
@@ -594,6 +594,22 @@ los muestra con las palabras de la impresora, en el idioma de su web, así que n
 `check` entra y sale una vez y `uptime` muestra el modelo, el número de serie y el firmware. El formulario
 de login nombra sus campos con identificadores generados, así que netbrida los lee de la página. Una
 Sharp sin contraseña propia se lee por SNMP, como `printer-mib`, y no ofrece `check` ni `uptime`.
+
+Por la misma web, `users` lista las cuentas de usuario de una Sharp con su número, nombre, correo y grupo
+de autoridad, con las palabras de la impresora; la web oculta los nombres de inicio de sesión y las
+contraseñas. `user-add` y `user-delete` requieren acceso write. `user-add` rechaza un nombre que ya existe,
+toma la contraseña de un fichero solo del propietario y, con `--like`, da al usuario nuevo los grupos de
+otro que ya existe: índice, organizaciones, límite de páginas, autoridad, operaciones favoritas y
+autenticación; sin él, los valores predeterminados de la impresora. El nombre de inicio de sesión es el
+nombre del usuario salvo que `--login` dé otro. `user-delete` pide el número y el nombre exacto que da
+`users`, y marca solo esa fila. Los dos vuelven a leer la lista para comprobar el cambio.
+
+```sh
+netbrida sharp-printer users
+netbrida sharp-printer user-add --name 'Jane Doe' --login jdoe --email jdoe@example.invalid \
+  --password-file /root/jdoe.pass --like 'John Roe'
+netbrida sharp-printer user-delete --id 17 --name 'Jane Doe'
+```
 
 En Kyocera con Command Center RX, configura `family: kyocera` y `user` y `password_file` propios de la
 impresora. `status` sigue usando SNMP. La libreta se gestiona por HTTPS con la confianza TLS configurada
@@ -1334,7 +1350,8 @@ y `show time` las lee un lector genérico de fechas; solo los formatos del FS IE
 y el DGS-1210 vienen de switches reales, así que `clock` muestra la línea que leyó para poder comprobarla.
 
 `status` de impresoras se ha ejecutado en diez impresoras reales, nueve Kyocera y un HP Designjet; la
-familia `sharp` (`check`, `uptime` y `status` por la web), en una Sharp BP-50C26 real con firmware 03.01. Las
+familia `sharp` (`check`, `uptime`, `status`, `users`, `user-add` y `user-delete` por la web), en una Sharp
+BP-50C26 real con firmware 03.01. Las
 familias de NAS por SNMP solo se han probado con agentes simulados construidos a partir de sus MIB; la
 API web de QTS (`check`, `uptime` y `status`), en un QNAP TS-431XeU real con QTS 4.5.4. `check`,
 `uptime` y `clock` se han ejecutado en cámaras Dahua (firmware 2.820 y 2.622) y Reolink (RLC-820A 3.1 y

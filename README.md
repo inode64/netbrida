@@ -518,7 +518,7 @@ The other functions depend on the family:
 | camera | `hikvision` | |
 | camera | `reolink` | time |
 | printer | `printer-mib` | status |
-| printer | `sharp` | status, check, uptime |
+| printer | `sharp` | status, check, uptime, users, user-add, user-delete |
 | printer | `kyocera` | status, address-book-fields, address-book, address-book-add, address-book-delete |
 | nas | `synology` | status |
 | nas | `qnap` | status, check, uptime |
@@ -581,6 +581,22 @@ counts), and prints them as the printer words them, in the language of its web, 
 its own. `check` logs in and out once and `uptime` shows the model, serial number and firmware. The login
 form names its fields with generated identifiers, so netbrida reads them from the page. A Sharp without a
 password of its own is read by SNMP, as `printer-mib`, and offers neither `check` nor `uptime`.
+
+Through the same web, `users` lists the user accounts of a Sharp with their number, name, email and
+authority group, as the printer words them; the web hides login names and passwords. `user-add` and
+`user-delete` need write access. `user-add` refuses a name already in use, takes the password from an
+owner-only file and, with `--like`, gives the new user the groups of an existing one: index,
+organizations, page limit, authority, favourite operations and authentication; without it, the defaults of
+the printer. The login name is the user name unless `--login` gives another. `user-delete` needs the
+number and the exact name from `users`, and ticks only that row. Both read the list again to check the
+change.
+
+```sh
+netbrida sharp-printer users
+netbrida sharp-printer user-add --name 'Jane Doe' --login jdoe --email jdoe@example.invalid \
+  --password-file /root/jdoe.pass --like 'John Roe'
+netbrida sharp-printer user-delete --id 17 --name 'Jane Doe'
+```
 
 For Kyocera printers with Command Center RX, set `family: kyocera` and the printer's own `user` and
 `password_file`. `status` still uses SNMP. Address book operations use HTTPS and the device's configured
@@ -1294,7 +1310,8 @@ come from real switches, so
 `clock` shows the line it read for checking.
 
 Printer `status` has been run on ten real printers, nine Kyocera and an HP Designjet; the `sharp` family
-(`check`, `uptime` and `status` through the web) on a real Sharp BP-50C26 with firmware 03.01. The NAS
+(`check`, `uptime`, `status`, `users`, `user-add` and `user-delete` through the web) on a real Sharp BP-50C26
+with firmware 03.01. The NAS
 families have only been tested by SNMP against simulated agents built from their MIBs; the QTS web API
 (`check`, `uptime` and `status`), on a real QNAP TS-431XeU with QTS 4.5.4. `check`, `uptime` and
 `clock` have been run on real Dahua cameras (firmware 2.820 and 2.622) and Reolink cameras (RLC-820A 3.1

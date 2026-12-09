@@ -78,7 +78,9 @@ func sharpPages() map[string]string {
 
 // fakeSharp is the web of a Sharp printer that records the requests it answers.
 type fakeSharp struct {
-	server   *httptest.Server
+	server *httptest.Server
+	// users answers the pages of the user accounts; nil leaves them unknown.
+	users    *fakeUsers
 	session  string
 	requests []string
 	mutex    sync.Mutex
@@ -87,7 +89,7 @@ type fakeSharp struct {
 func newSharp(t *testing.T) *fakeSharp {
 	t.Helper()
 
-	fake := &fakeSharp{server: nil, session: "", requests: nil, mutex: sync.Mutex{}}
+	fake := &fakeSharp{server: nil, users: nil, session: "", requests: nil, mutex: sync.Mutex{}}
 	fake.server = httptest.NewTLSServer(http.HandlerFunc(fake.serve))
 	t.Cleanup(fake.server.Close)
 
@@ -117,6 +119,8 @@ func (f *fakeSharp) serve(writer http.ResponseWriter, request *http.Request) {
 		redirect(writer, "/login.html?/main.html")
 	case cookie != nil && cookie.Value == f.session && f.session != "" && sharpPages()[target] != "":
 		writeText(writer, sharpPages()[target])
+	case cookie != nil && cookie.Value == f.session && f.session != "" && f.users != nil:
+		f.users.serve(writer, request)
 	default:
 		redirect(writer, "/login.html?"+target)
 	}
