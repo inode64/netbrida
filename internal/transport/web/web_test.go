@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/inode64/netbrida/internal/transport/web"
 )
@@ -283,5 +285,112 @@ func TestDigestRefusesAnotherScheme(t *testing.T) {
 	_, err := web.New(host(server)).Get(t.Context(), "/", web.Digest("admin", "secret"))
 	if !errors.Is(err, web.ErrDigest) {
 		t.Fatalf("error = %v; want ErrDigest", err)
+	}
+}
+
+// serveRaw answers every connection with the parts of an answer as they are, after reading the request, each
+// part a moment after the one before, as segments of their own; with hold, it keeps each connection open until
+// the test ends, whatever the client asked.
+func serveRaw(t *testing.T, hold bool, parts ...string) string {
+	t.Helper()
+
+	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan struct{})
+
+	t.Cleanup(func() {
+		close(done)
+
+		_ = listener.Close() //nolint:errcheck // Test listener.
+	})
+
+	go func() {
+		for {
+			conn, accepted := listener.Accept()
+			if accepted != nil {
+				return
+			}
+
+			go reply(conn, parts, hold, done)
+		}
+	}()
+
+	return listener.Addr().String()
+}
+
+func reply(conn net.Conn, parts []string, hold bool, done <-chan struct{}) {
+	defer conn.Close() //nolint:errcheck // Test connection.
+
+	_, err := conn.Read(make([]byte, 4096))
+	if err != nil {
+		return
+	}
+
+	for index, part := range parts {
+		if index > 0 {
+			time.Sleep(50 * time.Millisecond)
+		}
+
+		_, err = io.WriteString(conn, part)
+		if err != nil {
+			return
+		}
+	}
+
+	if hold {
+		<-done
+	}
+}
+
+// TestRepeatedStatusLineIsDropped serves what the CGI pages of a Grandstream HT812 send: the status line of
+// the web server and then the page's own, with bare line feeds.
+func TestRepeatedStatusLineIsDropped(t *testing.T) {
+	t.Parallel()
+
+	const answer = "HTTP/1.0 200 OK\r\nHTTP/1.1 200 OK\nContent-Type: text/html\n" +
+		"Set-Cookie: session_id=5086b19bdfc;\n\n\n<html>status</html>"
+
+	// The HT812 sends the web server's line in a segment of its own; a split in the second line must not
+	// hide it either.
+	for name, at := range map[string]int{"whole": len(answer), "lines": 17, "inside": 19} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			session := web.New(serveRaw(t, false, answer[:at], answer[at:]))
+
+			response, err := session.Get(t.Context(), "/index")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if response.Status != http.StatusOK || !strings.Contains(response.Text(), "<html>status</html>") {
+				t.Fatalf("got %d %q", response.Status, response.Text())
+			}
+
+			if session.Cookie("session_id") != "5086b19bdfc" {
+				t.Fatalf("session_id = %q", session.Cookie("session_id"))
+			}
+		})
+	}
+}
+
+// TestShortAnswerOnOpenConnection reads an answer shorter than the status line check looks at from a server
+// that keeps the connection open although the client asks to close it, as some embedded servers do: the
+// check must not wait for bytes that never come.
+func TestShortAnswerOnOpenConnection(t *testing.T) {
+	t.Parallel()
+
+	address := serveRaw(t, true, "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n")
+
+	response, err := web.New(address).Get(t.Context(), "/", web.Timeout(3*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if response.Status != http.StatusNoContent {
+		t.Fatalf("status %d", response.Status)
 	}
 }

@@ -46,21 +46,23 @@ type ask func(ctx context.Context, host, port string) (*sipclient.Answer, error)
 
 type phones struct {
 	options ask
+	open    open
+	bounce  bounce
 }
 
-func overSIP() *phones { return &phones{options: sipclient.Options} }
+func onNetwork() *phones { return &phones{options: sipclient.Options, open: openWeb, bounce: waitBack} }
 
 // Kind describes the phone type for the catalog: a phone without family takes it from the maker its answer to
 // OPTIONS names.
 func Kind() action.Kind {
-	return action.Kind{Resolve: overSIP().resolve, Kind: config.KindPhone, Families: families()}
+	return action.Kind{Resolve: onNetwork().resolve, Kind: config.KindPhone, Families: families()}
 }
 
 // Specs lists the phone functions.
-func Specs() []*action.Spec { return overSIP().specs() }
+func Specs() []*action.Spec { return onNetwork().specs() }
 
 func (p *phones) specs() []*action.Spec {
-	return []*action.Spec{
+	return append([]*action.Spec{
 		uniform.UptimeSpec(config.KindPhone, families(), " Phones: the model and firmware they name in their "+
 			"answer to a SIP OPTIONS on port "+sipclient.Port+" or their sip.port, without logging in; SIP tells no "+
 			"uptime.", p.uptime),
@@ -78,7 +80,7 @@ func (p *phones) specs() []*action.Spec {
 				"Any final answer, a refusal too, means the stack runs; whether the phone is registered only its " +
 				"SIP server tells. A phone that accepts SIP only from its server answers only on that server.",
 		},
-	}
+	}, p.webSpecs()...)
 }
 
 func (p *phones) resolve(ctx context.Context, _ *config.Config, name string, device *config.Device) (string, error) {

@@ -323,8 +323,8 @@ type Device struct {
 	SIP          SIP      `yaml:"sip"`
 }
 
-// OwnPassword reports whether the device sets a password of its own rather than taking the global one. Printers
-// and NAS log in to their web only with one: the global password is the switches'.
+// OwnPassword reports whether the device sets a password of its own rather than taking the global one. Printers,
+// NAS and phones log in to their web only with one: the global password is the switches'.
 func (d *Device) OwnPassword() bool {
 	return d.Credentials.Password != "" || d.Credentials.PasswordFile != ""
 }

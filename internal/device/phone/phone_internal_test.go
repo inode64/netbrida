@@ -69,7 +69,7 @@ func answering(t *testing.T, port string, status int, headers map[string]string)
 			Headers: headers, Reason: "OK", Local: "192.0.2.1:40000", Took: 2340 * time.Microsecond, Status: status,
 			Sent: 2,
 		}, nil
-	}}
+	}, open: nil, bounce: nil}
 }
 
 // run runs the function name of tested on a phone whose address carries the port of its web.

@@ -1,0 +1,1276 @@
+package phone
+
+import (
+	"bytes"
+	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"crypto/rsa"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"maps"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/device/uniform"
+	"github.com/inode64/netbrida/internal/secret"
+)
+
+const (
+	webPassword = "Secret123"
+	webToken    = "c0ffee4242"
+	webSID      = "5086b19bdfc"
+	keyBits     = 1024
+	// newFirmware is the version the fakes run after an image is installed.
+	newFirmware = "9.9.9.9"
+	// Addresses of the documentation network the fakes and the tests use.
+	gatewayIP  = "192.0.2.1"
+	firstDNS   = "192.0.2.53"
+	secondDNS  = "192.0.2.54"
+	thirdDNS   = "192.0.2.55"
+	handDNS    = "192.0.2.9"
+	csrfHeader = "X-Csrftoken"
+	// testChunk is the chunk size the fake T4xU asks for.
+	testChunk = 1 << 20
+	uploadID  = "u1"
+	// reason names why the fake T4xU refuses a call.
+	reason = "msg"
+	// apiFailed is the ret of a refused API call.
+	apiFailed = "failed"
+)
+
+// errBroken reports test data the fakes cannot read.
+var errBroken = errors.New("broken test data")
+
+// testKey is the key pair of a fake web, which decrypts what the functions encrypt for the phone.
+func testKey(t *testing.T) *rsa.PrivateKey {
+	t.Helper()
+
+	key, err := rsa.GenerateKey(rand.Reader, keyBits)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return key
+}
+
+// decryptRSA undoes encryptRSA with the private key, checking the padding of PKCS #1 v1.5 by hand.
+func decryptRSA(key *rsa.PrivateKey, sealed string) (string, error) {
+	value, parsed := new(big.Int).SetString(sealed, hexBase)
+	if !parsed {
+		return "", fmt.Errorf("%w: %q is not hexadecimal", errBroken, sealed)
+	}
+
+	block := new(big.Int).Exp(value, key.D, key.N).FillBytes(make([]byte, key.Size()))
+	if block[0] != 0 || block[1] != 2 {
+		return "", fmt.Errorf("%w: block starts % x", errBroken, block[:2])
+	}
+
+	end := bytes.IndexByte(block[2:], 0)
+
+	const leastPadding = 8
+	if end < leastPadding {
+		return "", fmt.Errorf("%w: padding of %d bytes", errBroken, end)
+	}
+
+	return string(block[2+end+1:]), nil
+}
+
+func TestEncryptRSA(t *testing.T) {
+	t.Parallel()
+
+	key := testKey(t)
+	exponent := fmt.Sprintf("%x", key.E)
+
+	for _, text := range []string{"", "a", webPassword, strings.Repeat("x", key.Size()-11)} {
+		sealed, err := encryptRSA(key.N.Text(hexBase), exponent, []byte(text))
+		if err != nil {
+			t.Fatalf("encryptRSA(%q): %v", text, err)
+		}
+
+		plain, err := decryptRSA(key, sealed)
+		if err != nil || plain != text {
+			t.Errorf("decrypted %q, %v; want %q", plain, err, text)
+		}
+	}
+
+	_, err := encryptRSA(key.N.Text(hexBase), exponent, make([]byte, key.Size()-10))
+	if !errors.Is(err, errAnswer) {
+		t.Errorf("a text too long for the key: %v; want %v", err, errAnswer)
+	}
+
+	_, err = encryptRSA("", exponent, nil)
+	if !errors.Is(err, errKey) {
+		t.Errorf("no key: %v; want %v", err, errKey)
+	}
+}
+
+// decryptAES undoes encryptAES and its zero padding.
+func decryptAES(keyHex, ivHex, sealed string) (string, error) {
+	key, err := hex.DecodeString(keyHex)
+	if err != nil {
+		return "", fmt.Errorf("key: %w", err)
+	}
+
+	vector, err := hex.DecodeString(ivHex)
+	if err != nil {
+		return "", fmt.Errorf("iv: %w", err)
+	}
+
+	data, err := base64.StdEncoding.DecodeString(sealed)
+	if err != nil {
+		return "", fmt.Errorf("text: %w", err)
+	}
+
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return "", fmt.Errorf("cipher: %w", err)
+	}
+
+	if len(data)%aes.BlockSize != 0 || len(vector) != aes.BlockSize {
+		return "", fmt.Errorf("%w: %d bytes of text and %d of iv", errBroken, len(data), len(vector))
+	}
+
+	cipher.NewCBCDecrypter(block, vector).CryptBlocks(data, data)
+
+	return string(bytes.TrimRight(data, "\x00")), nil
+}
+
+func TestEncryptAES(t *testing.T) {
+	t.Parallel()
+
+	const key, vector = "000102030405060708090a0b0c0d0e0f", "0f0e0d0c0b0a09080706050403020100"
+
+	for _, text := range []string{"0.5;" + webSID + ";" + webPassword, strings.Repeat("y", aes.BlockSize)} {
+		sealed, err := encryptAES(key, vector, []byte(text))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		plain, err := decryptAES(key, vector, sealed)
+		if err != nil || plain != text {
+			t.Errorf("decrypted %q, %v; want %q", plain, err, text)
+		}
+	}
+
+	_, err := encryptAES(key, "0f0e", nil)
+	if !errors.Is(err, errVector) {
+		t.Errorf("a short iv: %v; want %v", err, errVector)
+	}
+}
+
+func TestRandomFraction(t *testing.T) {
+	t.Parallel()
+
+	for range 20 {
+		value, err := randomFraction()
+		if err != nil || !strings.HasPrefix(value, "0.") || len(value) < 3 || strings.Contains(value, ";") {
+			t.Fatalf("randomFraction() = %q, %v", value, err)
+		}
+	}
+}
+
+func TestParseServers(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		value string
+		want  []string
+		dhcp  bool
+		fails bool
+	}{
+		{value: firstDNS, want: []string{firstDNS}, dhcp: true, fails: false},
+		{value: " " + firstDNS + " , " + secondDNS, want: []string{firstDNS, secondDNS}, dhcp: true, fails: false},
+		{value: "dhcp", want: nil, dhcp: true, fails: false},
+		{value: "DHCP", want: nil, dhcp: false, fails: true},
+		{value: firstDNS + "," + secondDNS + "," + thirdDNS, want: nil, dhcp: true, fails: true},
+		{value: firstDNS + "," + firstDNS, want: nil, dhcp: true, fails: true},
+		{value: "2001:db8::53", want: nil, dhcp: true, fails: true},
+		{value: "0.0.0.0", want: nil, dhcp: true, fails: true},
+		{value: "", want: nil, dhcp: true, fails: true},
+		{value: "dns.example", want: nil, dhcp: true, fails: true},
+	} {
+		servers, err := parseServers(test.value, test.dhcp, yealinkServers)
+		if test.fails != (err != nil) || !slices.Equal(servers, test.want) {
+			t.Errorf("parseServers(%q, %v) = %q, %v", test.value, test.dhcp, servers, err)
+		}
+
+		if err != nil && !errors.Is(err, action.ErrArguments) {
+			t.Errorf("parseServers(%q): %v; want %v", test.value, err, action.ErrArguments)
+		}
+	}
+}
+
+func TestYealinkDNS(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		values  map[string]string
+		setting dnsSetting
+	}{
+		{
+			values:  map[string]string{yealinkWanType: "0", yealinkStaticDNS: "0", yealinkPrimaryDNS: handDNS},
+			setting: dnsSetting{servers: nil, dhcp: true},
+		},
+		{
+			values:  map[string]string{yealinkWanType: "0", yealinkStaticDNS: "1", yealinkPrimaryDNS: handDNS},
+			setting: dnsSetting{servers: []string{handDNS}, dhcp: true},
+		},
+		{
+			values:  map[string]string{yealinkWanType: "2", yealinkPrimaryDNS: handDNS, yealinkSecondaryDNS: firstDNS},
+			setting: dnsSetting{servers: []string{handDNS, firstDNS}, dhcp: false},
+		},
+	} {
+		got := yealinkDNS(test.values)
+		if got.dhcp != test.setting.dhcp || !slices.Equal(got.servers, test.setting.servers) {
+			t.Errorf("yealinkDNS(%v) = %+v; want %+v", test.values, *got, test.setting)
+		}
+
+		written := yealinkDNSValues(got)
+		if again := yealinkDNS(merge(test.values, written)); !slices.Equal(again.servers, got.servers) {
+			t.Errorf("written back %v reads %q", written, again.servers)
+		}
+	}
+
+	if got := yealinkDNSValues(&dnsSetting{servers: nil, dhcp: true}); got[yealinkStaticDNS] != disabled ||
+		got[yealinkPrimaryDNS] != "" {
+		t.Errorf("going back to DHCP writes %v", got)
+	}
+}
+
+func merge(base, changes map[string]string) map[string]string {
+	merged := maps.Clone(base)
+	maps.Copy(merged, changes)
+
+	return merged
+}
+
+// rig runs the web functions on a fake phone and records the waits for a restart.
+type rig struct {
+	t       *testing.T
+	server  *httptest.Server
+	family  string
+	backups string
+	ports   []string
+	mu      sync.Mutex
+}
+
+func newRig(t *testing.T, family string, handler http.Handler, secure bool) *rig {
+	t.Helper()
+
+	server := httptest.NewUnstartedServer(handler)
+	// The servlet probe asks the HTTPS fake over HTTP first, which its log would report.
+	server.Config.ErrorLog = log.New(io.Discard, "", 0)
+
+	if secure {
+		server.StartTLS()
+	} else {
+		server.Start()
+	}
+
+	t.Cleanup(server.Close)
+
+	return &rig{t: t, server: server, family: family, backups: t.TempDir(), ports: nil, mu: sync.Mutex{}}
+}
+
+func (r *rig) bounce(_ context.Context, _ *action.Request, port string, _, _ time.Duration) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.ports = append(r.ports, port)
+
+	return nil
+}
+
+// run runs function name with args and returns its output.
+func (r *rig) run(name string, args map[string]any) (string, error) {
+	r.t.Helper()
+
+	return r.runWith("    password: "+webPassword+"\n", name, args)
+}
+
+// runWith runs function name on a phone whose entry adds settings, YAML indented by four spaces.
+func (r *rig) runWith(settings, name string, args map[string]any) (string, error) {
+	r.t.Helper()
+
+	cfg, err := config.Parse([]byte("global:\n  user: admin\n  password: Switches1\n  backups: " + r.backups +
+		"\ndevices:\n  phone1:\n    address: " + r.server.Listener.Addr().String() + "\n    type: phone\n" +
+		"    family: " + r.family + "\n    tls:\n      skip_verify: true\n" + settings))
+	if err != nil {
+		r.t.Fatal(err)
+	}
+
+	values := action.NewArgs()
+	for key, value := range args {
+		values.Set(key, value)
+	}
+
+	var out bytes.Buffer
+
+	req := action.NewRequest(cfg, "phone1", cfg.Devices["phone1"], values, secret.NewMasker(&out))
+	req.Family = r.family
+	tested := &phones{options: nil, open: openWeb, bounce: r.bounce}
+
+	for _, spec := range tested.specs() {
+		if spec.Name == name {
+			err = spec.Run(r.t.Context(), req)
+
+			return out.String(), err
+		}
+	}
+
+	r.t.Fatalf("no function %s", name)
+
+	return "", nil
+}
+
+// waits returns the ports the functions waited on for a restart.
+func (r *rig) waits() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	return slices.Clone(r.ports)
+}
+
+// saved is the one file backup saved, by the extension of its name.
+func (r *rig) saved(suffix string) string {
+	r.t.Helper()
+
+	files, err := filepath.Glob(filepath.Join(r.backups, "phone1-*"+suffix))
+	if err != nil || len(files) != 1 {
+		r.t.Fatalf("backups %v, %v", files, err)
+	}
+
+	return files[0]
+}
+
+// image writes a firmware file called name, with data or a few bytes, and returns its path.
+func image(t *testing.T, name string, data ...byte) string {
+	t.Helper()
+
+	path := filepath.Join(t.TempDir(), name)
+
+	if len(data) == 0 {
+		data = []byte("firmware image")
+	}
+
+	err := os.WriteFile(path, data, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return path
+}
+
+// upload reads the file sent in field.
+func upload(request *http.Request, field string) []byte {
+	file, _, err := request.FormFile(field)
+	if err != nil {
+		return nil
+	}
+
+	defer file.Close() //nolint:errcheck // Read only.
+
+	data, err := io.ReadAll(file)
+	if err != nil {
+		return nil
+	}
+
+	return data
+}
+
+// write sends text; a failed write fails the client.
+func write(writer io.Writer, text string) {
+	_, _ = io.WriteString(writer, text) //nolint:errcheck // The client fails on a cut answer.
+}
+
+// apiPhone is the web of a Yealink T4xU: JSON under /api, the password encrypted with its key.
+type apiPhone struct {
+	key      *rsa.PrivateKey
+	network  map[string]string
+	firmware string
+	image    []byte
+	restored []byte
+	mu       sync.Mutex
+	logins   int
+	logouts  int
+	reboots  int
+	expected int
+	chunks   int
+	logged   bool
+	talking  bool
+	applied  bool
+	// whole makes the phone say it takes firmware in one piece.
+	whole bool
+}
+
+func newAPIPhone(t *testing.T) *apiPhone {
+	t.Helper()
+
+	return &apiPhone{
+		key: testKey(t), network: map[string]string{
+			yealinkWanType: "0", yealinkStaticDNS: "0", yealinkPrimaryDNS: "", yealinkSecondaryDNS: "",
+		},
+		firmware: "108.86.0.90", image: nil, restored: nil, mu: sync.Mutex{}, logins: 0, logouts: 0, reboots: 0,
+		expected: 0, chunks: 0, logged: false, talking: false, applied: false, whole: false,
+	}
+}
+
+func answerJSON(writer http.ResponseWriter, value map[string]any) {
+	data, err := json.Marshal(value)
+	if err != nil {
+		http.Error(writer, err.Error(), http.StatusInternalServerError)
+
+		return
+	}
+
+	writer.Header().Set("Content-Type", "application/json")
+	write(writer, string(data))
+}
+
+func answerOK(writer http.ResponseWriter, data any) {
+	answerJSON(writer, map[string]any{"ret": apiOK, "data": data})
+}
+
+func answerFailed(writer http.ResponseWriter, reason map[string]any) {
+	answerJSON(writer, map[string]any{"ret": apiFailed, "data": false, "error": reason})
+}
+
+func (f *apiPhone) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	switch request.URL.Path {
+	case apiLogin:
+		f.login(writer, request)
+
+		return
+	case apiInfo:
+		f.info(writer, request)
+
+		return
+	}
+
+	// Uploads carry the token in the header alone, and the export in the form alone.
+	if !f.logged || request.Header.Get(csrfHeader) != webToken && request.FormValue("csrfmiddlewaretoken") != webToken {
+		http.Error(writer, "forbidden", http.StatusForbidden)
+
+		return
+	}
+
+	f.serve(writer, request)
+}
+
+func (f *apiPhone) login(writer http.ResponseWriter, request *http.Request) {
+	sealed, encrypted := strings.CutPrefix(request.FormValue("pwd"), apiEncrypt)
+	password, err := decryptRSA(f.key, sealed)
+
+	if err != nil || !encrypted || password != webPassword || request.FormValue("username") != "admin" {
+		answerFailed(writer, map[string]any{reason: "wrong password"})
+
+		return
+	}
+
+	f.logged = true
+	f.logins++
+
+	answerOK(writer, true)
+}
+
+// info answers the info call, which tells the key without a session.
+func (f *apiPhone) info(writer http.ResponseWriter, request *http.Request) {
+	var body struct {
+		IDs []string `json:"idlist"`
+	}
+
+	_ = json.NewDecoder(request.Body).Decode(&body) //nolint:errcheck // An empty list answers nothing.
+
+	switch {
+	case !f.logged:
+		answerFailed(writer, map[string]any{
+			"webStatus": "noauth", "rsaN": f.key.N.Text(hexBase), "rsaE": fmt.Sprintf("%x", f.key.E),
+		})
+	case slices.Equal(body.IDs, []string{"wui"}):
+		answerOK(writer, map[string]any{
+			"wui.common.token": webToken, "wui.device.webbasever": "86.0", "wui.device.bDisableCacheConfig": false,
+			"wui.common.bUpgradeUseChunk": !f.whole,
+		})
+	case request.Header.Get(csrfHeader) != webToken || request.URL.Query().Get("p") != apiPageStat:
+		http.Error(writer, "forbidden", http.StatusForbidden)
+	default:
+		answerOK(writer, map[string]any{
+			"system.devname": "T46U", "system.version.firmware": f.firmware, "system.powerontime": "93784",
+			"network.common.mac": "00:00:5E:00:53:01", "network.ipv4.addr": "192.0.2.81",
+			"network.ipv4.mask": "255.255.255.0", "network.ipv4.gateway": gatewayIP,
+			"network.ipv4.dns1": gatewayIP, "network.ipv4.dns2": "",
+			"account.info": []map[string]string{
+				{"id": "1", "type": "sip", "status": "2", "userName": "101", "sipServer": gatewayIP},
+				{"id": "2", "type": "sip", "status": "0", "userName": "", "sipServer": ""},
+			},
+			"wui.device.bTalking": f.talking,
+		})
+	}
+}
+
+func (f *apiPhone) serve(writer http.ResponseWriter, request *http.Request) {
+	switch request.URL.Path {
+	case apiRead:
+		answerOK(writer, map[string]any{"formData": f.network})
+	case apiWrite:
+		var body apiForm
+
+		_ = json.NewDecoder(request.Body).Decode(&body) //nolint:errcheck // An empty form changes nothing.
+		maps.Copy(f.network, body.FormData)
+
+		f.applied = false
+
+		answerOK(writer, nil)
+	case apiApply:
+		f.applied = true
+
+		answerOK(writer, nil)
+	case apiReboot:
+		f.reboots++
+		f.logged = false
+
+		answerOK(writer, nil)
+	case apiPrepare:
+		answerOK(writer, apiOK)
+	case apiUpgrade:
+		f.upgrade(writer, request)
+	case apiConfig:
+		f.config(writer, request)
+	case apiLogout:
+		f.logged = false
+		f.logouts++
+
+		answerOK(writer, nil)
+	default:
+		http.NotFound(writer, request)
+	}
+}
+
+// upgrade takes an image in one piece or, as the upgrade page sends it when the phone asks for it, in chunks.
+func (f *apiPhone) upgrade(writer http.ResponseWriter, request *http.Request) {
+	query := request.URL.Query()
+	if query.Get("uType") != chunkPart {
+		f.image = upload(request, apiFile)
+		f.firmware, f.logged = newFirmware, false
+
+		answerOK(writer, nil)
+
+		return
+	}
+
+	switch query.Get("phase") {
+	case "start":
+		size, err := strconv.Atoi(query.Get("size"))
+		if err != nil {
+			answerFailed(writer, map[string]any{reason: "size"})
+
+			return
+		}
+
+		f.expected, f.image = size, nil
+
+		answerOK(writer, map[string]any{"uid": uploadID, "chunk_size": testChunk})
+	case "upload":
+		if query.Get("uid") != uploadID || query.Get("start_offset") != strconv.Itoa(len(f.image)) {
+			answerFailed(writer, map[string]any{reason: "error_refuse_chunk"})
+
+			return
+		}
+
+		f.image = append(f.image, upload(request, chunkPart)...)
+		f.chunks++
+
+		answerOK(writer, nil)
+	case "finish":
+		if query.Get("uid") != uploadID || len(f.image) != f.expected {
+			answerFailed(writer, map[string]any{reason: "size"})
+
+			return
+		}
+
+		f.firmware, f.logged = newFirmware, false
+
+		answerOK(writer, nil)
+	default:
+		http.NotFound(writer, request)
+	}
+}
+
+func (f *apiPhone) config(writer http.ResponseWriter, request *http.Request) {
+	if request.URL.Query().Get("action") != "import" {
+		write(writer, "\x00config.bin of T46U")
+
+		return
+	}
+
+	f.restored = upload(request, apiFile)
+	f.logged = false
+
+	answerOK(writer, nil)
+}
+
+func TestYealinkAPIStatus(t *testing.T) {
+	t.Parallel()
+
+	phone := newAPIPhone(t)
+	tested := newRig(t, Yealink, phone, true)
+
+	output, err := tested.run("status", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := "model: Yealink T46U\nfirmware: 108.86.0.90\nuptime: " + uniform.Duration(93784) +
+		"\nmac: 00:00:5E:00:53:01\naddress: 192.0.2.81\nmask: 255.255.255.0\ngateway: 192.0.2.1\n" +
+		"dns: 192.0.2.1\ncall: none\nLINE  USER  SERVER     STATE\n1     101   192.0.2.1  registered\n"
+	if output != want {
+		t.Errorf("status:\n%s\nwant:\n%s", output, want)
+	}
+
+	if phone.logins != 1 || phone.logouts != 1 {
+		t.Errorf("%d logins and %d logouts; want one each", phone.logins, phone.logouts)
+	}
+
+	output, err = tested.run("dns", nil)
+	if want := "address: DHCP; DNS servers: those of DHCP\nin use: 192.0.2.1\n"; err != nil || output != want {
+		t.Errorf("dns = %q, %v; want %q", output, err, want)
+	}
+}
+
+func TestYealinkAPIDNS(t *testing.T) {
+	t.Parallel()
+
+	phone := newAPIPhone(t)
+	tested := newRig(t, Yealink, phone, true)
+
+	output, err := tested.run("dns", map[string]any{paramServers: firstDNS + "," + secondDNS})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !phone.applied || phone.network[yealinkStaticDNS] != enabled || phone.network[yealinkSecondaryDNS] != secondDNS {
+		t.Errorf("network after dns: %v, applied %v", phone.network, phone.applied)
+	}
+
+	if want := "address: DHCP; DNS servers set by hand: " + firstDNS + ", " + secondDNS + "\n"; output != want {
+		t.Errorf("dns = %q; want %q", output, want)
+	}
+
+	output, err = tested.run("dns", map[string]any{paramServers: dhcpServers})
+	if err != nil || phone.network[yealinkStaticDNS] != disabled ||
+		output != "address: DHCP; DNS servers: those of DHCP\n" {
+		t.Errorf("dns dhcp = %q, %v; network %v", output, err, phone.network)
+	}
+
+	_, err = tested.run("dns", map[string]any{paramServers: firstDNS + "," + secondDNS + "," + thirdDNS})
+	if !errors.Is(err, action.ErrArguments) {
+		t.Errorf("three servers: %v; want %v", err, action.ErrArguments)
+	}
+}
+
+func TestYealinkAPIBackupAndRestore(t *testing.T) {
+	t.Parallel()
+
+	phone := newAPIPhone(t)
+	tested := newRig(t, Yealink, phone, true)
+
+	output, err := tested.run("backup", nil)
+	if err != nil || !strings.Contains(output, "configuration saved in "+tested.backups) {
+		t.Fatalf("backup = %q, %v", output, err)
+	}
+
+	_, err = tested.run("restore", map[string]any{uniform.ParamFile: filepath.Base(tested.saved(".bin"))})
+	if err != nil || string(phone.restored) != "\x00config.bin of T46U" {
+		t.Errorf("restore: %v; the phone got %q", err, phone.restored)
+	}
+
+	if want := []string{apiPort}; !slices.Equal(tested.waits(), want) {
+		t.Errorf("waited on %v; want %v", tested.waits(), want)
+	}
+}
+
+func TestYealinkAPIFirmwareAndReboot(t *testing.T) {
+	t.Parallel()
+
+	phone := newAPIPhone(t)
+	tested := newRig(t, Yealink, phone, true)
+
+	_, err := tested.run("firmware", map[string]any{paramImage: image(t, "T46U-108.86.0.95.bin")})
+	if !errors.Is(err, action.ErrArguments) {
+		t.Errorf("firmware with a .bin: %v; want %v", err, action.ErrArguments)
+	}
+
+	output, err := tested.run("firmware", map[string]any{paramImage: image(t, "T46U-108.86.0.95.rom")})
+	if err != nil || string(phone.image) != "firmware image" ||
+		!strings.Contains(output, "firmware 108.86.0.90 -> "+newFirmware) {
+		t.Errorf("firmware = %q, %v", output, err)
+	}
+
+	phone.talking = true
+
+	_, err = tested.run("reboot", nil)
+	if !errors.Is(err, errBusy) || phone.reboots != 0 {
+		t.Errorf("reboot in a call: %v after %d reboots; want %v", err, phone.reboots, errBusy)
+	}
+
+	phone.talking = false
+
+	_, err = tested.run("reboot", nil)
+	if err != nil || phone.reboots != 1 {
+		t.Errorf("reboot: %v after %d reboots", err, phone.reboots)
+	}
+
+	if want := []string{apiPort, apiPort}; !slices.Equal(tested.waits(), want) {
+		t.Errorf("waited on %v; want %v (firmware, reboot)", tested.waits(), want)
+	}
+
+	if phone.logged {
+		t.Error("a session was left open")
+	}
+}
+
+func TestYealinkAPIChunkedFirmware(t *testing.T) {
+	t.Parallel()
+
+	large := make([]byte, chunkMinimum+12345)
+	_, _ = rand.Read(large) //nolint:errcheck // It never fails.
+
+	for _, whole := range []bool{false, true} {
+		phone := newAPIPhone(t)
+		phone.whole = whole
+		tested := newRig(t, Yealink, phone, true)
+
+		_, err := tested.run("firmware", map[string]any{paramImage: image(t, "T46U-108.86.0.95.rom", large...)})
+		if err != nil || !bytes.Equal(phone.image, large) {
+			t.Fatalf("firmware of %d bytes (whole %v): %v; the phone got %d bytes", len(large), whole, err,
+				len(phone.image))
+		}
+
+		if want := map[bool]int{false: 3, true: 0}[whole]; phone.chunks != want {
+			t.Errorf("%d chunks (whole %v); want %d", phone.chunks, whole, want)
+		}
+	}
+}
+
+func TestYealinkAPIRefusedLogin(t *testing.T) {
+	t.Parallel()
+
+	phone := newAPIPhone(t)
+	tested := newRig(t, Yealink, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == apiLogin {
+			answerFailed(writer, map[string]any{reason: "locked"})
+
+			return
+		}
+
+		phone.ServeHTTP(writer, request)
+	}), true)
+
+	_, err := tested.run("check", nil)
+	if !errors.Is(err, errLogin) {
+		t.Errorf("check with a refused password: %v; want %v", err, errLogin)
+	}
+}
+
+// servletPhone is the servlet web of a Yealink T2xG over HTTP.
+type servletPhone struct {
+	key      *rsa.PrivateKey
+	network  map[string]string
+	written  map[string]string
+	firmware string
+	image    []byte
+	restored []byte
+	limits   []string
+	mu       sync.Mutex
+	reboots  int
+	logged   bool
+	talking  bool
+}
+
+func newServletPhone(t *testing.T) *servletPhone {
+	t.Helper()
+
+	return &servletPhone{
+		key: testKey(t), network: map[string]string{
+			yealinkWanType: "0", yealinkStaticDNS: "0", yealinkPrimaryDNS: "", yealinkSecondaryDNS: "",
+		},
+		written: map[string]string{}, firmware: "69.84.0.15", image: nil, restored: nil, limits: nil,
+		mu: sync.Mutex{}, reboots: 0, logged: false, talking: false,
+	}
+}
+
+// result answers as the servlet does, the JSON in an element of the page.
+func result(writer http.ResponseWriter, value string) {
+	write(writer, `<html><body><div id="_RES_INFO_" style="display:none">`+value+`</div></body></html>`)
+}
+
+func (f *servletPhone) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	query := request.URL.Query()
+	call := query.Get("m") + "/" + query.Get("p") + "/" + query.Get("q")
+
+	switch {
+	case call == "mod_listener/login/loginForm":
+		writer.Header().Add("Set-Cookie", servletSession+"="+webSID+"; Path=/")
+		write(writer, `<script>var g_rsa_n = "`+f.key.N.Text(hexBase)+`";`+"\n"+
+			`var g_rsa_e = "`+fmt.Sprintf("%x", f.key.E)+`";</script>`)
+	case call == "mod_listener/login/login":
+		f.login(writer, request)
+	case !f.logged:
+		write(writer, `<html>login</html>`)
+	case call == "mod_listener/login/logout":
+		f.logged = false
+	case call == "mod_webd/talking/":
+		talking := disabled
+		if f.talking {
+			talking = enabled
+		}
+
+		result(writer, `{"talking":"`+talking+`"}`)
+	case query.Get("m") == "mod_data" && query.Get("q") == "load":
+		f.page(writer, query.Get("p"))
+	case call == "mod_data//checkAging":
+	default:
+		f.post(writer, request, call)
+	}
+}
+
+func (f *servletPhone) login(writer http.ResponseWriter, request *http.Request) {
+	key, keyErr := decryptRSA(f.key, request.FormValue("rsakey"))
+	vector, ivErr := decryptRSA(f.key, request.FormValue("rsaiv"))
+	plain, err := decryptAES(key, vector, request.FormValue("pwd"))
+
+	fields := strings.Split(plain, ";")
+	if keyErr != nil || ivErr != nil || err != nil || len(fields) != 3 || !strings.HasPrefix(fields[0], "0.") ||
+		fields[1] != webSID || fields[2] != webPassword || request.FormValue("username") != "admin" {
+		result(writer, `{"authstatus":"error"}`)
+
+		return
+	}
+
+	f.logged = true
+
+	result(writer, `{"authstatus":"done"}`)
+}
+
+func (f *servletPhone) page(writer http.ResponseWriter, name string) {
+	parts := []string{`<script>var g_strToken = "` + webToken + `";</script>`}
+
+	switch name {
+	case servletStatus:
+		parts = append(parts, `<script>var g_mac = "00005e005302";`+"\n"+`var g_phonetype = "T27G";`+"\n"+
+			`g_dataAccStatus = g_json.ParseJSON("{\"Account1\":\"102@192.0.2.1:2\",\"Account2\":\"0\",`+
+			`\"Account3\":\"103@192.0.2.1:3\"}");</script>`,
+			`<td id="PhoneFirmware">`+f.firmware+`</td><td id="tdWANIP">192.0.2.75</td>`,
+			`<td id="tdSubnetMask">255.255.255.0</td><td id="tdGateway">192.0.2.1</td>`,
+			`<td id="tdPrimaryDNS">192.0.2.1</td><td id="tdSecondaryDNS"></td><td id="tdPowerOnTime">59</td>`)
+	case servletNetwork:
+		for _, field := range slices.Sorted(maps.Keys(f.network)) {
+			parts = append(parts, `<input type="text" name="`+field+`" dvalue="`+f.network[field]+`" value="">`)
+		}
+	}
+
+	write(writer, strings.Join(parts, "\n"))
+}
+
+// post answers the POSTs, which carry the token of the pages or, uploads, the size limit sealed with the key.
+func (f *servletPhone) post(writer http.ResponseWriter, request *http.Request, call string) {
+	limit := request.URL.Query().Get("maxlength")
+
+	switch {
+	case limit != "":
+		plain, err := decryptRSA(f.key, limit)
+		if err != nil {
+			plain = err.Error()
+		}
+
+		f.limits = append(f.limits, plain)
+	// The export of a real T2xG answers without the token.
+	case request.FormValue("token") != webToken && call != "mod_configfile//exportconfigbin":
+		http.Error(writer, "no token", http.StatusForbidden)
+
+		return
+	}
+
+	switch call {
+	case "mod_data/network/write":
+		for _, field := range []string{yealinkStaticDNS, yealinkPrimaryDNS, yealinkSecondaryDNS} {
+			if value, sent := request.Form[field]; sent {
+				f.network[field], f.written[field] = value[0], value[0]
+			}
+		}
+	case "mod_upgrade//reboot":
+		f.reboots++
+		f.logged = false
+
+		// A real T27G answers the reboot so and restarts.
+		http.NotFound(writer, request)
+	case "mod_upgrade//beforeupgrade":
+		write(writer, servletReady)
+	case "mod_upgrade//upgrade":
+		f.image = upload(request, servletUpload)
+		f.firmware, f.logged = newFirmware, false
+
+		result(writer, `{"res":0}`)
+	case "mod_configfile//exportconfigbin":
+		write(writer, "\x01config.bin of T27G")
+	case "mod_res/upload/":
+		f.restored = upload(request, servletUpload)
+		f.logged = false
+
+		result(writer, `{"result":"true"}`)
+	default:
+		http.NotFound(writer, request)
+	}
+}
+
+func TestYealinkServletStatusAndDNS(t *testing.T) {
+	t.Parallel()
+
+	phone := newServletPhone(t)
+	tested := newRig(t, Yealink, phone, false)
+
+	output, err := tested.run("status", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := "model: Yealink T27G\nfirmware: 69.84.0.15\nuptime: 00:00:59\nmac: 00:00:5E:00:53:02\n" +
+		"address: 192.0.2.75\nmask: 255.255.255.0\ngateway: 192.0.2.1\ndns: 192.0.2.1\ncall: none\n" +
+		"LINE  USER  SERVER     STATE\n1     102   192.0.2.1  registered\n3     103   192.0.2.1  register failed\n"
+	if output != want {
+		t.Errorf("status:\n%s\nwant:\n%s", output, want)
+	}
+
+	output, err = tested.run("dns", map[string]any{paramServers: firstDNS})
+	if err != nil || !strings.HasSuffix(output, "applies it at its next start: reboot it to use it now\n") {
+		t.Fatalf("dns = %q, %v", output, err)
+	}
+
+	// The page sends only what changed.
+	if wantWritten := map[string]string{yealinkStaticDNS: enabled, yealinkPrimaryDNS: firstDNS}; !maps.Equal(
+		phone.written, wantWritten,
+	) {
+		t.Errorf("written %v; want %v", phone.written, wantWritten)
+	}
+
+	phone.talking = true
+
+	_, err = tested.run("dns", map[string]any{paramServers: dhcpServers})
+	if !errors.Is(err, errBusy) || phone.network[yealinkStaticDNS] != enabled {
+		t.Errorf("dns change in a call: %v; want %v", err, errBusy)
+	}
+
+	if phone.logged {
+		t.Error("a session was left open")
+	}
+}
+
+func TestYealinkServletChanges(t *testing.T) {
+	t.Parallel()
+
+	phone := newServletPhone(t)
+	tested := newRig(t, Yealink, phone, false)
+
+	_, err := tested.run("backup", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = tested.run("restore", map[string]any{uniform.ParamFile: tested.saved(".bin")})
+	if err != nil || string(phone.restored) != "\x01config.bin of T27G" {
+		t.Errorf("restore: %v; the phone got %q", err, phone.restored)
+	}
+
+	output, err := tested.run("firmware", map[string]any{paramImage: image(t, "T27G-69.84.0.30.rom")})
+	if err != nil || !strings.Contains(output, "firmware 69.84.0.15 -> "+newFirmware) {
+		t.Errorf("firmware = %q, %v", output, err)
+	}
+
+	if want := []string{webSID + ";" + servletConfMax, webSID + ";" + servletImageMax}; !slices.Equal(
+		phone.limits, want,
+	) {
+		t.Errorf("upload limits %q; want %q", phone.limits, want)
+	}
+
+	_, err = tested.run("reboot", nil)
+	if err != nil || phone.reboots != 1 {
+		t.Errorf("reboot: %v after %d reboots", err, phone.reboots)
+	}
+
+	if want := []string{servletPort, servletPort, servletPort}; !slices.Equal(tested.waits(), want) {
+		t.Errorf("waited on %v; want %v", tested.waits(), want)
+	}
+}
+
+// grandstreamAdapter is the web of a Grandstream HT81x adapter.
+type grandstreamAdapter struct {
+	values   map[string]string
+	image    []byte
+	restored []byte
+	mu       sync.Mutex
+	reboots  int
+	offHook  bool
+	// meddle makes an update change a setting it was not sent.
+	meddle bool
+}
+
+func newGrandstreamAdapter() *grandstreamAdapter {
+	values := map[string]string{gsIPMode: gsDHCP, "P64": "CET-1CEST", "P30": "1"}
+
+	for _, octets := range slices.Concat(gsPreferred(), gsStatic()) {
+		for _, name := range octets {
+			values[name] = gsZero
+		}
+	}
+
+	return &grandstreamAdapter{
+		values: values, image: nil, restored: nil, mu: sync.Mutex{}, reboots: 0, offHook: false, meddle: false,
+	}
+}
+
+func (f *grandstreamAdapter) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	if request.URL.Path == gsLogin {
+		f.login(writer, request)
+
+		return
+	}
+
+	cookie, err := request.Cookie(gsSession)
+	if err != nil || cookie.Value != webSID {
+		write(writer, `<form name="loginForm">`)
+
+		return
+	}
+
+	switch request.URL.Path {
+	case gsStatus:
+		f.status(writer)
+	case gsBasic:
+		f.basic(writer)
+	case gsUpdate:
+		f.update(request)
+	case gsReboot:
+		f.reboots++
+	case gsFirmware:
+		f.image = upload(request, "firmware_file")
+	case gsDownload:
+		write(writer, "P2="+webPassword+"\nP8=0\n")
+	case gsConfig:
+		f.restored = upload(request, "cfg_file")
+	default:
+		http.NotFound(writer, request)
+	}
+}
+
+func (*grandstreamAdapter) login(writer http.ResponseWriter, request *http.Request) {
+	if request.FormValue("P2") != webPassword || request.FormValue("gnkey") != gsKey {
+		write(writer, "Your login password was not recognized.")
+
+		return
+	}
+
+	writer.Header().Add("Set-Cookie", gsSession+"="+webSID+"; path=/cgi-bin")
+}
+
+func (f *grandstreamAdapter) update(request *http.Request) {
+	_ = request.ParseForm() //nolint:errcheck // A broken form changes nothing.
+
+	for name, value := range request.PostForm {
+		if gsPValue.MatchString(name) {
+			f.values[name] = value[0]
+		}
+	}
+
+	if f.meddle {
+		f.values["P64"] = "UTC"
+	}
+}
+
+func (f *grandstreamAdapter) status(writer http.ResponseWriter) {
+	hook := "On Hook"
+	if f.offHook {
+		hook = "Off Hook"
+	}
+
+	row := func(label, value string) string {
+		return "<tr>\n<td align=right><b>" + label + ": </b></td>\n<td>&nbsp;\n  " + value + "\n  </td>\n</tr>\n"
+	}
+
+	write(writer, row("MAC Address", "00:0B:82:00:53:03")+row("WAN IP Address", "192.0.2.199")+
+		row("Product Model", "HT812")+
+		row("Software Version", "Program --\n 1.0.3.7\n &nbsp;&nbsp;&nbsp;Bootloader --\n 1.0.3.5")+
+		row("System Up Time", "21:45:02 up 68 days")+
+		"<tr><td>FXS 1</td>\n<td><b>On Hook</b></td>\n<td><b>103</b></td>\n<td><b>Registered</b></td>\n</tr>\n"+
+		"<tr><td>FXS 2</td>\n<td><b>"+hook+"</b></td>\n<td><b>201</b></td>\n<td><b>Not Registered</b></td>\n"+
+		"</tr>\n<script>if (model == \"HT814\") { document.write(\"<tr><td>FXS 3</td><td><b></b></td>"+
+		"<td><b></b></td><td><b>Not Registered</b></td></tr>\"); }</script>")
+}
+
+func (f *grandstreamAdapter) basic(writer http.ResponseWriter) {
+	parts := make([]string, 0, len(f.values)+2)
+
+	for _, mode := range []string{gsDHCP, "1"} {
+		checked := ""
+		if f.values[gsIPMode] == mode {
+			checked = " checked"
+		}
+
+		parts = append(parts, `<input type="radio" name="P8" value="`+mode+`"`+checked+`>`)
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(f.values)) {
+		if name != gsIPMode && name != "P30" {
+			parts = append(parts, `<input type=text name="`+name+`" value="`+f.values[name]+`" size=3>`)
+		}
+	}
+
+	parts = append(parts, `<select name="P30"><option value="0">a</option><option value="1" selected>b</option>`+
+		`</select><input type="hidden" name="gnkey" value="0b82">`)
+
+	write(writer, strings.Join(parts, "\n"))
+}
+
+func TestGrandstreamStatusAndDNS(t *testing.T) {
+	t.Parallel()
+
+	adapter := newGrandstreamAdapter()
+	tested := newRig(t, Grandstream, adapter, false)
+
+	output, err := tested.run("status", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := "model: Grandstream HT812\nfirmware: 1.0.3.7\nuptime: 68 days\nmac: 00:0B:82:00:53:03\n" +
+		"address: 192.0.2.199\ncall: none\nLINE   USER  SERVER  STATE\nFXS 1  103   -       registered, on hook\n" +
+		"FXS 2  201   -       not registered, on hook\n"
+	if output != want {
+		t.Errorf("status:\n%s\nwant:\n%s", output, want)
+	}
+
+	output, err = tested.run("dns", map[string]any{paramServers: firstDNS + "," + secondDNS + "," + thirdDNS})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if adapter.values["P92"] != "192" || adapter.values["P95"] != "53" || adapter.values["P5033"] != "55" ||
+		adapter.values["P5034"] != gsZero || adapter.values["P21"] != gsZero {
+		t.Errorf("values after dns: %v", adapter.values)
+	}
+
+	start := "address: DHCP; DNS servers set by hand: " + firstDNS + ", " + secondDNS + ", " + thirdDNS + "\n"
+	if !strings.HasPrefix(output, start) {
+		t.Errorf("dns = %q; want it to start with %q", output, start)
+	}
+
+	adapter.meddle = true
+
+	_, err = tested.run("dns", map[string]any{paramServers: dhcpServers})
+	if !errors.Is(err, errOthers) || !strings.Contains(err.Error(), `P64: "CET-1CEST" -> "UTC"`) {
+		t.Errorf("dns that moved another setting: %v; want %v", err, errOthers)
+	}
+}
+
+func TestGrandstreamChanges(t *testing.T) {
+	t.Parallel()
+
+	adapter := newGrandstreamAdapter()
+	tested := newRig(t, Grandstream, adapter, false)
+
+	output, err := tested.run("backup", nil)
+	if err != nil || strings.Contains(output, webPassword) {
+		t.Fatalf("backup = %q, %v", output, err)
+	}
+
+	_, err = tested.run("restore", map[string]any{uniform.ParamFile: filepath.Base(tested.saved(".cfg"))})
+	if err != nil || !strings.HasPrefix(string(adapter.restored), "P2=") || adapter.reboots != 1 {
+		t.Errorf("restore: %v; the adapter got %q and rebooted %d times", err, adapter.restored, adapter.reboots)
+	}
+
+	_, err = tested.run("firmware", map[string]any{paramImage: image(t, "ht81x.bin")})
+	if !errors.Is(err, errUnchanged) || string(adapter.image) != "firmware image" {
+		t.Errorf("firmware that kept its version: %v; want %v", err, errUnchanged)
+	}
+
+	adapter.offHook = true
+
+	_, err = tested.run("reboot", nil)
+	if !errors.Is(err, errBusy) || adapter.reboots != 1 {
+		t.Errorf("reboot off hook: %v; want %v", err, errBusy)
+	}
+
+	if want := []string{gsHTTP, gsHTTP}; !slices.Equal(tested.waits(), want) {
+		t.Errorf("waited on %v; want %v", tested.waits(), want)
+	}
+
+	tested.family = Panasonic
+
+	_, err = tested.run("status", nil)
+	if !errors.Is(err, action.ErrUnsupported) {
+		t.Errorf("status of a Panasonic: %v; want %v", err, action.ErrUnsupported)
+	}
+}
+
+func TestGlobalPasswordNeverTried(t *testing.T) {
+	t.Parallel()
+
+	var asked sync.Map
+
+	for _, family := range webFamilies() {
+		tested := newRig(t, family, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			asked.Store(request.URL.String(), true)
+			http.NotFound(writer, request)
+		}), false)
+
+		_, err := tested.runWith("", "status", nil)
+		if !errors.Is(err, action.ErrUnsupported) {
+			t.Errorf("%s with the global password alone: %v; want %v", family, err, action.ErrUnsupported)
+		}
+	}
+
+	asked.Range(func(path, _ any) bool {
+		t.Errorf("the phone was asked for %v", path)
+
+		return true
+	})
+}
+
+func TestGrandstreamRefusedLogin(t *testing.T) {
+	t.Parallel()
+
+	tested := newRig(t, Grandstream, http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		write(writer, "Your login password was not recognized.")
+	}), false)
+
+	_, err := tested.run("check", nil)
+	if !errors.Is(err, errLogin) {
+		t.Errorf("check with a refused password: %v; want %v", err, errLogin)
+	}
+}

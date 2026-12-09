@@ -98,8 +98,9 @@ clients:
   algoritmos `ssh` para las consolas que los necesitan, el `sip.port` de un teléfono que no contesta SIP en
   el 5060 y los `open_services` de `closed_services` que puede dejar abiertos. Las impresoras y los NAS se
   leen por SNMP con la comunidad, y los teléfonos por SIP, sin usuario; una impresora Sharp o un NAS QNAP
-  cuya entrada tiene `password` o `password_file` propios se lee en su lugar por su web. La contraseña
-  global, pensada para los demás tipos, nunca se prueba en su web.
+  cuya entrada tiene `password` o `password_file` propios se lee en su lugar por su web, y las funciones
+  web de un teléfono también los necesitan. La contraseña global, pensada para los demás tipos, nunca se
+  prueba en su web.
 - **`clients`** nombra los clientes MCP que sirve `mcp --client NOMBRE`, como la clave SSH de una
   persona: su `access`, si lo tiene, es el nivel del cliente en todos los equipos y en las funciones de
   red, en lugar del global y del de cada equipo, y su `log`, si lo tiene, sustituye al registro de
@@ -535,8 +536,8 @@ Las demás funciones dependen de la familia:
 | printer | `kyocera` | status, address-book-fields, address-book, address-book-add, address-book-delete |
 | nas | `synology` | status |
 | nas | `qnap` | status, check, uptime |
-| phone | `yealink` | sip-options |
-| phone | `grandstream` | sip-options |
+| phone | `yealink` | sip-options, status, firmware, dns |
+| phone | `grandstream` | sip-options, status, firmware, dns |
 | phone | `panasonic` | sip-options |
 | phone | `sip` | sip-options |
 
@@ -715,7 +716,37 @@ después, luego uno y dos segundos más tarde, y netbrida se rinde a los cuatro 
 final, también un rechazo, dice que su pila SIP funciona; si está registrado solo lo sabe su servidor SIP.
 Un teléfono que solo acepta SIP de su servidor solo contesta a un netbrida que se ejecute en él. Las
 familias `yealink`, `grandstream` y `panasonic` nombran al fabricante, y `sip` a cualquier otro; sin
-`family`, netbrida la toma del fabricante que nombra la respuesta. La web de los teléfonos aún no se usa.
+`family`, netbrida la toma del fabricante que nombra la respuesta.
+
+La web de los teléfonos Yealink y de los adaptadores Grandstream se gestiona con el usuario y la
+`password` o el `password_file` de la entrada del propio teléfono, nunca con la contraseña global, y con un
+único intento de login, porque Yealink bloquea su web tras unos pocos logins rechazados. Los Yealink T2xG
+tienen una web de servlets por HTTP, que netbrida reconoce por su formulario de login, y los T4xU y
+posteriores una API JSON por HTTPS, con un certificado normalmente autofirmado (`tls.skip_verify`); en los
+dos la contraseña va cifrada como la cifra su página de login. Los adaptadores Grandstream HT81x se
+gestionan por HTTP. Los teléfonos Panasonic y los de otros fabricantes no tienen funciones web.
+
+- `check` entra y sale. `status` muestra el modelo, el firmware, la MAC, el tiempo encendido, la dirección
+  IPv4, la máscara, la puerta de enlace y los DNS en uso, si hay una llamada en curso, y cada cuenta SIP de
+  un Yealink o cada puerto de un adaptador con su usuario, su servidor y su estado de registro.
+- `dns` muestra si el teléfono toma su dirección por DHCP y qué servidores DNS usa. Con
+  `--servers 192.0.2.53,192.0.2.54` los fija, en lugar de los del DHCP cuando el teléfono toma su dirección
+  por DHCP, y relee el ajuste; `--servers dhcp` vuelve a los del DHCP. Yealink admite dos servidores, y un
+  adaptador Grandstream cuatro con DHCP y dos con dirección estática. El Yealink T4xU aplica el cambio en
+  el acto; el T2xG y el Grandstream, en su siguiente arranque, y la salida lo dice. En Grandstream la
+  función envía solo los campos de DNS y falla si cambió cualquier otro ajuste.
+- `firmware --image FICHERO` instala un firmware de este equipo (un `.rom` del modelo en Yealink, un `.bin`
+  en Grandstream) como lo hace su página de actualización: por trozos cuando un T4xU los pide. Espera a que
+  el teléfono reinicie y falla si vuelve con la misma versión.
+- `backup` guarda el `config.bin` cifrado de un Yealink o la configuración en texto de un Grandstream,
+  contraseñas SIP incluidas, en el directorio de copias con permisos solo para el propietario; `restore` la
+  carga, y el teléfono reinicia para aplicarla.
+- `reboot`, `firmware`, `restore` y un cambio de `dns` rechazan un teléfono en llamada, y los tres primeros
+  esperan a que el puerto de la web vuelva a contestar.
+
+Se probaron en teléfonos Yealink SIP-T42U (firmware 108.86.0.70 y 108.86.0.90) y SIP-T27G (69.84.0.15) y en
+un adaptador Grandstream HT812 (1.0.3.7). El HT812 contesta sus páginas CGI con dos líneas de estado, la del
+servidor web y la de la página, y netbrida se salta la primera.
 
 Las funciones de red, `netbrida net FUNCIÓN`, no necesitan equipo: `sadp` encuentra equipos Hikvision
 por multicast, `snmp-sweep` y `snmp-walk` leen agentes SNMP con la comunidad de la configuración, y

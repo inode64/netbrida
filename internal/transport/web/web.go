@@ -3,6 +3,7 @@
 package web
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -175,7 +176,12 @@ func newSession(host string, roots *x509.CertPool, skipVerify bool) *Session {
 	// No proxy from the environment: devices are on the local network.
 	transport := new(http.Transport)
 	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-		return hostlookup.Dial(ctx, dialer, network, address)
+		conn, err := hostlookup.Dial(ctx, dialer, network, address)
+		if err != nil {
+			return nil, err
+		}
+
+		return &statusConn{Conn: conn, reader: bufio.NewReader(conn), checked: false}, nil
 	}
 	transport.TLSHandshakeTimeout = connectTimeout
 	// Some firmware supports only old TLS versions and suites; certificate verification still applies, unless
@@ -193,6 +199,70 @@ func newSession(host string, roots *x509.CertPool, skipVerify bool) *Session {
 	session.ResetCookies()
 
 	return session
+}
+
+// statusStart begins the status line of an HTTP response.
+const statusStart = "HTTP/"
+
+// longestStatus bounds the status line statusConn looks for: real ones are a few dozen bytes.
+const longestStatus = 128
+
+// statusConn drops the first status line of a plain HTTP response that carries two, as the CGI pages of
+// Grandstream HT81x adapters answer: their web server writes one and the page another, which net/http
+// refuses as a malformed header. A TLS connection begins with no status line and passes through untouched.
+type statusConn struct {
+	net.Conn
+
+	reader  *bufio.Reader
+	checked bool
+}
+
+func (c *statusConn) Read(data []byte) (int, error) {
+	if !c.checked {
+		c.checked = true
+		c.skipRepeatedStatus()
+	}
+
+	return c.reader.Read(data) //nolint:wrapcheck // net/http needs io.EOF as it is.
+}
+
+// skipRepeatedStatus drops the first status line when the next line is one too. It never waits for a byte a
+// valid answer need not hold, the status line up to its end and then one byte more while they spell
+// statusStart, so an answer the device keeps the connection of does not hang it; and it reads the second line
+// however the device splits the answer in segments.
+func (c *statusConn) skipRepeatedStatus() {
+	if !c.statusAt(0) {
+		return
+	}
+
+	for size := len(statusStart) + 1; size <= longestStatus; size++ {
+		head, err := c.reader.Peek(size)
+		if err != nil {
+			return
+		}
+
+		if head[size-1] != '\n' {
+			continue
+		}
+
+		if c.statusAt(size) {
+			_, _ = c.reader.Discard(size) //nolint:errcheck // The bytes are in the buffer.
+		}
+
+		return
+	}
+}
+
+// statusAt reports whether the answer holds statusStart at offset, peeking one byte more only while they match.
+func (c *statusConn) statusAt(offset int) bool {
+	for index := range len(statusStart) {
+		head, err := c.reader.Peek(offset + index + 1)
+		if err != nil || head[offset+index] != statusStart[index] {
+			return false
+		}
+	}
+
+	return true
 }
 
 func legacyTLS() *tls.Config {
