@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,7 +16,10 @@ import (
 
 const testAddress = "192.0.2.50"
 
-// agents are how real phones name themselves in their answer to OPTIONS, the MAC of the Panasonic aside.
+// userAgent is the header phones name themselves in.
+const userAgent = "user-agent"
+
+// agents are how real phones name themselves in their answer to OPTIONS, their MAC addresses aside.
 func agents() map[string][3]string {
 	return map[string][3]string{
 		// agent: model, firmware, family.
@@ -26,8 +30,14 @@ func agents() map[string][3]string {
 		"snom320/8.7.3.25":                            {"snom320", "8.7.3.25", SIP},
 		"Asterisk PBX 13.38.3":                        {"Asterisk PBX", "13.38.3", SIP},
 		"MicroSIP":                                    {"MicroSIP", "", SIP},
-		"Fanvil X4 2.6.0.6 0c383e000001":              {"Fanvil X4 2.6.0.6 0c383e000001", "", SIP},
-		"":                                            {"", "", SIP},
+		"Fanvil X301 2.12.4.5 00005e005302":           {"Fanvil X301", "2.12.4.5", SIP},
+		"Gigaset N670 IP PRO/83.V2.57.0+build.2a99776;00005E005303": {
+			"Gigaset N670 IP PRO", "83.V2.57.0+build.2a99776", SIP,
+		},
+		"TA100 44.19.0.30": {"TA100", "44.19.0.30", SIP},
+		"Yeastar P550":     {"Yeastar P550", "", SIP},
+		"00005e005304":     {"00005e005304", "", SIP},
+		"":                 {"", "", SIP},
 	}
 }
 
@@ -66,8 +76,15 @@ func answering(t *testing.T, port string, status int, headers map[string]string)
 func run(t *testing.T, tested *phones, name string, args map[string]any) (string, error) {
 	t.Helper()
 
+	return runOn(t, tested, "", name, args)
+}
+
+// runOn runs the function name of tested on a phone whose entry adds settings, YAML indented by four spaces.
+func runOn(t *testing.T, tested *phones, settings, name string, args map[string]any) (string, error) {
+	t.Helper()
+
 	cfg, err := config.Parse([]byte("devices:\n  phone1:\n    address: " + testAddress + ":8443\n    type: phone\n" +
-		"    family: yealink\n"))
+		"    family: yealink\n" + settings))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +114,7 @@ func run(t *testing.T, tested *phones, name string, args map[string]any) (string
 func TestUptime(t *testing.T) {
 	t.Parallel()
 
-	tested := answering(t, sipclient.Port, 200, map[string]string{"user-agent": "Yealink SIP-T42U 108.86.0.70"})
+	tested := answering(t, sipclient.Port, 200, map[string]string{userAgent: "Yealink SIP-T42U 108.86.0.70"})
 
 	output, err := run(t, tested, "uptime", nil)
 	if err != nil {
@@ -145,10 +162,52 @@ func TestSIPOptions(t *testing.T) {
 	}
 }
 
+// A phone whose provisioning moved its SIP port is asked there by every function but an explicit --port.
+func TestSIPPortOfThePhone(t *testing.T) {
+	t.Parallel()
+
+	tested := answering(t, "5066", 200, map[string]string{userAgent: "Fanvil X301G 2.12.4.1 00005e005302"})
+
+	output, err := runOn(t, tested, "    sip: {port: 5066}\n", "uptime", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if want := "model: Fanvil X301G\nfirmware: 2.12.4.1\n"; output != want {
+		t.Errorf("uptime = %q; want %q", output, want)
+	}
+
+	output, err = runOn(t, tested, "    sip: {port: 5066}\n", "sip-options", nil)
+	if err != nil || !strings.Contains(output, "to port 5066)") {
+		t.Errorf("sip-options = %q, %v; want port 5066", output, err)
+	}
+
+	_, err = runOn(t, tested, "    sip: {port: 5066}\n", "sip-options", map[string]any{paramPort: 5060})
+	if !errors.Is(err, sipclient.ErrNoAnswer) {
+		t.Errorf("sip-options --port 5060 of a phone on 5066: %v; want %v", err, sipclient.ErrNoAnswer)
+	}
+
+	cfg, err := config.Parse([]byte("devices:\n  phone1:\n    address: " + testAddress + "\n    type: phone\n" +
+		"    sip: {port: 5066}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	device, err := cfg.Device("phone1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	family, err := tested.resolve(t.Context(), cfg, "phone1", device)
+	if err != nil || family != SIP {
+		t.Errorf("resolve = %q, %v; want %q", family, err, SIP)
+	}
+}
+
 func TestResolve(t *testing.T) {
 	t.Parallel()
 
-	tested := answering(t, sipclient.Port, 200, map[string]string{"user-agent": "Grandstream HT812 1.0.3.7"})
+	tested := answering(t, sipclient.Port, 200, map[string]string{userAgent: "Grandstream HT812 1.0.3.7"})
 
 	cfg, err := config.Parse([]byte("devices:\n  phone1:\n    address: " + testAddress + "\n    type: phone\n"))
 	if err != nil {

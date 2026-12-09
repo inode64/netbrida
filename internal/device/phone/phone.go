@@ -30,6 +30,9 @@ const (
 // paramPort is the SIP port sip-options asks.
 const paramPort = "port"
 
+// macLength is the length of a MAC address written without separators.
+const macLength = 12
+
 // tookPrecision rounds how long an answer took: a phone on the LAN answers in a few milliseconds.
 const tookPrecision = 100 * time.Microsecond
 
@@ -59,14 +62,15 @@ func Specs() []*action.Spec { return overSIP().specs() }
 func (p *phones) specs() []*action.Spec {
 	return []*action.Spec{
 		uniform.UptimeSpec(config.KindPhone, families(), " Phones: the model and firmware they name in their "+
-			"answer to a SIP OPTIONS on port "+sipclient.Port+", without logging in; SIP tells no uptime.", p.uptime),
+			"answer to a SIP OPTIONS on port "+sipclient.Port+" or their sip.port, without logging in; SIP tells no "+
+			"uptime.", p.uptime),
 		{
 			Run: p.sipOptions, Kind: config.KindPhone, Name: "sip-options", Families: families(), Change: nil,
 			Level: config.LevelRead,
 			Params: []action.Param{{
 				Name: paramPort, Type: action.Integer, Required: false,
-				Description: "SIP port (default " + sipclient.Port + "), such as that of the second line of an " +
-					"adapter.",
+				Description: "SIP port (default the sip.port of the phone, else " + sipclient.Port + "), such as " +
+					"that of the second line of an adapter.",
 			}},
 			Summary: "Ask the phone by SIP OPTIONS over UDP whether its SIP stack answers, without an account or " +
 				"a login, and show the answer: status, time, the address of this host it was asked from and the " +
@@ -78,7 +82,7 @@ func (p *phones) specs() []*action.Spec {
 }
 
 func (p *phones) resolve(ctx context.Context, _ *config.Config, name string, device *config.Device) (string, error) {
-	answer, err := p.options(ctx, host(device.Address), sipclient.Port)
+	answer, err := p.options(ctx, host(device.Address), sipclient.PortOr(device.SIP.Port))
 	if err != nil {
 		return "", fmt.Errorf("family of %s, from its SIP answer: %w", name, err)
 	}
@@ -110,7 +114,7 @@ func host(address string) string {
 }
 
 func (p *phones) uptime(ctx context.Context, req *action.Request) error {
-	answer, err := p.options(ctx, host(req.Address()), sipclient.Port)
+	answer, err := p.options(ctx, host(req.Address()), sipclient.PortOr(req.Device.SIP.Port))
 	if err != nil {
 		return err
 	}
@@ -128,27 +132,41 @@ func (p *phones) uptime(ctx context.Context, req *action.Request) error {
 }
 
 // product splits the agent a phone names itself with into its model, maker included, and its firmware. Phones
-// write it as "Maker Model Firmware", as Yealink and Grandstream do, or as "Maker-Model/Firmware (comment)", as
-// Panasonic does; an agent in neither form is all model.
+// write it as "Maker Model Firmware", as Yealink and Grandstream do, Fanvil with its MAC address after, or as
+// "Maker Model/Firmware" followed by a comment or ";" and the MAC address, as Panasonic, which joins maker and
+// model with a dash, and Gigaset do; an agent in neither form is all model.
 func product(agent string) (string, string) {
+	if name, rest, found := strings.Cut(agent, "/"); found {
+		if !strings.Contains(name, " ") {
+			name = strings.Replace(name, "-", " ", 1)
+		}
+
+		if end := strings.IndexAny(rest, " ;("); end >= 0 {
+			rest = rest[:end]
+		}
+
+		return strings.TrimSpace(name), rest
+	}
+
 	fields := strings.Fields(agent)
-	if len(fields) == 0 {
-		return "", ""
+	if last := len(fields) - 1; last > 0 && macDigits(fields[last]) {
+		fields = fields[:last]
 	}
 
-	if name, version, found := strings.Cut(fields[0], "/"); found {
-		return strings.Replace(name, "-", " ", 1), version
+	if last := len(fields) - 1; last > 0 && strings.Trim(fields[last], "0123456789.") == "" {
+		return strings.Join(fields[:last], " "), fields[last]
 	}
 
-	if last := fields[len(fields)-1]; len(fields) > 1 && strings.Trim(last, "0123456789.") == "" {
-		return strings.Join(fields[:len(fields)-1], " "), last
-	}
+	return strings.Join(fields, " "), ""
+}
 
-	return agent, ""
+// macDigits reports whether field is a MAC address written as 12 hexadecimal digits.
+func macDigits(field string) bool {
+	return len(field) == macLength && strings.Trim(strings.ToLower(field), "0123456789abcdef") == ""
 }
 
 func (p *phones) sipOptions(ctx context.Context, req *action.Request) error {
-	port := sipclient.Port
+	port := sipclient.PortOr(req.Device.SIP.Port)
 
 	if req.Args.Has(paramPort) {
 		number := req.Args.Int(paramPort)

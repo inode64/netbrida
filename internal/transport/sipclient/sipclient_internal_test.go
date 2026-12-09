@@ -201,3 +201,15 @@ func TestURIHost(t *testing.T) {
 		}
 	}
 }
+
+func TestPortOr(t *testing.T) {
+	t.Parallel()
+
+	if port := PortOr(0); port != Port {
+		t.Errorf("PortOr(0) = %q; want %q", port, Port)
+	}
+
+	if port := PortOr(5066); port != "5066" {
+		t.Errorf("PortOr(5066) = %q; want 5066", port)
+	}
+}

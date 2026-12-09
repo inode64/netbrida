@@ -85,7 +85,8 @@ func apcMains() []string { return []string{"4", "12", "13", "14", "18", "20", "2
 
 func (f *functions) fleetSpec() *action.Spec {
 	return spec("fleet", "Summarize the devices in one line each, without logging in to any: whether "+
-		"they answer (SNMP, else their web port; phones by SIP OPTIONS, with the model and firmware they name), "+
+		"they answer (SNMP, else their web port; phones by SIP OPTIONS on 5060 or their sip.port, with the model "+
+		"and firmware they name), "+
 		"family, uptime (sysUpTime), on switches the Ethernet ports up "+
 		"and the ports with a description that are down while enabled, and on UPS cards any alarm "+
 		"(PowerNet-MIB and UPS-MIB). The family of a device that does not name one in the configuration "+
@@ -292,7 +293,7 @@ func (f *functions) summarizePhone(ctx context.Context, req *action.Request, ite
 		alarm: false, down: false,
 	}
 
-	answer, err := f.sip(ctx, host, sipclient.Port)
+	answer, err := f.sip(ctx, host, sipclient.PortOr(item.device.SIP.Port))
 	if err != nil {
 		result.state, result.down = "DOWN (no SIP)", true
 

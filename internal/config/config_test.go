@@ -328,6 +328,8 @@ func TestParseRejectsInvalidDefinitions(t *testing.T) {
 		"relative mcp log": "global:\n  mcp: {access: read, log: calls.log}\n",
 		"device mcp log":   "devices:\n  sw: {address: 192.0.2.1, type: switch, user: a, mcp: {log: /x}}\n",
 		"bad eol":          "devices:\n  sw: {address: 192.0.2.1, type: switch, user: a, telnet: {eol: crcr}}\n",
+		"bad SIP port":     "devices:\n  phone: {address: 192.0.2.1, type: phone, sip: {port: 65536}}\n",
+		"SIP port switch":  "devices:\n  sw: {address: 192.0.2.1, type: switch, user: a, sip: {port: 5062}}\n",
 		"relative keys":    "devices:\n  sw: {address: 192.0.2.1, type: switch, user: a, ssh: {known_hosts: keys}}\n",
 		"relative CA":      "devices:\n  sw: {address: 192.0.2.1, type: switch, user: a, tls: {ca_file: ca.pem}}\n",
 		"CA and no verify": "devices:\n  sw: {address: 192.0.2.1, type: switch, user: a, " +

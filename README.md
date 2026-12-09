@@ -95,7 +95,8 @@ clients:
   `description`, `tags` (words in lowercase, such as a rack, site or role, that `--tag` selects on the
   functions acting on several devices), its own `user` and `password`/`password_file`, its own
   `mcp.access`, `ssh.known_hosts`, `tls.ca_file` or `tls.skip_verify`, `telnet.eol` or `ssh` algorithm
-  overrides for consoles that need them, and the `open_services` of `closed_services` it may keep open.
+  overrides for consoles that need them, the `sip.port` of a phone that does not answer SIP on 5060, and the
+  `open_services` of `closed_services` it may keep open.
   Printers and NAS are read by SNMP with the community, and phones by SIP, without a user; a Sharp printer
   or a QNAP NAS whose entry has a `password` or `password_file` of its own is read through its web instead.
   The global password, meant for the other types, is never tried on their web.
@@ -658,7 +659,9 @@ IP phones and analog telephone adapters (`phone`) are read through SIP: an OPTIO
 answer. `uptime` shows the model and firmware the phone gives in its User-Agent or Server, and
 `sip-options` the whole answer: the status, how long it took, the address it was asked from and the
 User-Agent or Server, Allow, Supported, Accept and Contact headers; `--port` asks another port, such as
-5062 of the second line of a Grandstream HT812. A request without answer is sent again half a second
+5062 of the second line of a Grandstream HT812. A phone whose provisioning gave it another port, as some
+PBXs give each Fanvil its own, sets it in `sip.port`, and every function asks it there. A request without
+answer is sent again half a second
 later, then one and two seconds after that, and netbrida gives up after four seconds. Any final answer, a
 refusal too, means its SIP stack runs; whether it is registered only its SIP server knows. A phone that
 accepts SIP only from its server answers only a netbrida running there. The families `yealink`,

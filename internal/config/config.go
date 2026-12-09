@@ -122,6 +122,11 @@ type Telnet struct {
 	EOL string `yaml:"eol"`
 }
 
+// SIP moves the port a phone answers SIP on from 5060, as provisioning does when it gives each phone its own.
+type SIP struct {
+	Port int `yaml:"port"`
+}
+
 // Global holds the defaults shared by every device and the settings of the network.
 type Global struct {
 	Credentials Credentials `yaml:",inline"`
@@ -315,6 +320,7 @@ type Device struct {
 	Telnet       Telnet   `yaml:"telnet"`
 	TLS          TLS      `yaml:"tls"`
 	SSH          SSH      `yaml:"ssh"`
+	SIP          SIP      `yaml:"sip"`
 }
 
 // OwnPassword reports whether the device sets a password of its own rather than taking the global one. Printers
@@ -741,6 +747,14 @@ func validateDevice(name string, device *Device) error {
 	case "", "lf", "crlf", "cr":
 	default:
 		return fmt.Errorf("%w: telnet eol must be lf, crlf or cr", ErrInvalid)
+	}
+
+	if device.SIP.Port < 0 || device.SIP.Port > MaxPort {
+		return fmt.Errorf("%w: sip port must be from 1 to %d", ErrInvalid, MaxPort)
+	}
+
+	if device.SIP.Port != 0 && device.Type != KindPhone {
+		return fmt.Errorf("%w: sip port is for phones only", ErrInvalid)
 	}
 
 	return device.Credentials.validate()

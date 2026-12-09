@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net"
 	"regexp"
 	"strings"
 	"sync"
@@ -319,8 +320,8 @@ func TestCompactShowsTheTwoLargestUnits(t *testing.T) {
 	}
 }
 
-// phoneFleetConfig has phones without a user: they log in nowhere. phone-b names no family, and phone-c
-// carries the port of its web.
+// phoneFleetConfig has phones without a user: they log in nowhere. phone-b names no family, phone-c
+// carries the port of its web, and phone-e answers SIP on a port of its own.
 const phoneFleetConfig = `global:
   snmp:
     community: fixture-ro
@@ -340,13 +341,22 @@ devices:
     address: 192.0.2.73
     type: phone
     family: panasonic
+  phone-e:
+    address: 192.0.2.74
+    type: phone
+    family: sip
+    sip:
+      port: 5066
 `
 
 // phoneFunctions answers SIP OPTIONS as phone-a and phone-b, and the web of phone-c; SNMP fails the test.
 func phoneFunctions(t *testing.T) *functions {
 	t.Helper()
 
-	agents := map[string]string{"192.0.2.70": "Yealink SIP-T42U 108.86.0.70", "192.0.2.71": "Grandstream HT812 1.0.3.7"}
+	agents := map[string]string{
+		"192.0.2.70:5060": "Yealink SIP-T42U 108.86.0.70", "192.0.2.71:5060": "Grandstream HT812 1.0.3.7",
+		"192.0.2.74:5066": "Fanvil X301 2.12.4.5 00005e005302",
+	}
 
 	return &functions{
 		knock: nil, dhcp: nil, dns: nil, poison: nil, ipv6: nil,
@@ -359,8 +369,8 @@ func phoneFunctions(t *testing.T) *functions {
 		},
 		probe: func(_ context.Context, host, port string) bool { return host == "192.0.2.72" && port == "8080" },
 		sip: func(_ context.Context, host, port string) (*sipclient.Answer, error) {
-			agent, found := agents[host]
-			if !found || port != sipclient.Port {
+			agent, found := agents[net.JoinHostPort(host, port)]
+			if !found {
 				return nil, sipclient.ErrNoAnswer
 			}
 
@@ -390,7 +400,7 @@ func TestFleetAsksPhonesBySIP(t *testing.T) {
 				"grandstream",
 			),
 			Kind:     config.KindPhone,
-			Families: []string{"yealink", "grandstream", "panasonic"},
+			Families: []string{"yealink", "grandstream", "panasonic", "sip"},
 		},
 	}, phoneFunctions(t).specs(), &action.Invocation{
 		Config: cfg, Out: nil, Args: testArgs(nil), Device: "", Function: "fleet", Limit: config.LevelRead,
@@ -405,7 +415,8 @@ func TestFleetAsksPhonesBySIP(t *testing.T) {
 		`^phone-b +phone +grandstream +up \(sip\) +- +Grandstream HT812 1\.0\.3\.7$`,
 		`^phone-c +phone +yealink +DOWN \(no SIP, tcp/8080 open\) +- *$`,
 		`^phone-d +phone +panasonic +DOWN \(no SIP\) +- *$`,
-		`^4 devices: 2 answer, 2 down, 0 UPS alarms$`,
+		`^phone-e +phone +sip +up \(sip\) +- +Fanvil X301 2\.12\.4\.5 00005e005302$`,
+		`^5 devices: 3 answer, 2 down, 0 UPS alarms$`,
 	}
 
 	lines := strings.Split(strings.TrimSuffix(output, "\n"), "\n")

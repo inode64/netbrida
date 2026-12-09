@@ -95,10 +95,11 @@ clients:
   (palabras en minúscula, como un rack, una sede o una función, que `--tag` selecciona en las funciones
   que actúan sobre varios equipos), su propio `user` y `password`/`password_file`, su propio
   `mcp.access`, `ssh.known_hosts`, `tls.ca_file` o `tls.skip_verify`, los ajustes `telnet.eol` o de
-  algoritmos `ssh` para las consolas que los necesitan y los `open_services` de `closed_services` que puede
-  dejar abiertos. Las impresoras y los NAS se leen por SNMP con la comunidad, y los teléfonos por SIP, sin
-  usuario; una impresora Sharp o un NAS QNAP cuya entrada tiene `password` o `password_file` propios se lee
-  en su lugar por su web. La contraseña global, pensada para los demás tipos, nunca se prueba en su web.
+  algoritmos `ssh` para las consolas que los necesitan, el `sip.port` de un teléfono que no contesta SIP en
+  el 5060 y los `open_services` de `closed_services` que puede dejar abiertos. Las impresoras y los NAS se
+  leen por SNMP con la comunidad, y los teléfonos por SIP, sin usuario; una impresora Sharp o un NAS QNAP
+  cuya entrada tiene `password` o `password_file` propios se lee en su lugar por su web. La contraseña
+  global, pensada para los demás tipos, nunca se prueba en su web.
 - **`clients`** nombra los clientes MCP que sirve `mcp --client NOMBRE`, como la clave SSH de una
   persona: su `access`, si lo tiene, es el nivel del cliente en todos los equipos y en las funciones de
   red, en lugar del global y del de cada equipo, y su `log`, si lo tiene, sustituye al registro de
@@ -675,7 +676,9 @@ puerto 5060, que no necesita cuenta ni login, así que no hace falta su contrase
 cualquier fabricante. `uptime` muestra el modelo y el firmware que el teléfono da en su User-Agent o su
 Server, y `sip-options` la respuesta entera: el estado, cuánto tardó, la dirección desde la que se preguntó
 y las cabeceras User-Agent o Server, Allow, Supported, Accept y Contact; `--port` pregunta otro puerto, como
-el 5062 de la segunda línea de un Grandstream HT812. Una petición sin respuesta se repite medio segundo
+el 5062 de la segunda línea de un Grandstream HT812. Un teléfono al que su aprovisionamiento dio otro
+puerto, como algunas centralitas dan a cada Fanvil el suyo, lo pone en `sip.port`, y todas las funciones le
+preguntan ahí. Una petición sin respuesta se repite medio segundo
 después, luego uno y dos segundos más tarde, y netbrida se rinde a los cuatro segundos. Cualquier respuesta
 final, también un rechazo, dice que su pila SIP funciona; si está registrado solo lo sabe su servidor SIP.
 Un teléfono que solo acepta SIP de su servidor solo contesta a un netbrida que se ejecute en él. Las

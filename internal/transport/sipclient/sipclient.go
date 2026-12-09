@@ -23,6 +23,15 @@ import (
 // Port is the port SIP devices listen on.
 const Port = "5060"
 
+// PortOr is port, or Port when port is 0: a device that sets none listens on the usual one.
+func PortOr(port int) string {
+	if port == 0 {
+		return Port
+	}
+
+	return strconv.Itoa(port)
+}
+
 const (
 	// answerWait is how long Options waits for a final response.
 	answerWait = 4 * time.Second

@@ -273,3 +273,12 @@ devices:
     type: phone
     family: yealink
     description: Reception, extension 100
+
+  # A phone whose PBX moved its SIP port from 5060 is asked on that port by every function.
+  warehouse-phone:
+    address: 192.0.2.81
+    type: phone
+    family: sip
+    sip:
+      port: 5062
+    description: Warehouse, extension 101
