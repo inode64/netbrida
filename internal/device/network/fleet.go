@@ -13,6 +13,7 @@ import (
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/device/uniform"
+	"github.com/inode64/netbrida/internal/transport/sipclient"
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
 )
 
@@ -84,7 +85,8 @@ func apcMains() []string { return []string{"4", "12", "13", "14", "18", "20", "2
 
 func (f *functions) fleetSpec() *action.Spec {
 	return spec("fleet", "Summarize the devices in one line each, without logging in to any: whether "+
-		"they answer (SNMP, else their web port), family, uptime (sysUpTime), on switches the Ethernet ports up "+
+		"they answer (SNMP, else their web port; phones by SIP OPTIONS, with the model and firmware they name), "+
+		"family, uptime (sysUpTime), on switches the Ethernet ports up "+
 		"and the ports with a description that are down while enabled, and on UPS cards any alarm "+
 		"(PowerNet-MIB and UPS-MIB). The family of a device that does not name one in the configuration "+
 		"comes from its web root page, as runs on it find it.", f.fleet,
@@ -229,6 +231,10 @@ func fleetMembers(req *action.Request) ([]member, error) {
 func (f *functions) summarize(
 	ctx context.Context, req *action.Request, item member, options *snmpclient.Options,
 ) summary {
+	if item.device.Type == config.KindPhone {
+		return f.summarizePhone(ctx, req, item)
+	}
+
 	host, port := splitAddress(item.device.Address)
 	result := summary{state: "", family: "-", uptime: "-", detail: "", portsDown: 0, alarm: false, down: false}
 
@@ -271,7 +277,37 @@ func (f *functions) summarize(
 	case config.KindUPS:
 		result.detail, result.alarm = upsAlarm(ctx, client)
 	case config.KindBMC, config.KindRadio, config.KindCamera, config.KindPrinter, config.KindNAS,
-		config.KindNetwork:
+		config.KindPhone, config.KindNetwork:
+	}
+
+	return result
+}
+
+// summarizePhone asks a phone by SIP OPTIONS instead of SNMP, which phones seldom run: the answer names its
+// model and firmware. A phone whose SIP does not answer cannot ring, so it is down whatever its web does.
+func (f *functions) summarizePhone(ctx context.Context, req *action.Request, item member) summary {
+	host, port := splitAddress(item.device.Address)
+	result := summary{
+		state: "up (sip)", family: configured(item.device.Family), uptime: "-", detail: "", portsDown: 0,
+		alarm: false, down: false,
+	}
+
+	answer, err := f.sip(ctx, host, sipclient.Port)
+	if err != nil {
+		result.state, result.down = "DOWN (no SIP)", true
+
+		if open := f.webPort(ctx, host, port); open != "" {
+			result.state = "DOWN (no SIP, tcp/" + open + " open)"
+		}
+
+		return result
+	}
+
+	result.detail = answer.Agent()
+
+	family, err := req.FamilyOf(ctx, item.name, item.device)
+	if err == nil && family != "" {
+		result.family = family
 	}
 
 	return result

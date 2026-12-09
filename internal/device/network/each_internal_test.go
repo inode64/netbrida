@@ -61,7 +61,7 @@ func runEachFunction(t *testing.T, function string, limit config.Level, args map
 		dns:     nil,
 		poison:  nil,
 		ipv6:    nil,
-		hostKey: nil, certificate: nil, redirects: nil,
+		hostKey: nil, certificate: nil, redirects: nil, sip: nil,
 		connect:     nil,
 		probe:       nil,
 		arp:         "",

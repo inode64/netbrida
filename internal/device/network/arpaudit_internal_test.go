@@ -174,8 +174,8 @@ func (a *audit) table(lines ...string) {
 func (a *audit) functions() *functions {
 	return &functions{
 		connect: a.agent, probe: a.managed.probe, hostKey: a.managed.hostKey, certificate: a.managed.certificate,
-		redirects: func(_ context.Context, host, _ string) bool { return a.managed.redirects[host] },
-		arp:       a.arp, vendorFiles: nil, own: func() ([]ownInterface, error) {
+		redirects: func(_ context.Context, host, _ string) bool { return a.managed.redirects[host] }, sip: nil,
+		arp: a.arp, vendorFiles: nil, own: func() ([]ownInterface, error) {
 			return append([]ownInterface{{
 				name: testInterface, mac: testOwnMAC, addrs: addrList(testOwnAddress, testOwnAddress6, testOwnLink),
 				nets: []netip.Prefix{netip.MustParsePrefix(testNetwork)},

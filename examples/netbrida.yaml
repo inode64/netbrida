@@ -265,3 +265,11 @@ devices:
     tls:
       skip_verify: true
     description: Backup NAS
+
+  # Phones are read by SIP OPTIONS on port 5060: no user, password or community. Without family, netbrida
+  # takes yealink, grandstream, panasonic or sip (any other maker) from the maker the phone names in its answer.
+  reception-phone:
+    address: 192.0.2.80
+    type: phone
+    family: yealink
+    description: Reception, extension 100

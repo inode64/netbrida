@@ -17,6 +17,7 @@ import (
 	"github.com/inode64/netbrida/internal/device/reach"
 	"github.com/inode64/netbrida/internal/sleep"
 	"github.com/inode64/netbrida/internal/transport/dhcpprobe"
+	"github.com/inode64/netbrida/internal/transport/sipclient"
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
 	"github.com/inode64/netbrida/internal/transport/sshclient"
 	"github.com/inode64/netbrida/internal/transport/web"
@@ -26,6 +27,8 @@ type functions struct {
 	connect snmpclient.Connect
 	// probe reports whether a host accepts TCP connections on a port; tests replace it.
 	probe func(ctx context.Context, host, port string) bool
+	// sip asks a phone by SIP OPTIONS on a port.
+	sip func(ctx context.Context, host, port string) (*sipclient.Answer, error)
 	// own lists the interfaces of this host, now tells the time and wait pauses; tests replace them.
 	own  func() ([]ownInterface, error)
 	now  func() time.Time
@@ -57,10 +60,10 @@ type functions struct {
 // Specs returns the network functions.
 func Specs() []*action.Spec {
 	return (&functions{
-		connect: snmpclient.Open, probe: reach.Probe, arp: "/proc/net/arp", vendorFiles: DefaultVendorFiles(),
-		own: ownInterfaces, now: time.Now, wait: sleep.For, sys: "/sys", listen: listenLAN,
-		knock: (&knocker{send: sendByte, run: runIP, wait: sleep.For, now: time.Now}).knock,
-		dhcp:  dhcpprobe.Discover, dns: (&dnsSweeper{wait: sleep.For, settle: dnsSettle, port: dnsPort}).ask,
+		connect: snmpclient.Open, probe: reach.Probe, sip: sipclient.Options, arp: "/proc/net/arp",
+		vendorFiles: DefaultVendorFiles(), own: ownInterfaces, now: time.Now, wait: sleep.For, sys: "/sys",
+		listen: listenLAN, knock: (&knocker{send: sendByte, run: runIP, wait: sleep.For, now: time.Now}).knock,
+		dhcp: dhcpprobe.Discover, dns: (&dnsSweeper{wait: sleep.For, settle: dnsSettle, port: dnsPort}).ask,
 		poison: realAsker(sleep.For).ask, ipv6: dhcpprobe.Solicit,
 		hostKey: sshclient.ReadHostKey, certificate: web.ReadCertificate, redirects: redirectsToHTTPS,
 	}).specs()

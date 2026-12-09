@@ -12,6 +12,7 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/transport/sipclient"
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
 	"github.com/inode64/netbrida/internal/transport/snmpclient/snmpfake"
 )
@@ -133,7 +134,7 @@ func runFleet(t *testing.T, args map[string]any) (string, []string, error) {
 		dns:     nil,
 		poison:  nil,
 		ipv6:    nil,
-		hostKey: nil, certificate: nil, redirects: nil,
+		hostKey: nil, certificate: nil, redirects: nil, sip: nil,
 		connect: answering(fleetAgents()),
 		probe:   func(_ context.Context, host, port string) bool { return host == "192.0.2.22" && port == "443" },
 		arp:     "", vendorFiles: nil, own: nil, now: nil, wait: nil, sys: "", listen: nil,
@@ -314,6 +315,107 @@ func TestCompactShowsTheTwoLargestUnits(t *testing.T) {
 	for ticks, want := range map[string]string{"355320000": "41d3h", "1872000": "5h12m", "42000": "7m", "x": "-"} {
 		if got := uptime([]snmpclient.Variable{variable(sysUpTime, snmpclient.TagTimeTicks, ticks)}); got != want {
 			t.Fatalf("uptime(%s) = %q; want %q", ticks, got, want)
+		}
+	}
+}
+
+// phoneFleetConfig has phones without a user: they log in nowhere. phone-b names no family, and phone-c
+// carries the port of its web.
+const phoneFleetConfig = `global:
+  snmp:
+    community: fixture-ro
+devices:
+  phone-a:
+    address: 192.0.2.70
+    type: phone
+    family: yealink
+  phone-b:
+    address: 192.0.2.71
+    type: phone
+  phone-c:
+    address: 192.0.2.72:8080
+    type: phone
+    family: yealink
+  phone-d:
+    address: 192.0.2.73
+    type: phone
+    family: panasonic
+`
+
+// phoneFunctions answers SIP OPTIONS as phone-a and phone-b, and the web of phone-c; SNMP fails the test.
+func phoneFunctions(t *testing.T) *functions {
+	t.Helper()
+
+	agents := map[string]string{"192.0.2.70": "Yealink SIP-T42U 108.86.0.70", "192.0.2.71": "Grandstream HT812 1.0.3.7"}
+
+	return &functions{
+		knock: nil, dhcp: nil, dns: nil, poison: nil, ipv6: nil,
+		hostKey: nil, certificate: nil, redirects: nil, arp: "", vendorFiles: nil, own: nil, now: nil, wait: nil,
+		sys: "", listen: nil,
+		connect: func(host string, _ *snmpclient.Options) snmpclient.Agent {
+			t.Errorf("SNMP asked phone %s", host)
+
+			return snmpfake.Silent()
+		},
+		probe: func(_ context.Context, host, port string) bool { return host == "192.0.2.72" && port == "8080" },
+		sip: func(_ context.Context, host, port string) (*sipclient.Answer, error) {
+			agent, found := agents[host]
+			if !found || port != sipclient.Port {
+				return nil, sipclient.ErrNoAnswer
+			}
+
+			return &sipclient.Answer{
+				Headers: map[string]string{"user-agent": agent}, Reason: "OK", Local: "192.0.2.1:40000", Took: 0,
+				Status: 200, Sent: 1,
+			}, nil
+		},
+	}
+}
+
+// Phones are asked by SIP OPTIONS and never by SNMP; one that does not answer SIP is down, even with its web up.
+func TestFleetAsksPhonesBySIP(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := config.Parse([]byte(phoneFleetConfig))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cfg.Global.DNS.Disabled = true
+	cfg.Global.DHCP.Type = config.DHCPNone
+
+	output, err := invoke(t, []action.Kind{
+		{
+			Resolve: fixedFamily(
+				"grandstream",
+			),
+			Kind:     config.KindPhone,
+			Families: []string{"yealink", "grandstream", "panasonic"},
+		},
+	}, phoneFunctions(t).specs(), &action.Invocation{
+		Config: cfg, Out: nil, Args: testArgs(nil), Device: "", Function: "fleet", Limit: config.LevelRead,
+		Progress: nil, Access: nil,
+	})
+	if err != nil {
+		t.Fatalf("fleet: %v\n%s", err, output)
+	}
+
+	want := []string{
+		`^phone-a +phone +yealink +up \(sip\) +- +Yealink SIP-T42U 108\.86\.0\.70$`,
+		`^phone-b +phone +grandstream +up \(sip\) +- +Grandstream HT812 1\.0\.3\.7$`,
+		`^phone-c +phone +yealink +DOWN \(no SIP, tcp/8080 open\) +- *$`,
+		`^phone-d +phone +panasonic +DOWN \(no SIP\) +- *$`,
+		`^4 devices: 2 answer, 2 down, 0 UPS alarms$`,
+	}
+
+	lines := strings.Split(strings.TrimSuffix(output, "\n"), "\n")
+	if len(lines) != len(want) {
+		t.Fatalf("fleet output has %d lines; want %d:\n%s", len(lines), len(want), output)
+	}
+
+	for index, pattern := range want {
+		if !regexp.MustCompile(pattern).MatchString(lines[index]) {
+			t.Errorf("line %d = %q; want %s", index, lines[index], pattern)
 		}
 	}
 }

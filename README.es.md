@@ -1,12 +1,12 @@
 # netbrida
 
-**Gestiona switches, tarjetas de red de SAI, BMC de servidores, radioenlaces, cámaras IP, impresoras y
-NAS desde la línea de órdenes o por MCP, con un único fichero YAML para credenciales y niveles de acceso.**
+**Gestiona switches, tarjetas de red de SAI, BMC de servidores, radioenlaces, cámaras IP, impresoras, NAS
+y teléfonos IP desde la línea de órdenes o por MCP, con un único fichero YAML para credenciales y niveles de acceso.**
 
 [English](README.md) | [Español](README.es.md)
 
 netbrida habla con cada equipo como lo hace su web o su consola (formularios HTTP, JSON, telnet,
-SSH, SCP, FTP, SNMP), así que no hace falta instalar nada en ellos. Cada función se define una vez y
+SSH, SCP, FTP, SNMP, SIP), así que no hace falta instalar nada en ellos. Cada función se define una vez y
 se ofrece como orden y como herramienta MCP, limitada por el nivel de acceso que da la configuración.
 
 > **Estado:** desarrollo inicial. Las funciones vienen de scripts de shell probados en producción;
@@ -88,16 +88,17 @@ clients:
   servidores que permite `rogue-audit`, `gateways` y `prefixes` los routers y las redes que esos servidores pueden dar
   a los equipos, y en `monitor` cómo [`netbrida monitor`](#monitor) ejecuta las auditorías de la LAN y avisa.
 - **`devices`** tiene una entrada por equipo: `address`, `type` (`switch`, `ups`, `bmc`, `radio`,
-  `camera`, `printer` o `nas`), `family` opcional (los switches se reconocen por su página de login si
-  falta; una `camera` la necesita, `dahua`, `hikvision` o `reolink`, y también un `nas`, `synology` o
-  `qnap`; una `printer` sin ella es `printer-mib`, y `sharp` lee una Sharp por su web), `description`, `tags`
+  `camera`, `printer`, `nas` o `phone`), `family` opcional (los switches se reconocen por su página de login
+  si falta; una `camera` la necesita, `dahua`, `hikvision` o `reolink`, y también un `nas`, `synology` o
+  `qnap`; una `printer` sin ella es `printer-mib`, y `sharp` lee una Sharp por su web; un `phone` sin ella
+  toma `yealink`, `grandstream`, `panasonic` o `sip` del fabricante que nombra su respuesta SIP), `description`, `tags`
   (palabras en minúscula, como un rack, una sede o una función, que `--tag` selecciona en las funciones
   que actúan sobre varios equipos), su propio `user` y `password`/`password_file`, su propio
   `mcp.access`, `ssh.known_hosts`, `tls.ca_file` o `tls.skip_verify`, los ajustes `telnet.eol` o de
   algoritmos `ssh` para las consolas que los necesitan y los `open_services` de `closed_services` que puede
-  dejar abiertos. Las impresoras y los NAS se leen por SNMP con la
-  comunidad; una impresora Sharp o un NAS QNAP cuya entrada tiene `password` o `password_file` propios se
-  lee en su lugar por su web. La contraseña global, pensada para los demás tipos, nunca se prueba en su web.
+  dejar abiertos. Las impresoras y los NAS se leen por SNMP con la comunidad, y los teléfonos por SIP, sin
+  usuario; una impresora Sharp o un NAS QNAP cuya entrada tiene `password` o `password_file` propios se lee
+  en su lugar por su web. La contraseña global, pensada para los demás tipos, nunca se prueba en su web.
 - **`clients`** nombra los clientes MCP que sirve `mcp --client NOMBRE`, como la clave SSH de una
   persona: su `access`, si lo tiene, es el nivel del cliente en todos los equipos y en las funciones de
   red, en lugar del global y del de cada equipo, y su `log`, si lo tiene, sustituye al registro de
@@ -146,7 +147,7 @@ Excluye `tls.ca_file`. Si el equipo lo permite, es preferible renovar su certifi
 
 ```sh
 netbrida devices [--type ups] [--tag rack-1]   # equipos, familias y niveles de acceso
-netbrida functions [switch|ups|bmc|radio|camera|printer|nas|network]
+netbrida functions [switch|ups|bmc|radio|camera|printer|nas|phone|network]
 netbrida core-switch check               # entra en la web y sale
 netbrida core-switch backup              # descarga la configuración al directorio de copias
 netbrida core-switch console --commands 'show switch' --commands logout
@@ -532,6 +533,10 @@ Las demás funciones dependen de la familia:
 | printer | `kyocera` | status, address-book-fields, address-book, address-book-add, address-book-delete |
 | nas | `synology` | status |
 | nas | `qnap` | status, check, uptime |
+| phone | `yealink` | sip-options |
+| phone | `grandstream` | sip-options |
+| phone | `panasonic` | sip-options |
+| phone | `sip` | sip-options |
 
 En los BMC Supermicro, `events` muestra el registro de eventos del sistema (SEL) por Redfish, del más
 antiguo al más reciente. `power` muestra el estado de alimentación del servidor con acceso read; `on`,
@@ -665,6 +670,18 @@ rechazados, así que una función se detiene en el primer rechazo y nunca vuelve
 Dahua y Reolink dan su hora sin desfase UTC. Una `camera` necesita `family`: su web cambia más con el
 firmware que con el fabricante.
 
+Los teléfonos IP y los adaptadores analógicos (`phone`) se leen por SIP: una petición OPTIONS por UDP al
+puerto 5060, que no necesita cuenta ni login, así que no hace falta su contraseña y contestan los de
+cualquier fabricante. `uptime` muestra el modelo y el firmware que el teléfono da en su User-Agent o su
+Server, y `sip-options` la respuesta entera: el estado, cuánto tardó, la dirección desde la que se preguntó
+y las cabeceras User-Agent o Server, Allow, Supported, Accept y Contact; `--port` pregunta otro puerto, como
+el 5062 de la segunda línea de un Grandstream HT812. Una petición sin respuesta se repite medio segundo
+después, luego uno y dos segundos más tarde, y netbrida se rinde a los cuatro segundos. Cualquier respuesta
+final, también un rechazo, dice que su pila SIP funciona; si está registrado solo lo sabe su servidor SIP.
+Un teléfono que solo acepta SIP de su servidor solo contesta a un netbrida que se ejecute en él. Las
+familias `yealink`, `grandstream` y `panasonic` nombran al fabricante, y `sip` a cualquier otro; sin
+`family`, netbrida la toma del fabricante que nombra la respuesta. La web de los teléfonos aún no se usa.
+
 Las funciones de red, `netbrida net FUNCIÓN`, no necesitan equipo: `sadp` encuentra equipos Hikvision
 por multicast, `snmp-sweep` y `snmp-walk` leen agentes SNMP con la comunidad de la configuración, y
 `snmprec`, `sanitize`, `snmp-gap` y `snmp-gap-defs` convierten recorridos en ficheros snmprec y los
@@ -679,7 +696,9 @@ cliente puede leer.
 SNMP, o si no por TCP 443 u 80 (nunca el puerto de consola, porque los switches TP-Link cuentan las
 conexiones telnet sin login como intentos fallidos), familia, uptime, en los switches los puertos
 Ethernet activos y los puertos habilitados con descripción que están caídos, y en los SAI las alarmas
-de PowerNet-MIB y UPS-MIB. `--devices` elige equipos y `--parallel` cuántos se consultan a la vez (8
+de PowerNet-MIB y UPS-MIB. A los teléfonos se les pregunta en su lugar por SIP OPTIONS, y muestran el modelo
+y el firmware que dan: uno que no contesta SIP sale caído aunque responda su web, porque no puede sonar.
+`--devices` elige equipos y `--parallel` cuántos se consultan a la vez (8
 por defecto, 32 como mucho). Por MCP muestra solo los equipos que el cliente puede leer.
 
 `check` ejecuta el `check` de cada equipo configurado por la web y por la consola, y pide `sysName` a su

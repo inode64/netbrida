@@ -1,12 +1,12 @@
 # netbrida
 
-**Manage network switches, UPS network cards, server BMCs, radio links, IP cameras, printers and NAS
-from the command line or through MCP, with one YAML file for credentials and access levels.**
+**Manage network switches, UPS network cards, server BMCs, radio links, IP cameras, printers, NAS and IP
+phones from the command line or through MCP, with one YAML file for credentials and access levels.**
 
 [English](README.md) | [Español](README.es.md)
 
 netbrida talks to each device the way its web interface or console does (HTTP forms, JSON, telnet,
-SSH, SCP, FTP, SNMP), so the devices need nothing installed. Every function is defined once and
+SSH, SCP, FTP, SNMP, SIP), so the devices need nothing installed. Every function is defined once and
 offered both as a command and as an MCP tool, limited by the access level the configuration grants.
 
 > **Status:** early development. The functions come from field-tested shell scripts; some families
@@ -88,16 +88,17 @@ clients:
   `gateways` and `prefixes` the routers and the networks those servers may hand hosts, and
   under `monitor` how [`netbrida monitor`](#monitor) runs the LAN audits and notifies.
 - **`devices`** has one entry per device: `address`, `type` (`switch`, `ups`, `bmc`, `radio`,
-  `camera`, `printer` or `nas`), optional `family` (switches are recognized from their login page when it
-  is missing; a `camera` needs it, `dahua`, `hikvision` or `reolink`, and so does a `nas`, `synology` or
-  `qnap`; a `printer` without it is `printer-mib`, and `sharp` reads a Sharp through its web),
+  `camera`, `printer`, `nas` or `phone`), optional `family` (switches are recognized from their login page
+  when it is missing; a `camera` needs it, `dahua`, `hikvision` or `reolink`, and so does a `nas`, `synology`
+  or `qnap`; a `printer` without it is `printer-mib`, and `sharp` reads a Sharp through its web; a `phone`
+  without it takes `yealink`, `grandstream`, `panasonic` or `sip` from the maker its SIP answer names),
   `description`, `tags` (words in lowercase, such as a rack, site or role, that `--tag` selects on the
   functions acting on several devices), its own `user` and `password`/`password_file`, its own
   `mcp.access`, `ssh.known_hosts`, `tls.ca_file` or `tls.skip_verify`, `telnet.eol` or `ssh` algorithm
   overrides for consoles that need them, and the `open_services` of `closed_services` it may keep open.
-  Printers and NAS are read by SNMP with the community; a Sharp printer or a QNAP NAS whose entry has a
-  `password` or `password_file` of its own is read through its web instead. The global password, meant for
-  the other types, is never tried on their web.
+  Printers and NAS are read by SNMP with the community, and phones by SIP, without a user; a Sharp printer
+  or a QNAP NAS whose entry has a `password` or `password_file` of its own is read through its web instead.
+  The global password, meant for the other types, is never tried on their web.
 - **`clients`** names the MCP clients that `mcp --client NAME` serves, such as the SSH key of one
   person: its `access`, when set, is the level of the client on every device and on the network
   functions, in place of the global and device levels, and its `log`, when set, replaces the global call
@@ -145,7 +146,7 @@ network you trust. It excludes `tls.ca_file`. Prefer renewing the certificate wh
 
 ```sh
 netbrida devices [--type ups] [--tag rack-1]   # configured devices, families and access levels
-netbrida functions [switch|ups|bmc|radio|camera|printer|nas|network]
+netbrida functions [switch|ups|bmc|radio|camera|printer|nas|phone|network]
 netbrida core-switch check               # log in to the web and out again
 netbrida core-switch backup              # download the configuration to the backups directory
 netbrida core-switch console --commands 'show switch' --commands logout
@@ -520,6 +521,10 @@ The other functions depend on the family:
 | printer | `kyocera` | status, address-book-fields, address-book, address-book-add, address-book-delete |
 | nas | `synology` | status |
 | nas | `qnap` | status, check, uptime |
+| phone | `yealink` | sip-options |
+| phone | `grandstream` | sip-options |
+| phone | `panasonic` | sip-options |
+| phone | `sip` | sip-options |
 
 On Supermicro BMCs, `events` lists the system event log (SEL) through Redfish, oldest first.
 `power` shows the server's power state with read access; `on`, `off` and `cycle` need admin access.
@@ -648,6 +653,18 @@ a function stops at the first refusal and never tries the password again. Dahua 
 time without UTC offset. A `camera` needs `family`: its web changes more with the firmware than with the
 maker.
 
+IP phones and analog telephone adapters (`phone`) are read through SIP: an OPTIONS request over UDP to port
+5060, which needs no account and no login, so no password of theirs is needed and phones of any maker
+answer. `uptime` shows the model and firmware the phone gives in its User-Agent or Server, and
+`sip-options` the whole answer: the status, how long it took, the address it was asked from and the
+User-Agent or Server, Allow, Supported, Accept and Contact headers; `--port` asks another port, such as
+5062 of the second line of a Grandstream HT812. A request without answer is sent again half a second
+later, then one and two seconds after that, and netbrida gives up after four seconds. Any final answer, a
+refusal too, means its SIP stack runs; whether it is registered only its SIP server knows. A phone that
+accepts SIP only from its server answers only a netbrida running there. The families `yealink`,
+`grandstream` and `panasonic` name the maker, and `sip` any other; without `family`, netbrida takes it from
+the maker the answer names. The web of phones is not used yet.
+
 The network functions, `netbrida net FUNCTION`, need no device: `sadp` finds Hikvision devices by
 multicast, `snmp-sweep` and `snmp-walk` read SNMP agents with the configured community, and
 `snmprec`, `sanitize`, `snmp-gap` and `snmp-gap-defs` turn walks into snmprec files and compare them,
@@ -661,7 +678,9 @@ may read.
 `fleet` summarizes the configured devices in one line each without logging in to any: whether they
 answer SNMP, or else TCP 443 or 80 (never the console port, as TP-Link switches count bare telnet
 connections as failed logins), family, uptime, on switches the Ethernet ports up and the enabled ports
-with a description that are down, and on UPS cards the PowerNet-MIB and UPS-MIB alarms. `--devices`
+with a description that are down, and on UPS cards the PowerNet-MIB and UPS-MIB alarms. Phones are asked
+by SIP OPTIONS instead, and show the model and firmware they name: one that does not answer SIP is down
+even if its web answers, since it cannot ring. `--devices`
 picks devices and `--parallel` sets how many are asked at once (8 by default, at most 32). Through
 MCP it shows only the devices the client may read.
 

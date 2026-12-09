@@ -41,13 +41,15 @@ const (
 	// KindPrinter and KindNAS use SNMP for status; some families also expose web management.
 	KindPrinter Kind = "printer"
 	KindNAS     Kind = "nas"
+	// KindPhone is an IP phone or analog telephone adapter, read through SIP.
+	KindPhone Kind = "phone"
 	// KindNetwork names functions that act on the network rather than on one device.
 	KindNetwork Kind = "network"
 )
 
 // Kinds lists the device types a configuration may use, in display order.
 func Kinds() []Kind {
-	return []Kind{KindSwitch, KindUPS, KindBMC, KindRadio, KindCamera, KindPrinter, KindNAS}
+	return []Kind{KindSwitch, KindUPS, KindBMC, KindRadio, KindCamera, KindPrinter, KindNAS, KindPhone}
 }
 
 // ErrInvalid marks a configuration that does not follow the documented format.
@@ -536,8 +538,8 @@ func (c *Config) validate() error {
 			return fmt.Errorf("device %s: %w", name, err)
 		}
 
-		// Printers and NAS are read only by SNMP: they log in nowhere.
-		if c.User(device) == "" && !slices.Contains([]Kind{KindRadio, KindPrinter, KindNAS}, device.Type) {
+		// Printers and NAS are read only by SNMP and phones by SIP: they log in nowhere.
+		if c.User(device) == "" && !slices.Contains([]Kind{KindRadio, KindPrinter, KindNAS, KindPhone}, device.Type) {
 			return fmt.Errorf("device %s: %w: no user for the device or in global", name, ErrInvalid)
 		}
 	}
