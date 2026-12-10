@@ -733,9 +733,10 @@ session's token. Panasonic phones and other makers have no web functions.
 - `reboot`, `firmware`, `restore` and a `dns` change refuse a phone in a call, and the first three wait
   until the web port answers again.
 
-They were tested on Yealink SIP-T42U (firmware 108.86.0.70 and 108.86.0.90) and SIP-T27G (69.84.0.15 and
-69.86.0.165) phones and on a Grandstream HT812 adapter (1.0.3.7 and 1.0.39.4); `firmware` took two T27G from
-69.84.0.15 to 69.86.0.165 and the HT812 from 1.0.3.7 to 1.0.39.4. Grandstream's notes say an HT812 with
+They were tested on Yealink SIP-T42U (firmware 108.86.0.70, 108.86.0.90 and 108.87.0.20) and SIP-T27G
+(69.84.0.15 and 69.86.0.165) phones and on a Grandstream HT812 adapter (1.0.3.7 and 1.0.39.4); `firmware` took
+two T27G from 69.84.0.15 to 69.86.0.165, two T42U to 108.87.0.20 through 108.86.0.118, which Yealink asks for
+on the way from V86 by the web, and the HT812 from 1.0.3.7 to 1.0.39.4. Grandstream's notes say an HT812 with
 1.0.39.4 or older does not take 1.0.41.2 or later from its web page, only by provisioning over the network. A
 T27G with 69.84 closes the connection without an answer once it has the whole image, which netbrida takes as
 sent: the wait for its restart and the version it comes back with tell whether it installed it. The HT812

@@ -752,10 +752,11 @@ Panasonic y los de otros fabricantes no tienen funciones web.
 - `reboot`, `firmware`, `restore` y un cambio de `dns` rechazan un teléfono en llamada, y los tres primeros
   esperan a que el puerto de la web vuelva a contestar.
 
-Se probaron en teléfonos Yealink SIP-T42U (firmware 108.86.0.70 y 108.86.0.90) y SIP-T27G (69.84.0.15 y
-69.86.0.165) y en un adaptador Grandstream HT812 (1.0.3.7 y 1.0.39.4); `firmware` pasó dos T27G de 69.84.0.15
-a 69.86.0.165 y el HT812 de 1.0.3.7 a 1.0.39.4. Según las notas de Grandstream, un HT812 con 1.0.39.4 o
-anterior no acepta 1.0.41.2 o posterior desde su página web, solo por aprovisionamiento en red. Un T27G con
+Se probaron en teléfonos Yealink SIP-T42U (firmware 108.86.0.70, 108.86.0.90 y 108.87.0.20) y SIP-T27G
+(69.84.0.15 y 69.86.0.165) y en un adaptador Grandstream HT812 (1.0.3.7 y 1.0.39.4); `firmware` pasó dos T27G
+de 69.84.0.15 a 69.86.0.165, dos T42U a 108.87.0.20 pasando por 108.86.0.118, que Yealink pide para subir
+desde V86 por la web, y el HT812 de 1.0.3.7 a 1.0.39.4. Según las notas de Grandstream, un HT812 con 1.0.39.4
+o anterior no acepta 1.0.41.2 o posterior desde su página web, solo por aprovisionamiento en red. Un T27G con
 69.84 cierra la conexión sin responder en cuanto tiene la imagen entera, y netbrida lo da por enviado: la
 espera a su reinicio y la versión con la que vuelve dicen si la instaló. El HT812 contesta sus páginas CGI con
 dos líneas de estado, la del servidor web y la de la página, y desde el firmware 1.0.39 con un error del shell
