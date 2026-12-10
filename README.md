@@ -143,6 +143,9 @@ as the factory certificate of a BMC, and `tls.ca_file` cannot make it valid. For
 `tls.skip_verify: true` on the device accepts any certificate: the connection stays encrypted, but
 nothing proves that it reaches the device and not someone in between, so it suits only a management
 network you trust. It excludes `tls.ca_file`. Prefer renewing the certificate where the device allows it.
+On such a device, a handshake the device refuses with an alert is tried once more with TLS 1.1 at most,
+which the session keeps: a Yealink T27G with firmware 69.86 refuses the hello Go sends from TLS 1.2 on.
+A device whose certificate is verified never falls back.
 
 ## Command line
 
@@ -1387,8 +1390,8 @@ answer without credentials (the Digest challenge) comes from a real one.
 - HTTPS verifies certificates against the system trust store or the device's `tls.ca_file`, except on
   devices whose configuration sets `tls.skip_verify`. The CodeQL finding on that setting carries a
   `codeql[...]` comment recording that review.
-  Legacy TLS versions and cipher suites remain enabled for older firmware. Use netbrida only on
-  management networks you trust.
+  Legacy TLS versions and cipher suites remain enabled for older firmware, and only those devices retry a
+  refused handshake with TLS 1.1 at most. Use netbrida only on management networks you trust.
 - airOS password changes retain the device's legacy MD5-crypt format (`$1$`), which is weak password
   storage. The two CodeQL hashing findings refer to this same compatibility requirement, not two
   independent algorithms; a `codeql[...]` comment on each line records that review.

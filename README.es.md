@@ -143,7 +143,10 @@ Muchos equipos antiguos guardan un certificado autofirmado caducado o que no nom
 de fábrica de un BMC, y `tls.ca_file` no puede hacerlo válido. Para ellos, y solo para ellos,
 `tls.skip_verify: true` en el equipo acepta cualquier certificado: la conexión sigue cifrada, pero nada
 prueba que llegue al equipo y no a alguien en medio, así que solo vale en una red de gestión de confianza.
-Excluye `tls.ca_file`. Si el equipo lo permite, es preferible renovar su certificado.
+Excluye `tls.ca_file`. Si el equipo lo permite, es preferible renovar su certificado. En esos equipos, una
+negociación que el equipo rechaza con una alerta se repite una vez con TLS 1.1 como máximo, que la sesión
+conserva: un Yealink T27G con firmware 69.86 rechaza el saludo que Go envía desde TLS 1.2. Un equipo cuyo
+certificado se verifica nunca baja de versión.
 
 ## Línea de órdenes
 
@@ -1431,8 +1434,9 @@ probado con cámaras simuladas; su respuesta sin credenciales (el desafío Diges
 - HTTPS verifica los certificados con el almacén del sistema o el `tls.ca_file` del equipo, salvo en los
   equipos cuya configuración pone `tls.skip_verify`. El hallazgo de CodeQL de ese ajuste lleva un
   comentario `codeql[...]` que deja constancia de esa revisión.
-  Se mantienen las versiones y los cifrados TLS antiguos que requieren algunos firmware. Usa netbrida
-  solo en redes de gestión de confianza.
+  Se mantienen las versiones y los cifrados TLS antiguos que requieren algunos firmware, y solo esos
+  equipos repiten con TLS 1.1 como máximo una negociación rechazada. Usa netbrida solo en redes de gestión
+  de confianza.
 - Los cambios de contraseña en airOS conservan su formato MD5-crypt (`$1$`), que es débil para almacenar
   contraseñas. Las dos alertas de hash de CodeQL corresponden a esa misma compatibilidad; un comentario
   `codeql[...]` en cada línea deja constancia de esa revisión.

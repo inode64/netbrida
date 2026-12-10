@@ -8,12 +8,15 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"errors"
+	"io"
+	"log"
 	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -240,5 +243,80 @@ func TestReadCertificateReadsAnyCertificate(t *testing.T) {
 	_, err = web.ReadCertificate(t.Context(), hostName, port)
 	if err == nil {
 		t.Fatal("ReadCertificate read a certificate from plain HTTP")
+	}
+}
+
+// signatureAlgorithmsCert is the extension of the hello a Yealink T27G with firmware 69.86 aborts the handshake
+// for.
+const signatureAlgorithmsCert = 50
+
+// errCertAlgorithms is how the picky server refuses a hello.
+var errCertAlgorithms = errors.New("hello with signature_algorithms_cert")
+
+// pickyServer serves HTTPS and answers with an alert any hello that carries signature_algorithms_cert, as a
+// T27G with firmware 69.86 does. It counts the hellos and the requests.
+func pickyServer(t *testing.T) (*httptest.Server, *atomic.Int32, *atomic.Int32) {
+	t.Helper()
+
+	hellos, requests := new(atomic.Int32), new(atomic.Int32)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		requests.Add(1)
+	}))
+	// The refused handshakes would be logged.
+	server.Config.ErrorLog = log.New(io.Discard, "", 0)
+	server.TLS = new(tls.Config)
+	server.TLS.MinVersion = tls.VersionTLS11 //nolint:gosec // The fallback speaks TLS 1.1.
+	server.TLS.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+		hellos.Add(1)
+
+		if slices.Contains(hello.Extensions, signatureAlgorithmsCert) {
+			return nil, errCertAlgorithms
+		}
+
+		return nil, nil //nolint:nilnil // nil keeps the server's configuration.
+	}
+	server.StartTLS()
+	t.Cleanup(server.Close)
+
+	return server, hellos, requests
+}
+
+// A device that refuses the hello of a session without verification gets another with TLS 1.1 at most, which
+// the session keeps; a session that verifies never falls back.
+func TestTLSFallsBackForUnverifiedDevicesThatRefuseTheHello(t *testing.T) {
+	t.Parallel()
+
+	server, hellos, requests := pickyServer(t)
+
+	lenient, err := web.NewWithTLS(host(server), "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	lenient.UseHTTPS()
+
+	for range 2 {
+		_, err = lenient.Get(t.Context(), "/")
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if hellos.Load() != 3 || requests.Load() != 2 {
+		t.Fatalf("session without verification: %d hellos, %d requests; want 3 and 2", hellos.Load(),
+			requests.Load())
+	}
+
+	strict, err := web.NewWithTLS(host(server), caFile(t, server.Certificate()), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	strict.UseHTTPS()
+
+	_, err = strict.Get(t.Context(), "/")
+	if err == nil || hellos.Load() != 4 || requests.Load() != 2 {
+		t.Fatalf("verified session: error %v, %d hellos, %d requests; want an error after one hello", err,
+			hellos.Load(), requests.Load())
 	}
 }

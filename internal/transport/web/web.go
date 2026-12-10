@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/inode64/netbrida/internal/hostlookup"
@@ -190,6 +191,16 @@ func newSession(host string, roots *x509.CertPool, skipVerify bool) *Session {
 	transport.TLSClientConfig.RootCAs = roots
 	// codeql[go/disabled-certificate-check] Only for a device whose configuration sets tls.skip_verify.
 	transport.TLSClientConfig.InsecureSkipVerify = skipVerify //nolint:gosec // Only tls.skip_verify sets it.
+
+	if skipVerify {
+		fallback := &unverifiedDial{
+			dial:   transport.DialContext,
+			config: transport.TLSClientConfig,
+			legacy: atomic.Bool{},
+		}
+		transport.DialTLSContext = fallback.DialTLSContext
+	}
+
 	// Embedded servers mishandle kept-alive connections; one connection per request, as curl does.
 	transport.DisableKeepAlives = true
 
