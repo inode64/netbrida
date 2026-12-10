@@ -1,0 +1,315 @@
+package dgs1210_test
+
+import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/device/switches"
+)
+
+const (
+	// thisHost is the address the tests reach the fake from, and so the one the switch must trust first.
+	thisHost    = "127.0.0.1"
+	managerHost = "192.0.2.7"
+	// ourCommunity is long enough for the output to hide it.
+	ourCommunity = "Ro-Ours7"
+	// Handlers security posts its forms to.
+	communityHandler = "/iss/specific/SNMP_Community.js"
+	ddpHandler       = "/iss/specific/Ddp.js"
+	trustHandler     = "/iss/specific/TrustHost.js"
+	// Fields and values of the forms security posts.
+	fieldFormName  = "FormName"
+	fieldCommunity = "COMMUNITY_INDEX"
+	fieldView      = "SECURITY_NAME"
+	fieldAction    = "ACTION"
+	readOnly       = "ReadOnly"
+	deleteAction   = "Delete"
+)
+
+// securityState is what security reads and changes on the fake: the SNMP communities as name and view, DDP,
+// broadcast storm control and Trusted Host.
+type securityState struct {
+	ddp, storm string
+	// ignore names a handler whose forms the fake drops, as a switch that refuses one without saying so.
+	ignore      string
+	communities [][2]string
+	trusted     []string
+	trustOn     bool
+}
+
+// newSecurityState is a switch as it leaves the factory: two communities, DDP on and Trusted Host off.
+func newSecurityState() securityState {
+	return securityState{
+		ddp: "1", storm: "'0','0','0'", ignore: "",
+		communities: [][2]string{{"public", readOnly}, {"private", "ReadWrite"}},
+		trusted:     nil, trustOn: false,
+	}
+}
+
+// script answers the data scripts security reads. TrustHost.js names in LoginIP the address of the client, as
+// the switch does, which is this host too.
+func (s *securityState) script(name string) string {
+	switch name {
+	case "SNMP_Community.js":
+		rows := make([]string, 0, len(s.communities))
+		for _, row := range s.communities {
+			rows = append(rows, "['"+row[0]+"','"+row[1]+"']")
+		}
+
+		return "var SNMP_Community = [" + strings.Join(rows, ",") + "];\n"
+	case "Ddp.js":
+		return "var DDP_Status_Enable = '" + s.ddp + "';\n"
+	case "BroadcastStorm.js":
+		return "var Broadcast_Storm_Control = [" + s.storm + "];\n"
+	case "TrustHost.js":
+		rows := make([]string, 0, len(s.trusted))
+		for _, host := range s.trusted {
+			rows = append(rows, "['"+host+"','255.255.255.255']")
+		}
+
+		state := "0"
+		if s.trustOn {
+			state = "1"
+		}
+
+		return "var TrustHost_Enable = '" + state + "';\nvar TrustIP = [\n" + strings.Join(rows, ",\n") +
+			"\n];\nvar LoginIP = '" + thisHost + "';\n"
+	}
+
+	return ""
+}
+
+// post applies a form security posts.
+func (s *securityState) post(request *http.Request) {
+	form := request.PostForm
+	if request.URL.Path == s.ignore {
+		return
+	}
+
+	switch request.URL.Path {
+	case communityHandler:
+		row := [2]string{form.Get(fieldCommunity), form.Get(fieldView)}
+		if form.Get(fieldAction) == deleteAction {
+			s.communities = slices.DeleteFunc(s.communities, func(have [2]string) bool { return have == row })
+		} else {
+			s.communities = append(s.communities, row)
+		}
+	case ddpHandler:
+		s.ddp = form.Get("ddp_setting")
+	case "/iss/specific/BroadcastStorm.js":
+		s.storm = "'" + form.Get("B1") + "','" + form.Get("BcastEnabled") + "','" + form.Get("S1") + "'"
+	case trustHandler:
+		if form.Get(fieldFormName) == "TrustedHostEnable" {
+			s.trustOn = form.Get("trusthosttype") == "1"
+		} else {
+			s.trusted = append(s.trusted, form.Get("ipv4"))
+		}
+	}
+}
+
+// ignoring makes the fake drop the forms posted to handler.
+func (f *fakeSwitch) ignoring(handler string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.security.ignore = handler
+}
+
+// securityNow returns a copy of the security state of the fake.
+func (f *fakeSwitch) securityNow() securityState {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	state := f.security
+	state.communities = slices.Clone(state.communities)
+	state.trusted = slices.Clone(state.trusted)
+
+	return state
+}
+
+// setupSecurity is setup with what security needs: our community, this host and global.management.
+func setupSecurity(t *testing.T, host string, management ...string) (*config.Config, *action.Catalog) {
+	t.Helper()
+
+	cfg, catalog := setup(t, host)
+	cfg.Global.SNMP.Community = ourCommunity
+	cfg.Global.Server = thisHost
+	cfg.Global.Management = management
+
+	return cfg, catalog
+}
+
+func TestSecurityKeepsOnlyOurCommunityAndTrustsTheManagers(t *testing.T) {
+	t.Parallel()
+
+	fake, server := newFakeSwitch(t, "Current1")
+	cfg, catalog := setupSecurity(t, hostOf(server), thisHost, managerHost)
+
+	output, err := run(t, cfg, catalog, "security", action.NewArgs())
+	if err != nil {
+		t.Fatalf("security: %v\n%s", err, output)
+	}
+
+	state := fake.securityNow()
+	if want := [][2]string{{ourCommunity, readOnly}}; !slices.Equal(state.communities, want) {
+		t.Errorf("communities %v; want %v", state.communities, want)
+	}
+
+	if state.ddp != "2" || state.storm != "'1','3','10240'" || !state.trustOn ||
+		!slices.Equal(state.trusted, []string{thisHost, managerHost}) {
+		t.Errorf("DDP %s, storm control [%s], Trusted Host %v %v", state.ddp, state.storm, state.trustOn,
+			state.trusted)
+	}
+
+	// Ours is added first; the factory ones go by name and view.
+	posted := fake.posted(communityHandler)
+	if len(posted) != 3 {
+		t.Fatalf("community forms %v; want an addition and two deletions", posted)
+	}
+
+	fields(t, posted[0], map[string]string{
+		fieldCommunity: ourCommunity, fieldView: readOnly, "applybutton": "Add",
+	}, fieldAction)
+	fields(t, posted[1], map[string]string{
+		fieldCommunity: "public", fieldView: readOnly, fieldAction: deleteAction,
+	})
+	fields(t, posted[2], map[string]string{
+		fieldCommunity: "private", fieldView: "ReadWrite", fieldAction: deleteAction,
+	})
+
+	logouts, saves, _ := fake.state()
+	if saves != 1 || logouts != 1 || strings.Contains(output, ourCommunity) {
+		t.Fatalf("saves %d, logouts %d, output %q", saves, logouts, output)
+	}
+}
+
+// The switch cuts off every address Trusted Host lacks: when this host is not listed after its form, security
+// stops before the next one would lock it out. LoginIP names this host as well and must not count.
+func TestSecurityStopsWhenThisHostIsNotTrusted(t *testing.T) {
+	t.Parallel()
+
+	fake, server := newFakeSwitch(t, "Current1")
+	fake.ignoring(trustHandler)
+
+	cfg, catalog := setupSecurity(t, hostOf(server), thisHost, managerHost)
+
+	_, err := run(t, cfg, catalog, "security", action.NewArgs())
+	if !errors.Is(err, switches.ErrUnexpected) {
+		t.Fatalf("security with Trusted Host refusing this host error = %v; want ErrUnexpected", err)
+	}
+
+	posted := fake.posted(trustHandler)
+	if len(posted) != 2 {
+		t.Fatalf("Trusted Host forms %v; want it turned on and this host added, nothing more", posted)
+	}
+
+	fields(t, posted[0], map[string]string{fieldFormName: "TrustedHostEnable", "trusthosttype": "1"})
+	fields(t, posted[1], map[string]string{fieldFormName: "formAddHost", "ipv4": thisHost})
+
+	_, saves, _ := fake.state()
+	if saves != 0 {
+		t.Fatalf("saves %d after a failed security; want none", saves)
+	}
+}
+
+// Deleting the factory communities while ours is missing would leave no community this host can read.
+func TestSecurityKeepsTheCommunitiesWhenOursIsNotAdded(t *testing.T) {
+	t.Parallel()
+
+	fake, server := newFakeSwitch(t, "Current1")
+	fake.ignoring(communityHandler)
+
+	cfg, catalog := setupSecurity(t, hostOf(server), thisHost, managerHost)
+
+	_, err := run(t, cfg, catalog, "security", action.NewArgs())
+	if !errors.Is(err, switches.ErrUnexpected) {
+		t.Fatalf("security with the community refused error = %v; want ErrUnexpected", err)
+	}
+
+	if posted := fake.posted(communityHandler); len(posted) != 1 || posted[0].Get("applybutton") != "Add" {
+		t.Fatalf("community forms %v; want only the addition", posted)
+	}
+
+	_, saves, _ := fake.state()
+	if ddp := fake.posted(ddpHandler); len(ddp) != 0 || saves != 0 {
+		t.Fatalf("after the refused community: DDP forms %v, saves %d; want none", ddp, saves)
+	}
+}
+
+// Trusted Host keeps out whoever is not listed, so this host must be the first one added; security checks that
+// before it connects.
+func TestSecurityNeedsThisHostFirstInManagement(t *testing.T) {
+	t.Parallel()
+
+	for name, management := range map[string][]string{
+		"empty":            nil,
+		"this host second": {managerHost, thisHost},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var requests atomic.Int32
+
+			server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+				requests.Add(1)
+			}))
+			t.Cleanup(server.Close)
+
+			cfg, catalog := setupSecurity(t, hostOf(server), management...)
+
+			_, err := run(t, cfg, catalog, "security", action.NewArgs())
+			if !errors.Is(err, action.ErrArguments) || requests.Load() != 0 {
+				t.Fatalf("security with management %v error = %v after %d requests; want ErrArguments and none",
+					management, err, requests.Load())
+			}
+		})
+	}
+}
+
+// configure names the switch keeping the location and session timeout the same form carries, and turns syslog
+// on before it sends the server: with syslog off the web disables the server fields.
+func TestConfigureNamesTheSwitchAndSendsSyslogHere(t *testing.T) {
+	t.Parallel()
+
+	fake, server := newFakeSwitch(t, "Current1")
+	cfg, catalog := setup(t, hostOf(server))
+	cfg.Global.Server = thisHost
+
+	args := action.NewArgs()
+	args.Set(switches.ParamName, "sw-lab")
+	args.Set(switches.ParamSyslogLevel, 4)
+
+	output, err := run(t, cfg, catalog, "configure", args)
+	if err != nil {
+		t.Fatalf("configure: %v\n%s", err, output)
+	}
+
+	system := fake.posted("/iss/specific/Sys.js")
+	if len(system) != 1 {
+		t.Fatalf("system forms %v; want one", system)
+	}
+
+	fields(t, system[0], map[string]string{fieldFormName: "sys_set", "sys": "sw-lab", "loc": "Lab", "SysTimeout": "5"})
+
+	syslog := fake.posted("/iss/specific/SystemLogSetting.js")
+	if len(syslog) != 2 {
+		t.Fatalf("syslog forms %v; want the state, then the server", syslog)
+	}
+
+	fields(t, syslog[0], map[string]string{fieldFormName: "formSystemlogstate", "SyslogState": "1"})
+	fields(t, syslog[1], map[string]string{
+		fieldFormName: "formsystemlog", "DesIP": thisHost, "Tlog": "4", "UP": "514", "Time_Stamp": "1",
+	})
+
+	_, saves, _ := fake.state()
+	if saves != 1 {
+		t.Fatalf("saves %d; want one", saves)
+	}
+}

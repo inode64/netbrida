@@ -1,6 +1,9 @@
 package network
 
 import (
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -132,5 +135,58 @@ func TestManagementAuditReportsAChangedHostKeyForRecent(t *testing.T) {
 	audit.clock = audit.clock.Add(time.Hour)
 	if report = audit.managementReport(args); len(report.Findings) != 0 {
 		t.Fatalf("after recent = %+v", report)
+	}
+}
+
+// An HTTP that only sends the browser to HTTPS is no plain-text web. A redirect elsewhere, a page or an error
+// are, and a web that does not answer redirects nowhere.
+func TestRedirectsToHTTPSOnlyForARedirectToHTTPS(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name, location string
+		status         int
+		want           bool
+	}{
+		{name: "moved to HTTPS", status: http.StatusMovedPermanently, location: "https://192.0.2.10/", want: true},
+		{name: "found in capitals", status: http.StatusFound, location: "HTTPS://sw-a/login", want: true},
+		{name: "to plain HTTP", status: http.StatusFound, location: "http://192.0.2.10/login", want: false},
+		{name: "a page", status: http.StatusOK, location: "", want: false},
+		{name: "an error", status: http.StatusBadRequest, location: "https://192.0.2.10/", want: false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+				if test.location != "" {
+					writer.Header().Set("Location", test.location)
+				}
+
+				writer.WriteHeader(test.status)
+			}))
+			t.Cleanup(server.Close)
+
+			host, port, err := net.SplitHostPort(server.Listener.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if got := redirectsToHTTPS(t.Context(), host, port); got != test.want {
+				t.Fatalf("redirectsToHTTPS with HTTP %d to %q = %v; want %v", test.status, test.location, got,
+					test.want)
+			}
+		})
+	}
+
+	server := httptest.NewServer(http.NotFoundHandler())
+	host, port, err := net.SplitHostPort(server.Listener.Addr().String())
+	server.Close()
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if redirectsToHTTPS(t.Context(), host, port) {
+		t.Fatal("redirectsToHTTPS of a closed port = true")
 	}
 }

@@ -42,6 +42,7 @@ type fakeSwitch struct {
 	bootConfig   string
 	portSettings string
 	restored     []byte
+	security     securityState
 	full         bool
 	logouts      int
 	saves        int
@@ -75,6 +76,7 @@ func newFake(t *testing.T, password string) *fakeSwitch {
 		bootConfig:   "1",
 		portSettings: portSettingScript + "var PORT_CAPABILITY_ADVERTISE_STATE = [['1',' 10_full 100_full ']];",
 		restored:     nil,
+		security:     newSecurityState(),
 		full:         false,
 		logouts:      0,
 		saves:        0,
@@ -143,7 +145,7 @@ func (f *fakeSwitch) script(name string) string {
 			formGambit + "';\n"
 	}
 
-	return ""
+	return f.security.script(name)
 }
 
 // post records the form and answers the handlers the functions use.
@@ -175,6 +177,8 @@ func (f *fakeSwitch) post(request *http.Request) string {
 		f.snmp = request.PostFormValue("enabled_flag")
 	case "/iss/Backup.htm":
 		return f.upload(request)
+	default:
+		f.security.post(request)
 	}
 
 	return ""
