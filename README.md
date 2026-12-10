@@ -705,10 +705,11 @@ the maker the answer names.
 
 The web of Yealink phones and Grandstream adapters is managed with the user and the `password` or
 `password_file` of the phone's own entry, never the global password, and with a single login attempt, as
-Yealink locks its web after a few refused logins. Yealink T2xG phones have a servlet web over HTTP, which
-netbrida recognizes from its login form, and T4xU and later phones a JSON API over HTTPS, whose certificate
-is usually self-signed (`tls.skip_verify`); both encrypt the password as their login page does. Grandstream
-HT81x adapters are managed over HTTP. Panasonic phones and other makers have no web functions.
+Yealink locks its web after a few refused logins. Yealink T2xG phones have a servlet web, over HTTP up to
+firmware 69.84 and over HTTPS only from 69.86 on, which netbrida recognizes from its login form, and T4xU
+and later phones a JSON API over HTTPS; both certificates are usually self-signed (`tls.skip_verify`), and
+both webs encrypt the password as their login page does. Grandstream HT81x adapters are managed over HTTP.
+Panasonic phones and other makers have no web functions.
 
 - `check` logs in and out. `status` shows the model, firmware, MAC address, uptime, IPv4 address, mask,
   gateway and DNS servers in use, whether a call is in progress, and each SIP account of a Yealink or
@@ -728,9 +729,12 @@ HT81x adapters are managed over HTTP. Panasonic phones and other makers have no 
 - `reboot`, `firmware`, `restore` and a `dns` change refuse a phone in a call, and the first three wait
   until the web port answers again.
 
-They were tested on Yealink SIP-T42U (firmware 108.86.0.70 and 108.86.0.90) and SIP-T27G (69.84.0.15)
-phones and on a Grandstream HT812 adapter (1.0.3.7). The HT812 answers its CGI pages with two status
-lines, the web server's and the page's, and netbrida skips the first.
+They were tested on Yealink SIP-T42U (firmware 108.86.0.70 and 108.86.0.90) and SIP-T27G (69.84.0.15 and
+69.86.0.165) phones and on a Grandstream HT812 adapter (1.0.3.7); `firmware` took two T27G from 69.84.0.15
+to 69.86.0.165. A T27G with 69.84 closes the connection without an answer once it has the whole image,
+which netbrida takes as sent: the wait for its restart and the version it comes back with tell whether it
+installed it. The HT812 answers its CGI pages with two status lines, the web server's and the page's, and
+netbrida skips the first.
 
 The network functions, `netbrida net FUNCTION`, need no device: `sadp` finds Hikvision devices by
 multicast, `snmp-sweep` and `snmp-walk` read SNMP agents with the configured community, and

@@ -43,8 +43,9 @@ var (
 	errVector = errors.New("the AES iv is not one block")
 )
 
-// servletLoginForm is the login form of the servlet web of T2xG phones; T4xU and later answer it over HTTP
-// with a jump to HTTPS, or not at all.
+// servletLoginForm is the login form of the servlet web of T2xG phones, which from firmware 69.86 on serve it
+// over HTTPS only and jump there from HTTP. T4xU and later do not answer it over HTTP, or jump to HTTPS, and
+// over HTTPS jump to their API.
 const servletLoginForm = "/servlet?m=mod_listener&p=login&q=loginForm&jumpto=status"
 
 // rsaModulus finds the public key the servlet web encrypts with.
@@ -54,7 +55,7 @@ var (
 )
 
 // openYealink logs in to the servlet web of a T2xG phone or to the API of a later one: it asks for the
-// servlet's login form over HTTP first, which sends no password, so the attempt costs no login.
+// servlet's login form over HTTP and then over HTTPS, which sends no password, so the attempts cost no login.
 //
 //nolint:ireturn // Each variant of the web is its own session type.
 func openYealink(ctx context.Context, req *action.Request, password string) (managed, error) {
@@ -63,14 +64,28 @@ func openYealink(ctx context.Context, req *action.Request, password string) (man
 		return nil, err
 	}
 
-	page, err := session.Get(ctx, servletLoginForm)
-	if err == nil && page.Status == http.StatusOK && rsaModulus.MatchString(page.Text()) {
-		return loginServlet(ctx, req, session, password, page.Text())
+	page, found := servletForm(ctx, session)
+	if !found {
+		session.UseHTTPS()
+
+		page, found = servletForm(ctx, session)
 	}
 
-	session.UseHTTPS()
+	if found {
+		return loginServlet(ctx, req, session, password, page)
+	}
 
 	return loginAPI(ctx, req, session, password)
+}
+
+// servletForm loads the servlet's login form, if the phone serves it with its public key.
+func servletForm(ctx context.Context, session *web.Session) (string, bool) {
+	page, err := session.Get(ctx, servletLoginForm)
+	if err != nil || page.Status != http.StatusOK || !rsaModulus.MatchString(page.Text()) {
+		return "", false
+	}
+
+	return page.Text(), true
 }
 
 // encryptRSA encrypts text for the web with RSA and the padding of PKCS #1 v1.5, as the jsbn library of its

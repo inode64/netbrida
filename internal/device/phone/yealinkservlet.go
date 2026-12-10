@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
+	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -19,19 +21,21 @@ import (
 
 // Paths of the servlet web of Yealink T2xG phones.
 const (
-	servletLogin    = "/servlet?m=mod_listener&p=login&q=login"
-	servletLogout   = "/servlet?m=mod_listener&p=login&q=logout"
-	servletPage     = "/servlet?m=mod_data&q=load&p="
-	servletWrite    = "/servlet?m=mod_data&q=write&p="
-	servletTalking  = "/servlet?m=mod_webd&p=talking"
-	servletReboot   = "/servlet?m=mod_upgrade&q=reboot"
-	servletPrepare  = "/servlet?m=mod_upgrade&q=beforeupgrade"
-	servletUpgrade  = "/servlet?m=mod_upgrade&q=upgrade&native=true"
-	servletAging    = "/servlet?m=mod_data&q=checkAging"
-	servletExport   = "/servlet?m=mod_configfile&q=exportconfigbin"
-	servletImport   = "/servlet?m=mod_res&p=upload&type=config"
-	servletSession  = "JSESSIONID"
-	servletPort     = "80"
+	servletLogin   = "/servlet?m=mod_listener&p=login&q=login"
+	servletLogout  = "/servlet?m=mod_listener&p=login&q=logout"
+	servletPage    = "/servlet?m=mod_data&q=load&p="
+	servletWrite   = "/servlet?m=mod_data&q=write&p="
+	servletTalking = "/servlet?m=mod_webd&p=talking"
+	servletReboot  = "/servlet?m=mod_upgrade&q=reboot"
+	servletPrepare = "/servlet?m=mod_upgrade&q=beforeupgrade"
+	servletUpgrade = "/servlet?m=mod_upgrade&q=upgrade&native=true"
+	servletAging   = "/servlet?m=mod_data&q=checkAging"
+	servletExport  = "/servlet?m=mod_configfile&q=exportconfigbin"
+	servletImport  = "/servlet?m=mod_res&p=upload&type=config"
+	servletSession = "JSESSIONID"
+	servletPort    = "80"
+	// servletTLSPort serves the servlet web of firmware 69.86 and later, which jumps there from HTTP.
+	servletTLSPort  = "443"
 	servletUpload   = "UploadName"
 	servletStatus   = "status"
 	servletNetwork  = "network"
@@ -66,13 +70,16 @@ var (
 )
 
 // yealinkServlet is the servlet web of a Yealink T2xG phone, logged in. Each POST carries the token of its
-// pages and each upload its size limit encrypted with the web's public key, after the session. After a
-// reboot, an upgrade or a restore the session is gone with the phone's start.
+// pages and each upload its size limit encrypted with the web's public key, after the session when the login
+// form set one. After a reboot, an upgrade or a restore the session is gone with the phone's start.
 type yealinkServlet struct {
 	web               *web.Session
 	modulus, exponent string
 	token             string
-	gone              bool
+	// withSession reports a login form that set the session, as firmware before 69.86 does: the password and
+	// the upload limits are sealed with it. 69.86 sets none and encrypts them alone with RSA.
+	withSession bool
+	gone        bool
 }
 
 func loginServlet(
@@ -82,11 +89,14 @@ func loginServlet(
 	exponent := rsaExponent.FindStringSubmatch(page)
 	sessionID := session.Cookie(servletSession)
 
-	if modulus == nil || exponent == nil || sessionID == "" {
-		return nil, fmt.Errorf("%w: the login form gave no key or session", errAnswer)
+	if modulus == nil || exponent == nil {
+		return nil, fmt.Errorf("%w: the login form gave no key", errAnswer)
 	}
 
-	phone := &yealinkServlet{web: session, modulus: modulus[1], exponent: exponent[1], token: "", gone: false}
+	phone := &yealinkServlet{
+		web: session, modulus: modulus[1], exponent: exponent[1], token: "", withSession: sessionID != "",
+		gone: false,
+	}
 
 	form, err := phone.loginForm(req.User(), password, sessionID)
 	if err != nil {
@@ -119,7 +129,8 @@ func loginServlet(
 		return nil, err
 	}
 
-	req.Masker.Add(sessionID, "<SESSION>")
+	// Firmware 69.86 sets the session only with the login.
+	req.Masker.Add(session.Cookie(servletSession), "<SESSION>")
 	req.Masker.Add(phone.token, "<TOKEN>")
 
 	return phone, nil
@@ -137,8 +148,17 @@ func (y *yealinkServlet) Close(ctx context.Context) error {
 }
 
 // loginForm encrypts the password as the login page does: AES under a random key and iv, which travel
-// encrypted with RSA, over a random number and the session.
+// encrypted with RSA, over a random number and the session; or, without a session, RSA alone.
 func (y *yealinkServlet) loginForm(user, password, sessionID string) (web.Form, error) {
+	if !y.withSession {
+		sealed, err := encryptRSA(y.modulus, y.exponent, []byte(password))
+		if err != nil {
+			return nil, err
+		}
+
+		return web.Values("username", user, "pwd", sealed), nil
+	}
+
 	key, err := randomHex(keyBytes)
 	if err != nil {
 		return nil, err
@@ -243,6 +263,11 @@ func (y *yealinkServlet) status(ctx context.Context) (*state, error) {
 		dns: nil, lines: servletLines(page), talking: false,
 	}
 
+	// Firmware 69.86 writes the MAC address only in the table, already with colons.
+	if current.mac == "" {
+		current.mac = cells["tdMACAddress"]
+	}
+
 	seconds, bad := strconv.ParseInt(cells["tdPowerOnTime"], 10, 64)
 	if bad == nil {
 		current.uptime = uniform.Duration(seconds)
@@ -342,8 +367,13 @@ func (y *yealinkServlet) reboot(ctx context.Context) error {
 	return nil
 }
 
-// sealedLimit is the size limit an upload declares, encrypted with the session as the pages do.
+// sealedLimit is the size limit an upload declares, encrypted as the pages do: after the session, if the login
+// form set one.
 func (y *yealinkServlet) sealedLimit(limit string) (string, error) {
+	if !y.withSession {
+		return encryptRSA(y.modulus, y.exponent, []byte(limit))
+	}
+
 	return encryptRSA(y.modulus, y.exponent, []byte(y.web.Cookie(servletSession)+";"+limit))
 }
 
@@ -387,17 +417,35 @@ func (y *yealinkServlet) upload(ctx context.Context, path, limit, name string, d
 	}
 }
 
+// upgrade asks the phone whether it can take an image, as the upgrade page does, and sends it. A T27G with
+// 69.84.0.15 answers beforeupgrade in the _RES_INFO_ element, as the other calls of the servlet.
 func (y *yealinkServlet) upgrade(ctx context.Context, name string, image []byte) error {
 	response, err := y.post(ctx, servletPrepare, web.Form{})
 	if err != nil {
 		return err
 	}
 
-	if ready := strings.TrimSpace(response.Text()); ready != servletReady {
-		return fmt.Errorf("%w: the phone is not ready for an upgrade (%s)", errAnswer, ready)
+	var ready any
+
+	err = servletJSON(response, &ready)
+	if err != nil {
+		return err
 	}
 
-	return y.upload(ctx, servletUpgrade, servletImageMax, name, image)
+	if fmt.Sprint(ready) != servletReady {
+		return fmt.Errorf("%w: the phone is not ready for an upgrade (%v)", errAnswer, ready)
+	}
+
+	err = y.upload(ctx, servletUpgrade, servletImageMax, name, image)
+	// A T27G with 69.84.0.15 closes the connection without an answer once it has the whole image, and writes
+	// it: the wait for its restart and the version it comes back with tell whether it took it.
+	if errors.Is(err, io.EOF) {
+		y.gone = true
+
+		return nil
+	}
+
+	return err
 }
 
 // settings reads the current values of the inputs of a settings page.
@@ -483,9 +531,13 @@ func (y *yealinkServlet) restore(ctx context.Context, data []byte) error {
 	return y.upload(ctx, servletImport, servletConfMax, "config.bin", data)
 }
 
-func (*yealinkServlet) traits() traits {
+func (y *yealinkServlet) traits() traits {
+	port := servletPort
+	if y.web.HTTPS() {
+		port = servletTLSPort
+	}
+
 	return traits{
-		port: servletPort, backup: yealinkBackup, image: yealinkImage, servers: yealinkServers,
-		dnsReboot: true,
+		port: port, backup: yealinkBackup, image: yealinkImage, servers: yealinkServers, dnsReboot: true,
 	}
 }

@@ -35,9 +35,11 @@ import (
 
 const (
 	webPassword = "Secret123"
-	webToken    = "c0ffee4242"
-	webSID      = "5086b19bdfc"
-	keyBits     = 2048
+	// webUser is the user the rig logs in with.
+	webUser  = "admin"
+	webToken = "c0ffee4242"
+	webSID   = "5086b19bdfc"
+	keyBits  = 2048
 	// newFirmware is the version the fakes run after an image is installed.
 	newFirmware = "9.9.9.9"
 	// Addresses of the documentation network the fakes and the tests use.
@@ -482,7 +484,7 @@ func (f *apiPhone) login(writer http.ResponseWriter, request *http.Request) {
 	sealed, encrypted := strings.CutPrefix(request.FormValue("pwd"), apiEncrypt)
 	password, err := decryptRSA(f.key, sealed)
 
-	if err != nil || !encrypted || password != webPassword || request.FormValue("username") != "admin" {
+	if err != nil || !encrypted || password != webPassword || request.FormValue("username") != webUser {
 		answerFailed(writer, map[string]any{reason: "wrong password"})
 
 		return
@@ -799,6 +801,8 @@ type servletPhone struct {
 	network  map[string]string
 	written  map[string]string
 	firmware string
+	// prepared is the answer to beforeupgrade.
+	prepared string
 	image    []byte
 	restored []byte
 	limits   []string
@@ -806,6 +810,9 @@ type servletPhone struct {
 	reboots  int
 	logged   bool
 	talking  bool
+	// rsaOnly serves as firmware 69.86: the login form sets no session, the login takes the password
+	// encrypted with RSA alone and sets it, the status page has no g_mac and the upload limits come alone.
+	rsaOnly bool
 }
 
 func newServletPhone(t *testing.T) *servletPhone {
@@ -815,8 +822,8 @@ func newServletPhone(t *testing.T) *servletPhone {
 		key: testKey(t), network: map[string]string{
 			yealinkWanType: "0", yealinkStaticDNS: "0", yealinkPrimaryDNS: "", yealinkSecondaryDNS: "",
 		},
-		written: map[string]string{}, firmware: "69.84.0.15", image: nil, restored: nil, limits: nil,
-		mu: sync.Mutex{}, reboots: 0, logged: false, talking: false,
+		written: map[string]string{}, firmware: "69.84.0.15", prepared: servletReady, image: nil, restored: nil,
+		limits: nil, mu: sync.Mutex{}, reboots: 0, logged: false, talking: false, rsaOnly: false,
 	}
 }
 
@@ -834,7 +841,10 @@ func (f *servletPhone) ServeHTTP(writer http.ResponseWriter, request *http.Reque
 
 	switch {
 	case call == "mod_listener/login/loginForm":
-		writer.Header().Add("Set-Cookie", servletSession+"="+webSID+"; Path=/")
+		if !f.rsaOnly {
+			writer.Header().Add("Set-Cookie", servletSession+"="+webSID+"; Path=/")
+		}
+
 		write(writer, `<script>var g_rsa_n = "`+f.key.N.Text(hexBase)+`";`+"\n"+
 			`var g_rsa_e = "`+fmt.Sprintf("%x", f.key.E)+`";</script>`)
 	case call == "mod_listener/login/login":
@@ -859,13 +869,30 @@ func (f *servletPhone) ServeHTTP(writer http.ResponseWriter, request *http.Reque
 }
 
 func (f *servletPhone) login(writer http.ResponseWriter, request *http.Request) {
+	if f.rsaOnly {
+		password, err := decryptRSA(f.key, request.FormValue("pwd"))
+		if err != nil || password != webPassword || request.FormValue("username") != webUser ||
+			request.FormValue("rsakey") != "" {
+			result(writer, `{"authstatus":"error"}`)
+
+			return
+		}
+
+		f.logged = true
+
+		writer.Header().Add("Set-Cookie", servletSession+"="+webSID+"; Path=/")
+		result(writer, `{"authstatus":"done"}`)
+
+		return
+	}
+
 	key, keyErr := decryptRSA(f.key, request.FormValue("rsakey"))
 	vector, ivErr := decryptRSA(f.key, request.FormValue("rsaiv"))
 	plain, err := decryptAES(key, vector, request.FormValue("pwd"))
 
 	fields := strings.Split(plain, ";")
 	if keyErr != nil || ivErr != nil || err != nil || len(fields) != 3 || !strings.HasPrefix(fields[0], "0.") ||
-		fields[1] != webSID || fields[2] != webPassword || request.FormValue("username") != "admin" {
+		fields[1] != webSID || fields[2] != webPassword || request.FormValue("username") != webUser {
 		result(writer, `{"authstatus":"error"}`)
 
 		return
@@ -881,7 +908,14 @@ func (f *servletPhone) page(writer http.ResponseWriter, name string) {
 
 	switch name {
 	case servletStatus:
-		parts = append(parts, `<script>var g_mac = "00005e005302";`+"\n"+`var g_phonetype = "T27G";`+"\n"+
+		mac := `var g_mac = "00005e005302";`
+		if f.rsaOnly {
+			mac = ""
+
+			parts = append(parts, `<label id="tdMACAddress" dvalue="00:00:5E:00:53:02">00:00:5E:00:53:02</label>`)
+		}
+
+		parts = append(parts, `<script>`+mac+"\n"+`var g_phonetype = "T27G";`+"\n"+
 			`g_dataAccStatus = g_json.ParseJSON("{\"Account1\":\"102@192.0.2.1:2\",\"Account2\":\"0\",`+
 			`\"Account3\":\"103@192.0.2.1:3\"}");</script>`,
 			`<td id="PhoneFirmware">`+f.firmware+`</td><td id="tdWANIP">192.0.2.75</td>`,
@@ -929,12 +963,10 @@ func (f *servletPhone) post(writer http.ResponseWriter, request *http.Request, c
 		// A real T27G answers the reboot so and restarts.
 		http.NotFound(writer, request)
 	case "mod_upgrade//beforeupgrade":
-		write(writer, servletReady)
+		// A real T27G answers in the element of the other calls.
+		result(writer, f.prepared)
 	case "mod_upgrade//upgrade":
-		f.image = upload(request, servletUpload)
-		f.firmware, f.logged = newFirmware, false
-
-		result(writer, `{"res":0}`)
+		f.upgrade(writer, request)
 	case "mod_configfile//exportconfigbin":
 		write(writer, "\x01config.bin of T27G")
 	case "mod_res/upload/":
@@ -944,6 +976,24 @@ func (f *servletPhone) post(writer http.ResponseWriter, request *http.Request, c
 		result(writer, `{"result":"true"}`)
 	default:
 		http.NotFound(writer, request)
+	}
+}
+
+// upgrade takes the image and answers as 69.86 does or, as a real T27G with 69.84 does, closes the connection
+// without an answer.
+func (f *servletPhone) upgrade(writer http.ResponseWriter, request *http.Request) {
+	f.image = upload(request, servletUpload)
+	f.firmware, f.logged = newFirmware, false
+
+	if f.rsaOnly {
+		result(writer, `{"res":0}`)
+
+		return
+	}
+
+	conn, _, err := http.NewResponseController(writer).Hijack()
+	if err == nil {
+		_ = conn.Close() //nolint:errcheck // Closing is the answer.
 	}
 }
 
@@ -989,11 +1039,24 @@ func TestYealinkServletStatusAndDNS(t *testing.T) {
 	}
 }
 
+// Firmware 69.84 serves the servlet web over HTTP, and 69.86 over HTTPS only, with the password and the upload
+// limits encrypted with RSA alone.
 func TestYealinkServletChanges(t *testing.T) {
 	t.Parallel()
 
+	for secure, port := range map[bool]string{false: servletPort, true: servletTLSPort} {
+		checkServletChanges(t, secure, port)
+	}
+}
+
+// checkServletChanges runs the functions that change a T2xG served over HTTPS when secure, which waits for
+// the phone on port.
+func checkServletChanges(t *testing.T, secure bool, port string) {
+	t.Helper()
+
 	phone := newServletPhone(t)
-	tested := newRig(t, Yealink, phone, false)
+	phone.rsaOnly = secure
+	tested := newRig(t, Yealink, phone, secure)
 
 	_, err := tested.run("backup", nil)
 	if err != nil {
@@ -1002,27 +1065,60 @@ func TestYealinkServletChanges(t *testing.T) {
 
 	_, err = tested.run("restore", map[string]any{uniform.ParamFile: tested.saved(".bin")})
 	if err != nil || string(phone.restored) != "\x01config.bin of T27G" {
-		t.Errorf("restore: %v; the phone got %q", err, phone.restored)
+		t.Errorf("restore (HTTPS %v): %v; the phone got %q", secure, err, phone.restored)
 	}
 
 	output, err := tested.run("firmware", map[string]any{paramImage: image(t, "T27G-69.84.0.30.rom")})
 	if err != nil || !strings.Contains(output, "firmware 69.84.0.15 -> "+newFirmware) {
-		t.Errorf("firmware = %q, %v", output, err)
+		t.Errorf("firmware (HTTPS %v) = %q, %v", secure, output, err)
 	}
 
-	if want := []string{webSID + ";" + servletConfMax, webSID + ";" + servletImageMax}; !slices.Equal(
-		phone.limits, want,
-	) {
-		t.Errorf("upload limits %q; want %q", phone.limits, want)
+	want := []string{webSID + ";" + servletConfMax, webSID + ";" + servletImageMax}
+	if secure {
+		want = []string{servletConfMax, servletImageMax}
+	}
+
+	if !slices.Equal(phone.limits, want) {
+		t.Errorf("upload limits (HTTPS %v) %q; want %q", secure, phone.limits, want)
 	}
 
 	_, err = tested.run("reboot", nil)
 	if err != nil || phone.reboots != 1 {
-		t.Errorf("reboot: %v after %d reboots", err, phone.reboots)
+		t.Errorf("reboot (HTTPS %v): %v after %d reboots", secure, err, phone.reboots)
 	}
 
-	if want := []string{servletPort, servletPort, servletPort}; !slices.Equal(tested.waits(), want) {
-		t.Errorf("waited on %v; want %v", tested.waits(), want)
+	if want := []string{port, port, port}; !slices.Equal(tested.waits(), want) {
+		t.Errorf("waited (HTTPS %v) on %v; want %v", secure, tested.waits(), want)
+	}
+}
+
+// Firmware 69.86 writes the MAC address only in the table of the status page.
+func TestYealinkServletStatusOfRSAOnlyFirmware(t *testing.T) {
+	t.Parallel()
+
+	phone := newServletPhone(t)
+	phone.rsaOnly = true
+	tested := newRig(t, Yealink, phone, true)
+
+	output, err := tested.run("status", nil)
+	if err != nil || !strings.Contains(output, "\nmac: 00:00:5E:00:53:02\n") ||
+		!strings.Contains(output, "1     102   192.0.2.1  registered\n") {
+		t.Errorf("status = %q, %v", output, err)
+	}
+}
+
+// A phone that does not answer beforeupgrade with its ready code gets no image.
+func TestYealinkServletUpgradeNeedsAReadyPhone(t *testing.T) {
+	t.Parallel()
+
+	phone := newServletPhone(t)
+	phone.prepared = "1"
+	tested := newRig(t, Yealink, phone, false)
+
+	_, err := tested.run("firmware", map[string]any{paramImage: image(t, "T27G-69.86.0.165.rom")})
+	if !errors.Is(err, errAnswer) || phone.image != nil || len(tested.waits()) != 0 {
+		t.Errorf("firmware on a phone not ready: %v, %d bytes sent, waited on %v; want %v and nothing sent", err,
+			len(phone.image), tested.waits(), errAnswer)
 	}
 }
 
