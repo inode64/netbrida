@@ -18,6 +18,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -266,8 +267,10 @@ func merge(base, changes map[string]string) map[string]string {
 
 // rig runs the web functions on a fake phone and records the waits for a restart.
 type rig struct {
-	t       *testing.T
-	server  *httptest.Server
+	t      *testing.T
+	server *httptest.Server
+	// masker is the one of the last run.
+	masker  *secret.Masker
 	family  string
 	backups string
 	ports   []string
@@ -289,7 +292,9 @@ func newRig(t *testing.T, family string, handler http.Handler, secure bool) *rig
 
 	t.Cleanup(server.Close)
 
-	return &rig{t: t, server: server, family: family, backups: t.TempDir(), ports: nil, mu: sync.Mutex{}}
+	return &rig{
+		t: t, server: server, masker: nil, family: family, backups: t.TempDir(), ports: nil, mu: sync.Mutex{},
+	}
 }
 
 func (r *rig) bounce(_ context.Context, _ *action.Request, port string, _, _ time.Duration) error {
@@ -326,7 +331,8 @@ func (r *rig) runWith(settings, name string, args map[string]any) (string, error
 
 	var out bytes.Buffer
 
-	req := action.NewRequest(cfg, "phone1", cfg.Devices["phone1"], values, secret.NewMasker(&out))
+	r.masker = secret.NewMasker(&out)
+	req := action.NewRequest(cfg, "phone1", cfg.Devices["phone1"], values, r.masker)
 	req.Family = r.family
 	tested := &phones{options: nil, open: openWeb, bounce: r.bounce}
 
@@ -1122,7 +1128,12 @@ func TestYealinkServletUpgradeNeedsAReadyPhone(t *testing.T) {
 	}
 }
 
-// grandstreamAdapter is the web of a Grandstream HT81x adapter.
+// gsTestCSRF is the session_token of the fake adapter with firmware 1.0.39.
+const gsTestCSRF = "c425077cf272c9b5"
+
+// grandstreamAdapter is the web of a Grandstream HT81x adapter: with firmware 1.0.3, or with 1.0.39 when
+// recent, whose login takes the user and the password in base64, whose changes need the session's token and
+// whose pages follow the adapter's language, Spanish here.
 type grandstreamAdapter struct {
 	values   map[string]string
 	image    []byte
@@ -1130,11 +1141,12 @@ type grandstreamAdapter struct {
 	mu       sync.Mutex
 	reboots  int
 	offHook  bool
+	recent   bool
 	// meddle makes an update change a setting it was not sent.
 	meddle bool
 }
 
-func newGrandstreamAdapter() *grandstreamAdapter {
+func newGrandstreamAdapter(recent bool) *grandstreamAdapter {
 	values := map[string]string{gsIPMode: gsDHCP, "P64": "CET-1CEST", "P30": "1"}
 
 	for _, octets := range slices.Concat(gsPreferred(), gsStatic()) {
@@ -1144,7 +1156,8 @@ func newGrandstreamAdapter() *grandstreamAdapter {
 	}
 
 	return &grandstreamAdapter{
-		values: values, image: nil, restored: nil, mu: sync.Mutex{}, reboots: 0, offHook: false, meddle: false,
+		values: values, image: nil, restored: nil, mu: sync.Mutex{}, reboots: 0, offHook: false, recent: recent,
+		meddle: false,
 	}
 }
 
@@ -1160,7 +1173,7 @@ func (f *grandstreamAdapter) ServeHTTP(writer http.ResponseWriter, request *http
 
 	cookie, err := request.Cookie(gsSession)
 	if err != nil || cookie.Value != webSID {
-		write(writer, `<form name="loginForm">`)
+		f.loginPage(writer)
 
 		return
 	}
@@ -1170,23 +1183,72 @@ func (f *grandstreamAdapter) ServeHTTP(writer http.ResponseWriter, request *http
 		f.status(writer)
 	case gsBasic:
 		f.basic(writer)
+	case gsDownload:
+		write(writer, "P2="+webPassword+"\nP8=0\n")
+	default:
+		f.change(writer, request)
+	}
+}
+
+// change takes a change, which firmware 1.0.39 makes only with the session's token.
+func (f *grandstreamAdapter) change(writer http.ResponseWriter, request *http.Request) {
+	switch request.URL.Path {
 	case gsUpdate:
 		f.update(request)
 	case gsReboot:
-		f.reboots++
+		// Firmware 1.0.39 posts the restart form with the token.
+		if !f.recent || request.Method == http.MethodPost && request.FormValue(gsToken) == gsTestCSRF {
+			f.reboots++
+		}
 	case gsFirmware:
-		f.image = upload(request, "firmware_file")
-	case gsDownload:
-		write(writer, "P2="+webPassword+"\nP8=0\n")
+		if f.tokenIn(request.URL.Query()) {
+			f.image = upload(request, "firmware_file")
+		}
 	case gsConfig:
-		f.restored = upload(request, "cfg_file")
+		if f.tokenIn(request.URL.Query()) {
+			f.restored = upload(request, "cfg_file")
+		}
 	default:
 		http.NotFound(writer, request)
 	}
 }
 
-func (*grandstreamAdapter) login(writer http.ResponseWriter, request *http.Request) {
-	if request.FormValue("P2") != webPassword || request.FormValue("gnkey") != gsKey {
+// tokenIn reports whether a change carries the token firmware 1.0.39 wants, or the firmware wants none.
+func (f *grandstreamAdapter) tokenIn(values url.Values) bool {
+	return !f.recent || values.Get(gsToken) == gsTestCSRF
+}
+
+// loginPage is the login form, which firmware 1.0.39 sends with an empty token, the user and a script that
+// encodes the password.
+func (f *grandstreamAdapter) loginPage(writer http.ResponseWriter) {
+	if !f.recent {
+		write(writer, `<form name="loginForm">`)
+
+		return
+	}
+
+	write(writer, `<form action="dologin" method="post" name="loginForm" onsubmit="return checkForm()">`+
+		`<input name="session_token" type=hidden value=""><input type=text name="username" value="admin">`+
+		`<input name="P2" type=password id="input-password"><input type="submit" name="Login" value="Entrar">`+
+		`<input name="gnkey" type=hidden value=0b82></form><script>function checkForm() {`+
+		`var input_pwd = document.getElementById('input-password'); input_pwd.value = btoa(input_pwd.value);`+
+		`return true; }</script>`)
+}
+
+func (f *grandstreamAdapter) login(writer http.ResponseWriter, request *http.Request) {
+	password := webPassword
+	if f.recent {
+		password = base64.StdEncoding.EncodeToString([]byte(webPassword))
+		_ = request.ParseForm() //nolint:errcheck // A broken form logs in nobody.
+
+		if request.FormValue(gsUser) != webUser || !request.PostForm.Has(gsToken) {
+			f.loginPage(writer)
+
+			return
+		}
+	}
+
+	if request.FormValue("P2") != password || request.FormValue("gnkey") != gsKey {
 		write(writer, "Your login password was not recognized.")
 
 		return
@@ -1197,6 +1259,10 @@ func (*grandstreamAdapter) login(writer http.ResponseWriter, request *http.Reque
 
 func (f *grandstreamAdapter) update(request *http.Request) {
 	_ = request.ParseForm() //nolint:errcheck // A broken form changes nothing.
+
+	if !f.tokenIn(request.PostForm) {
+		return
+	}
 
 	for name, value := range request.PostForm {
 		if gsPValue.MatchString(name) {
@@ -1210,27 +1276,55 @@ func (f *grandstreamAdapter) update(request *http.Request) {
 }
 
 func (f *grandstreamAdapter) status(writer http.ResponseWriter) {
+	row := func(label, value string) string {
+		return "<tr>\n<td align=right><b>" + label + ": </b></td>\n<td>&nbsp;\n  " + value + "\n  </td>\n</tr>\n"
+	}
+
+	port := func(name, hook, user, registration string) string {
+		return "<tr><td>" + name + "</td>\n<td><b>" + hook + "</b></td>\n<td><b>" + user + "</b></td>\n<td><b>" +
+			registration + "</b></td>\n</tr>\n"
+	}
+
+	others := "<script>if (model == \"HT814\") { document.write(\"<tr><td>FXS 3</td><td><b></b></td>" +
+		"<td><b></b></td><td><b>Not Registered</b></td></tr>\"); }</script>"
+
+	if f.recent {
+		// Any hook state other than the idle ones counts as a call.
+		hook := "Conectado"
+		if f.offHook {
+			hook = "Descolgado"
+		}
+
+		write(writer, row("Direcci&oacute;n MAC", "00:0B:82:00:53:03")+
+			row("Direcci&oacute;n WAN IPv4", "192.0.2.199")+row("Direcci&oacute;n WAN IPv6", "")+
+			row("Modelo", "HT812")+row("N&uacute;mero Serial", "")+
+			row("Versi&oacute;n Hardware", "V1.3A\n &nbsp;&nbsp;&nbsp;Numero de parte --\n 9610005013A")+
+			row("Versi&oacute;n Software", "Program --\n 1.0.39.4\n &nbsp;&nbsp;&nbsp;Bootloader --\n 1.0.39.1")+
+			row("Tiempo de Sistema", "20:21:03 up 9 min")+
+			row("Estado del cable de red", "WAN -- Down 10Mbps Half &nbsp;&nbsp; LAN -- Up 1000Mbps Full")+
+			port("FXS 1", "Conectado", "103", "Registrado")+port("FXS 2", hook, "201", "No Registrado")+others)
+
+		return
+	}
+
 	hook := "On Hook"
 	if f.offHook {
 		hook = "Off Hook"
-	}
-
-	row := func(label, value string) string {
-		return "<tr>\n<td align=right><b>" + label + ": </b></td>\n<td>&nbsp;\n  " + value + "\n  </td>\n</tr>\n"
 	}
 
 	write(writer, row("MAC Address", "00:0B:82:00:53:03")+row("WAN IP Address", "192.0.2.199")+
 		row("Product Model", "HT812")+
 		row("Software Version", "Program --\n 1.0.3.7\n &nbsp;&nbsp;&nbsp;Bootloader --\n 1.0.3.5")+
 		row("System Up Time", "21:45:02 up 68 days")+
-		"<tr><td>FXS 1</td>\n<td><b>On Hook</b></td>\n<td><b>103</b></td>\n<td><b>Registered</b></td>\n</tr>\n"+
-		"<tr><td>FXS 2</td>\n<td><b>"+hook+"</b></td>\n<td><b>201</b></td>\n<td><b>Not Registered</b></td>\n"+
-		"</tr>\n<script>if (model == \"HT814\") { document.write(\"<tr><td>FXS 3</td><td><b></b></td>"+
-		"<td><b></b></td><td><b>Not Registered</b></td></tr>\"); }</script>")
+		port("FXS 1", "On Hook", "103", "Registered")+port("FXS 2", hook, "201", "Not Registered")+others)
 }
 
 func (f *grandstreamAdapter) basic(writer http.ResponseWriter) {
-	parts := make([]string, 0, len(f.values)+2)
+	parts := make([]string, 0, len(f.values)+3)
+
+	if f.recent {
+		parts = append(parts, `<input name="session_token" type=hidden value="`+gsTestCSRF+`">`)
+	}
 
 	for _, mode := range []string{gsDHCP, "1"} {
 		checked := ""
@@ -1253,10 +1347,29 @@ func (f *grandstreamAdapter) basic(writer http.ResponseWriter) {
 	write(writer, strings.Join(parts, "\n"))
 }
 
+// Firmware 1.0.3 writes its status page in English; 1.0.39 in the adapter's language.
 func TestGrandstreamStatusAndDNS(t *testing.T) {
 	t.Parallel()
 
-	adapter := newGrandstreamAdapter()
+	statuses := map[bool]string{
+		false: "model: Grandstream HT812\nfirmware: 1.0.3.7\nuptime: 68 days\nmac: 00:0B:82:00:53:03\n" +
+			"address: 192.0.2.199\ncall: none\nLINE   USER  SERVER  STATE\nFXS 1  103   -       registered, on hook\n" +
+			"FXS 2  201   -       not registered, on hook\n",
+		true: "model: Grandstream HT812\nfirmware: 1.0.39.4\nuptime: 9 min\nmac: 00:0B:82:00:53:03\n" +
+			"address: 192.0.2.199\ncall: none\nLINE   USER  SERVER  STATE\nFXS 1  103   -       registrado, conectado\n" +
+			"FXS 2  201   -       no registrado, conectado\n",
+	}
+
+	for recent, status := range statuses {
+		checkGrandstreamStatusAndDNS(t, recent, status)
+	}
+}
+
+// checkGrandstreamStatusAndDNS reads the status of an adapter, recent or not, and changes its DNS servers.
+func checkGrandstreamStatusAndDNS(t *testing.T, recent bool, status string) {
+	t.Helper()
+
+	adapter := newGrandstreamAdapter(recent)
 	tested := newRig(t, Grandstream, adapter, false)
 
 	output, err := tested.run("status", nil)
@@ -1264,11 +1377,8 @@ func TestGrandstreamStatusAndDNS(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want := "model: Grandstream HT812\nfirmware: 1.0.3.7\nuptime: 68 days\nmac: 00:0B:82:00:53:03\n" +
-		"address: 192.0.2.199\ncall: none\nLINE   USER  SERVER  STATE\nFXS 1  103   -       registered, on hook\n" +
-		"FXS 2  201   -       not registered, on hook\n"
-	if output != want {
-		t.Errorf("status:\n%s\nwant:\n%s", output, want)
+	if output != status {
+		t.Errorf("status (1.0.39 %v):\n%s\nwant:\n%s", recent, output, status)
 	}
 
 	output, err = tested.run("dns", map[string]any{paramServers: firstDNS + "," + secondDNS + "," + thirdDNS})
@@ -1278,59 +1388,78 @@ func TestGrandstreamStatusAndDNS(t *testing.T) {
 
 	if adapter.values["P92"] != "192" || adapter.values["P95"] != "53" || adapter.values["P5033"] != "55" ||
 		adapter.values["P5034"] != gsZero || adapter.values["P21"] != gsZero {
-		t.Errorf("values after dns: %v", adapter.values)
+		t.Errorf("values after dns (1.0.39 %v): %v", recent, adapter.values)
 	}
 
 	start := "address: DHCP; DNS servers set by hand: " + firstDNS + ", " + secondDNS + ", " + thirdDNS + "\n"
 	if !strings.HasPrefix(output, start) {
-		t.Errorf("dns = %q; want it to start with %q", output, start)
+		t.Errorf("dns (1.0.39 %v) = %q; want it to start with %q", recent, output, start)
 	}
 
 	adapter.meddle = true
 
 	_, err = tested.run("dns", map[string]any{paramServers: dhcpServers})
 	if !errors.Is(err, errOthers) || !strings.Contains(err.Error(), `P64: "CET-1CEST" -> "UTC"`) {
-		t.Errorf("dns that moved another setting: %v; want %v", err, errOthers)
+		t.Errorf("dns that moved another setting (1.0.39 %v): %v; want %v", recent, err, errOthers)
 	}
 }
 
 func TestGrandstreamChanges(t *testing.T) {
 	t.Parallel()
 
-	adapter := newGrandstreamAdapter()
+	for _, recent := range []bool{false, true} {
+		checkGrandstreamChanges(t, recent)
+	}
+
+	tested := newRig(t, Panasonic, newGrandstreamAdapter(false), false)
+
+	_, err := tested.run("status", nil)
+	if !errors.Is(err, action.ErrUnsupported) {
+		t.Errorf("status of a Panasonic: %v; want %v", err, action.ErrUnsupported)
+	}
+}
+
+// checkGrandstreamChanges backs up, restores, upgrades and reboots an adapter, recent or not; it refuses the
+// reboot of one in a call.
+func checkGrandstreamChanges(t *testing.T, recent bool) {
+	t.Helper()
+
+	adapter := newGrandstreamAdapter(recent)
 	tested := newRig(t, Grandstream, adapter, false)
 
 	output, err := tested.run("backup", nil)
 	if err != nil || strings.Contains(output, webPassword) {
-		t.Fatalf("backup = %q, %v", output, err)
+		t.Fatalf("backup (1.0.39 %v) = %q, %v", recent, output, err)
 	}
 
 	_, err = tested.run("restore", map[string]any{uniform.ParamFile: filepath.Base(tested.saved(".cfg"))})
 	if err != nil || !strings.HasPrefix(string(adapter.restored), "P2=") || adapter.reboots != 1 {
-		t.Errorf("restore: %v; the adapter got %q and rebooted %d times", err, adapter.restored, adapter.reboots)
+		t.Errorf("restore (1.0.39 %v): %v; the adapter got %q and rebooted %d times", recent, err, adapter.restored,
+			adapter.reboots)
 	}
 
 	_, err = tested.run("firmware", map[string]any{paramImage: image(t, "ht81x.bin")})
 	if !errors.Is(err, errUnchanged) || string(adapter.image) != "firmware image" {
-		t.Errorf("firmware that kept its version: %v; want %v", err, errUnchanged)
+		t.Errorf("firmware that kept its version (1.0.39 %v): %v; want %v", recent, err, errUnchanged)
+	}
+
+	// An error with the URL of an upload or with the login form shows neither the token nor the password.
+	encoded := base64.StdEncoding.EncodeToString([]byte(webPassword))
+
+	shown := tested.masker.Mask(gsFirmware + "?" + gsToken + "=" + gsTestCSRF + " P2=" + encoded)
+	if recent && strings.Contains(shown, gsTestCSRF) || strings.Contains(shown, encoded) {
+		t.Errorf("masked (1.0.39 %v): %q", recent, shown)
 	}
 
 	adapter.offHook = true
 
 	_, err = tested.run("reboot", nil)
 	if !errors.Is(err, errBusy) || adapter.reboots != 1 {
-		t.Errorf("reboot off hook: %v; want %v", err, errBusy)
+		t.Errorf("reboot off hook (1.0.39 %v): %v; want %v", recent, err, errBusy)
 	}
 
 	if want := []string{gsHTTP, gsHTTP}; !slices.Equal(tested.waits(), want) {
-		t.Errorf("waited on %v; want %v", tested.waits(), want)
-	}
-
-	tested.family = Panasonic
-
-	_, err = tested.run("status", nil)
-	if !errors.Is(err, action.ErrUnsupported) {
-		t.Errorf("status of a Panasonic: %v; want %v", err, action.ErrUnsupported)
+		t.Errorf("waited (1.0.39 %v) on %v; want %v", recent, tested.waits(), want)
 	}
 }
 

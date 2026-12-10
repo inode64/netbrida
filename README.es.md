@@ -727,12 +727,16 @@ La web de los teléfonos Yealink y de los adaptadores Grandstream se gestiona co
 tienen una web de servlets, por HTTP hasta el firmware 69.84 y solo por HTTPS desde el 69.86, que netbrida
 reconoce por su formulario de login, y los T4xU y posteriores una API JSON por HTTPS; los dos certificados
 suelen ser autofirmados (`tls.skip_verify`), y en las dos webs la contraseña va cifrada como la cifra su
-página de login. Los adaptadores Grandstream HT81x se gestionan por HTTP. Los teléfonos Panasonic y los de
-otros fabricantes no tienen funciones web.
+página de login. Los adaptadores Grandstream HT81x se gestionan por HTTP; desde el firmware 1.0.39 su login
+pide también el usuario y la contraseña en base64, y cada cambio el token de la sesión. Los teléfonos
+Panasonic y los de otros fabricantes no tienen funciones web.
 
 - `check` entra y sale. `status` muestra el modelo, el firmware, la MAC, el tiempo encendido, la dirección
   IPv4, la máscara, la puerta de enlace y los DNS en uso, si hay una llamada en curso, y cada cuenta SIP de
-  un Yealink o cada puerto de un adaptador con su usuario, su servidor y su estado de registro.
+  un Yealink o cada puerto de un adaptador con su usuario, su servidor y su estado de registro. Desde el
+  firmware 1.0.39, la página de estado de un Grandstream sigue el idioma del adaptador: netbrida lee sus
+  valores, que no lo siguen, y muestra el estado de los puertos como lo escribe la página. Un estado del
+  gancho distinto de On Hook, o de Conectado en español, cuenta como llamada.
 - `dns` muestra si el teléfono toma su dirección por DHCP y qué servidores DNS usa. Con
   `--servers 192.0.2.53,192.0.2.54` los fija, en lugar de los del DHCP cuando el teléfono toma su dirección
   por DHCP, y relee el ajuste; `--servers dhcp` vuelve a los del DHCP. Yealink admite dos servidores, y un
@@ -749,11 +753,13 @@ otros fabricantes no tienen funciones web.
   esperan a que el puerto de la web vuelva a contestar.
 
 Se probaron en teléfonos Yealink SIP-T42U (firmware 108.86.0.70 y 108.86.0.90) y SIP-T27G (69.84.0.15 y
-69.86.0.165) y en un adaptador Grandstream HT812 (1.0.3.7); `firmware` pasó dos T27G de 69.84.0.15 a
-69.86.0.165. Un T27G con 69.84 cierra la conexión sin responder en cuanto tiene la imagen entera, y netbrida
-lo da por enviado: la espera a su reinicio y la versión con la que vuelve dicen si la instaló. El HT812
-contesta sus páginas CGI con dos líneas de estado, la del servidor web y la de la página, y desde el firmware
-1.0.39 con un error del shell de la página entre ellas; netbrida se salta todo lo anterior a la de la página.
+69.86.0.165) y en un adaptador Grandstream HT812 (1.0.3.7 y 1.0.39.4); `firmware` pasó dos T27G de 69.84.0.15
+a 69.86.0.165 y el HT812 de 1.0.3.7 a 1.0.39.4. Según las notas de Grandstream, un HT812 con 1.0.39.4 o
+anterior no acepta 1.0.41.2 o posterior desde su página web, solo por aprovisionamiento en red. Un T27G con
+69.84 cierra la conexión sin responder en cuanto tiene la imagen entera, y netbrida lo da por enviado: la
+espera a su reinicio y la versión con la que vuelve dicen si la instaló. El HT812 contesta sus páginas CGI con
+dos líneas de estado, la del servidor web y la de la página, y desde el firmware 1.0.39 con un error del shell
+de la página entre ellas; netbrida se salta todo lo anterior a la de la página.
 
 Las funciones de red, `netbrida net FUNCIÓN`, no necesitan equipo: `sadp` encuentra equipos Hikvision
 por multicast, `snmp-sweep` y `snmp-walk` leen agentes SNMP con la comunidad de la configuración, y

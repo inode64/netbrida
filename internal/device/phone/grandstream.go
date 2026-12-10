@@ -3,11 +3,13 @@ package phone
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"html"
 	"net"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -15,28 +17,36 @@ import (
 	"syscall"
 
 	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/secret"
 	"github.com/inode64/netbrida/internal/transport/web"
 )
 
 // Pages of the web of Grandstream HT81x adapters.
 const (
-	gsLogin    = "/cgi-bin/dologin"
-	gsStatus   = "/cgi-bin/index"
-	gsBasic    = "/cgi-bin/config2"
-	gsUpdate   = "/cgi-bin/update"
-	gsReboot   = "/cgi-bin/rs"
-	gsFirmware = "/cgi-bin/upload_firmware"
-	gsConfig   = "/cgi-bin/upload_cfg"
-	gsDownload = "/cgi-bin/download_cfg"
+	gsLoginPage = "/cgi-bin/login"
+	gsLogin     = "/cgi-bin/dologin"
+	gsStatus    = "/cgi-bin/index"
+	gsBasic     = "/cgi-bin/config2"
+	gsUpdate    = "/cgi-bin/update"
+	gsReboot    = "/cgi-bin/rs"
+	gsFirmware  = "/cgi-bin/upload_firmware"
+	gsConfig    = "/cgi-bin/upload_cfg"
+	gsDownload  = "/cgi-bin/download_cfg"
 	// gsKey is the hidden gnkey every form of the web carries.
 	gsKey     = "0b82"
 	gsSession = "session_id"
+	// gsToken is the hidden field of the token that firmware 1.0.39 and later want with the login and with
+	// each change.
+	gsToken = "session_token"
+	// gsUser is the user field of the login page of firmware 1.0.39 and later.
+	gsUser = "username"
+	// gsEncode is the call of the script of the login page that sends the password in base64.
+	gsEncode = "btoa("
 	// gsIPMode is the P value of how the adapter takes its address: 0 by DHCP.
-	gsIPMode  = "P8"
-	gsDHCP    = "0"
-	gsHTTP    = "80"
-	gsHTTPS   = "443"
-	gsOffHook = "off hook"
+	gsIPMode = "P8"
+	gsDHCP   = "0"
+	gsHTTP   = "80"
+	gsHTTPS  = "443"
 	// gsRefused is in the answer of a login with a wrong password.
 	gsRefused = "not recognized"
 	gsBackup  = ".cfg"
@@ -68,8 +78,13 @@ var (
 	// gsPort is a row of the port table of the status page: port, hook, user and registration.
 	gsPort = regexp.MustCompile(`(?is)<tr>\s*<td>(FXS \d+)</td>\s*<td><b>([^<]*)</b></td>\s*<td><b>([^<]*)</b>` +
 		`</td>\s*<td><b>([^<]*)</b></td>`)
+	// gsProgram, gsUptime, gsMAC, gsModel and gsIPv4 find the values of the status rows, whose labels follow
+	// the adapter's language from firmware 1.0.39 on.
 	gsProgram = regexp.MustCompile(`Program --\s*([0-9.]+)`)
 	gsUptime  = regexp.MustCompile(`\bup\s+(.+)$`)
+	gsMAC     = regexp.MustCompile(`^((?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2})$`)
+	gsModel   = regexp.MustCompile(`^(HT\d+\w*)$`)
+	gsIPv4    = regexp.MustCompile(`^(\d{1,3}(?:\.\d{1,3}){3})$`)
 	gsTag     = regexp.MustCompile(`<[^>]*>`)
 	// gsInput, gsSelect and gsOption read the controls of a settings page.
 	gsInput     = regexp.MustCompile(`(?is)<input\b[^>]*>`)
@@ -80,14 +95,22 @@ var (
 	gsPValue    = regexp.MustCompile(`^P\d+$`)
 )
 
+// gsIdle are the hook states of a port without a call: On Hook in English, and Conectado in Spanish, as
+// firmware 1.0.39 writes it. Any other state counts as a call, so that a change never cuts one whatever the
+// language says.
+func gsIdle() []string { return []string{"on hook", "conectado"} }
+
 // errOthers reports a change that moved settings the function did not ask for.
 var errOthers = errors.New("the adapter changed other settings too")
 
 // grandstream is the web of a Grandstream HT81x adapter, logged in: a session cookie and forms of P values.
-// dhcp is the address mode the last read of the basic settings found, which picks the DNS fields.
+// dhcp is the address mode the last read of the basic settings found, which picks the DNS fields, and token
+// the session_token they carry, empty on firmware before 1.0.39, which masker hides.
 type grandstream struct {
-	web  *web.Session
-	dhcp bool
+	web    *web.Session
+	masker *secret.Masker
+	token  string
+	dhcp   bool
 }
 
 //nolint:ireturn // The web functions take any phone's web.
@@ -97,16 +120,21 @@ func openGrandstream(ctx context.Context, req *action.Request, password string) 
 		return nil, err
 	}
 
-	form := web.Values("P2", password, "Login", "Login", "gnkey", gsKey)
-
-	response, err := session.Post(ctx, gsLogin, form)
-	// An adapter set to HTTPS only refuses HTTP; a refused connection sent no password.
+	page, err := session.Get(ctx, gsLoginPage)
+	// An adapter set to HTTPS only refuses HTTP; the login page asks for no password.
 	if errors.Is(err, syscall.ECONNREFUSED) {
 		session.UseHTTPS()
 
-		response, err = session.Post(ctx, gsLogin, form)
+		page, err = session.Get(ctx, gsLoginPage)
 	}
 
+	if err != nil {
+		return nil, err
+	}
+
+	req.Masker.Add(base64.StdEncoding.EncodeToString([]byte(password)), "<PASSWORD>")
+
+	response, err := session.Post(ctx, gsLogin, gsLoginForm(page.Text(), req.User(), password))
 	if err != nil {
 		return nil, err
 	}
@@ -122,7 +150,41 @@ func openGrandstream(ctx context.Context, req *action.Request, password string) 
 
 	req.Masker.Add(cookie, "<SESSION>")
 
-	return &grandstream{web: session, dhcp: true}, nil
+	return &grandstream{web: session, masker: req.Masker, token: "", dhcp: true}, nil
+}
+
+// gsLoginForm is what the login page sends: the password alone, or as firmware 1.0.39 and later ask, also
+// the user and the page's session_token, with the password in base64.
+func gsLoginForm(page, user, password string) web.Form {
+	form := web.Values("Login", "Login", "gnkey", gsKey)
+
+	if token, found := gsInputValue(page, gsToken); found {
+		form.Add(gsToken, token)
+	}
+
+	if _, found := gsInputValue(page, gsUser); found {
+		form.Add(gsUser, user)
+	}
+
+	if strings.Contains(page, gsEncode) {
+		password = base64.StdEncoding.EncodeToString([]byte(password))
+	}
+
+	form.Add("P2", password)
+
+	return form
+}
+
+// gsInputValue finds the value of the input of page called name.
+func gsInputValue(page, name string) (string, bool) {
+	for _, input := range gsInput.FindAllString(page, -1) {
+		attributes := gsAttributes(input)
+		if attributes["name"] == name {
+			return attributes["value"], true
+		}
+	}
+
+	return "", false
 }
 
 // sessionCookie is the session the login sets, which the jar keeps for /cgi-bin only.
@@ -139,6 +201,15 @@ func sessionCookie(response *web.Response) string {
 
 // Close does nothing: the web has no logout, and its session expires.
 func (*grandstream) Close(context.Context) error { return nil }
+
+// withToken adds the session's token to path, as the upload pages of firmware 1.0.39 and later do.
+func (g *grandstream) withToken(path string) string {
+	if g.token == "" {
+		return path
+	}
+
+	return path + "?" + gsToken + "=" + url.QueryEscape(g.token)
+}
 
 func (g *grandstream) traits() traits {
 	port := gsHTTP
@@ -176,29 +247,21 @@ func (g *grandstream) status(ctx context.Context) (*state, error) {
 	}
 
 	page = gsScript.ReplaceAllString(page, "")
-	fields := map[string]string{}
+	values := []string{}
 
 	for _, match := range gsField.FindAllStringSubmatch(page, -1) {
-		fields[strings.TrimSpace(match[1])] = cellText(match[2])
+		values = append(values, cellText(match[2]))
 	}
 
 	current := &state{
-		model: strings.TrimSpace("Grandstream " + fields["Product Model"]), firmware: "",
-		mac: fields["MAC Address"], uptime: "", address: fields["WAN IP Address"], mask: "", gateway: "", dns: nil,
-		lines: nil, talking: false,
-	}
-
-	if program := gsProgram.FindStringSubmatch(fields["Software Version"]); program != nil {
-		current.firmware = program[1]
-	}
-
-	if uptime := gsUptime.FindStringSubmatch(fields["System Up Time"]); uptime != nil {
-		current.uptime = uptime[1]
+		model: strings.TrimSpace("Grandstream " + gsFind(values, gsModel)), firmware: gsFind(values, gsProgram),
+		mac: gsFind(values, gsMAC), uptime: gsFind(values, gsUptime), address: gsFind(values, gsIPv4), mask: "",
+		gateway: "", dns: nil, lines: nil, talking: false,
 	}
 
 	for _, port := range gsPort.FindAllStringSubmatch(page, -1) {
 		hook := strings.ToLower(cellText(port[2]))
-		current.talking = current.talking || hook == gsOffHook
+		current.talking = current.talking || !slices.Contains(gsIdle(), hook)
 		current.lines = append(current.lines, line{
 			name: port[1], user: cellText(port[3]), server: "", state: strings.ToLower(cellText(port[4])) + ", " + hook,
 		})
@@ -207,15 +270,50 @@ func (g *grandstream) status(ctx context.Context) (*state, error) {
 	return current, nil
 }
 
-func (g *grandstream) reboot(ctx context.Context) error {
-	_, err := g.get(ctx, gsReboot)
+// gsFind is the group of pattern in the first of values that matches it.
+func gsFind(values []string, pattern *regexp.Regexp) string {
+	for _, value := range values {
+		if match := pattern.FindStringSubmatch(value); match != nil {
+			return match[1]
+		}
+	}
 
-	return err
+	return ""
 }
 
-// send posts parts as the upload pages do and checks the adapter took them.
+// reboot loads the restart page, or with firmware 1.0.39 and later posts its form with the token.
+func (g *grandstream) reboot(ctx context.Context) error {
+	_, err := g.basic(ctx)
+	if err != nil {
+		return err
+	}
+
+	if g.token == "" {
+		_, err = g.get(ctx, gsReboot)
+
+		return err
+	}
+
+	response, err := g.web.Post(ctx, gsReboot, web.Values(gsToken, g.token))
+	if err != nil {
+		return err
+	}
+
+	if !response.Success() {
+		return fmt.Errorf("%w: %s answered HTTP %d", errAnswer, gsReboot, response.Status)
+	}
+
+	return nil
+}
+
+// send posts parts as the upload pages do, with the session's token, and checks the adapter took them.
 func (g *grandstream) send(ctx context.Context, path string, parts []web.Part) error {
-	response, err := g.web.PostMultipart(ctx, path, parts, web.Timeout(upgradeDown))
+	_, err := g.basic(ctx)
+	if err != nil {
+		return err
+	}
+
+	response, err := g.web.PostMultipart(ctx, g.withToken(path), parts, web.Timeout(upgradeDown))
 	if err != nil {
 		return err
 	}
@@ -309,6 +407,7 @@ func (g *grandstream) servers() [][4]string {
 	return gsStatic()
 }
 
+// basic reads the basic settings, their address mode and the session's token.
 func (g *grandstream) basic(ctx context.Context) (map[string]string, error) {
 	page, err := g.get(ctx, gsBasic)
 	if err != nil {
@@ -321,6 +420,8 @@ func (g *grandstream) basic(ctx context.Context) (map[string]string, error) {
 	}
 
 	g.dhcp = values[gsIPMode] == gsDHCP
+	g.token, _ = gsInputValue(page, gsToken)
+	g.masker.Add(g.token, "<TOKEN>")
 
 	return values, nil
 }
@@ -365,6 +466,11 @@ func (g *grandstream) setDNS(ctx context.Context, setting *dnsSetting) error {
 	}
 
 	form.Add("gnkey", gsKey)
+
+	if g.token != "" {
+		form.Add(gsToken, g.token)
+	}
+
 	form.Add("update", "Update")
 
 	response, err := g.web.Post(ctx, gsUpdate, form)
