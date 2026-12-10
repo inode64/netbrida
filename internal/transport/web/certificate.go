@@ -43,7 +43,7 @@ func ReadCertificate(ctx context.Context, host, port string) (Certificate, error
 
 	config := legacyTLS()
 	// codeql[go/disabled-certificate-check] The certificate is read to be compared, never trusted.
-	config.InsecureSkipVerify = true
+	config.InsecureSkipVerify = true //nolint:gosec // Read to be compared, never trusted.
 
 	// A name asks the server for its certificate; an address is no server name.
 	_, err = netip.ParseAddr(host)

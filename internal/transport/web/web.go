@@ -189,7 +189,7 @@ func newSession(host string, roots *x509.CertPool, skipVerify bool) *Session {
 	transport.TLSClientConfig = legacyTLS()
 	transport.TLSClientConfig.RootCAs = roots
 	// codeql[go/disabled-certificate-check] Only for a device whose configuration sets tls.skip_verify.
-	transport.TLSClientConfig.InsecureSkipVerify = skipVerify
+	transport.TLSClientConfig.InsecureSkipVerify = skipVerify //nolint:gosec // Only tls.skip_verify sets it.
 	// Embedded servers mishandle kept-alive connections; one connection per request, as curl does.
 	transport.DisableKeepAlives = true
 
@@ -276,7 +276,7 @@ func legacyTLS() *tls.Config {
 	}
 
 	config := new(tls.Config)
-	config.MinVersion = tls.VersionTLS10
+	config.MinVersion = tls.VersionTLS10 //nolint:gosec // Old device firmware speaks only TLS 1.0.
 	config.CipherSuites = suites
 
 	return config

@@ -37,7 +37,7 @@ const (
 	webPassword = "Secret123"
 	webToken    = "c0ffee4242"
 	webSID      = "5086b19bdfc"
-	keyBits     = 1024
+	keyBits     = 2048
 	// newFirmware is the version the fakes run after an image is installed.
 	newFirmware = "9.9.9.9"
 	// Addresses of the documentation network the fakes and the tests use.
