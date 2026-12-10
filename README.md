@@ -734,7 +734,7 @@ They were tested on Yealink SIP-T42U (firmware 108.86.0.70 and 108.86.0.90) and 
 to 69.86.0.165. A T27G with 69.84 closes the connection without an answer once it has the whole image,
 which netbrida takes as sent: the wait for its restart and the version it comes back with tell whether it
 installed it. The HT812 answers its CGI pages with two status lines, the web server's and the page's, and
-netbrida skips the first.
+from firmware 1.0.39 on with an error of the page's shell between them; netbrida skips all before the page's.
 
 The network functions, `netbrida net FUNCTION`, need no device: `sadp` finds Hikvision devices by
 multicast, `snmp-sweep` and `snmp-walk` read SNMP agents with the configured community, and

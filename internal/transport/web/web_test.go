@@ -346,34 +346,65 @@ func reply(conn net.Conn, parts []string, hold bool, done <-chan struct{}) {
 }
 
 // TestRepeatedStatusLineIsDropped serves what the CGI pages of a Grandstream HT812 send: the status line of
-// the web server and then the page's own, with bare line feeds.
+// the web server and then the page's own, with bare line feeds; with firmware 1.0.39, an error of the page's
+// shell between the two.
 func TestRepeatedStatusLineIsDropped(t *testing.T) {
 	t.Parallel()
 
-	const answer = "HTTP/1.0 200 OK\r\nHTTP/1.1 200 OK\nContent-Type: text/html\n" +
-		"Set-Cookie: session_id=5086b19bdfc;\n\n\n<html>status</html>"
+	const page = "HTTP/1.1 200 OK\nContent-Type: text/html\nSet-Cookie: session_id=5086b19bdfc;\n\n\n<html>status</html>"
 
-	// The HT812 sends the web server's line in a segment of its own; a split in the second line must not
-	// hide it either.
-	for name, at := range map[string]int{"whole": len(answer), "lines": 17, "inside": 19} {
-		t.Run(name, func(t *testing.T) {
+	answers := map[string]string{
+		"1.0.3":  "HTTP/1.0 200 OK\r\n" + page,
+		"1.0.39": "HTTP/1.0 200 OK\r\nsh: missing ]\n" + page,
+	}
+
+	for firmware, answer := range answers {
+		t.Run(firmware, func(t *testing.T) {
 			t.Parallel()
 
-			session := web.New(serveRaw(t, false, answer[:at], answer[at:]))
-
-			response, err := session.Get(t.Context(), "/index")
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			if response.Status != http.StatusOK || !strings.Contains(response.Text(), "<html>status</html>") {
-				t.Fatalf("got %d %q", response.Status, response.Text())
-			}
-
-			if session.Cookie("session_id") != "5086b19bdfc" {
-				t.Fatalf("session_id = %q", session.Cookie("session_id"))
-			}
+			readSplitAnswer(t, answer)
 		})
+	}
+}
+
+// readSplitAnswer reads answer sent whole and split in two segments at several points: the HT812 sends the
+// web server's line in a segment of its own, and a split in the next lines must not hide the page's either.
+func readSplitAnswer(t *testing.T, answer string) {
+	t.Helper()
+
+	for split, at := range map[string]int{"whole": len(answer), "lines": 17, "inside": 19, "late": 33} {
+		session := web.New(serveRaw(t, false, answer[:at], answer[at:]))
+
+		response, err := session.Get(t.Context(), "/index")
+		if err != nil {
+			t.Fatalf("%s: %v", split, err)
+		}
+
+		if response.Status != http.StatusOK || !strings.Contains(response.Text(), "<html>status</html>") {
+			t.Fatalf("%s: got %d %q", split, response.Status, response.Text())
+		}
+
+		if session.Cookie("session_id") != "5086b19bdfc" {
+			t.Fatalf("%s: session_id = %q", split, session.Cookie("session_id"))
+		}
+	}
+}
+
+// TestHeaderLinesAreKept reads an answer with a single status line whose header lines the check for a second
+// one goes through.
+func TestHeaderLinesAreKept(t *testing.T) {
+	t.Parallel()
+
+	const answer = "HTTP/1.1 200 OK\r\nX-Powered-By: HTTP/1.1 server\r\nContent-Length: 4\r\n\r\nbody"
+
+	response, err := web.New(serveRaw(t, false, answer[:17], answer[17:])).Get(t.Context(), "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if response.Status != http.StatusOK || response.Text() != "body" ||
+		response.Header.Get("X-Powered-By") != "HTTP/1.1 server" {
+		t.Fatalf("got %d %q, header %v", response.Status, response.Text(), response.Header)
 	}
 }
 

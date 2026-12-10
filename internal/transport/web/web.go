@@ -215,8 +215,9 @@ func newSession(host string, roots *x509.CertPool, skipVerify bool) *Session {
 // statusStart begins the status line of an HTTP response.
 const statusStart = "HTTP/"
 
-// longestStatus bounds the status line statusConn looks for: real ones are a few dozen bytes.
-const longestStatus = 128
+// longestHead bounds how far into the header statusConn looks for a second status line: the lines before it
+// are a few dozen bytes.
+const longestHead = 512
 
 // statusConn drops the first status line of a plain HTTP response that carries two, as the CGI pages of
 // Grandstream HT81x adapters answer: their web server writes one and the page another, which net/http
@@ -237,16 +238,17 @@ func (c *statusConn) Read(data []byte) (int, error) {
 	return c.reader.Read(data) //nolint:wrapcheck // net/http needs io.EOF as it is.
 }
 
-// skipRepeatedStatus drops the first status line when the next line is one too. It never waits for a byte a
-// valid answer need not hold, the status line up to its end and then one byte more while they spell
-// statusStart, so an answer the device keeps the connection of does not hang it; and it reads the second line
-// however the device splits the answer in segments.
+// skipRepeatedStatus drops everything before the second status line when one follows in the header: firmware
+// 1.0.39 of the HT812 writes an error of the page's shell between the two. It never waits for a byte a valid
+// answer need not hold, reading the header line by line and then one byte more while they spell statusStart
+// or end it, so an answer the device keeps the connection of does not hang it; and it reads the lines however
+// the device splits the answer in segments.
 func (c *statusConn) skipRepeatedStatus() {
 	if !c.statusAt(0) {
 		return
 	}
 
-	for size := len(statusStart) + 1; size <= longestStatus; size++ {
+	for size := len(statusStart) + 1; size <= longestHead; size++ {
 		head, err := c.reader.Peek(size)
 		if err != nil {
 			return
@@ -258,10 +260,24 @@ func (c *statusConn) skipRepeatedStatus() {
 
 		if c.statusAt(size) {
 			_, _ = c.reader.Discard(size) //nolint:errcheck // The bytes are in the buffer.
+
+			return
 		}
 
-		return
+		if c.blankAt(size) {
+			return
+		}
 	}
+}
+
+// blankAt reports whether the line at offset is the empty one that ends the header.
+func (c *statusConn) blankAt(offset int) bool {
+	head, err := c.reader.Peek(offset + 1)
+	if err != nil {
+		return false
+	}
+
+	return head[offset] == '\r' || head[offset] == '\n'
 }
 
 // statusAt reports whether the answer holds statusStart at offset, peeking one byte more only while they match.

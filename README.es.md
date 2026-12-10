@@ -752,8 +752,8 @@ Se probaron en teléfonos Yealink SIP-T42U (firmware 108.86.0.70 y 108.86.0.90) 
 69.86.0.165) y en un adaptador Grandstream HT812 (1.0.3.7); `firmware` pasó dos T27G de 69.84.0.15 a
 69.86.0.165. Un T27G con 69.84 cierra la conexión sin responder en cuanto tiene la imagen entera, y netbrida
 lo da por enviado: la espera a su reinicio y la versión con la que vuelve dicen si la instaló. El HT812
-contesta sus páginas CGI con dos líneas de estado, la del servidor web y la de la página, y netbrida se salta
-la primera.
+contesta sus páginas CGI con dos líneas de estado, la del servidor web y la de la página, y desde el firmware
+1.0.39 con un error del shell de la página entre ellas; netbrida se salta todo lo anterior a la de la página.
 
 Las funciones de red, `netbrida net FUNCIÓN`, no necesitan equipo: `sadp` encuentra equipos Hikvision
 por multicast, `snmp-sweep` y `snmp-walk` leen agentes SNMP con la comunidad de la configuración, y
