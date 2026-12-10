@@ -193,10 +193,59 @@ func (s *Session) save(ctx context.Context, req *action.Request) error {
 
 var (
 	timeSource = regexp.MustCompile(`sIndex=\d`)
-	timeInfo   = regexp.MustCompile(`dateTimeInfo = new Array\(([^)]*)`)
+	// timeInfo and summerInfo capture the array either way the firmware writes it: new Array(...) or, on the
+	// T2600G, [...].
+	timeInfo   = regexp.MustCompile(`dateTimeInfo = (?:new Array\(([^)]*)|\[([^\]]*))`)
 	timeShown  = regexp.MustCompile(`sIndex=\d|dateTimeInfo = new Array\([^)]*`)
-	summerInfo = regexp.MustCompile(`dstCfgInfo = new Array\(([^)]*)`)
+	summerInfo = regexp.MustCompile(`dstCfgInfo = (?:new Array\(([^)]*)|\[([^\]]*))`)
 )
+
+// Fields of dateTimeInfo, as a timeLayout places them.
+const (
+	fieldYear = iota
+	fieldMonth
+	fieldDay
+	fieldHour
+	fieldMinute
+	fieldSecond
+	// fieldZone follows the date and time, which both layouts write as their first six values.
+	fieldZone
+)
+
+// timeLayout is the position of each field in dateTimeInfo.
+type timeLayout [fieldZone + 1]int
+
+// layoutOf is the timeLayout of dateTimeInfo: new Array(month, day, year, hour, minute, second, zone, NTP 1,
+// NTP 2, interval, weekday) on the firmware of 2015 and, on the T2600G, [year, month, day, hour, minute,
+// second, weekday, zone, NTP 1, NTP 2, interval].
+func layoutOf(bracket bool) timeLayout {
+	if bracket {
+		return timeLayout{0, 1, 2, 3, 4, 5, 7}
+	}
+
+	return timeLayout{2, 0, 1, 3, 4, 5, 6}
+}
+
+// timeArray reads dateTimeInfo of the time page: its values, in the page's order, and its layout.
+func timeArray(page string) ([]string, timeLayout, error) {
+	match := timeInfo.FindStringSubmatch(page)
+	if match == nil {
+		return nil, timeLayout{}, fmt.Errorf("%w: no dateTimeInfo in the time page", switches.ErrUnexpected)
+	}
+
+	bracket := match[2] != ""
+
+	values := splitArray(match[1])
+	if bracket {
+		values = splitArray(match[2])
+	}
+
+	if len(values) < fieldZone {
+		return nil, timeLayout{}, fmt.Errorf("%w: dateTimeInfo has %d values", switches.ErrUnexpected, len(values))
+	}
+
+	return values, layoutOf(bracket), nil
+}
 
 // summerTime is what the summer time page sends to follow the European rule it predefines: on, predefined
 // mode, Europe. The fields of the other modes are disabled in that mode, so the browser does not send them.
@@ -252,18 +301,16 @@ func (s *Session) setTime(ctx context.Context, req *action.Request, server strin
 	req.Printf("%s: before: %s%s", req.Name, shownTime(page), shownSummer(summer))
 
 	// The page also sends the manual date fields: they go with the switch's own values.
-	match := timeInfo.FindStringSubmatch(page)
-	if match == nil {
-		return fmt.Errorf("%w: no dateTimeInfo in the time page", switches.ErrUnexpected)
+	values, layout, err := timeArray(page)
+	if err != nil {
+		return err
 	}
 
-	date := strings.Split(strings.ReplaceAll(match[1], " ", ""), ",")
-	if len(date) < 6 { //nolint:mnd // Month, day, year, hour, minute and second.
-		return fmt.Errorf("%w: dateTimeInfo has %d values", switches.ErrUnexpected, len(date))
-	}
+	date := func(field int) string { return values[layout[field]] }
 
-	_, err = s.Get(ctx, timePage, web.Values("timemode", "1", "byear", date[2], "bmonth", date[0],
-		"bday", date[1], "bhour", date[3], "bminute", date[4], "bsecond", date[5], "slct_time_zone", "100",
+	_, err = s.Get(ctx, timePage, web.Values("timemode", "1", "byear", date(fieldYear), "bmonth",
+		date(fieldMonth), "bday", date(fieldDay), "bhour", date(fieldHour), "bminute", date(fieldMinute),
+		"bsecond", date(fieldSecond), "slct_time_zone", "100",
 		"txt_ntp_1", server, "txt_ntp_2", server, "txt_ntp_rate", "12", "t_submit", "Apply"))
 	if err == nil {
 		err = s.setSummerTime(ctx, req, summer)
@@ -336,7 +383,9 @@ func shownSummer(page string) string {
 }
 
 // clock reads the date and time of the time page, the local time of the switch without its zone, and then
-// compares its time zone and summer time with those setTime gives.
+// compares its time zone and summer time with those setTime gives. The T2600G is read here too, not through
+// its console as its other functions are: the console shows its predefined European summer time only as
+// recurring, the same as a rule set by hand.
 func clock(ctx context.Context, req *action.Request) error {
 	return with(ctx, req, func(session *Session) error {
 		var page string
@@ -369,17 +418,17 @@ func clock(ctx context.Context, req *action.Request) error {
 	})
 }
 
-// compareRule compares the zone of dateTimeInfo in the time page, its seventh value, and the state, mode and
-// predefined rule dstCfgInfo starts with in the summer time page, with zoneRule.
+// compareRule compares the zone of dateTimeInfo in the time page and the state, mode and predefined rule
+// dstCfgInfo starts with in the summer time page, with zoneRule.
 func compareRule(page, summer string) (uniform.Rule, error) {
-	const zoneField = 6
+	values, layout, err := timeArray(page)
+	rule := arrayValues(summerInfo, summer)
 
-	date, rule := arrayValues(timeInfo, page), arrayValues(summerInfo, summer)
-	if len(date) <= zoneField || len(rule) < len(summerTime()) {
+	if err != nil || len(values) <= layout[fieldZone] || len(rule) < len(summerTime()) {
 		return uniform.Rule{}, fmt.Errorf("%w: no time zone or summer time in the pages", switches.ErrUnexpected)
 	}
 
-	have := map[string]string{"slct_time_zone": date[zoneField]}
+	have := map[string]string{"slct_time_zone": values[layout[fieldZone]]}
 	for index, field := range summerTime() {
 		have[field.Name] = rule[index]
 	}
@@ -387,14 +436,20 @@ func compareRule(page, summer string) (uniform.Rule, error) {
 	return uniform.CompareRule(zoneRule(), have), nil
 }
 
-// arrayValues are the values of the array pattern captures in page, without spaces or quotes.
+// arrayValues are the values of the array pattern captures in page, without spaces or quotes. A pattern
+// with a group for each way of writing the array captures it in the one that matched.
 func arrayValues(pattern *regexp.Regexp, page string) []string {
 	match := pattern.FindStringSubmatch(page)
 	if match == nil {
 		return []string{}
 	}
 
-	values := strings.Split(match[1], ",")
+	return splitArray(strings.Join(match[1:], ""))
+}
+
+// splitArray splits the text of an array into its values, without spaces or quotes.
+func splitArray(text string) []string {
+	values := strings.Split(text, ",")
 	for index, value := range values {
 		values[index] = strings.Trim(strings.TrimSpace(value), `"'`)
 	}
@@ -402,38 +457,28 @@ func arrayValues(pattern *regexp.Regexp, page string) []string {
 	return values
 }
 
-// PageClock reads dateTimeInfo of the time page: month, day, year, hour, minute and second first.
+// PageClock reads the date and time of dateTimeInfo in the time page.
 func PageClock(page string) (uniform.Answer, error) {
-	match := timeInfo.FindStringSubmatch(page)
-	if match == nil {
-		return uniform.Answer{}, fmt.Errorf("%w: no dateTimeInfo in the time page", switches.ErrUnexpected)
+	values, layout, err := timeArray(page)
+	if err != nil {
+		return uniform.Answer{}, err
 	}
 
-	const dateFields = 6
+	number := func(field int) int { return clockField(values[layout[field]]) }
+	shown := strings.Join(values[:fieldZone], ",")
 
-	values := strings.Split(match[1], ",")
-	if len(values) < dateFields {
-		return uniform.Answer{}, fmt.Errorf("%w: dateTimeInfo has %d values", switches.ErrUnexpected, len(values))
-	}
-
-	fields := make([]int, dateFields)
-	for position := range fields {
-		fields[position] = clockField(values[position])
-	}
-
-	value, ok := uniform.Date(fields[2], fields[0], fields[1], fields[3], fields[4], fields[5], uniform.Unzoned())
+	value, ok := uniform.Date(number(fieldYear), number(fieldMonth), number(fieldDay), number(fieldHour),
+		number(fieldMinute), number(fieldSecond), uniform.Unzoned())
 	if !ok {
-		return uniform.Answer{}, fmt.Errorf("%w: dateTimeInfo %s is not a date", switches.ErrUnexpected, match[1])
+		return uniform.Answer{}, fmt.Errorf("%w: dateTimeInfo %s is not a date", switches.ErrUnexpected, shown)
 	}
 
-	return uniform.Answer{
-		Time: value, Shown: "dateTimeInfo " + strings.Join(values[:dateFields], ","), Note: "", Zoned: false,
-	}, nil
+	return uniform.Answer{Time: value, Shown: "dateTimeInfo " + shown, Note: "", Zoned: false}, nil
 }
 
-// clockField reads one number of dateTimeInfo, which may be quoted; -1 when it is not a number.
+// clockField reads one number of dateTimeInfo; -1 when it is not a number.
 func clockField(text string) int {
-	number, err := strconv.Atoi(strings.Trim(strings.TrimSpace(text), `"'`))
+	number, err := strconv.Atoi(text)
 	if err != nil {
 		return -1
 	}

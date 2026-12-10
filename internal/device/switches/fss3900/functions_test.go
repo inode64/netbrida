@@ -18,6 +18,7 @@ import (
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/device/switches"
 	"github.com/inode64/netbrida/internal/device/switches/fss3900"
+	"github.com/inode64/netbrida/internal/device/uniform"
 )
 
 // Pages as an S3900-24F4S-R (2.2.0F) serves them, shortened to three ports, with names, addresses and the
@@ -370,5 +371,26 @@ func TestSNMPOnlyShows(t *testing.T) {
 	_, _, err = fss3900.AgentState("sw-test>show snmp\nUnknown command\n")
 	if !errors.Is(err, switches.ErrUnexpected) {
 		t.Fatalf("AgentState() of a refused command error = %v", err)
+	}
+}
+
+// show version also has the date the firmware was compiled: only the line of the current time is the clock,
+// and without it there is no reading.
+func TestClockLineIsTheCurrentTimeOfShowVersion(t *testing.T) {
+	t.Parallel()
+
+	const current = "sw-test uptime is 35:00:37:21, The current time: 2026-12-10 17:51:6"
+
+	version := "sw-test#show version\r\nS3900-24F4S-R Software, Version 2.2.0F Build 159394\r\n" +
+		"Compiled: 2026-7-9 16:40:19 by SYS, Image text-base: 0x80010000\r\n"
+
+	line, err := fss3900.ClockLine(version + current + "\r\nsw-test#exit\r\n")
+	if err != nil || strings.TrimSpace(line) != current {
+		t.Fatalf("ClockLine() = %q, %v; want %q", line, err, current)
+	}
+
+	_, err = fss3900.ClockLine(version + "sw-test#exit\r\n")
+	if !errors.Is(err, uniform.ErrNoClock) {
+		t.Fatalf("ClockLine() without the current time error = %v; want ErrNoClock", err)
 	}
 }

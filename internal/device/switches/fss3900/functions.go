@@ -21,7 +21,9 @@ const (
 	rebootTimeout = 30 * time.Second
 	fileTimeout   = 180 * time.Second
 	consolePause  = 3 * time.Second
-	showClock     = "show clock"
+	// showVersion ends with the uptime and the current time: the console has no show clock, which 2.2.0F
+	// answers with Too many parameters.
+	showVersion = "show version"
 	// privileged enters privileged mode; leave, sent twice, leaves it and then the console.
 	privileged = "enable"
 	leave      = "exit"
@@ -40,7 +42,9 @@ var (
 	// pageVariable is one var name="text" or var name=number of the pages.
 	pageVariable = regexp.MustCompile(`var (\w+)\s*=\s*(?:"([^"]*)"|(\d+))\s*;`)
 	// sysName is assigned twice in nameconfig.asp: the default and then the host name.
-	sysName     = regexp.MustCompile(`sysname\s*=\s*"((?:[^"\\]|\\.)*)"`)
+	sysName = regexp.MustCompile(`sysname\s*=\s*"((?:[^"\\]|\\.)*)"`)
+	// currentTime is the line of show version with the clock; the Compiled line before it has a date too.
+	currentTime = regexp.MustCompile(`(?im)^.*\bcurrent time\b.*$`)
 	snmpRunning = regexp.MustCompile(`(?m)^snmp server is (.*?)\s*$`)
 )
 
@@ -54,9 +58,14 @@ func Specs() []*action.Spec {
 		switches.InterfacesSpec(family, interfaces),
 		switches.UptimeSpec(family, uptime),
 		switches.ClockSpec(family, func(ctx context.Context, req *action.Request) error {
-			return switches.ConsoleClock(ctx, req, showClock, func(ctx context.Context) (string, error) {
-				return switches.Transcript(ctx, req, []string{privileged, showClock, leave, leave}, "",
-					consolePause)
+			return switches.ConsoleClock(ctx, req, showVersion, func(ctx context.Context) (string, error) {
+				transcript, err := switches.Transcript(ctx, req, []string{privileged, showVersion, leave, leave},
+					"", consolePause)
+				if err != nil {
+					return "", err
+				}
+
+				return clockLine(transcript)
 			})
 		}),
 		switches.SNMPSpec(family, snmp),
@@ -64,6 +73,18 @@ func Specs() []*action.Spec {
 		switches.PortStateSpec(family, portState),
 		switches.RebootSpec(family, reboot),
 	}
+}
+
+// clockLine is the line of the current time in the answer to show version, so that the date the firmware was
+// compiled is never taken for the clock.
+func clockLine(transcript string) (string, error) {
+	line := currentTime.FindString(transcript)
+	if line == "" {
+		return "", fmt.Errorf("%w: no current time in show version: %s", uniform.ErrNoClock,
+			switches.Brief(transcript, briefLength))
+	}
+
+	return line, nil
 }
 
 // interfaces reads Interface State (intfstate.asp): intfenable is the administrative state and intfproto

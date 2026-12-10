@@ -42,6 +42,12 @@ func TestFindClockReadsDeviceLayouts(t *testing.T) {
 		},
 		{text: "Sat Dec  5 10:22:33 CET 2026\n", want: local(12, 5, 10, 22, 33), zoned: false, note: false},
 		{text: "Time: 2026/12/05 10:22:33 Saturday\n", want: local(12, 5, 10, 22, 33), zoned: false, note: false},
+		// FS S3900 show version, with minutes and seconds unpadded.
+		{
+			text:  "sw1 uptime is 35:00:37:21, The current time: 2026-12-5 10:2:3\n",
+			want:  local(12, 5, 10, 2, 3),
+			zoned: false, note: false,
+		},
 		{text: "System Time : 12/25/2026 1:02:03\n", want: local(12, 25, 1, 2, 3), zoned: false, note: false},
 		// Day and month in an order the line does not tell: the nearer date wins, with a note.
 		{text: "System Time : 05/12/2026 10:22:33\n", want: local(12, 5, 10, 22, 33), zoned: false, note: true},

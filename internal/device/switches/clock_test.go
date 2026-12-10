@@ -59,6 +59,27 @@ func TestConsoleClockReadsTheAnswerAfterTheCommand(t *testing.T) {
 	}
 }
 
+// The console of the FS S3900 has no show clock: the clock is the current time show version ends with, after
+// the date the firmware was compiled, and its seconds go without a leading zero.
+func TestConsoleClockReadsTheCurrentTimeOfShowVersion(t *testing.T) {
+	t.Parallel()
+
+	output, err := consoleClock(t, "show version", "sw1>enable\nsw1#show version\n"+
+		"S3900-24F4S-R Software, Version 2.2.0F Build 159394, RELEASE SOFTWARE\n"+
+		"Compiled: 2026-7-9 16:40:19 by SYS, Image text-base: 0x80010000\n"+
+		"sw1 uptime is 35:00:21:48, The current time: 2026-12-10 17:35:3\n"+
+		" Reboot history information:\n  No. 1: System is rebooted by power-on\nsw1#exit\nsw1>exit\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, want := range []string{"device: 2026-12-10 17:35:03 ", "shown:  sw1 uptime is 35:00:21:48, The current"} {
+		if !strings.Contains(output, want) {
+			t.Errorf("clock output = %q; want %q", output, want)
+		}
+	}
+}
+
 // The console of D-Link DGS-1210 6.x switches has no show time: the clock is the System Time line of show
 // switch, day first, next to the running time, which is not a clock.
 func TestConsoleClockReadsTheSystemTimeOfShowSwitch(t *testing.T) {

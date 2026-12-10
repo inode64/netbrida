@@ -35,34 +35,37 @@ func TestTimeFollowsTheEuropeanSummerTimeAndSaves(t *testing.T) {
 	}
 }
 
+// The T2600G (rows) writes the arrays of its time pages in brackets, with the zone in another place.
 func TestClockComparesTheZoneAndSummerTime(t *testing.T) {
 	t.Parallel()
 
 	fake, address := newFakeSwitch(t, flatUsers)
 
-	for _, test := range []struct {
-		zone, summer string
-		differs      bool
-	}{
-		{"800", "0,0,0", true},
-		{"100", "1,1,1", true},
-		{"100", "1,1,3", false},
-	} {
-		fake.mu.Lock()
-		fake.zone, fake.summer = test.zone, test.summer
-		fake.mu.Unlock()
+	for _, rows := range []bool{false, true} {
+		for _, test := range []struct {
+			zone, summer string
+			differs      bool
+		}{
+			{"800", "0,0,0", true},
+			{"100", "1,1,1", true},
+			{"100", "1,1,3", false},
+		} {
+			fake.mu.Lock()
+			fake.rows, fake.zone, fake.summer = rows, test.zone, test.summer
+			fake.mu.Unlock()
 
-		req, out := switchtest.Request(t, switches.TPLinkLegacy, address, t.TempDir(), action.NewArgs())
+			req, out := switchtest.Request(t, switches.TPLinkLegacy, address, t.TempDir(), action.NewArgs())
 
-		err := switchtest.Run(t, Specs(), req, uniform.Clock)
-		if err != nil {
-			t.Fatalf("clock error = %v; output %s", err, out)
-		}
+			err := switchtest.Run(t, Specs(), req, uniform.Clock)
+			if err != nil {
+				t.Fatalf("T2600G %t: clock error = %v; output %s", rows, err, out)
+			}
 
-		differs, known := uniform.RuleDiffers(out.String())
-		if !known || differs != test.differs {
-			t.Fatalf("zone %s, summer time %s: clock %q; want the rule differing %t",
-				test.zone, test.summer, out.String(), test.differs)
+			differs, known := uniform.RuleDiffers(out.String())
+			if !known || differs != test.differs || !strings.Contains(out.String(), "device: 2026-12-06 18:10:37") {
+				t.Fatalf("T2600G %t, zone %s, summer time %s: clock %q; want 2026-12-06 18:10:37 and the rule "+
+					"differing %t", rows, test.zone, test.summer, out.String(), test.differs)
+			}
 		}
 	}
 }
@@ -84,9 +87,16 @@ func TestCompareRuleNamesWhatDiffers(t *testing.T) {
 		t.Fatalf("differs %q; want %q", rule.Differs, want)
 	}
 
-	_, err = compareRule("var dateTimeInfo = new Array(12,6,2026)", "no summer time")
-	if err == nil {
-		t.Fatal("pages without zone or summer time were compared")
+	for page, summer := range map[string]string{
+		"var dateTimeInfo = new Array(12,6,2026)":                     "no summer time",
+		"var dateTimeInfo = new Array(12,6,2026,18,10,37)":            "var dstCfgInfo = new Array(1,1,3)",
+		"var dateTimeInfo = [2026,12,6,18,10,37,0]":                   "var dstCfgInfo = [1,1,3,]",
+		"var dateTimeInfo = [2026,12,6,18,10,37,0,100,\"192.0.2.1\"]": "var dstCfgInfo = [1,1]",
+	} {
+		_, err = compareRule(page, summer)
+		if err == nil {
+			t.Errorf("pages without zone or summer time were compared: %q and %q", page, summer)
+		}
 	}
 }
 

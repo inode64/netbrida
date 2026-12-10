@@ -56,6 +56,16 @@ func (f *fakeSwitch) applyClock(query url.Values) {
 // settingPages are the time, summer time and community pages as the switch holds them; the caller holds the
 // lock.
 func (f *fakeSwitch) settingPages() map[string]string {
+	if f.rows {
+		// As the T2600G writes them: year first, the zone after the weekday and a comma before the bracket.
+		return map[string]string{
+			timePage: "<script>var timeMode=1;var dateTimeInfo = [2026,\n12,\n6,\n18,\n10,\n37,\n0,\n" + f.zone +
+				",\n\"192.0.2.1\",\n\"192.0.2.1\",\n12,\n]</script>",
+			summerPage: "<script>var dstCfgInfo = [\n" + strings.ReplaceAll(f.summer, ",", ",\n") +
+				",\n60,\n5,\n0,\n]</script>",
+		}
+	}
+
 	return map[string]string{
 		communityPage: f.communityPage(),
 		timePage: `<input name="txt_ntp_1"><select name="slct_time_zone"></select><script>var sIndex=1;` +

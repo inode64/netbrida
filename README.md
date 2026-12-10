@@ -398,8 +398,8 @@ device that gives no offset is compared as local time of this host, by wall cloc
 the change of summer time repeats or skips; a date whose day and month order is unclear is read as
 the one nearer to today, with a note. TP-Link legacy switches are read through
 the web time page, the other switches through the console (`show system-time` on TP-Link new, `show
-clock` on DGS-1510, FS S3900 and FS IES3110, `show time` on DGS-2000 and the System Time line of
-`show switch` on DGS-1210), APC cards with
+clock` on DGS-1510 and FS IES3110, the current time of `show version` on FS S3900, `show time` on
+DGS-2000 and the System Time line of `show switch` on DGS-1210), APC cards with
 `date`, Supermicro BMCs through the Redfish manager, airOS radios with `date` over SSH and cameras
 through their HTTP API. `time` sets and saves the clock; `clock` only reads it.
 
@@ -1306,12 +1306,12 @@ devices, including most functions that change a device:
 
 | Family | Tested on devices |
 | --- | --- |
-| `tplink-legacy` | detect, check, backup, interfaces (web and T2600G console), uptime, snmp show |
+| `tplink-legacy` | detect, check, backup, interfaces (web and T2600G console), uptime, snmp show, clock |
 | `tplink-new` | detect, check, json (load and read), interfaces, uptime, snmp show, backup, poe, vlans, clock |
 | `dlink-dgs1510` | detect, check, console, interfaces, uptime, snmp show, backup |
 | `dlink-dgs1210` | detect, check, backup, console, web, interfaces, uptime, snmp show, poe, errors, clock |
 | `dlink-dgs2000` | detect, check, rpc-get, interfaces, uptime, snmp show, backup |
-| `fs-s3900` | detect, check, interfaces, uptime, snmp show, backup |
+| `fs-s3900` | detect, check, interfaces, uptime, snmp show, backup, clock |
 | `apc-nmc` | info (telnet and SSH), files (FTP), download (SCP), uptime, snmp show, backup |
 | `supermicro` | info, interfaces, uptime, snmp show, backup, sensors, boot (show), intrusion (show and reset) |
 | `airos` | exec, interfaces, uptime, snmp show, backup |
@@ -1349,9 +1349,9 @@ with those of `interfaces`, were read on real switches of six families; no FS IE
 
 `clock` on the other families, `optics`, `events`, `power`, `uid`, `fleet`, `status`, `self-test`,
 `poe-cycle`, setting `boot`, the reuse of sessions and the progress notifications have
-only been tested against simulated devices. The console answers of `show system-time`, `show clock` and
-`show time` are read by a generic date reader; only the FS IES3110, TP-Link SG2210MP and DGS-1210 formats
-come from real switches, so
+only been tested against simulated devices. The console answers of `show system-time`, `show clock`,
+`show version` and `show time` are read by a generic date reader; only the FS IES3110, FS S3900, TP-Link
+SG2210MP and DGS-1210 formats come from real switches, so
 `clock` shows the line it read for checking.
 
 Printer `status` has been run on ten real printers, nine Kyocera and an HP Designjet; the `sharp` family

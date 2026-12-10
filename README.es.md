@@ -406,8 +406,8 @@ equipo que no da desfase se compara como hora local de este servidor, por la hor
 en la hora que el cambio de horario repite o se salta; una fecha en la que no se sabe el orden de día
 y mes se lee como la más cercana a hoy, con una nota. Los switches TP-Link legacy se
 leen por la página de hora de la web y los demás por la consola (`show system-time` en TP-Link nuevos,
-`show clock` en DGS-1510, FS S3900 y FS IES3110, `show time` en DGS-2000 y la línea System Time de
-`show switch` en DGS-1210); las tarjetas APC
+`show clock` en DGS-1510 y FS IES3110, la hora actual de `show version` en FS S3900, `show time` en
+DGS-2000 y la línea System Time de `show switch` en DGS-1210); las tarjetas APC
 con `date`, los BMC Supermicro por el manager de Redfish, las radios airOS con `date` por SSH y las
 cámaras por su API HTTP. `time` pone y guarda la hora; `clock` solo la lee.
 
@@ -1346,12 +1346,12 @@ incluidas casi todas las que cambian un equipo:
 
 | Familia | Probadas con equipos |
 | --- | --- |
-| `tplink-legacy` | detect, check, backup, interfaces (web y consola del T2600G), uptime, snmp show |
+| `tplink-legacy` | detect, check, backup, interfaces (web y consola del T2600G), uptime, snmp show, clock |
 | `tplink-new` | detect, check, json (load y read), interfaces, uptime, snmp show, backup, poe, vlans, clock |
 | `dlink-dgs1510` | detect, check, console, interfaces, uptime, snmp show, backup |
 | `dlink-dgs1210` | detect, check, backup, console, web, interfaces, uptime, snmp show, poe, errors, clock |
 | `dlink-dgs2000` | detect, check, rpc-get, interfaces, uptime, snmp show, backup |
-| `fs-s3900` | detect, check, interfaces, uptime, snmp show, backup |
+| `fs-s3900` | detect, check, interfaces, uptime, snmp show, backup, clock |
 | `apc-nmc` | info (telnet y SSH), files (FTP), download (SCP), uptime, snmp show, backup |
 | `supermicro` | info, interfaces, uptime, snmp show, backup, sensors, boot (show), intrusion (show y reset) |
 | `airos` | exec, interfaces, uptime, snmp show, backup |
@@ -1392,9 +1392,10 @@ respondió a SNMP.
 
 `clock` en las demás familias, `optics`, `events`, `power`, `uid`, `fleet`, `status`, `self-test`,
 `poe-cycle`, fijar `boot`, la reutilización de sesiones y las notificaciones de progreso
-solo se han probado con equipos simulados. Las respuestas de consola de `show system-time`, `show clock`
-y `show time` las lee un lector genérico de fechas; solo los formatos del FS IES3110, el TP-Link SG2210MP
-y el DGS-1210 vienen de switches reales, así que `clock` muestra la línea que leyó para poder comprobarla.
+solo se han probado con equipos simulados. Las respuestas de consola de `show system-time`, `show clock`,
+`show version` y `show time` las lee un lector genérico de fechas; solo los formatos del FS IES3110, el FS
+S3900, el TP-Link SG2210MP y el DGS-1210 vienen de switches reales, así que `clock` muestra la línea que
+leyó para poder comprobarla.
 
 `status` de impresoras se ha ejecutado en diez impresoras reales, nueve Kyocera y un HP Designjet; la
 familia `sharp` (`check`, `uptime`, `status`, `users`, `user-add` y `user-delete` por la web), en una Sharp

@@ -268,7 +268,10 @@ func signed(value time.Duration) string {
 }
 
 var (
-	clockTime = regexp.MustCompile(`(?:^|[^\d:])(\d{1,2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|[+-]\d{2}:?\d{2})?(?:[^\d:]|$)`)
+	// clockTime also reads minutes and seconds without a leading zero, as FS switches write them.
+	clockTime = regexp.MustCompile(
+		`(?:^|[^\d:])(\d{1,2}):(\d{1,2}):(\d{1,2})(?:\.\d+)?(Z|[+-]\d{2}:?\d{2})?(?:[^\d:]|$)`,
+	)
 	yearFirst = regexp.MustCompile(`(?:^|\D)(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:\D|$)`)
 	yearLast  = regexp.MustCompile(`(?:^|[^\d:])(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})(?:\D|$)`)
 	dayMonth  = regexp.MustCompile(`(?i)(?:^|[^\d])(\d{1,2})[ -]+(` + monthNames + `)[a-z]*\.?[ ,-]+(\d{4})(?:[^\d]|$)`)
