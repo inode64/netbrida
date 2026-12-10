@@ -208,8 +208,8 @@ func ConsoleClockAndRule(ctx context.Context, req *action.Request, command strin
 		}
 
 		// From the echo of the command on, so the login banner, which may carry dates, is left out.
-		if index := strings.LastIndex(transcript, command); command != "" && index >= 0 {
-			transcript = transcript[index+len(command):]
+		if _, rest, found := strings.CutLast(transcript, command); command != "" && found {
+			transcript = rest
 		}
 
 		return uniform.FindClock(transcript, time.Now())

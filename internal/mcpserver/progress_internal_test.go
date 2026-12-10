@@ -30,8 +30,7 @@ func TestHeartbeatCountsUpUntilStopped(t *testing.T) {
 		synctest.Wait()
 
 		for range 2 {
-			time.Sleep(15 * time.Second)
-			synctest.Wait()
+			synctest.Sleep(15 * time.Second)
 		}
 
 		stop()
@@ -50,8 +49,7 @@ func TestHeartbeatCountsUpUntilStopped(t *testing.T) {
 			t.Fatalf("heartbeat message = %q", sent[2].Message)
 		}
 
-		time.Sleep(time.Minute)
-		synctest.Wait()
+		synctest.Sleep(time.Minute)
 
 		if len(sent) != 3 {
 			t.Fatalf("%d notifications after stop", len(sent)-3)

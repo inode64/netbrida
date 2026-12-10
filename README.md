@@ -27,7 +27,7 @@ offered both as a command and as an MCP tool, limited by the access level the co
 
 ## Requirements
 
-- **Go 1.27.4 or later and Make** to build from source. Binaries are built without CGO
+- **Go 1.27.5 or later and Make** to build from source. Binaries are built without CGO
   and do not require Go to be installed at runtime.
 - **Python 3 and Node.js** only to install the analysis tools used by `make check`.
 

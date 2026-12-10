@@ -128,8 +128,8 @@ func (c *card) clock(ctx context.Context) error {
 // name, or one this package does not know, leaves the date to the generic reader.
 func cardClock(transcript string) (uniform.Answer, error) {
 	// The page starts at the date command: the login banner before it has a date of its own.
-	if index := strings.LastIndex(transcript, commandDate+"\n"); index >= 0 {
-		transcript = transcript[index+len(commandDate)+1:]
+	if _, page, found := strings.CutLast(transcript, commandDate+"\n"); found {
+		transcript = page
 	}
 
 	fields := map[string]string{}

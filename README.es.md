@@ -27,7 +27,7 @@ se ofrece como orden y como herramienta MCP, limitada por el nivel de acceso que
 
 ## Requisitos
 
-- **Go 1.27.4 o posterior y Make** para compilar. Los binarios se generan sin CGO y no
+- **Go 1.27.5 o posterior y Make** para compilar. Los binarios se generan sin CGO y no
   necesitan Go instalado para ejecutarse.
 - **Python 3 y Node.js** solo para instalar las herramientas de análisis que usa `make check`.
 
