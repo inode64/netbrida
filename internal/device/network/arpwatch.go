@@ -256,6 +256,13 @@ func (f *functions) watchReport(req *action.Request, scope *lanScope, watch *wat
 		state.Events = append(state.Events, slow...)
 		seen = slices.Concat(found, slow, state.merge(batch, scope, now))
 		stations = f.stations(state, batch)
+
+		// arp-audit reports the new stations from the inventory, so they are not kept as events.
+		state.see(state.sightings(batch, nil, &req.Config.Global.LAN), now, false)
+
+		fresh := state.newStations(now, scope)
+		f.describeStations(fresh)
+		seen = append(seen, fresh...)
 	})
 	if err != nil {
 		return nil, err

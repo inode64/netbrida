@@ -117,6 +117,9 @@ global:
     # address (no-lease), such as a fixed one, but for the hosts of dhcp_exempt.
     dhcp_ranges: [192.0.2.100-192.0.2.199]
     dhcp_exempt: ['00:00:5e:00:53:41']
+    # Hosts never reported as new stations once arp-learn built the inventory, by MAC address or IPv4 or IPv6
+    # address or prefix, such as a guest network.
+    known: [192.0.2.192/27]
     # Stations arp-audit checks on every run, as alerts: another MAC address on the address (mac), the MAC
     # address on another address (ip), no answer for offline_after, 10m by default (offline), and, with switch
     # and port, the MAC address learned on another switch port (port). To know who holds each address now, it

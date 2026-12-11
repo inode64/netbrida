@@ -86,7 +86,8 @@ clients:
   `arp-watch` lets scan, `hosts` the stations whose address, MAC address and switch port `arp-audit` checks,
   `change_exempt` the hosts whose address or MAC address may change without a finding, `dhcp_ranges` the
   ranges the DHCP server of this host leases and `dhcp_exempt` the hosts that may use them without a lease,
-  `dhcp_servers`, `dns_servers`, `ipv6_routers` and `dhcpv6_servers` the servers `rogue-audit` allows,
+  `known` the hosts never reported as new stations, `dhcp_servers`, `dns_servers`, `ipv6_routers` and
+  `dhcpv6_servers` the servers `rogue-audit` allows,
   `gateways` and `prefixes` the routers and the networks those servers may hand hosts, and
   under `monitor` how [`netbrida monitor`](#monitor) runs the LAN audits and notifies.
 - **`devices`** has one entry per device: `address`, `type` (`switch`, `ups`, `bmc`, `radio`,
@@ -171,6 +172,7 @@ netbrida net resolve --regex '(?i)^office-' --local-only  # search IP, MAC and D
 netbrida net arp-audit --strict          # ARP spoofing and changed addresses since the last run
 netbrida net loop-audit --ports          # broadcast storms, loops and spanning tree of the switches
 netbrida net arp-watch --duration 4m     # listen to ARP and NDP: spoofing, conflicts, redirects
+netbrida net arp-learn --duration 24h    # inventory of the stations; then a new one is new-station
 netbrida net rogue-audit --strict        # DHCP, DNS and DHCPv6 servers and IPv6 routers not allowed
 netbrida net poison-audit --strict       # hosts that answer LLMNR, NBT-NS or mDNS for any name or wpad
 netbrida net management-audit --strict   # factory SNMP communities, telnet or HTTP open, changed SSH keys
@@ -984,6 +986,32 @@ hosts hang on purpose, such as an access point: their new devices and how many M
 not reported, but a flood is, and the MAC addresses of a flooded port are not kept. While a switch does not
 answer, the MAC addresses behind it hang from the port toward it, so the ports are not counted.
 
+`arp-learn` builds an inventory of the stations, as arpwatch learns its own, and once it exists a MAC
+address `arp-audit` or `arp-watch` sees that the inventory does not hold is a warning, `new-station`, with
+its address, maker, interface and the switch port it hangs from, reported for `--recent`; the audits add it
+to the inventory, so each station is new once. It takes the place of `new-device`, which it covers: it hears
+the stations of the ARP table of this host and of the captures too, and a client of a port of
+`global.lan.shared_ports`, such as a visitor of an access point, is new as well. Before the first
+`arp-learn` no station is new and nothing is kept, so turning it on does not flood the channels: it learns as
+known the stations of the ARP table of this host, the MAC addresses the switches learned on access ports
+but flooded ones, and those the audits kept in `lan.json` from the last 30 days, and the audits then keep
+learning what they see for `--duration` (24h by default, `0s` to 720h), so that a device that is on for only
+part of the day is not new the first morning; `arp-audit` notes while they learn. `--macs` learns only the
+MAC addresses it lists, such as a new station you accept, without a learning time, `--list` shows the
+inventory with when each station was first and last seen, and `--forget` drops it, which turns `new-station`
+off. The inventory keeps a station unseen for a year, and 16384 at most. Learning and forgetting need
+`write` access, since they decide what is reported; listing needs `read`. `global.lan.known` lists hosts that
+are never new, by MAC address or IPv4 or IPv6 address or prefix, such as a guest network; the hosts of
+`global.lan.hosts`, the MAC addresses of `global.lan.expected` and this host are never new either.
+[`netbrida monitor`](#monitor) follows `new-station` as the other findings of `arp-audit`; as a warning, it
+notifies it with `global.monitor.severity: warning`.
+
+```sh
+netbrida net arp-learn --duration 24h            # learn the LAN as it is, and for a day what joins
+netbrida net arp-learn --macs 00:00:5e:00:53:66  # accept a new station
+netbrida net arp-learn --list
+```
+
 `global.lan.dhcp_ranges` lists the ranges the DHCP server of this host leases, as `first-last`, an address
 or a prefix, IPv4. Every run reads the lease database of `global.dhcp` (by default the usual paths of
 isc-dhcpd and dnsmasq), read only, and reports as a warning, `no-lease`, an address of those ranges that a
@@ -1438,6 +1466,8 @@ answer without credentials (the Digest challenge) comes from a real one.
   owner-only files.
 - The canary of `netbrida monitor` opens the ports `global.monitor.canary` lists and serves nothing on them:
   it closes each connection without reading or writing a byte, and keeps a bounded count of who connected.
+- `arp-learn` decides which stations are known, so learning or forgetting needs `write` access: with `read`
+  only an MCP client could make a device of its own known. It changes nothing on the devices.
 - `contain` turns a switch port off only when `--confirm` names the port it found, with `write` access to
   that switch, and never a port of `global.lan.uplinks` or `shared_ports`; neither the monitor nor an audit
   runs it.

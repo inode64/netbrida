@@ -132,7 +132,8 @@ func (f *functions) arpAudit(ctx context.Context, req *action.Request) error {
 		locate(recent, func(mac string) string { return cmp.Or(view.where[mac].place, state.placeOf(mac)) })
 
 		found = slices.Concat(onlyInfo(fresh), recent, view.findings(batch, scope, now),
-			pools.findings(batch, scope, now), watch.findings(batch, view, state, now), f.accessFindings(state, run))
+			pools.findings(batch, scope, now), watch.findings(batch, view, state, now), f.accessFindings(state, run),
+			f.stationFindings(state, run))
 		stations = f.stations(state, batch)
 
 		notes.notef("%s: %d stations, %d new", scope.names(), len(batch), countKind(fresh, kindNew))
@@ -152,7 +153,7 @@ func (f *functions) arpAudit(ctx context.Context, req *action.Request) error {
 
 func printStations(req *action.Request, stations []station) error {
 	rows := make([][]string, 0, 1+len(stations))
-	rows = append(rows, []string{"IP", headMAC, "VENDOR", headInterface, "WHERE", "FIRST SEEN"})
+	rows = append(rows, []string{"IP", headMAC, "VENDOR", headInterface, headWhere, "FIRST SEEN"})
 
 	for _, item := range stations {
 		rows = append(rows, []string{

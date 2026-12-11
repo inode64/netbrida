@@ -77,6 +77,11 @@ func (l *LAN) ExemptChanges() (Allowed, error) {
 	return hostsAllowed(l.ChangeExempt, func(netip.Addr) bool { return true }, "IPv4 or IPv6")
 }
 
+// KnownHosts is what Known allows.
+func (l *LAN) KnownHosts() (Allowed, error) {
+	return hostsAllowed(l.Known, func(netip.Addr) bool { return true }, "IPv4 or IPv6")
+}
+
 // ExemptDHCP is what DHCPExempt allows.
 func (l *LAN) ExemptDHCP() (Allowed, error) { return ipv4Hosts(l.DHCPExempt) }
 
@@ -91,7 +96,10 @@ func (l *LAN) validateAllowed() error {
 		read func() (Allowed, error)
 		name string
 	}{
-		{l.AllowedScanners, "scanners"}, {l.ExemptChanges, "change_exempt"}, {l.ExemptDHCP, "dhcp_exempt"},
+		{l.AllowedScanners, "scanners"},
+		{l.ExemptChanges, "change_exempt"},
+		{l.ExemptDHCP, "dhcp_exempt"},
+		{l.KnownHosts, "known"},
 	} {
 		_, err = list.read()
 		if err != nil {

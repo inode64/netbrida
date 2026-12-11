@@ -57,6 +57,7 @@ func testScope() *lanScope {
 		recent:    time.Hour,
 		nets:      nil,
 		exempt:    config.Allowed{MACs: nil, Prefixes: nil, Set: false},
+		known:     func(string, string) bool { return false },
 	}
 }
 

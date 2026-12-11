@@ -149,7 +149,7 @@ func problem(item *finding) string {
 	case kindGateway, kindProbe, kindHostOffline, kindHostPort, kindNoLease:
 		// A host learned on another port is one problem whichever port that is.
 		parts = append(parts, item.IP, item.MAC)
-	case kindMultiIP, kindHostIP, kindNewDevice, kindSTPRoot, kindARPScan, kindReaddressed:
+	case kindMultiIP, kindHostIP, kindNewDevice, kindSTPRoot, kindARPScan, kindReaddressed, kindNewStation:
 		// A root that took over is one problem whichever switches report it.
 		parts = append(parts, item.MAC)
 	case kindHostMAC, kindRogueDNS, kindRogueGateway, kindNamePoison, kindCanary:
@@ -284,12 +284,14 @@ type expectation struct {
 type lanScope struct {
 	interfaces map[string]bool
 	own        map[netip.Addr]bool
-	// nets are the networks of the interfaces audited.
-	nets    []netip.Prefix
-	ownMACs map[string]bool
+	ownMACs    map[string]bool
 	// ifaceMACs is the MAC address of each interface of this host.
 	ifaceMACs map[string]string
-	expected  []expectation
+	// known tells the hosts that are never new stations.
+	known func(ip, mac string) bool
+	// nets are the networks of the interfaces audited.
+	nets     []netip.Prefix
+	expected []expectation
 	// exempt are the hosts of global.lan.change_exempt.
 	exempt config.Allowed
 	recent time.Duration
@@ -310,7 +312,7 @@ func (f *functions) scope(req *action.Request) (*lanScope, error) {
 	scope := &lanScope{
 		interfaces: map[string]bool{}, own: map[netip.Addr]bool{}, ownMACs: map[string]bool{},
 		ifaceMACs: map[string]string{}, expected: nil, recent: recent, nets: nil,
-		exempt: config.Allowed{MACs: nil, Prefixes: nil, Set: false},
+		exempt: config.Allowed{MACs: nil, Prefixes: nil, Set: false}, known: nil,
 	}
 	asked := req.Args.Lines(paramInterface)
 
@@ -344,12 +346,26 @@ func (f *functions) scope(req *action.Request) (*lanScope, error) {
 		return nil, err
 	}
 
-	scope.exempt, err = req.Config.Global.LAN.ExemptChanges()
+	err = scope.lists(&req.Config.Global.LAN)
 	if err != nil {
-		return nil, fmt.Errorf("lan change_exempt: %w", err)
+		return nil, err
 	}
 
 	return scope, nil
+}
+
+// lists reads global.lan.change_exempt and the hosts the configuration knows, which are never new stations.
+func (s *lanScope) lists(lan *config.LAN) error {
+	var err error
+
+	s.exempt, err = lan.ExemptChanges()
+	if err != nil {
+		return fmt.Errorf("lan change_exempt: %w", err)
+	}
+
+	s.known, err = knownByConfig(lan, s)
+
+	return err
 }
 
 // expect reads lan.expected, which the configuration already validated.
@@ -530,7 +546,7 @@ func printFindings(req *action.Request, found []reportedFinding) error {
 	rows := make([][]string, 0, 1+len(found))
 	rows = append(
 		rows,
-		[]string{"SEVERITY", "KIND", "IP", headMAC, "PREVIOUS", headInterface, "WHERE", "SINCE", "DETAIL"},
+		[]string{"SEVERITY", "KIND", "IP", headMAC, "PREVIOUS", headInterface, headWhere, "SINCE", "DETAIL"},
 	)
 
 	for _, item := range found {

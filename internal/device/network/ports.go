@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/device/uniform"
 )
 
 // Kinds of findings of the forwarding tables of the switches.
@@ -56,6 +57,12 @@ func (f *functions) accessFindings(state *lanState, run *portAudit) []finding {
 	ports := run.view.accessPorts(run.lan.Uplinks)
 	unlearned := state.DevicesSince.IsZero()
 	devices := state.learn(ports, run.lan, run.now, run.scope.recent, len(run.view.unanswered) == 0)
+
+	// Once arp-learn built the inventory, new-station tells the new devices, those the switches learned too.
+	if state.inventoried() {
+		devices = nil
+	}
+
 	f.describeDevices(devices, run.batch)
 
 	if len(ports) > 0 {
@@ -245,6 +252,25 @@ func (s *lanState) record(ports map[string]*accessPort, lan *config.LAN, now tim
 			s.Devices[index].LastSeen, s.Devices[index].Where = now, port.at.place
 		}
 	}
+}
+
+// stationFindings records in the inventory the stations of a run of arp-audit and reports the new ones
+// first seen within recent.
+func (f *functions) stationFindings(state *lanState, run *portAudit) []finding {
+	if !state.inventoried() {
+		return nil
+	}
+
+	added := state.see(state.sightings(run.batch, run.view.accessPorts(run.lan.Uplinks), run.lan), run.now, false)
+	if run.now.Before(state.LearnUntil) {
+		run.notes.notef("learning stations until %s: %d added to the inventory", uniform.LocalTime(state.LearnUntil),
+			added)
+	}
+
+	found := state.newStations(run.now, run.scope)
+	f.describeStations(found)
+
+	return found
 }
 
 // describeDevices tells the maker of each new device, and the address and interface this host has for it.

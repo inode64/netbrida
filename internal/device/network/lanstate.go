@@ -43,7 +43,12 @@ type lanState struct {
 	Events   []finding    `json:"events"`
 	OwnPorts []ownPort    `json:"own_ports"`
 	Devices  []learnedMAC `json:"devices"`
-	Version  int          `json:"version"`
+	// KnownSince is when arp-learn first built the inventory of the stations, Known, and LearnUntil until when
+	// the audits add the stations they see to it as known. Without an inventory no station is new.
+	KnownSince time.Time      `json:"known_since,omitzero"`
+	LearnUntil time.Time      `json:"learn_until,omitzero"`
+	Known      []knownStation `json:"known"`
+	Version    int            `json:"version"`
 }
 
 // ownPort is the switch port where loop-audit first found a MAC address of this host: the way toward it.
@@ -89,6 +94,9 @@ func emptyState() lanState {
 		Events:       []finding{},
 		OwnPorts:     []ownPort{},
 		Devices:      []learnedMAC{},
+		KnownSince:   time.Time{},
+		LearnUntil:   time.Time{},
+		Known:        []knownStation{},
 		Version:      stateVersion,
 	}
 }
@@ -116,6 +124,7 @@ func loadState(dir string) (lanState, error) {
 	read.Events = orEmpty(read.Events)
 	read.OwnPorts = orEmpty(read.OwnPorts)
 	read.Devices = orEmpty(read.Devices)
+	read.Known = orEmpty(read.Known)
 
 	return read, nil
 }
@@ -392,6 +401,7 @@ func (s *lanState) prune(now time.Time) {
 	})
 
 	s.pruneTables(now)
+	s.pruneKnown(now)
 }
 
 // recentEvents are the events still recent on the interfaces this run audits and in the ARP tables of the

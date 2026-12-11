@@ -59,4 +59,5 @@ const (
 	headState     = "STATE"
 	headSwitch    = "SWITCH"
 	headType      = "TYPE"
+	headWhere     = "WHERE"
 )

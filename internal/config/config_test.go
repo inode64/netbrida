@@ -271,12 +271,27 @@ func TestLANExemptionsAndDHCPRanges(t *testing.T) {
 	for _, text := range []string{
 		"dhcp_ranges: [192.0.2.149-192.0.2.100]", "dhcp_ranges: ['2001:db8::/64']", "dhcp_ranges: [pool]",
 		"dhcp_ranges: [192.0.2.1-2001:db8::1]", "dhcp_exempt: ['2001:db8::1']", "change_exempt: [host.example.net]",
-		"change_exempt: ['::ffff:192.0.2.1']",
+		"change_exempt: ['::ffff:192.0.2.1']", "known: [guest-network]",
 	} {
 		_, err = config.Parse([]byte("global:\n  lan:\n    " + text + "\n"))
 		if !errors.Is(err, config.ErrInvalid) {
 			t.Errorf("%s: Parse() = %v; want ErrInvalid", text, err)
 		}
+	}
+}
+
+func TestKnownHostsTakeMACAndIPAddresses(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := config.Parse([]byte("global:\n  lan:\n    known: [00-00-5E-00-53-12, '2001:db8:1::/64']\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	known, err := cfg.Global.LAN.KnownHosts()
+	if err != nil || fmt.Sprint(known.MACs) != "[00:00:5e:00:53:12]" ||
+		fmt.Sprint(known.Prefixes) != "[2001:db8:1::/64]" {
+		t.Fatalf("known = %+v, %v", known, err)
 	}
 }
 

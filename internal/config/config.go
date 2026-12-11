@@ -196,6 +196,9 @@ type LAN struct {
 	// DHCPExempt are the hosts that may use an address of DHCPRanges without a lease, by MAC address or IPv4
 	// address or prefix.
 	DHCPExempt []string `yaml:"dhcp_exempt"`
+	// Known are hosts the ARP audits never report as new stations, by MAC address or IPv4 or IPv6 address or
+	// prefix, besides those arp-learn recorded: a guest network, or a device before it arrives.
+	Known []string `yaml:"known"`
 	// MaxPortMACs is how many MAC addresses any other access port may hold before arp-audit reports it; 0 is
 	// the default of arp-audit.
 	MaxPortMACs int `yaml:"max_port_macs"`

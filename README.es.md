@@ -86,7 +86,8 @@ clients:
   tiene otra, `scanners` los equipos a los que `arp-watch` deja barrer, `hosts` los equipos cuya dirección, MAC y
   puerto de switch comprueba `arp-audit`, `change_exempt` los equipos cuya dirección o MAC puede cambiar sin
   hallazgo, `dhcp_ranges` los rangos que reparte el servidor DHCP de este servidor y `dhcp_exempt` los equipos
-  que pueden usarlos sin concesión, `dhcp_servers`, `dns_servers`, `ipv6_routers` y `dhcpv6_servers` los
+  que pueden usarlos sin concesión, `known` los equipos que nunca se avisan como estaciones nuevas,
+  `dhcp_servers`, `dns_servers`, `ipv6_routers` y `dhcpv6_servers` los
   servidores que permite `rogue-audit`, `gateways` y `prefixes` los routers y las redes que esos servidores pueden dar
   a los equipos, y en `monitor` cómo [`netbrida monitor`](#monitor) ejecuta las auditorías de la LAN y avisa.
 - **`devices`** tiene una entrada por equipo: `address`, `type` (`switch`, `ups`, `bmc`, `radio`,
@@ -172,6 +173,7 @@ netbrida net resolve --regex '(?i)^office-' --local-only  # buscar en IP, MAC y 
 netbrida net arp-audit --strict          # ARP spoofing y direcciones cambiadas desde la pasada anterior
 netbrida net loop-audit --ports          # tormentas de broadcast, bucles y spanning tree de los switches
 netbrida net arp-watch --duration 4m     # escucha ARP y NDP: spoofing, conflictos, redirects
+netbrida net arp-learn --duration 24h    # inventario de estaciones; después una nueva es new-station
 netbrida net rogue-audit --strict        # servidores DHCP, DNS y DHCPv6 y routers IPv6 no permitidos
 netbrida net poison-audit --strict       # equipos que contestan por LLMNR, NBT-NS o mDNS a cualquier nombre
 netbrida net management-audit --strict   # comunidades SNMP de fábrica, telnet o HTTP abiertos, claves SSH cambiadas
@@ -1016,6 +1018,32 @@ equipos nuevos ni de cuántas MAC tienen, pero sí de una inundación, y las MAC
 guardan. Mientras un switch no responde, las MAC de detrás cuelgan del puerto hacia él, así que entonces no se
 cuentan los puertos.
 
+`arp-learn` crea un inventario de las estaciones, como arpwatch aprende las suyas, y una vez creado, una MAC
+que `arp-audit` o `arp-watch` ven y que no está en el inventario es un aviso, `new-station`, con su
+dirección, fabricante, interfaz y la boca de switch de la que cuelga, que se muestra durante `--recent`; las
+auditorías la añaden al inventario, así que cada estación es nueva una vez. Sustituye a `new-device`, que
+incluye: oye también las estaciones de la tabla ARP de este servidor y de las capturas, y un cliente de un
+puerto de `global.lan.shared_ports`, como un visitante de un punto de acceso, también es nuevo. Antes del
+primer `arp-learn` ninguna estación es nueva y no se guarda nada, así que activarlo no satura los canales:
+aprende como conocidas las estaciones de la tabla ARP de este servidor, las MAC que los switches aprendieron en
+puertos de acceso salvo los inundados, y las que las auditorías guardaron en `lan.json` de los últimos 30
+días, y después las auditorías siguen aprendiendo lo que ven durante `--duration` (24h por defecto, de `0s` a
+720h), para que un equipo que solo está encendido parte del día no sea nuevo la primera mañana; `arp-audit` lo
+anota mientras aprenden. `--macs` aprende solo las MAC que lista, como una estación nueva que aceptas, sin
+tiempo de aprendizaje, `--list` muestra el inventario con cuándo se vio cada estación por primera y por última
+vez, y `--forget` lo borra, lo que desactiva `new-station`. El inventario guarda una estación sin verse durante
+un año, y 16384 como mucho. Aprender y olvidar exigen acceso `write`, porque deciden qué se avisa; listar,
+`read`. `global.lan.known` lista equipos que nunca son nuevos, por MAC o por dirección o prefijo IPv4 o IPv6,
+como una red de invitados; tampoco lo son los equipos de `global.lan.hosts`, las MAC de `global.lan.expected` ni
+este servidor. [`netbrida monitor`](#monitor) sigue `new-station` como los demás hallazgos de `arp-audit`; al
+ser un aviso, lo notifica con `global.monitor.severity: warning`.
+
+```sh
+netbrida net arp-learn --duration 24h            # aprende la LAN como está, y durante un día lo que se una
+netbrida net arp-learn --macs 00:00:5e:00:53:66  # acepta una estación nueva
+netbrida net arp-learn --list
+```
+
 `global.lan.dhcp_ranges` lista los rangos que reparte el servidor DHCP de este servidor, como
 `primera-última`, una dirección o un prefijo, IPv4. Cada pasada lee, solo leyendo, la base de concesiones de
 `global.dhcp` (por defecto las rutas habituales de isc-dhcpd y dnsmasq) y avisa, `no-lease`, de una dirección
@@ -1484,6 +1512,8 @@ probado con cámaras simuladas; su respuesta sin credenciales (el desafío Diges
   ficheros accesibles solo por su dueño.
 - El canario de `netbrida monitor` abre los puertos que lista `global.monitor.canary` y no sirve nada en
   ellos: cierra cada conexión sin leer ni escribir un byte, y guarda una cuenta acotada de quién se conectó.
+- `arp-learn` decide qué estaciones son conocidas, así que aprender u olvidar exige acceso `write`: con `read`
+  un cliente MCP podría dar por conocido un equipo suyo. No cambia nada en los equipos.
 - `contain` apaga un puerto de switch solo si `--confirm` nombra el puerto que encontró, con acceso `write` a
   ese switch, y nunca un puerto de `global.lan.uplinks` o de `shared_ports`; ni el monitor ni ninguna auditoría
   lo ejecutan.
