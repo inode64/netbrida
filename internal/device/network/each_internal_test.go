@@ -71,6 +71,7 @@ func runEachFunction(t *testing.T, function string, limit config.Level, args map
 		wait:        nil,
 		sys:         "",
 		listen:      nil,
+		leaseFiles:  nil,
 	}
 
 	return runInFleet(t, tested, eachSpecs(), function, limit, args, nil)

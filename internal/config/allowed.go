@@ -72,16 +72,36 @@ func (l *LAN) Servers() (*ServerLists, error) {
 // AllowedScanners is what Scanners allows.
 func (l *LAN) AllowedScanners() (Allowed, error) { return ipv4Hosts(l.Scanners) }
 
-// validateAllowed reads the lists of the hosts the LAN audits allow.
+// ExemptChanges is what ChangeExempt allows.
+func (l *LAN) ExemptChanges() (Allowed, error) {
+	return hostsAllowed(l.ChangeExempt, func(netip.Addr) bool { return true }, "IPv4 or IPv6")
+}
+
+// ExemptDHCP is what DHCPExempt allows.
+func (l *LAN) ExemptDHCP() (Allowed, error) { return ipv4Hosts(l.DHCPExempt) }
+
+// validateAllowed reads the lists of the hosts the LAN audits allow, and the ranges of the DHCP server.
 func (l *LAN) validateAllowed() error {
 	_, err := l.Servers()
 	if err != nil {
 		return err
 	}
 
-	_, err = l.AllowedScanners()
+	for _, list := range []struct {
+		read func() (Allowed, error)
+		name string
+	}{
+		{l.AllowedScanners, "scanners"}, {l.ExemptChanges, "change_exempt"}, {l.ExemptDHCP, "dhcp_exempt"},
+	} {
+		_, err = list.read()
+		if err != nil {
+			return fmt.Errorf("lan %s: %w", list.name, err)
+		}
+	}
+
+	_, err = l.Ranges()
 	if err != nil {
-		return fmt.Errorf("lan scanners: %w", err)
+		return fmt.Errorf("lan dhcp_ranges: %w", err)
 	}
 
 	return nil

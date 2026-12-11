@@ -227,6 +227,59 @@ func TestLANServersAreAddressesOrPrefixes(t *testing.T) {
 	}
 }
 
+func TestLANExemptionsAndDHCPRanges(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := config.Parse([]byte("global:\n  lan:\n" +
+		"    change_exempt: [00-00-5E-00-53-10, 192.0.2.40/30, '2001:db8::7']\n" +
+		"    dhcp_ranges: [192.0.2.100-192.0.2.149, 192.0.2.192/27, 192.0.2.250, 0.0.0.0/0]\n" +
+		"    dhcp_exempt: [00:00:5e:00:53:11, 192.0.2.120]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	lan := &cfg.Global.LAN
+	changes, changesErr := lan.ExemptChanges()
+	dhcp, dhcpErr := lan.ExemptDHCP()
+	ranges, rangesErr := lan.Ranges()
+
+	if changesErr != nil || fmt.Sprint(changes.MACs) != "[00:00:5e:00:53:10]" ||
+		fmt.Sprint(changes.Prefixes) != "[192.0.2.40/30 2001:db8::7/128]" ||
+		dhcpErr != nil || fmt.Sprint(dhcp.MACs) != "[00:00:5e:00:53:11]" ||
+		fmt.Sprint(dhcp.Prefixes) != "[192.0.2.120/32]" || rangesErr != nil {
+		t.Fatalf("exemptions = %+v %v, %+v %v; ranges %v", changes, changesErr, dhcp, dhcpErr, rangesErr)
+	}
+
+	shown := make([]string, 0, len(ranges))
+	for index := range ranges {
+		shown = append(shown, ranges[index].String())
+	}
+
+	if strings.Join(shown, " ") != "192.0.2.100-192.0.2.149 192.0.2.192-192.0.2.223 192.0.2.250 "+
+		"0.0.0.0-255.255.255.255" {
+		t.Fatalf("ranges = %v", shown)
+	}
+
+	for addr, want := range map[string]bool{
+		"192.0.2.99": false, "192.0.2.100": true, "192.0.2.149": true, "192.0.2.150": false, "2001:db8::1": false,
+	} {
+		if got := ranges[0].Contains(netip.MustParseAddr(addr)); got != want {
+			t.Errorf("%s in %s = %t; want %t", addr, &ranges[0], got, want)
+		}
+	}
+
+	for _, text := range []string{
+		"dhcp_ranges: [192.0.2.149-192.0.2.100]", "dhcp_ranges: ['2001:db8::/64']", "dhcp_ranges: [pool]",
+		"dhcp_ranges: [192.0.2.1-2001:db8::1]", "dhcp_exempt: ['2001:db8::1']", "change_exempt: [host.example.net]",
+		"change_exempt: ['::ffff:192.0.2.1']",
+	} {
+		_, err = config.Parse([]byte("global:\n  lan:\n    " + text + "\n"))
+		if !errors.Is(err, config.ErrInvalid) {
+			t.Errorf("%s: Parse() = %v; want ErrInvalid", text, err)
+		}
+	}
+}
+
 func TestIPv6ListsTakeMACAndIPv6Addresses(t *testing.T) {
 	t.Parallel()
 

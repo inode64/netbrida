@@ -84,7 +84,9 @@ clients:
   aquellos de los que cuelgan varios equipos a propósito y `max_port_macs` cuántas MAC puede tener cualquier
   otro puerto de acceso, `stp_root` la raíz del spanning tree y `stp_instance_roots` la de una instancia MSTP que
   tiene otra, `scanners` los equipos a los que `arp-watch` deja barrer, `hosts` los equipos cuya dirección, MAC y
-  puerto de switch comprueba `arp-audit`, `dhcp_servers`, `dns_servers`, `ipv6_routers` y `dhcpv6_servers` los
+  puerto de switch comprueba `arp-audit`, `change_exempt` los equipos cuya dirección o MAC puede cambiar sin
+  hallazgo, `dhcp_ranges` los rangos que reparte el servidor DHCP de este servidor y `dhcp_exempt` los equipos
+  que pueden usarlos sin concesión, `dhcp_servers`, `dns_servers`, `ipv6_routers` y `dhcpv6_servers` los
   servidores que permite `rogue-audit`, `gateways` y `prefixes` los routers y las redes que esos servidores pueden dar
   a los equipos, y en `monitor` cómo [`netbrida monitor`](#monitor) ejecuta las auditorías de la LAN y avisa.
 - **`devices`** tiene una entrada por equipo: `address`, `type` (`switch`, `ups`, `bmc`, `radio`,
@@ -972,8 +974,11 @@ de:
   contra el router), una dirección cuya MAC cambió mientras la anterior la tenía dentro de `--recent`
   (`changed`, una hora por defecto) y una que volvió a una MAC que ya tuvo (`flip-flop`), en la tabla ARP
   de este servidor o en la de un switch;
-- avisos: una MAC con varias direcciones (`multi-ip`) y una dirección a la que la tabla ARP de un switch da
-  otra MAC que la de este servidor (`conflict`, que también puede ser una entrada vieja del switch);
+- avisos: una MAC con varias direcciones (`multi-ip`), una MAC en una dirección IPv4 que nunca tuvo
+  mientras tenía otra dentro de `--recent` que ya no tiene (`readdressed`: un equipo al que le cambiaron la
+  dirección a mano, o que tomó una sin pedirla al DHCP), una dirección a la que la tabla ARP de un switch da
+  otra MAC que la de este servidor (`conflict`, que también puede ser una entrada vieja del switch) y una
+  dirección de `global.lan.dhcp_ranges` usada sin concesión (`no-lease`, más abajo);
 - información: estaciones nuevas, señalando las MAC aleatorias, direcciones que el DHCP dio a otro equipo
   (la MAC anterior sin verse más de `--recent`) y MAC que pasaron a otro puerto de switch.
 
@@ -981,7 +986,13 @@ Las alertas se siguen mostrando durante `--recent`, así que una vigilancia que 
 con `--strict` ve cada una; `--warnings` hace fallar también los avisos. `--stations` lista cada dirección
 con su fabricante, puerto de switch y primera vez vista, y `--json` imprime un objeto. Las direcciones que
 comparten o cambian de MAC a propósito van en `global.lan.expected`: una dirección VRRP y sus routers, un
-hipervisor con varias direcciones, una radio que responde ARP por los equipos de detrás. Desde este
+hipervisor con varias direcciones, una radio que responde ARP por los equipos de detrás. Cada hallazgo de
+un cambio dice las bocas de switch implicadas: de dónde cuelga ahora la MAC, según las tablas de reenvío, y
+en su detalle dónde se vio por última vez la MAC a la que sustituye; un cambio en la tabla ARP de un switch
+dice las dos en su detalle. `global.lan.change_exempt` lista, por MAC o por dirección o prefijo IPv4 o IPv6,
+los equipos cuyos cambios no se avisan en absoluto (`changed`, `reassigned`, `flip-flop`, `conflict`,
+`readdressed` y `multi-ip`), como un banco de pruebas o un grupo de máquinas virtuales; que otra MAC reclame
+una dirección de este servidor sigue siendo una alerta. Desde este
 servidor ve el ARP spoofing que envenena a este servidor, que necesita quien se pone en medio entre la LAN
 y su router, pero no el envenenamiento entre otros dos equipos, cuyas tramas nunca le llegan. Las tablas ARP
 de los switches que enrutan, guardadas en `lan.json` aparte para cada switch durante 30 días, muestran el
@@ -1004,6 +1015,30 @@ lista los puertos de los que cuelgan varios equipos a propósito, como un punto 
 equipos nuevos ni de cuántas MAC tienen, pero sí de una inundación, y las MAC de un puerto inundado no se
 guardan. Mientras un switch no responde, las MAC de detrás cuelgan del puerto hacia él, así que entonces no se
 cuentan los puertos.
+
+`global.lan.dhcp_ranges` lista los rangos que reparte el servidor DHCP de este servidor, como
+`primera-última`, una dirección o un prefijo, IPv4. Cada pasada lee, solo leyendo, la base de concesiones de
+`global.dhcp` (por defecto las rutas habituales de isc-dhcpd y dnsmasq) y avisa, `no-lease`, de una dirección
+de esos rangos que usa una MAC a la que ninguna concesión de la base dio nunca esa dirección: una dirección
+fija puesta a mano dentro del rango, que el DHCP acabará dando a otro equipo, o una tomada sin pedirla al
+DHCP. El detalle dice si ahora la dirección está concedida a otra MAC. Una concesión caducada sigue contando,
+porque la tabla ARP guarda la entrada mucho después de que su equipo se fuera. `global.lan.dhcp_exempt` lista
+los equipos que pueden usar esas direcciones sin concesión, por MAC o por dirección o prefijo IPv4. Sin una
+base que pueda leer entera, o con `global.dhcp.type: none`, los rangos no se comprueban y una nota dice por
+qué: una concesión que no leyó haría pasar a un equipo por dirección fija.
+[`netbrida monitor`](#monitor) sigue `readdressed` y `no-lease` como los demás hallazgos de `arp-audit`; al ser
+avisos, los notifica con `global.monitor.severity: warning`.
+
+```yaml
+global:
+  dhcp:
+    type: isc-dhcpd
+    db: /var/lib/dhcp/dhcpd.leases
+  lan:
+    change_exempt: ['00:00:5e:00:53:40', 192.0.2.240/28]
+    dhcp_ranges: [192.0.2.100-192.0.2.199]
+    dhcp_exempt: ['00:00:5e:00:53:41']
+```
 
 `global.lan.hosts` lista equipos con la dirección y la MAC que deben tener, como una impresora, una cámara o
 un servidor, y cada pasada los comprueba como alertas: otra MAC con la dirección de uno (`host-mac`), salvo
@@ -1041,7 +1076,9 @@ como el ARP gratuito o un anuncio de vecino no solicitado, y avisa de:
   `global.lan.gateways` (IPv4) o `ipv6_routers` (IPv6) no lista (`redirect`): un redirect lleva el tráfico
   de este servidor hacia un destino a otro router, que es lo que busca un man in the middle;
 - avisos: una MAC que reclama varias direcciones IPv4 (`multi-ip`; un equipo IPv6 tiene varias por
-  diseño), un equipo que sondea una dirección de este servidor (`probe`, a punto de quedársela), un
+  diseño) u otra que la que tenía dentro de `--recent` (`readdressed`), una dirección de
+  `global.lan.dhcp_ranges` usada sin concesión (`no-lease`), un equipo que sondea una dirección de este
+  servidor (`probe`, a punto de quedársela), un
   redirect mientras la lista de su familia no está puesta, y más de 4096 pares de dirección y MAC, o más
   peticiones ARP en un minuto de las que guarda el recuento de barridos, tras los que no sigue los nuevos
   (`flood`);
@@ -1051,7 +1088,9 @@ como el ARP gratuito o un anuncio de vecino no solicitado, y avisa de:
 
 Cada hallazgo sale una vez, con cuántas veces ocurrió. Al terminar, lo que vio se une al estado de
 `arp-audit`, también las direcciones IPv6, frente a las pasadas anteriores de ambas: sus alertas y avisos
-quedan como eventos, así que `arp-audit --strict` los muestra durante `--recent`. Una vigilancia puede
+quedan como eventos, con el puerto de switch en el que las pasadas anteriores de `arp-audit` vieron cada MAC,
+así que `arp-audit --strict` los muestra durante `--recent`, con el puerto que digan entonces los switches si
+la captura no sabía ninguno. Una vigilancia puede
 lanzar `arp-watch` sin `--strict` para alimentar el estado y dejar los avisos a `arp-audit`. No cuenta las
 tramas que descarta el núcleo. Las direcciones que dos routers comparten por VRRP, IPv4 o IPv6, van en
 `global.lan.expected` con las MAC de ambos:

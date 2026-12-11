@@ -15,6 +15,7 @@ import (
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/device/reach"
+	"github.com/inode64/netbrida/internal/leases"
 	"github.com/inode64/netbrida/internal/sleep"
 	"github.com/inode64/netbrida/internal/transport/dhcpprobe"
 	"github.com/inode64/netbrida/internal/transport/sipclient"
@@ -55,6 +56,8 @@ type functions struct {
 	sys string
 	// vendorFiles are the OUI files that name the makers of MAC addresses, the first one present winning.
 	vendorFiles []string
+	// leaseFiles are the DHCP lease databases the ARP audits look for when global.dhcp names none.
+	leaseFiles []config.DHCP
 }
 
 // Specs returns the network functions.
@@ -66,6 +69,7 @@ func Specs() []*action.Spec {
 		dhcp: dhcpprobe.Discover, dns: (&dnsSweeper{wait: sleep.For, settle: dnsSettle, port: dnsPort}).ask,
 		poison: realAsker(sleep.For).ask, ipv6: dhcpprobe.Solicit,
 		hostKey: sshclient.ReadHostKey, certificate: web.ReadCertificate, redirects: redirectsToHTTPS,
+		leaseFiles: leases.DefaultFiles(),
 	}).specs()
 }
 

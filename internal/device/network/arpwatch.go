@@ -113,7 +113,10 @@ func (f *functions) arpWatchSpec() *action.Spec {
 		"interface taking more than storm ARP frames a second, those the kernel dropped as the capture fell "+
 		"behind included, and an ICMP or ICMPv6 redirect toward a router "+
 		"global.lan.gateways or ipv6_routers does not list (redirect, a warning when the list is not set); as "+
-		"warnings a MAC address claiming several IPv4 addresses, a device probing for an address of this host "+
+		"warnings a MAC address claiming several IPv4 addresses, or another one than it had within recent "+
+		"(readdressed), "+
+		"an address of global.lan.dhcp_ranges used without a lease (no-lease), a device probing for an address "+
+		"of this host "+
 		"and more pairs, requests or distinct findings than it keeps; and as info frames whose Ethernet source "+
 		"is not the MAC address they claim for, such as those of a radio with ARP NAT, and frames of another "+
 		"interface of this host. A MAC address asking for more than scan addresses within a minute, or within "+
@@ -122,8 +125,9 @@ func (f *functions) arpWatchSpec() *action.Spec {
 		"for an address on an interface within a minute (dhcp-starvation). The DHCP offers and "+
 		"acknowledgements and the router advertisements it hears are checked as rogue-audit checks the "+
 		"answers it gets. What it saw then joins the state of arp-audit, which reports its alerts and warnings "+
-		"for recent, but those of servers, which rogue-audit reports. Pairings global.lan.expected lists are "+
-		"no finding.",
+		"for recent, with the switch port earlier runs saw each MAC address on, but those of servers, which "+
+		"rogue-audit reports. Pairings global.lan.expected lists, and changes of the hosts of "+
+		"global.lan.change_exempt, are no finding.",
 		f.arpWatch,
 		slices.Concat(lanParams(), []action.Param{
 			param(paramDuration, action.String, false, "How long to listen (default 1m, 5s to 30m)."),
@@ -226,8 +230,13 @@ func (f *functions) watchReport(req *action.Request, scope *lanScope, watch *wat
 		return nil, err
 	}
 
+	pools, err := f.leaseCheck(req, notes)
+	if err != nil {
+		return nil, err
+	}
+
 	found := slices.Concat(watch.findings(storm), multiAddress(batch, scope, now),
-		watch.heard.serverFindings(watch.lists, held, now))
+		watch.heard.serverFindings(watch.lists, held, now), pools.findings(batch, scope, now))
 	stations := []station{}
 
 	var seen []finding
@@ -236,6 +245,9 @@ func (f *functions) watchReport(req *action.Request, scope *lanScope, watch *wat
 		if state.Updated.IsZero() {
 			notes.notef("first run: baseline of %d stations recorded; later runs report the changes", len(batch))
 		}
+
+		// A capture knows no switch port: earlier runs of arp-audit may.
+		locate(found, state.placeOf)
 
 		state.Events = append(state.Events, slices.DeleteFunc(slices.Clone(found), func(item finding) bool {
 			return item.Severity == severityInfo
@@ -634,7 +646,8 @@ func (w *watcher) claim(frame captured, addr netip.Addr, mac string) {
 	}
 
 	if current.mac != mac {
-		if frame.at.Sub(current.at) <= conflictWindow && !w.scope.expects(addr, mac) {
+		if frame.at.Sub(current.at) <= conflictWindow && !w.scope.expects(addr, mac) &&
+			!w.scope.exempts(addr, mac, current.mac) {
 			item := finding{
 				At:        frame.at,
 				Severity:  severityAlert,

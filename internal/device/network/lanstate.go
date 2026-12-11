@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/inode64/netbrida/internal/device/uniform"
 	"github.com/inode64/netbrida/internal/filelock"
 )
 
@@ -129,19 +130,35 @@ func orEmpty[T any](items []T) []T {
 }
 
 // merge records batch, what one run saw, and returns what changed: an address of this host held by a foreign
-// MAC address, an address that took another MAC address or went back to one it had, or a new address, which
-// the first run only records. Pairings the configuration expects are no finding. Alerts and warnings stay as
-// events.
+// MAC address, an address that took another MAC address or went back to one it had, a MAC address that took
+// another address, or a new address, which the first run only records. Pairings the configuration expects,
+// and changes of the hosts it exempts, are no finding. The findings about a MAC address tell the switch port
+// it was last seen on when the batch does not. Alerts and warnings stay as events.
 func (s *lanState) merge(batch []observation, scope *lanScope, now time.Time) []finding {
 	baseline := s.Updated.IsZero()
 	found := []finding{}
+	held := map[string][]netip.Addr{}
 
 	for _, seen := range batch {
+		held[seen.mac] = append(held[seen.mac], seen.ip)
+	}
+
+	for _, seen := range batch {
+		// Before observe records the pairing, which then is no longer new.
+		if !baseline {
+			if moved, readdressed := s.readdressed(seen, held[seen.mac], scope, now); readdressed {
+				found = append(found, moved)
+			}
+		}
+
 		item, noted := s.observe(seen, scope, now, baseline)
-		if noted && !scope.expects(seen.ip, seen.mac) {
+		if noted && !scope.expects(seen.ip, seen.mac) &&
+			(!changeKind(item.Kind) || !scope.exempts(seen.ip, seen.mac, item.Previous)) {
 			found = append(found, item)
 		}
 	}
+
+	locate(found, s.placeOf)
 
 	s.Updated = now
 
@@ -177,14 +194,14 @@ func (s *lanState) observe(seen observation, scope *lanScope, now time.Time, bas
 		return s.refresh(same, seen, now, item)
 	case same >= 0:
 		// Back to a MAC address the address had: an alert while the other one held it recently.
-		item.Kind, item.Previous = kindFlipFlop, s.Pairs[current].MAC
+		item.Kind, item.Previous, item.Detail = kindFlipFlop, s.Pairs[current].MAC, wasOn(&s.Pairs[current])
 		if now.Sub(s.Pairs[current].LastSeen) <= scope.recent {
 			item.Severity = severityAlert
 		}
 
 		s.touch(same, seen, now)
 	case current >= 0:
-		item.Kind, item.Previous = kindReassigned, s.Pairs[current].MAC
+		item.Kind, item.Previous, item.Detail = kindReassigned, s.Pairs[current].MAC, wasOn(&s.Pairs[current])
 		if now.Sub(s.Pairs[current].LastSeen) <= scope.recent {
 			item.Severity, item.Kind = severityAlert, kindChanged
 		}
@@ -201,6 +218,99 @@ func (s *lanState) observe(seen observation, scope *lanScope, now time.Time, bas
 	}
 
 	return item, true
+}
+
+// wasOn tells the switch port where the MAC address of an earlier pairing was last seen, if any.
+func wasOn(earlier *pair) string {
+	if earlier.Where == "" {
+		return ""
+	}
+
+	return earlier.MAC + " was on " + earlier.Where
+}
+
+// readdressed finds a MAC address on an IPv4 address it never had while it had another within recent and does
+// not hold that one in this run, held being the addresses it holds in it: a host whose address changed, as one
+// set by hand does. A pairing the configuration expects, or a host it exempts, is none; nor are the link-local
+// addresses a host takes while DHCP does not answer, nor the addresses of this host.
+func (s *lanState) readdressed(seen observation, held []netip.Addr, scope *lanScope, now time.Time) (finding, bool) {
+	item := finding{
+		At: now, Severity: severityWarning, Kind: kindReaddressed, IP: seen.ip.String(), MAC: seen.mac, Previous: "",
+		Interface: seen.iface, Where: seen.where, Detail: "",
+	}
+
+	if !seen.ip.Is4() || seen.ip.IsLinkLocalUnicast() || scope.own[seen.ip] || scope.ownMACs[seen.mac] {
+		return item, false
+	}
+
+	if _, same := s.lookup(seen.ip, seen.mac); same >= 0 {
+		return item, false
+	}
+
+	last, before := s.lastAddress(seen.mac, item.IP)
+	if last < 0 || now.Sub(s.Pairs[last].LastSeen) > scope.recent {
+		return item, false
+	}
+
+	if slices.Contains(held, before) || scope.expects(seen.ip, seen.mac) || scope.expects(before, seen.mac) ||
+		scope.exempts(seen.ip, seen.mac) || scope.exempts(before) {
+		return item, false
+	}
+
+	earlier := &s.Pairs[last]
+	item.Previous, item.Detail = earlier.IP, "had "+earlier.IP+" until "+uniform.LocalTime(earlier.LastSeen)
+
+	if earlier.Where != "" && earlier.Where != seen.where {
+		item.Detail += ", on " + earlier.Where
+	}
+
+	return item, true
+}
+
+// lastAddress finds the pairing of mac with an IPv4 address other than addr seen last, but link-local ones,
+// with its address; -1 when there is none.
+func (s *lanState) lastAddress(mac, addr string) (int, netip.Addr) {
+	last, before := -1, netip.Addr{}
+
+	for index := range s.Pairs {
+		entry := &s.Pairs[index]
+		if entry.MAC != mac || entry.IP == addr {
+			continue
+		}
+
+		held, err := netip.ParseAddr(entry.IP)
+		if err == nil && held.Is4() && !held.IsLinkLocalUnicast() &&
+			(last < 0 || entry.LastSeen.After(s.Pairs[last].LastSeen)) {
+			last, before = index, held
+		}
+	}
+
+	return last, before
+}
+
+// placeOf is the switch port where earlier runs last saw mac: on an address, else among the devices the
+// forwarding tables learned on access ports; empty when none did.
+func (s *lanState) placeOf(mac string) string {
+	place, last := "", time.Time{}
+
+	for index := range s.Pairs {
+		entry := &s.Pairs[index]
+		if entry.MAC == mac && entry.Where != "" && entry.LastSeen.After(last) {
+			place, last = entry.Where, entry.LastSeen
+		}
+	}
+
+	if place != "" {
+		return place
+	}
+
+	for _, device := range s.Devices {
+		if device.MAC == mac {
+			return device.Where
+		}
+	}
+
+	return ""
 }
 
 // refresh records that a known pairing was seen again, which is a finding only when its MAC address hangs

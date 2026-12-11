@@ -225,6 +225,7 @@ func (a *audit) functions() *functions {
 
 			return nil
 		},
+		leaseFiles: nil,
 	}
 }
 

@@ -84,6 +84,8 @@ clients:
   addresses any other access port may hold, `stp_root` the root of the spanning tree and
   `stp_instance_roots` that of an MSTP instance that has another, `scanners` the hosts
   `arp-watch` lets scan, `hosts` the stations whose address, MAC address and switch port `arp-audit` checks,
+  `change_exempt` the hosts whose address or MAC address may change without a finding, `dhcp_ranges` the
+  ranges the DHCP server of this host leases and `dhcp_exempt` the hosts that may use them without a lease,
   `dhcp_servers`, `dns_servers`, `ipv6_routers` and `dhcpv6_servers` the servers `rogue-audit` allows,
   `gateways` and `prefixes` the routers and the networks those servers may hand hosts, and
   under `monitor` how [`netbrida monitor`](#monitor) runs the LAN audits and notifies.
@@ -942,8 +944,11 @@ not recognize stops it rather than being replaced. The first run only records a 
   aimed at the router), an address whose MAC address changed while the old one held it within `--recent`
   (`changed`, one hour by default), and one that went back to a MAC address it had (`flip-flop`), in the
   ARP table of this host or in that of a switch;
-- warnings: a MAC address holding several addresses (`multi-ip`), and an address the ARP table of a switch
-  gives another MAC address than this host's (`conflict`, which may also be a stale entry of the switch);
+- warnings: a MAC address holding several addresses (`multi-ip`), a MAC address on an IPv4 address it never
+  had while it had another one within `--recent` that it no longer holds (`readdressed`: a host whose address
+  was changed by hand, or that took one without asking DHCP), an address the ARP table of a switch gives
+  another MAC address than this host's (`conflict`, which may also be a stale entry of the switch), and an
+  address of `global.lan.dhcp_ranges` used without a lease (`no-lease`, below);
 - info: new stations, marking random MAC addresses, addresses DHCP gave to another device (the old MAC
   address unseen for longer than `--recent`) and MAC addresses that moved to another switch port.
 
@@ -951,7 +956,13 @@ Alerts stay reported for `--recent`, so monitoring that runs it every few minute
 each one; `--warnings` makes warnings fail too. `--stations` lists every address with its maker, switch
 port and first sighting, and `--json` prints one object. Addresses that share or swap MAC addresses on
 purpose go in `global.lan.expected`: a VRRP address and its routers, a hypervisor with several addresses,
-a radio that answers ARP for the hosts behind it. From this host it sees ARP spoofing that poisons this
+a radio that answers ARP for the hosts behind it. Each finding about a change names the switch ports
+involved: where the MAC address hangs now, from the forwarding tables, and in its detail where the MAC
+address it replaced was last seen; a change in the ARP table of a switch tells both in its detail.
+`global.lan.change_exempt` lists, by MAC address or IPv4 or IPv6 address or prefix, the hosts whose changes
+are not reported at all (`changed`, `reassigned`, `flip-flop`, `conflict`, `readdressed` and `multi-ip`), such
+as a test bench or a pool of virtual machines; an address of this host claimed by another MAC address is
+still an alert. From this host it sees ARP spoofing that poisons this
 host, which a man in the middle between the LAN and its router needs, but not poisoning between two other
 hosts, whose frames never reach it. The ARP tables of the switches that route, kept in `lan.json` apart for
 each switch for 30 days, show the poisoning aimed at them, such as a man in the middle that takes the
@@ -972,6 +983,30 @@ frame out of every port, where anyone can listen. `global.lan.shared_ports` list
 hosts hang on purpose, such as an access point: their new devices and how many MAC addresses they hold are
 not reported, but a flood is, and the MAC addresses of a flooded port are not kept. While a switch does not
 answer, the MAC addresses behind it hang from the port toward it, so the ports are not counted.
+
+`global.lan.dhcp_ranges` lists the ranges the DHCP server of this host leases, as `first-last`, an address
+or a prefix, IPv4. Every run reads the lease database of `global.dhcp` (by default the usual paths of
+isc-dhcpd and dnsmasq), read only, and reports as a warning, `no-lease`, an address of those ranges that a
+MAC address uses while no lease of the database ever gave it that address: a fixed address set by hand in
+the range, which DHCP will lease to another host, or one taken without asking DHCP. The detail tells when
+the address is leased to another MAC address now. An expired lease still counts, since the ARP table keeps
+an entry long after its host has gone. `global.lan.dhcp_exempt` lists the hosts that may use those
+addresses without a lease, by MAC address or IPv4 address or prefix. Without a database it can read whole,
+or with `global.dhcp.type: none`, the ranges are not checked and a note says why: a lease it did not read
+would make a host look like a fixed address. [`netbrida monitor`](#monitor) follows `readdressed` and
+`no-lease` as the other findings of `arp-audit`; as warnings, it notifies them with
+`global.monitor.severity: warning`.
+
+```yaml
+global:
+  dhcp:
+    type: isc-dhcpd
+    db: /var/lib/dhcp/dhcpd.leases
+  lan:
+    change_exempt: ['00:00:5e:00:53:40', 192.0.2.240/28]
+    dhcp_ranges: [192.0.2.100-192.0.2.199]
+    dhcp_exempt: ['00:00:5e:00:53:41']
+```
 
 `global.lan.hosts` lists stations with the address and MAC address they must have, such as a printer, a
 camera or a server, and every run checks them as alerts: another MAC address holding the address of one
@@ -1009,7 +1044,9 @@ advertisement, and reports:
   `global.lan.gateways` (IPv4) or `ipv6_routers` (IPv6) does not list (`redirect`): a redirect moves the
   traffic of this host for a destination to another router, as a man in the middle wants;
 - warnings: a MAC address claiming several IPv4 addresses (`multi-ip`; an IPv6 host holds several by
-  design), a device probing for an address of this host (`probe`, about to take it), a redirect while the
+  design) or another one than it had within `--recent` (`readdressed`), an address of
+  `global.lan.dhcp_ranges` used without a lease (`no-lease`), a device probing for an address of this host
+  (`probe`, about to take it), a redirect while the
   list of its family is not set, and more than 4096 address and MAC address pairs, or more ARP requests
   within a minute than the count of scans holds, after which new ones are not followed (`flood`);
 - info: frames whose Ethernet source is not the MAC address they claim for (`mismatch`, as a radio with
@@ -1018,7 +1055,9 @@ advertisement, and reports:
 
 Each finding appears once, with how many times it happened. At the end what it saw joins the state of
 `arp-audit`, IPv6 addresses too, against the earlier runs of both: its alerts and warnings stay as events,
-so `arp-audit --strict` reports them for `--recent`. Monitoring can run `arp-watch` without `--strict` to
+with the switch port earlier runs of `arp-audit` saw each MAC address on, so `arp-audit --strict` reports them
+for `--recent`, with the port the switches tell then when the capture knew none. Monitoring can run
+`arp-watch` without `--strict` to
 feed the state and leave the alerting to `arp-audit`. The kernel's dropped frames are not counted.
 Addresses that two routers share by VRRP, IPv4 or IPv6, go in `global.lan.expected` with the MAC addresses
 of both:

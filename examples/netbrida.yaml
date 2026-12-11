@@ -108,6 +108,15 @@ global:
     # Hosts that may ask by ARP for many addresses, such as monitoring, by MAC address or IPv4 address or
     # prefix: arp-watch reports any other that asks for more than 100 within a minute as a scan.
     scanners: [192.0.2.5]
+    # Hosts whose address or MAC address may change without a finding, by MAC address or IPv4 or IPv6
+    # address or prefix: an address taking another MAC address and a MAC address taking another address or
+    # holding several are not reported for them.
+    change_exempt: ['00:00:5e:00:53:40', 192.0.2.240/28]
+    # Ranges the DHCP server of this host leases, first-last, an address or a prefix: arp-audit and arp-watch
+    # warn of an address of them that a MAC address uses without any lease of global.dhcp giving it that
+    # address (no-lease), such as a fixed one, but for the hosts of dhcp_exempt.
+    dhcp_ranges: [192.0.2.100-192.0.2.199]
+    dhcp_exempt: ['00:00:5e:00:53:41']
     # Stations arp-audit checks on every run, as alerts: another MAC address on the address (mac), the MAC
     # address on another address (ip), no answer for offline_after, 10m by default (offline), and, with switch
     # and port, the MAC address learned on another switch port (port). To know who holds each address now, it

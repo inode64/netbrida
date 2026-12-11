@@ -90,6 +90,7 @@ func runInventory(t *testing.T, args map[string]any) (string, error) {
 		},
 		probe: func(context.Context, string, string) bool { return false }, arp: "", vendorFiles: nil,
 		own: nil, now: nil, wait: nil, sys: "", listen: nil,
+		leaseFiles: nil,
 	}
 
 	return invoke(t, nil, append(functions.specs(), inventoryUptimes()...), &action.Invocation{

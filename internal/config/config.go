@@ -186,6 +186,16 @@ type LAN struct {
 	// Scanners are the hosts that may ask by ARP for many addresses, such as monitoring, by MAC address or
 	// IPv4 address or prefix: arp-watch reports any other as a scan.
 	Scanners []string `yaml:"scanners"`
+	// ChangeExempt are the hosts whose pairings may change without a finding, by MAC address or IPv4 or IPv6
+	// address or prefix: an address taking another MAC address, and a MAC address taking another address or
+	// holding several.
+	ChangeExempt []string `yaml:"change_exempt"`
+	// DHCPRanges are the IPv4 ranges the DHCP server of this host leases, as first-last, an address or a
+	// prefix: the ARP audits report an address of them that a host uses without a lease, such as a fixed one.
+	DHCPRanges []string `yaml:"dhcp_ranges"`
+	// DHCPExempt are the hosts that may use an address of DHCPRanges without a lease, by MAC address or IPv4
+	// address or prefix.
+	DHCPExempt []string `yaml:"dhcp_exempt"`
 	// MaxPortMACs is how many MAC addresses any other access port may hold before arp-audit reports it; 0 is
 	// the default of arp-audit.
 	MaxPortMACs int `yaml:"max_port_macs"`

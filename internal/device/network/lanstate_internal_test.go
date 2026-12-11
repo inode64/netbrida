@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/inode64/netbrida/internal/config"
 )
 
 func TestUpdateStateRefusesTrailingDataWithoutOverwriting(t *testing.T) {
@@ -54,6 +56,7 @@ func testScope() *lanScope {
 		expected:  nil,
 		recent:    time.Hour,
 		nets:      nil,
+		exempt:    config.Allowed{MACs: nil, Prefixes: nil, Set: false},
 	}
 }
 

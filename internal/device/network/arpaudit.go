@@ -21,8 +21,12 @@ import (
 func (f *functions) arpAuditSpec() *action.Spec {
 	return spec("arp-audit", "Audit the ARP table of this host against earlier runs, read only, as arpwatch "+
 		"does: an address of this host held by another MAC address, an address whose MAC address changed or "+
-		"went back to one it had, a MAC address holding several addresses, and an address the ARP table of a "+
-		"switch gives another MAC address. The switches you may read tell by SNMP where each MAC address "+
+		"went back to one it had, a MAC address holding several addresses or taking another one within recent "+
+		"(readdressed), and an address the ARP table of a switch gives another MAC address, with the switch "+
+		"ports of the MAC addresses involved. The hosts of global.lan.change_exempt, by MAC address or address, "+
+		"are left out of those changes. An address of global.lan.dhcp_ranges that no lease of the local DHCP "+
+		"database gives its MAC address, a fixed address in the range, is a warning (no-lease), but for the "+
+		"hosts of global.lan.dhcp_exempt. The switches you may read tell by SNMP where each MAC address "+
 		"hangs (forwarding table and LLDP-MIB) and their ARP tables (IP-MIB), which it follows from run to run "+
 		"as this host's: an address a switch gives another MAC address, or one it had, is an alert too, which "+
 		"shows spoofing aimed at the switch or at hosts whose frames never reach this host. Without switches "+
@@ -106,6 +110,11 @@ func (f *functions) arpAudit(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
+	pools, err := f.leaseCheck(req, notes)
+	if err != nil {
+		return err
+	}
+
 	batch := observations(entries, scope, view)
 	stations := []station{}
 	now := f.now()
@@ -118,9 +127,12 @@ func (f *functions) arpAudit(ctx context.Context, req *action.Request) error {
 		baseline := state.Updated.IsZero()
 		fresh := slices.Concat(state.merge(batch, scope, now), state.mergeTables(view, scope, now))
 
-		found = slices.Concat(onlyInfo(fresh), state.recentEvents(now, scope, view.asked),
-			view.findings(batch, scope, now),
-			watch.findings(batch, view, state, now), f.accessFindings(state, run))
+		// What arp-watch kept knows no switch port: the switches tell it now, else earlier runs.
+		recent := state.recentEvents(now, scope, view.asked)
+		locate(recent, func(mac string) string { return cmp.Or(view.where[mac].place, state.placeOf(mac)) })
+
+		found = slices.Concat(onlyInfo(fresh), recent, view.findings(batch, scope, now),
+			pools.findings(batch, scope, now), watch.findings(batch, view, state, now), f.accessFindings(state, run))
 		stations = f.stations(state, batch)
 
 		notes.notef("%s: %d stations, %d new", scope.names(), len(batch), countKind(fresh, kindNew))
@@ -372,7 +384,8 @@ func (v *switchView) findings(batch []observation, scope *lanScope, now time.Tim
 			}
 
 			claimed := scope.own[addr] && !scope.ownMACs[sight.mac]
-			differs := local[addr].mac != "" && local[addr].mac != sight.mac
+			differs := local[addr].mac != "" && local[addr].mac != sight.mac &&
+				!scope.exempts(addr, sight.mac, local[addr].mac)
 
 			if (claimed || (!scope.own[addr] && differs)) && !scope.expects(addr, sight.mac) {
 				found = append(found, item)
@@ -389,7 +402,7 @@ func multiAddress(batch []observation, scope *lanScope, now time.Time) []finding
 
 	// An IPv6 host holds several addresses by design: link-local, stable and temporary ones.
 	for _, seen := range batch {
-		if seen.ip.Is4() && !scope.expects(seen.ip, seen.mac) {
+		if seen.ip.Is4() && !scope.expects(seen.ip, seen.mac) && !scope.exempts(seen.ip, seen.mac) {
 			byMAC[seen.mac] = append(byMAC[seen.mac], seen)
 		}
 	}

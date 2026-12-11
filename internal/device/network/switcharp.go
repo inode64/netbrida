@@ -1,6 +1,7 @@
 package network
 
 import (
+	"cmp"
 	"maps"
 	"net/netip"
 	"slices"
@@ -51,7 +52,11 @@ func (s *lanState) mergeTables(view *switchView, scope *lanScope, now time.Time)
 			key := sight.device + "|" + addr.String()
 
 			item, noted := s.observeTable(index, key, addr, &sight, scope.recent, now)
-			if noted && !scope.own[addr] && !scope.expects(addr, sight.mac) {
+			if noted && !scope.own[addr] && !scope.expects(addr, sight.mac) &&
+				!scope.exempts(addr, sight.mac, item.Previous) {
+				item.Detail = portsOf(item.MAC, item.Previous, func(mac string) string {
+					return cmp.Or(view.where[mac].place, s.placeOf(mac))
+				})
 				found = append(found, item)
 			}
 		}
@@ -66,6 +71,26 @@ func (s *lanState) mergeTables(view *switchView, scope *lanScope, now time.Time)
 	s.prune(now)
 
 	return found
+}
+
+// portsOf tells the switch ports where place finds a MAC address and the one it replaced, which an ARP table
+// does not tell.
+func portsOf(mac, previous string, place func(mac string) string) string {
+	parts := []string{}
+
+	if where := place(mac); where != "" {
+		parts = append(parts, mac+" is on "+where)
+	}
+
+	if previous == "" {
+		return strings.Join(parts, ", ")
+	}
+
+	if where := place(previous); where != "" {
+		parts = append(parts, previous+" was on "+where)
+	}
+
+	return strings.Join(parts, ", ")
 }
 
 // observeTable records that the ARP table of a switch gives addr the MAC address of sight, with index the

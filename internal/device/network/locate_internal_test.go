@@ -150,6 +150,7 @@ func runLocate(t *testing.T, args map[string]any) (string, error) {
 		wait:        nil,
 		sys:         "",
 		listen:      nil,
+		leaseFiles:  nil,
 	}
 
 	return invoke(t, nil, functions.specs(), &action.Invocation{

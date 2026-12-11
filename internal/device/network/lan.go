@@ -33,6 +33,10 @@ const (
 	kindGateway    = "gateway-claimed"
 	kindMultiIP    = "multi-ip"
 	kindConflict   = "conflict"
+	// kindReaddressed is a MAC address on an IPv4 address it never had while it had another within recent.
+	kindReaddressed = "readdressed"
+	// kindNoLease is an address of global.lan.dhcp_ranges a host uses without a lease of the DHCP server.
+	kindNoLease = "no-lease"
 )
 
 const (
@@ -142,10 +146,10 @@ func problem(item *finding) string {
 		macs := []string{item.MAC, item.Previous}
 		slices.Sort(macs)
 		parts = append(parts, item.IP, macs[0], macs[1])
-	case kindGateway, kindProbe, kindHostOffline, kindHostPort:
+	case kindGateway, kindProbe, kindHostOffline, kindHostPort, kindNoLease:
 		// A host learned on another port is one problem whichever port that is.
 		parts = append(parts, item.IP, item.MAC)
-	case kindMultiIP, kindHostIP, kindNewDevice, kindSTPRoot, kindARPScan:
+	case kindMultiIP, kindHostIP, kindNewDevice, kindSTPRoot, kindARPScan, kindReaddressed:
 		// A root that took over is one problem whichever switches report it.
 		parts = append(parts, item.MAC)
 	case kindHostMAC, kindRogueDNS, kindRogueGateway, kindNamePoison, kindCanary:
@@ -286,7 +290,9 @@ type lanScope struct {
 	// ifaceMACs is the MAC address of each interface of this host.
 	ifaceMACs map[string]string
 	expected  []expectation
-	recent    time.Duration
+	// exempt are the hosts of global.lan.change_exempt.
+	exempt config.Allowed
+	recent time.Duration
 }
 
 // scope reads the interfaces and recent parameters and the expected pairings of the configuration.
@@ -304,6 +310,7 @@ func (f *functions) scope(req *action.Request) (*lanScope, error) {
 	scope := &lanScope{
 		interfaces: map[string]bool{}, own: map[netip.Addr]bool{}, ownMACs: map[string]bool{},
 		ifaceMACs: map[string]string{}, expected: nil, recent: recent, nets: nil,
+		exempt: config.Allowed{MACs: nil, Prefixes: nil, Set: false},
 	}
 	asked := req.Args.Lines(paramInterface)
 
@@ -337,6 +344,11 @@ func (f *functions) scope(req *action.Request) (*lanScope, error) {
 		return nil, err
 	}
 
+	scope.exempt, err = req.Config.Global.LAN.ExemptChanges()
+	if err != nil {
+		return nil, fmt.Errorf("lan change_exempt: %w", err)
+	}
+
 	return scope, nil
 }
 
@@ -367,6 +379,47 @@ func (s *lanScope) expects(addr netip.Addr, mac string) bool {
 		return slices.Contains(entry.macs, mac) &&
 			slices.ContainsFunc(entry.prefixes, func(prefix netip.Prefix) bool { return prefix.Contains(addr) })
 	})
+}
+
+// exempts reports whether global.lan.change_exempt lists addr or one of macs, whose changes of pairing are no
+// finding.
+func (s *lanScope) exempts(addr netip.Addr, macs ...string) bool {
+	return s.exempt.Allows(addr, "") ||
+		slices.ContainsFunc(macs, func(mac string) bool { return mac != "" && slices.Contains(s.exempt.MACs, mac) })
+}
+
+// changeKind tells the findings global.lan.change_exempt leaves out: an address taking another MAC address,
+// and a MAC address taking another address or holding several.
+func changeKind(kind string) bool {
+	switch kind {
+	case kindChanged, kindReassigned, kindFlipFlop, kindConflict, kindReaddressed, kindMultiIP:
+		return true
+	default:
+		return false
+	}
+}
+
+// located tells the findings about a MAC address whose switch port a run that does not read the switches,
+// as arp-watch, leaves to be filled from what earlier runs or the switches tell. Their problem leaves the port
+// out, so monitoring follows one problem with or without it.
+func located(kind string) bool {
+	switch kind {
+	case kindChanged, kindFlipFlop, kindConflict, kindGateway, kindProbe, kindMultiIP, kindARPScan,
+		kindReaddressed, kindNoLease:
+		return true
+	default:
+		return false
+	}
+}
+
+// locate gives the findings of located kinds without a switch port the one place tells for their MAC address.
+func locate(found []finding, place func(mac string) string) {
+	for index := range found {
+		item := &found[index]
+		if item.Where == "" && item.MAC != "" && located(item.Kind) {
+			item.Where = place(item.MAC)
+		}
+	}
 }
 
 // local reports whether addr is on a network of the interfaces audited, where ARP reaches it.
