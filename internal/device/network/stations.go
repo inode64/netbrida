@@ -90,12 +90,29 @@ func (s *lanState) see(seen []stationSighting, now time.Time, learned bool) int 
 		// At the same time an audit knows more than arp-learn with macs, which tells no address nor port.
 		if !when.Before(entry.LastSeen) {
 			entry.LastSeen = when
-			entry.IP, entry.Interface = cmp.Or(item.ip, entry.IP), cmp.Or(item.iface, entry.Interface)
+			entry.IP, entry.Interface = stationAddress(item.ip, entry.IP), cmp.Or(item.iface, entry.Interface)
 			entry.Where = cmp.Or(item.where, entry.Where)
 		}
 	}
 
 	return added
+}
+
+// stationAddress is the address the inventory keeps for a station seen at seen that had kept: an IPv4 address
+// over the IPv6 ones a capture also hears, as a host holds several of them and global.lan.known lists IPv4
+// networks the most.
+func stationAddress(seen, kept string) string {
+	addr, err := netip.ParseAddr(seen)
+	if err != nil {
+		return kept
+	}
+
+	before, err := netip.ParseAddr(kept)
+	if err == nil && before.Is4() && !addr.Is4() {
+		return kept
+	}
+
+	return seen
 }
 
 // newStations are the stations of the inventory that were not learned, first seen within recent, but those

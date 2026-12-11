@@ -262,3 +262,38 @@ func TestArpLearnListsTheInventoryWithReadAccess(t *testing.T) {
 		t.Fatalf("list = %q, %v", output, err)
 	}
 }
+
+// arp-watch hears a station's IPv6 neighbor discovery too, after its ARP in the batch: the inventory keeps the
+// IPv4 address, which global.lan.known and the reports go by.
+func TestTheInventoryKeepsTheIPv4AddressOfAStation(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC)
+	guest := "192.0.2.80"
+
+	var lan config.LAN
+
+	lan.Known = []string{"192.0.2.64/26"}
+	scope := testScope()
+
+	known, err := knownByConfig(&lan, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	scope.known = known
+	state := emptyState()
+	state.KnownSince = now.Add(-time.Hour)
+
+	for _, batch := range [][]observation{
+		{seen(guest, testClientMAC), seen("fe80::5", testClientMAC), seen("2001:db8::5", testClientMAC)},
+		{seen("2001:db8::5", testClientMAC)},
+	} {
+		state.see(state.sightings(batch, nil, &lan), now, false)
+		now = now.Add(time.Minute)
+
+		if found := state.newStations(now, scope); len(found) != 0 || state.Known[0].IP != guest {
+			t.Fatalf("new stations = %+v; inventory = %+v", found, state.Known)
+		}
+	}
+}
