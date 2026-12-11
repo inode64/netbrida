@@ -19,6 +19,7 @@ offered both as a command and as an MCP tool, limited by the access level the co
 - [Configuration](#configuration)
 - [Command line](#command-line)
 - [Monitor](#monitor)
+- [History](#history)
 - [MCP server](#mcp-server)
 - [Families](#families)
 - [Security](#security)
@@ -75,7 +76,8 @@ clients:
 - **`global`** holds the default `user` and `password` (or `password_file`), the default MCP
   `access` and the MCP call `log`, the `server` address devices use to reach this host (default: the source address of the
   route to each device), the `backups` directory, the `state` directory of the LAN audits (default
-  `/var/lib/netbrida/state`), the `dhcp` lease database and the `dns` resolvers used to look a name up,
+  `/var/lib/netbrida/state`), the [`history`](#history) database of what they found, the `dhcp` lease
+  database and the `dns` resolvers used to look a name up,
   the SNMP `community` (or `community_file`), the `management` addresses
   allowed after hardening, the `closed_services`, `telnet` and `http`, that `management-audit` reports open on
   any device, and under `lan` what the LAN audits take as normal: `expected` lists the
@@ -180,6 +182,7 @@ netbrida net hardening-audit             # protections each switch's saved confi
 netbrida net canary-audit --strict       # who connected to the ports the monitor listens on as a canary
 netbrida net contain --mac 00:00:5e:00:53:66  # the switch port a device hangs from, and how to turn it off
 netbrida net monitor-events --open       # what netbrida monitor found that still lasts
+netbrida net history --mac 00:00:5e:00:53:66 --since 720h  # what the LAN audits recorded of a device
 netbrida net inventory --tag rack-1      # model, serial, firmware and latest backup
 netbrida net clock --type switch --max-drift 5s
 netbrida net fleet --json --strict       # exit status 3 when the summary finds a problem
@@ -297,6 +300,45 @@ if it changed; a file that does not load leaves the one in use, and moving `stat
 monitoring that runs the audits on the same state run together, but as the same user, as the state is
 owner-only, and with the same configuration file and `recent`. `examples/netbrida-monitor.openrc` and `examples/netbrida-monitor.service`
 run it as a service. No device may be named `monitor`.
+
+## History
+
+Every run of a LAN audit, from the command line, an MCP client or [`netbrida monitor`](#monitor), records
+what it found in a SQLite database: alerts, warnings and changes such as a new pairing of an address and a
+MAC address, with the switch port. The monitor adds its events: problems opened, become more severe,
+reminded and resolved, audits that failed and work again, and notices a channel could not deliver. A
+finding reported again within a day of its last report updates its entry, with when it was first and last
+seen and how many times it was reported, so a problem that lasts is one entry; one that comes back later is
+another. `global.history` sets it up:
+
+```yaml
+global:
+  history:
+    path: /var/lib/netbrida/history.db   # default history.db in the state directory
+    retention: 8760h                     # how long an entry stays after its last report, 24h to 87600h
+    disabled: false                      # true records nothing; what was recorded can still be read
+```
+
+The first run that finds something creates the database, owner-only, and writes the findings with the
+secrets of the configuration masked, as the output shows them; the monitor, the command line and the MCP
+server may write it at once. A run that cannot write it adds a note and still reports.
+
+`netbrida net history` searches it, read only, and MCP clients with `read` access call it as
+`network_history`: the findings reported within `--since` (24h by default), latest first, `--limit` at most
+(100). `--since` and `--until` take a duration back from now or a local date and time, `--ip` and `--mac`
+match the address or MAC address of an entry or the previous one it names, `--where` part of its switch
+port or device, `--kind`, `--audit` and `--severity` narrow them, `--events` shows the events of the monitor
+instead, and `--json` prints one object. Reading never creates the database.
+
+```sh
+netbrida net history --mac 00:00:5e:00:53:66 --since 720h   # what one device did in 30 days
+netbrida net history --ip 192.0.2.80 --since 2026-12-01 --until "2026-12-02 08:00"
+netbrida net history --where sw-a --severity warning        # warnings and alerts of one switch
+netbrida net history --events --since 168h                  # what the monitor opened and resolved
+```
+
+`netbrida net monitor-events` still shows the open problems and the latest events the monitor keeps in its
+state; the history keeps them for its retention and can be searched.
 
 ## MCP server
 
@@ -1468,6 +1510,8 @@ answer without credentials (the Digest challenge) comes from a real one.
   it closes each connection without reading or writing a byte, and keeps a bounded count of who connected.
 - `arp-learn` decides which stations are known, so learning or forgetting needs `write` access: with `read`
   only an MCP client could make a device of its own known. It changes nothing on the devices.
+- The [history](#history) keeps the addresses and MAC addresses of the LAN for its retention, owner-only,
+  with the secrets of the configuration masked before they are written.
 - `contain` turns a switch port off only when `--confirm` names the port it found, with `write` access to
   that switch, and never a port of `global.lan.uplinks` or `shared_ports`; neither the monitor nor an audit
   runs it.

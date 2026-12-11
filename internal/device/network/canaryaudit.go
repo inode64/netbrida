@@ -49,7 +49,7 @@ type canarySeen struct {
 	Hits      []canary.Hit `json:"hits"`
 }
 
-func (f *functions) canaryAudit(_ context.Context, req *action.Request) error {
+func (f *functions) canaryAudit(ctx context.Context, req *action.Request) error {
 	recent, err := duration(req, paramRecent, defaultRecent, leastRecent, mostRecent)
 	if err != nil {
 		return err
@@ -95,9 +95,9 @@ func (f *functions) canaryAudit(_ context.Context, req *action.Request) error {
 
 	hits := slices.DeleteFunc(slices.Clone(state.Hits), func(hit canary.Hit) bool { return now.Sub(hit.Last) > recent })
 	found := canaryFindings(hits, sources, &scanners, notes)
-	report := &canaryReport{Listening: state.Listening, Hits: hits, lanReport: settled(found, nil)}
+	report := &canaryReport{Listening: state.Listening, Hits: hits, lanReport: f.settle("canary-audit", found, nil)}
 
-	return report.finish(req, report, notes, nil, canary.File)
+	return report.finish(ctx, req, report, notes, nil, canary.File)
 }
 
 // canarySource is what this host knows of an address: its MAC address and the switch port it hangs on.

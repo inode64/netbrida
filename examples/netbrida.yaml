@@ -35,6 +35,12 @@ global:
   #   servers: [192.0.2.53, '2001:db8::53', '192.0.2.54:5353']
   #   timeout: 2s
   #   disabled: false
+  # SQLite database where every run of a LAN audit records what it found, and the monitor its events, for
+  # "netbrida net history" to search. An entry stays for retention after its last report.
+  # history:
+  #   path: /var/lib/netbrida/history.db   # default history.db in the state directory
+  #   retention: 8760h                     # default 365 days, 24h to 87600h
+  #   disabled: false                      # true records nothing; what was recorded can still be read
   # What "netbrida monitor" runs and where it notifies. Without channels it only keeps the history that
   # "netbrida net monitor-events" shows.
   # monitor:

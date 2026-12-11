@@ -19,6 +19,7 @@ se ofrece como orden y como herramienta MCP, limitada por el nivel de acceso que
 - [Configuración](#configuración)
 - [Línea de órdenes](#línea-de-órdenes)
 - [Monitor](#monitor)
+- [Historial](#historial)
 - [Servidor MCP](#servidor-mcp)
 - [Familias](#familias)
 - [Seguridad](#seguridad)
@@ -75,8 +76,9 @@ clients:
 - **`global`** contiene el `user` y la `password` (o `password_file`) por defecto, el `access` MCP
   por defecto y el `log` de llamadas MCP, la dirección `server` por la que los equipos llegan a este
   servidor (por defecto, la de origen de la ruta hacia cada equipo), el directorio `backups`, el
-  directorio `state` de las auditorías de la LAN (por defecto `/var/lib/netbrida/state`), la base de
-  concesiones `dhcp` y los servidores `dns` con los que se resuelve un nombre, la `community`
+  directorio `state` de las auditorías de la LAN (por defecto `/var/lib/netbrida/state`), la base de datos
+  del [`history`](#historial) de lo que encontraron, la base de concesiones `dhcp` y los servidores `dns`
+  con los que se resuelve un nombre, la `community`
   SNMP (o `community_file`), las direcciones `management` que quedan autorizadas al endurecer, los
   `closed_services`, `telnet` y `http`, que `management-audit` informa abiertos en cualquier equipo, y en `lan`
   lo que las auditorías de la LAN dan por normal: `expected` lista las `macs` que pueden tener ciertas
@@ -181,6 +183,7 @@ netbrida net hardening-audit             # protecciones que la configuración gu
 netbrida net canary-audit --strict       # quién se conectó a los puertos que el monitor escucha como canario
 netbrida net contain --mac 00:00:5e:00:53:66  # el puerto de switch del que cuelga un equipo, y cómo apagarlo
 netbrida net monitor-events --open       # lo que encontró netbrida monitor y sigue abierto
+netbrida net history --mac 00:00:5e:00:53:66 --since 720h  # lo que registraron las auditorías de un equipo
 netbrida net inventory --tag rack-1      # modelo, número de serie, firmware y última copia
 netbrida net clock --type switch --max-drift 5s
 netbrida net fleet --json --strict       # termina con estado 3 si el resumen encuentra un problema
@@ -302,6 +305,47 @@ vigilancia que ejecute las auditorías sobre el mismo estado funcionan a la vez,
 porque el estado es solo del propietario, y con el mismo fichero de configuración y `recent`.
 `examples/netbrida-monitor.openrc` y `examples/netbrida-monitor.service` lo ejecutan como servicio. Ningún
 equipo puede llamarse `monitor`.
+
+## Historial
+
+Cada ejecución de una auditoría de la LAN, desde la línea de órdenes, un cliente MCP o
+[`netbrida monitor`](#monitor), registra lo que encontró en una base de datos SQLite: alertas, avisos y
+cambios como un emparejamiento nuevo de una dirección y una MAC, con la boca del switch. El monitor añade sus
+eventos: problemas abiertos, agravados, recordados y resueltos, auditorías que fallan y vuelven a funcionar,
+y avisos que un canal no pudo entregar. Un hallazgo que se vuelve a notificar antes de un día desde la última
+vez actualiza su entrada, con cuándo se vio por primera y por última vez y cuántas veces se notificó, así
+que un problema que dura es una entrada; uno que vuelve más tarde, otra. Se configura en `global.history`:
+
+```yaml
+global:
+  history:
+    path: /var/lib/netbrida/history.db   # por defecto history.db en el directorio de estado
+    retention: 8760h                     # cuánto dura una entrada tras su última notificación, 24h a 87600h
+    disabled: false                      # true no registra nada; lo registrado se puede seguir leyendo
+```
+
+La primera ejecución que encuentra algo crea la base de datos, solo para el propietario, y escribe los
+hallazgos con los secretos de la configuración enmascarados, como los muestra la salida; el monitor, la línea
+de órdenes y el servidor MCP pueden escribirla a la vez. Una ejecución que no puede escribirla añade una nota
+y sigue informando.
+
+`netbrida net history` busca en ella, solo lectura, y los clientes MCP con acceso `read` la llaman como
+`network_history`: los hallazgos notificados en `--since` (24h por defecto), los más recientes primero,
+`--limit` como mucho (100). `--since` y `--until` admiten una duración hacia atrás desde ahora o una fecha
+y hora local, `--ip` y `--mac` coinciden con la dirección o la MAC de una entrada o con la anterior que
+indica, `--where` con parte de su boca de switch o equipo, `--kind`, `--audit` y `--severity` acotan,
+`--events` muestra en su lugar los eventos del monitor y `--json` imprime un objeto. Leer nunca crea la base
+de datos.
+
+```sh
+netbrida net history --mac 00:00:5e:00:53:66 --since 720h   # lo que hizo un equipo en 30 días
+netbrida net history --ip 192.0.2.80 --since 2026-12-01 --until "2026-12-02 08:00"
+netbrida net history --where sw-a --severity warning        # avisos y alertas de un switch
+netbrida net history --events --since 168h                  # lo que abrió y resolvió el monitor
+```
+
+`netbrida net monitor-events` sigue mostrando los problemas abiertos y los últimos eventos que el monitor
+guarda en su estado; el historial los guarda durante su retención y permite buscarlos.
 
 ## Servidor MCP
 
@@ -1510,6 +1554,8 @@ probado con cámaras simuladas; su respuesta sin credenciales (el desafío Diges
   `<COMMUNITY>` en toda la salida y en los mensajes de error, también codificados para URL.
 - Las contraseñas nunca van en la línea de órdenes: netbrida las lee de la configuración o de
   ficheros accesibles solo por su dueño.
+- El [historial](#historial) guarda las direcciones y las MAC de la LAN durante su retención, solo para el
+  propietario, con los secretos de la configuración enmascarados antes de escribirlos.
 - El canario de `netbrida monitor` abre los puertos que lista `global.monitor.canary` y no sirve nada en
   ellos: cierra cada conexión sin leer ni escribir un byte, y guarda una cuenta acotada de quién se conectó.
 - `arp-learn` decide qué estaciones son conocidas, así que aprender u olvidar exige acceso `write`: con `read`

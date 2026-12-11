@@ -67,8 +67,8 @@ type arpSeen struct {
 }
 
 // finish writes the report, with the stations when asked.
-func (r *arpReport) finish(req *action.Request, notes *noter) error {
-	return r.lanReport.finish(req, r, notes, func() error {
+func (r *arpReport) finish(ctx context.Context, req *action.Request, notes *noter) error {
+	return r.lanReport.finish(ctx, req, r, notes, func() error {
 		if !req.Args.Bool(paramStations) {
 			return nil
 		}
@@ -146,9 +146,9 @@ func (f *functions) arpAudit(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	report := &arpReport{Frames: nil, Stations: stations, lanReport: settled(found, view.unanswered)}
+	report := &arpReport{Frames: nil, Stations: stations, lanReport: f.settle("arp-audit", found, view.unanswered)}
 
-	return report.finish(req, notes)
+	return report.finish(ctx, req, notes)
 }
 
 func printStations(req *action.Request, stations []station) error {

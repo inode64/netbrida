@@ -32,8 +32,17 @@ linters:
             - golang.org/x/crypto/ssh$
             - golang.org/x/crypto/ssh/knownhosts$
             - golang.org/x/sys/unix$
+            - modernc.org/sqlite$
             - github.com/inode64/netbrida$
             - github.com/inode64/netbrida/
+        sqlite-history:
+          list-mode: lax
+          files:
+            - $all
+            - '!**/internal/history/*.go'
+          deny:
+            - pkg: modernc.org/sqlite
+              desc: Keep the SQLite driver in internal/history.
         mcp-adapter:
           list-mode: lax
           files:

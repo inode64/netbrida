@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/inode64/netbrida/internal/filelock"
+	historydb "github.com/inode64/netbrida/internal/history"
 )
 
 // Files of the monitor in the state directory, and limits of its history.
@@ -66,8 +67,10 @@ type state struct {
 	// Open are the problems that last.
 	Open []*issue `json:"open"`
 	// Events is the history, oldest first.
-	Events  []event `json:"events"`
-	Version int     `json:"version"`
+	Events []event `json:"events"`
+	// unrecorded are the events the history database has yet to take.
+	unrecorded []event
+	Version    int `json:"version"`
 	// EverySeconds is how often the audits run, for a reader to tell whether the monitor is late.
 	EverySeconds float64 `json:"every_seconds"`
 }
@@ -125,10 +128,25 @@ type channel struct {
 	Failures int `json:"failures,omitempty"`
 }
 
+// kept is the event as the history database keeps it.
+func (e *event) kept() historydb.Event {
+	item := historydb.Event{
+		At: e.At, Opened: e.Opened, Finding: nil, Type: e.Type, Audit: e.Audit, Channel: e.Channel,
+		Problem: e.Problem, Detail: e.Detail,
+	}
+
+	if e.Finding != nil {
+		found := historydb.Finding(*e.Finding)
+		item.Finding = &found
+	}
+
+	return item
+}
+
 func newState() *state {
 	return &state{
 		Updated: time.Time{}, Runs: map[string]*run{}, Channels: map[string]*channel{}, Open: []*issue{},
-		Events: []event{}, Version: stateVersion, EverySeconds: 0,
+		Events: []event{}, unrecorded: nil, Version: stateVersion, EverySeconds: 0,
 	}
 }
 

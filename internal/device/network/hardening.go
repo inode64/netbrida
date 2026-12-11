@@ -81,7 +81,7 @@ type hardenedSwitches struct {
 	Switches []hardenedSwitch `json:"switches"`
 }
 
-func (*functions) hardeningAudit(_ context.Context, req *action.Request) error {
+func (f *functions) hardeningAudit(ctx context.Context, req *action.Request) error {
 	checks := req.Args.Lines(paramChecks)
 	for _, check := range checks {
 		if !slices.Contains(hardeningChecks(), check) {
@@ -106,9 +106,9 @@ func (*functions) hardeningAudit(_ context.Context, req *action.Request) error {
 
 	notes := &noter{req: req, notes: []string{}}
 	found, unread := hardeningFindings(switches, req.Config.Global.Management, notes)
-	report := &hardeningReport{Switches: switches, lanReport: settled(found, unread)}
+	report := &hardeningReport{Switches: switches, lanReport: f.settle("hardening-audit", found, unread)}
 
-	return report.finish(req, report, notes, func() error { return printHardened(req, switches, checks) }, "")
+	return report.finish(ctx, req, report, notes, func() error { return printHardened(req, switches, checks) }, "")
 }
 
 // readConfigurations reads the newest backup of each switch. The backups directory is only opened when some

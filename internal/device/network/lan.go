@@ -2,6 +2,7 @@ package network
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"net"
 	"net/netip"
@@ -13,6 +14,7 @@ import (
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/device/uniform"
+	"github.com/inode64/netbrida/internal/history"
 )
 
 // Severities of the findings of the LAN audits: an alert counts for strict, a warning only with warnings too,
@@ -74,6 +76,9 @@ type reportedFinding struct {
 // lanReport starts the JSON object of every LAN audit: its notes, its findings, alerts first, the switches
 // that did not answer and how many alerts and warnings it found.
 type lanReport struct {
+	// at is when the audit ran, and audit its name, which the history records the findings with.
+	at       time.Time
+	audit    string
 	Notes    []string          `json:"notes"`
 	Findings []reportedFinding `json:"findings"`
 	// Unanswered are the switches that did not answer: what they would tell is missing from Findings.
@@ -93,13 +98,49 @@ func settled(found []finding, unanswered []string) lanReport {
 		reported = append(reported, reportedFinding{finding: item, Problem: problem(&item)})
 	}
 
-	return lanReport{Notes: nil, Findings: reported, Unanswered: unanswered, Alerts: alerts, Warnings: warnings}
+	return lanReport{
+		Notes: nil, Findings: reported, Unanswered: unanswered, at: time.Time{}, audit: "", Alerts: alerts,
+		Warnings: warnings,
+	}
+}
+
+// settle is settled for a run of audit, now, as the history records it.
+func (f *functions) settle(audit string, found []finding, unanswered []string) lanReport {
+	report := settled(found, unanswered)
+	report.audit, report.at = audit, f.now()
+
+	return report
+}
+
+// record keeps the findings of the run in the history, with the secrets of the configuration masked. A history
+// that cannot take them leaves a note rather than failing the audit.
+func (r *lanReport) record(ctx context.Context, req *action.Request, notes *noter) {
+	if r.audit == "" {
+		return
+	}
+
+	kept := make([]history.Finding, 0, len(r.Findings))
+	for _, item := range r.Findings {
+		kept = append(kept, history.Finding{
+			At: item.At, Severity: item.Severity, Kind: item.Kind, IP: item.IP, MAC: item.MAC,
+			Previous: req.Masker.Mask(item.Previous), Interface: item.Interface, Where: req.Masker.Mask(item.Where),
+			Detail: req.Masker.Mask(item.Detail), Problem: req.Masker.Mask(item.Problem),
+		})
+	}
+
+	err := history.Keep(ctx, req.Config, r.audit, kept, r.at)
+	if err != nil {
+		notes.notef("history: %s; this run is not recorded", req.Masker.Mask(err.Error()))
+	}
 }
 
 // finish writes whole, the report of an audit that starts with r, with the notes of the run: as JSON, or the
 // tables of the audit, the findings and the totals, which name kept, the state file of the audit, when it keeps
 // one. A strict run that found problems then fails.
-func (r *lanReport) finish(req *action.Request, whole any, notes *noter, tables func() error, kept string) error {
+func (r *lanReport) finish(
+	ctx context.Context, req *action.Request, whole any, notes *noter, tables func() error, kept string,
+) error {
+	r.record(ctx, req, notes)
 	r.Notes = notes.notes
 
 	if req.Args.Bool(paramJSON) {

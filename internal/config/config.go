@@ -146,6 +146,7 @@ type Global struct {
 	// management-audit reports one that takes connections.
 	ClosedServices []string `yaml:"closed_services"`
 	DNS            DNS      `yaml:"dns"`
+	History        History  `yaml:"history"`
 	Monitor        Monitor  `yaml:"monitor"`
 }
 
@@ -659,7 +660,9 @@ func (g *Global) validate() error {
 		return fmt.Errorf("%w: state %q is not an absolute path", ErrInvalid, g.State)
 	}
 
-	for _, section := range []func() error{g.LAN.validate, g.DHCP.Validate, g.DNS.validate, g.Monitor.validate} {
+	for _, section := range []func() error{
+		g.LAN.validate, g.DHCP.Validate, g.DNS.validate, g.Monitor.validate, g.History.validate,
+	} {
 		err = section()
 		if err != nil {
 			return err

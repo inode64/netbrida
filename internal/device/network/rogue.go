@@ -141,7 +141,7 @@ func (f *functions) rogueAudit(ctx context.Context, req *action.Request) error {
 
 	report.withHeard(state.recentRogue(f.now(), scope))
 
-	return report.finish(req, report, notes, func() error { return printServers(req, report.Servers) }, "")
+	return report.finish(ctx, req, report, notes, func() error { return printServers(req, report.Servers) }, "")
 }
 
 // withHeard adds the alerts and warnings arp-watch made of the servers it heard within recent, but those the
@@ -163,7 +163,9 @@ func (r *rogueReport) withHeard(heard []finding) {
 		}
 	}
 
+	audit, at := r.audit, r.at
 	r.lanReport = settled(found, r.Unanswered)
+	r.audit, r.at = audit, at
 }
 
 // status tells whether list allows the server of address addr and MAC address mac.
@@ -260,8 +262,9 @@ func (f *functions) servers(
 	}
 
 	return &rogueReport{
-		Servers:   orEmpty(slices.Concat(dhcpServers, dnsServers, gateways, routers, dhcpv6)),
-		lanReport: settled(slices.Concat(dhcpFound, dnsFound, gatewaysFound, routersFound, dhcpv6Found), nil),
+		Servers: orEmpty(slices.Concat(dhcpServers, dnsServers, gateways, routers, dhcpv6)),
+		lanReport: f.settle("rogue-audit",
+			slices.Concat(dhcpFound, dnsFound, gatewaysFound, routersFound, dhcpv6Found), nil),
 	}, nil
 }
 

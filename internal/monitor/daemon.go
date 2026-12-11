@@ -21,6 +21,7 @@ import (
 	"github.com/inode64/netbrida/internal/canary"
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/filelock"
+	historydb "github.com/inode64/netbrida/internal/history"
 	"github.com/inode64/netbrida/internal/notify"
 	"github.com/inode64/netbrida/internal/secret"
 	"github.com/inode64/netbrida/internal/sleep"
@@ -425,6 +426,35 @@ func (d *daemon) cycle(ctx context.Context, current *plan) {
 	d.state.prune(now, current.kept)
 	d.state.EverySeconds = current.every.Seconds()
 	d.save()
+	d.record(ctx)
+}
+
+// record copies the events of the cycle to the history database. Those it cannot take wait for the next
+// cycle, the latest mostEvents of them; monitor-events still shows them meanwhile.
+func (d *daemon) record(ctx context.Context) {
+	waiting := d.state.unrecorded
+	if len(waiting) == 0 {
+		return
+	}
+
+	events := make([]historydb.Event, 0, len(waiting))
+	for index := range waiting {
+		events = append(events, waiting[index].kept())
+	}
+
+	// Events of a cycle that a stop cut short are still worth keeping, and writing them takes a moment.
+	err := historydb.KeepEvents(context.WithoutCancel(ctx), d.cfg, events, d.now())
+	if err != nil {
+		d.log.Error("history not written", "events", len(waiting), "error", d.masker.Mask(err.Error()))
+
+		if extra := len(waiting) - mostEvents; extra > 0 {
+			d.state.unrecorded = slices.Delete(waiting, 0, extra)
+		}
+
+		return
+	}
+
+	d.state.unrecorded = nil
 }
 
 // watch opens the canary of the configuration in use, again when its settings changed or it could not listen

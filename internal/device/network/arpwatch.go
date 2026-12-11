@@ -186,7 +186,7 @@ func (f *functions) arpWatch(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	return report.finish(req, notes)
+	return report.finish(ctx, req, notes)
 }
 
 // configuredWatcher is a watcher with the thresholds of the request and the lists of global.lan.
@@ -268,7 +268,7 @@ func (f *functions) watchReport(req *action.Request, scope *lanScope, watch *wat
 		return nil, err
 	}
 
-	return &arpReport{Frames: &watch.frames, Stations: stations, lanReport: settled(seen, nil)}, nil
+	return &arpReport{Frames: &watch.frames, Stations: stations, lanReport: f.settle("arp-watch", seen, nil)}, nil
 }
 
 // captured is a frame as it came in on an interface, or, with dropped, how many the kernel dropped there.

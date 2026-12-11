@@ -98,6 +98,7 @@ func (p *policy) notifies(severity string) bool {
 // note adds an event to the history, and to the notices of every channel when it is to be notified.
 func (s *state) note(item *event, rules *policy, notify bool) {
 	s.Events = append(s.Events, *item)
+	s.unrecorded = append(s.unrecorded, *item)
 
 	if !notify {
 		return

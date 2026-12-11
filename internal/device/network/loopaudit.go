@@ -267,9 +267,12 @@ func (f *functions) loopAudit(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	report := &loopReport{Ports: ports, lanReport: settled(append(all, f.hostBridges(now)...), unanswered)}
+	report := &loopReport{
+		Ports:     ports,
+		lanReport: f.settle("loop-audit", append(all, f.hostBridges(now)...), unanswered),
+	}
 
-	return report.finish(req, report, notes, func() error { return printPorts(req, report.Ports) }, stateFile)
+	return report.finish(ctx, req, report, notes, func() error { return printPorts(req, report.Ports) }, stateFile)
 }
 
 // readLoops reads every switch twice, interval apart. A switch that does not answer the first reading is

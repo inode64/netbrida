@@ -168,9 +168,10 @@ func (f *functions) managementAudit(ctx context.Context, req *action.Request) er
 			listed(first))
 	}
 
-	report := &managementReport{Devices: devices, lanReport: settled(found, unanswered)}
+	report := &managementReport{Devices: devices, lanReport: f.settle("management-audit", found, unanswered)}
 
-	return report.finish(req, report, notes, func() error { return printManaged(req, devices) }, managementFile)
+	return report.finish(ctx, req, report, notes, func() error { return printManaged(req, devices) },
+		managementFile)
 }
 
 // managementSettings reads the parameters of a run: what to check with, for how long a change stays reported

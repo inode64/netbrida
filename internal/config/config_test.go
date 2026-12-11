@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/inode64/netbrida/internal/config"
 )
@@ -276,6 +277,26 @@ func TestLANExemptionsAndDHCPRanges(t *testing.T) {
 		_, err = config.Parse([]byte("global:\n  lan:\n    " + text + "\n"))
 		if !errors.Is(err, config.ErrInvalid) {
 			t.Errorf("%s: Parse() = %v; want ErrInvalid", text, err)
+		}
+	}
+}
+
+func TestHistoryTakesAnAbsolutePathAndABoundedRetention(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := config.Parse([]byte("global:\n  history:\n    path: /var/lib/netbrida/lan.db\n    retention: 720h\n"))
+	if err != nil || cfg.Global.History.Kept() != 720*time.Hour || cfg.Global.History.Disabled {
+		t.Fatalf("history = %+v, %v", cfg, err)
+	}
+
+	if kept := (&config.History{Path: "", Retention: 0, Disabled: false}).Kept(); kept != 365*24*time.Hour {
+		t.Errorf("default retention = %s", kept)
+	}
+
+	for _, text := range []string{"path: history.db", "retention: 1h", "retention: 100000h", "keep: 1h"} {
+		_, err = config.Parse([]byte("global:\n  history:\n    " + text + "\n"))
+		if err == nil {
+			t.Errorf("%s: Parse() accepted it", text)
 		}
 	}
 }
