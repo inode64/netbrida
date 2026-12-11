@@ -111,6 +111,18 @@ type Event struct {
 	Detail  string    `json:"detail,omitempty"`
 }
 
+// found is the finding of the event, an empty one when it has none.
+func (e *Event) found() *Finding {
+	if e.Finding != nil {
+		return e.Finding
+	}
+
+	return &Finding{
+		At: time.Time{}, Severity: "", Kind: "", IP: "", MAC: "", Previous: "", Interface: "", Where: "", Detail: "",
+		Problem: "",
+	}
+}
+
 // Path is the database of the history of cfg.
 func Path(cfg *config.Config) string {
 	return cmp.Or(cfg.Global.History.Path, filepath.Join(action.StateDir(cfg), fileName))
@@ -217,10 +229,7 @@ func (s *Store) RecordEvents(ctx context.Context, events []Event, now time.Time,
 	return s.write(ctx, now, kept, func(batch *sql.Tx) error {
 		for index := range events {
 			item := &events[index]
-			found := cmp.Or(item.Finding, &Finding{
-				At: time.Time{}, Severity: "", Kind: "", IP: "", MAC: "", Previous: "", Interface: "", Where: "",
-				Detail: "", Problem: "",
-			})
+			found := item.found()
 
 			_, err := batch.ExecContext(ctx, `INSERT INTO events (at, opened, type, audit, channel, problem, detail,
 				found_at, severity, kind, ip, mac, previous, interface, place, found_detail)
@@ -323,7 +332,7 @@ func Keep(ctx context.Context, cfg *config.Config, audit string, found []Finding
 		return nil
 	}
 
-	return with(ctx, cfg, func(store *Store) error {
+	return using(ctx, Path(cfg), func(store *Store) error {
 		return store.Record(ctx, audit, found, now, cfg.Global.History.Kept())
 	})
 }
@@ -335,14 +344,14 @@ func KeepEvents(ctx context.Context, cfg *config.Config, events []Event, now tim
 		return nil
 	}
 
-	return with(ctx, cfg, func(store *Store) error {
+	return using(ctx, Path(cfg), func(store *Store) error {
 		return store.RecordEvents(ctx, events, now, cfg.Global.History.Kept())
 	})
 }
 
-// with opens the history of cfg for use, and closes it.
-func with(ctx context.Context, cfg *config.Config, use func(store *Store) error) error {
-	store, err := Open(ctx, Path(cfg))
+// using opens the history at path for use, and closes it.
+func using(ctx context.Context, path string, use func(store *Store) error) error {
+	store, err := Open(ctx, path)
 	if err != nil {
 		return err
 	}

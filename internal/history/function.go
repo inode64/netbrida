@@ -130,14 +130,7 @@ func read(ctx context.Context, path string, use func(store *Store) error) error 
 		return fmt.Errorf("history: %w", err)
 	}
 
-	store, err := Open(ctx, path)
-	if err != nil {
-		return err
-	}
-
-	err = use(store)
-
-	return errors.Join(err, store.Close())
+	return using(ctx, path, use)
 }
 
 // filter reads the parameters of a call.
@@ -294,10 +287,7 @@ func printEvents(req *action.Request, events []Event) error {
 
 	for index := range events {
 		item := &events[index]
-		found := cmp.Or(item.Finding, &Finding{
-			At: time.Time{}, Severity: "", Kind: "", IP: "", MAC: "", Previous: "", Interface: "", Where: "",
-			Detail: "", Problem: "",
-		})
+		found := item.found()
 
 		rows = append(rows, []string{
 			uniform.LocalTime(item.At), item.Type, cmp.Or(item.Audit, item.Channel, noValue),
