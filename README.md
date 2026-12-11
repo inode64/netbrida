@@ -324,11 +324,12 @@ secrets of the configuration masked, as the output shows them; the monitor, the 
 server may write it at once. A run that cannot write it adds a note and still reports.
 
 `netbrida net history` searches it, read only, and MCP clients with `read` access call it as
-`network_history`: the findings reported within `--since` (24h by default), latest first, `--limit` at most
-(100). `--since` and `--until` take a duration back from now or a local date and time, `--ip` and `--mac`
-match the address or MAC address of an entry or the previous one it names, `--where` part of its switch
-port or device, `--kind`, `--audit` and `--severity` narrow them, `--events` shows the events of the monitor
-instead, and `--json` prints one object. Reading never creates the database.
+`network_history`: the findings reported from `--since` to `--until` (by default the 24h before
+`--until`, or before now), latest first, `--limit` at most (100). `--since` and `--until` take a duration
+back from now or a local date and time, `--ip` and `--mac` match the address or MAC address of an entry or
+the previous one it names, `--where` part of its switch port or device, `--kind`, `--audit` and `--severity`
+narrow them, `--events` shows the events of the monitor instead, and `--json` prints one object. Reading
+never creates the database.
 
 ```sh
 netbrida net history --mac 00:00:5e:00:53:66 --since 720h   # what one device did in 30 days

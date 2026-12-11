@@ -330,12 +330,12 @@ de órdenes y el servidor MCP pueden escribirla a la vez. Una ejecución que no 
 y sigue informando.
 
 `netbrida net history` busca en ella, solo lectura, y los clientes MCP con acceso `read` la llaman como
-`network_history`: los hallazgos notificados en `--since` (24h por defecto), los más recientes primero,
-`--limit` como mucho (100). `--since` y `--until` admiten una duración hacia atrás desde ahora o una fecha
-y hora local, `--ip` y `--mac` coinciden con la dirección o la MAC de una entrada o con la anterior que
-indica, `--where` con parte de su boca de switch o equipo, `--kind`, `--audit` y `--severity` acotan,
-`--events` muestra en su lugar los eventos del monitor y `--json` imprime un objeto. Leer nunca crea la base
-de datos.
+`network_history`: los hallazgos notificados de `--since` a `--until` (por defecto las 24h anteriores a
+`--until`, o a ahora), los más recientes primero, `--limit` como mucho (100). `--since` y `--until` admiten
+una duración hacia atrás desde ahora o una fecha y hora local, `--ip` y `--mac` coinciden con la dirección o
+la MAC de una entrada o con la anterior que indica, `--where` con parte de su boca de switch o equipo,
+`--kind`, `--audit` y `--severity` acotan, `--events` muestra en su lugar los eventos del monitor y
+`--json` imprime un objeto. Leer nunca crea la base de datos.
 
 ```sh
 netbrida net history --mac 00:00:5e:00:53:66 --since 720h   # lo que hizo un equipo en 30 días

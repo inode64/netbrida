@@ -133,6 +133,15 @@ func TestHistoryFindsByAddressAndTime(t *testing.T) {
 	if shown = historyJSON(t, cfg, map[string]any{paramSince: "30m"}); len(*shown.Findings) != 0 {
 		t.Fatalf("since 30m = %+v", *shown.Findings)
 	}
+
+	// Until alone asks for the day before it, even one before the last day.
+	if shown = historyJSON(t, cfg, map[string]any{paramUntil: "30m"}); len(*shown.Findings) != 2 {
+		t.Fatalf("until 30m = %+v", *shown.Findings)
+	}
+
+	if shown = historyJSON(t, cfg, map[string]any{paramUntil: "25h"}); len(*shown.Findings) != 0 {
+		t.Fatalf("until 25h = %+v", *shown.Findings)
+	}
 }
 
 func TestHistoryPrintsTables(t *testing.T) {

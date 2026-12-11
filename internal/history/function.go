@@ -61,7 +61,7 @@ func (r *reader) spec() *action.Spec {
 			"reported again within a day of its last report is one entry, with when it was first and last seen " +
 			"and how many times it was reported; the latest reported first.",
 		Params: []action.Param{
-			param(paramSince, action.String, "From when: "+when+" (default 24h)."),
+			param(paramSince, action.String, "From when: "+when+" (default 24h before until)."),
 			param(paramUntil, action.String, "Until when, in the same forms (default now)."),
 			param(paramIP, action.String, "Only this IP address, as the address or the previous one of an entry."),
 			param(paramMAC, action.String, "Only this MAC address, as the MAC address or the previous one."),
@@ -137,18 +137,20 @@ func read(ctx context.Context, path string, use func(store *Store) error) error 
 func (r *reader) filter(args action.Args) (*Filter, error) {
 	now := r.now()
 	asked := &Filter{
-		Since: now.Add(-defaultSince), Until: time.Time{}, IP: "", MAC: "", Kind: args.String(paramKind),
+		Since: time.Time{}, Until: time.Time{}, IP: "", MAC: "", Kind: args.String(paramKind),
 		Audit: args.String(paramAudit), Where: args.String(paramWhere), Severity: 0, Limit: defaultLimit,
 	}
 
 	var err error
 
-	if args.Has(paramSince) {
-		asked.Since, err = moment(args.String(paramSince), now, paramSince)
+	if args.Has(paramUntil) {
+		asked.Until, err = moment(args.String(paramUntil), now, paramUntil)
 	}
 
-	if err == nil && args.Has(paramUntil) {
-		asked.Until, err = moment(args.String(paramUntil), now, paramUntil)
+	// Without since, the day before until: an until further back than a day asks for that day, not an error.
+	asked.Since = cmp.Or(asked.Until, now).Add(-defaultSince)
+	if err == nil && args.Has(paramSince) {
+		asked.Since, err = moment(args.String(paramSince), now, paramSince)
 	}
 
 	if err == nil {
