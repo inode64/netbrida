@@ -98,11 +98,8 @@ func (c *leaseCheck) findings(batch []observation, scope *lanScope, now time.Tim
 			continue
 		}
 
-		item := finding{
-			At: now, Severity: severityWarning, Kind: kindNoLease, IP: seen.ip.String(), MAC: seen.mac, Previous: "",
-			Interface: seen.iface, Where: seen.where,
-			Detail: "in the DHCP range " + c.ranges[pool].String() + " without a lease: a fixed address",
-		}
+		item := seen.finding(now, severityWarning, kindNoLease)
+		item.Detail = "in the DHCP range " + c.ranges[pool].String() + " without a lease: a fixed address"
 
 		if lease, leased := c.current[seen.ip]; leased {
 			item.Previous = lease.MAC

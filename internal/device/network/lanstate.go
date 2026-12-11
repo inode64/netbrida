@@ -77,6 +77,14 @@ type observation struct {
 	mac, iface, where string
 }
 
+// finding is a finding of kind about the observation, at now.
+func (o *observation) finding(now time.Time, severity, kind string) finding {
+	return finding{
+		At: now, Severity: severity, Kind: kind, IP: o.ip.String(), MAC: o.mac, Previous: "", Interface: o.iface,
+		Where: o.where, Detail: "",
+	}
+}
+
 // updateState reads the state in dir, lets change update it and writes it back, under its lock: the runs of
 // monitoring and of MCP clients never lose each other's changes.
 func updateState(dir string, change func(*lanState)) error {
@@ -184,10 +192,7 @@ func (s *lanState) merge(batch []observation, scope *lanScope, now time.Time) []
 
 // observe records one observation and returns the finding it makes, if any.
 func (s *lanState) observe(seen observation, scope *lanScope, now time.Time, baseline bool) (finding, bool) {
-	item := finding{
-		At: now, Severity: severityInfo, Kind: kindNew, IP: seen.ip.String(), MAC: seen.mac, Previous: "",
-		Interface: seen.iface, Where: seen.where, Detail: "",
-	}
+	item := seen.finding(now, severityInfo, kindNew)
 
 	if scope.own[seen.ip] {
 		item.Severity, item.Kind = severityAlert, kindGateway
@@ -243,10 +248,7 @@ func wasOn(earlier *pair) string {
 // set by hand does. A pairing the configuration expects, or a host it exempts, is none; nor are the link-local
 // addresses a host takes while DHCP does not answer, nor the addresses of this host.
 func (s *lanState) readdressed(seen observation, held []netip.Addr, scope *lanScope, now time.Time) (finding, bool) {
-	item := finding{
-		At: now, Severity: severityWarning, Kind: kindReaddressed, IP: seen.ip.String(), MAC: seen.mac, Previous: "",
-		Interface: seen.iface, Where: seen.where, Detail: "",
-	}
+	item := seen.finding(now, severityWarning, kindReaddressed)
 
 	if !seen.ip.Is4() || seen.ip.IsLinkLocalUnicast() || scope.own[seen.ip] || scope.ownMACs[seen.mac] {
 		return item, false
