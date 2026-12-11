@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/inode64/netbrida/internal/config"
-	"github.com/inode64/netbrida/internal/device/uniform"
 )
 
 // Kinds of findings of the forwarding tables of the switches.
@@ -254,27 +253,8 @@ func (s *lanState) record(ports map[string]*accessPort, lan *config.LAN, now tim
 	}
 }
 
-// stationFindings records in the inventory the stations of a run of arp-audit and reports the new ones
-// first seen within recent.
-func (f *functions) stationFindings(state *lanState, run *portAudit) []finding {
-	if !state.inventoried() {
-		return nil
-	}
-
-	added := state.see(state.sightings(run.batch, run.view.accessPorts(run.lan.Uplinks), run.lan), run.now, false)
-	if run.now.Before(state.LearnUntil) {
-		run.notes.notef("learning stations until %s: %d added to the inventory", uniform.LocalTime(state.LearnUntil),
-			added)
-	}
-
-	found := state.newStations(run.now, run.scope)
-	f.describeStations(found)
-
-	return found
-}
-
-// describeDevices tells the maker of each new device, and the address and interface this host has for it.
-func (f *functions) describeDevices(found []finding, batch []observation) {
+// describeNew tells, after why each new device or station is new, its maker.
+func (f *functions) describeNew(found []finding, why string) {
 	if len(found) == 0 {
 		return
 	}
@@ -290,11 +270,20 @@ func (f *functions) describeDevices(found []finding, batch []observation) {
 		item := &found[index]
 
 		prefix, assigned := prefixOf(item.MAC)
-		item.Detail = "first learned on an access port; maker " + cmp.Or(names[prefix], "unknown")
+		item.Detail = why + "; maker " + cmp.Or(names[prefix], "unknown")
 
 		if !assigned {
-			item.Detail = "first learned on an access port; random or locally administered MAC address"
+			item.Detail = why + "; random or locally administered MAC address"
 		}
+	}
+}
+
+// describeDevices tells the maker of each new device, and the address and interface this host has for it.
+func (f *functions) describeDevices(found []finding, batch []observation) {
+	f.describeNew(found, "first learned on an access port")
+
+	for index := range found {
+		item := &found[index]
 
 		if at := slices.IndexFunc(batch, func(seen observation) bool { return seen.mac == item.MAC }); at >= 0 {
 			item.IP, item.Interface = batch[at].ip.String(), batch[at].iface

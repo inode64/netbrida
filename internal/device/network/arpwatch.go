@@ -258,11 +258,9 @@ func (f *functions) watchReport(req *action.Request, scope *lanScope, watch *wat
 		stations = f.stations(state, batch)
 
 		// arp-audit reports the new stations from the inventory, so they are not kept as events.
-		state.see(state.sightings(batch, nil, &req.Config.Global.LAN), now, false)
-
-		fresh := state.newStations(now, scope)
-		f.describeStations(fresh)
-		seen = append(seen, fresh...)
+		seen = append(seen, f.stationFindings(state, &portAudit{
+			now: now, lan: &req.Config.Global.LAN, view: nil, notes: notes, scope: scope, batch: batch,
+		})...)
 	})
 	if err != nil {
 		return nil, err

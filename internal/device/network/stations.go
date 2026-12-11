@@ -221,25 +221,28 @@ func knownByConfig(lan *config.LAN, scope *lanScope) (func(ip, mac string) bool,
 	}, nil
 }
 
-// describeStations tells the maker of each new station.
-func (f *functions) describeStations(found []finding) {
-	macs := make([]string, 0, len(found))
-	for _, item := range found {
-		macs = append(macs, item.MAC)
+// stationFindings records in the inventory the stations of a run, with the MAC addresses the switches learned
+// on access ports when it read them, and reports the new ones first seen within recent.
+func (f *functions) stationFindings(state *lanState, run *portAudit) []finding {
+	if !state.inventoried() {
+		return nil
 	}
 
-	names := f.makers(macs)
-
-	for index := range found {
-		item := &found[index]
-
-		prefix, assigned := prefixOf(item.MAC)
-		item.Detail = "not in the inventory of arp-learn; maker " + cmp.Or(names[prefix], "unknown")
-
-		if !assigned {
-			item.Detail = "not in the inventory of arp-learn; random or locally administered MAC address"
-		}
+	var ports map[string]*accessPort
+	if run.view != nil {
+		ports = run.view.accessPorts(run.lan.Uplinks)
 	}
+
+	added := state.see(state.sightings(run.batch, ports, run.lan), run.now, false)
+	if run.now.Before(state.LearnUntil) {
+		run.notes.notef("learning stations until %s: %d added to the inventory", uniform.LocalTime(state.LearnUntil),
+			added)
+	}
+
+	found := state.newStations(run.now, run.scope)
+	f.describeNew(found, "not in the inventory of arp-learn")
+
+	return found
 }
 
 func (f *functions) arpLearnSpec() *action.Spec {
