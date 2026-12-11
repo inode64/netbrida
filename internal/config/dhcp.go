@@ -65,18 +65,7 @@ func (r *AddressRange) String() string {
 
 // Ranges reads DHCPRanges: first-last, an address or a prefix, all IPv4.
 func (l *LAN) Ranges() ([]AddressRange, error) {
-	ranges := make([]AddressRange, 0, len(l.DHCPRanges))
-
-	for _, text := range l.DHCPRanges {
-		read, valid := addressRange(text)
-		if !valid {
-			return nil, fmt.Errorf("%w: %q is not an IPv4 range first-last, address or prefix", ErrInvalid, text)
-		}
-
-		ranges = append(ranges, read)
-	}
-
-	return ranges, nil
+	return readEach(l.DHCPRanges, "an IPv4 range first-last, address or prefix", addressRange)
 }
 
 func addressRange(text string) (AddressRange, bool) {

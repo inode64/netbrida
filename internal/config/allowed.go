@@ -73,14 +73,10 @@ func (l *LAN) Servers() (*ServerLists, error) {
 func (l *LAN) AllowedScanners() (Allowed, error) { return ipv4Hosts(l.Scanners) }
 
 // ExemptChanges is what ChangeExempt allows.
-func (l *LAN) ExemptChanges() (Allowed, error) {
-	return hostsAllowed(l.ChangeExempt, func(netip.Addr) bool { return true }, "IPv4 or IPv6")
-}
+func (l *LAN) ExemptChanges() (Allowed, error) { return ipHosts(l.ChangeExempt) }
 
 // KnownHosts is what Known allows.
-func (l *LAN) KnownHosts() (Allowed, error) {
-	return hostsAllowed(l.Known, func(netip.Addr) bool { return true }, "IPv4 or IPv6")
-}
+func (l *LAN) KnownHosts() (Allowed, error) { return ipHosts(l.Known) }
 
 // ExemptDHCP is what DHCPExempt allows.
 func (l *LAN) ExemptDHCP() (Allowed, error) { return ipv4Hosts(l.DHCPExempt) }
@@ -134,6 +130,10 @@ func prefixesAllowed(texts []string, read func([]string) ([]netip.Prefix, error)
 func ipv4Hosts(texts []string) (Allowed, error) { return hostsAllowed(texts, netip.Addr.Is4, "IPv4") }
 
 func ipv6Allowed(texts []string) (Allowed, error) { return hostsAllowed(texts, netip.Addr.Is6, "IPv6") }
+
+func ipHosts(texts []string) (Allowed, error) {
+	return hostsAllowed(texts, netip.Addr.IsValid, "IPv4 or IPv6")
+}
 
 // hostsAllowed reads MAC addresses and addresses or prefixes of the IP version family tells, which name names.
 func hostsAllowed(texts []string, family func(netip.Addr) bool, name string) (Allowed, error) {

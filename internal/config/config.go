@@ -227,51 +227,43 @@ func (e *Expected) Prefixes() ([]netip.Prefix, error) { return ipPrefixes(e.IPs)
 
 // ipv4Prefixes reads IPv4 addresses or prefixes, a single address as a full-length prefix.
 func ipv4Prefixes(texts []string) ([]netip.Prefix, error) {
-	prefixes := make([]netip.Prefix, 0, len(texts))
-
-	for _, text := range texts {
+	return readEach(texts, "an IPv4 address or prefix", func(text string) (netip.Prefix, bool) {
 		prefix, isPrefix := addressOrPrefix(text)
-		if !isPrefix || !prefix.Addr().Is4() {
-			return nil, fmt.Errorf("%w: %q is not an IPv4 address or prefix", ErrInvalid, text)
-		}
 
-		prefixes = append(prefixes, prefix.Masked())
-	}
-
-	return prefixes, nil
+		return prefix.Masked(), isPrefix && prefix.Addr().Is4()
+	})
 }
 
 // ipPrefixes reads IPv4 and IPv6 addresses or prefixes, a single address as a full-length prefix. An
 // IPv4-mapped IPv6 address is refused: no host on a LAN holds one.
 func ipPrefixes(texts []string) ([]netip.Prefix, error) {
-	prefixes := make([]netip.Prefix, 0, len(texts))
-
-	for _, text := range texts {
+	return readEach(texts, "an IPv4 or IPv6 address or prefix", func(text string) (netip.Prefix, bool) {
 		prefix, isPrefix := addressOrPrefix(text)
-		if !isPrefix || prefix.Addr().Is4In6() {
-			return nil, fmt.Errorf("%w: %q is not an IPv4 or IPv6 address or prefix", ErrInvalid, text)
-		}
 
-		prefixes = append(prefixes, prefix.Masked())
-	}
-
-	return prefixes, nil
+		return prefix.Masked(), isPrefix && !prefix.Addr().Is4In6()
+	})
 }
 
 // MACAddresses are MACs in the form net.HardwareAddr writes, lower case with colons.
 func (e *Expected) MACAddresses() ([]string, error) {
-	macs := make([]string, 0, len(e.MACs))
+	return readEach(e.MACs, "a MAC address", EthernetMAC)
+}
 
-	for _, text := range e.MACs {
-		mac, valid := EthernetMAC(text)
+// readEach reads each of texts with read, which tells whether the text is one of what it reads, named by what;
+// the first that is not is the error.
+func readEach[T any](texts []string, what string, read func(text string) (T, bool)) ([]T, error) {
+	items := make([]T, 0, len(texts))
+
+	for _, text := range texts {
+		item, valid := read(text)
 		if !valid {
-			return nil, fmt.Errorf("%w: %q is not a MAC address", ErrInvalid, text)
+			return nil, fmt.Errorf("%w: %q is not %s", ErrInvalid, text, what)
 		}
 
-		macs = append(macs, mac)
+		items = append(items, item)
 	}
 
-	return macs, nil
+	return items, nil
 }
 
 // macLength is the length of an Ethernet MAC address; net.ParseMAC also reads longer ones.
