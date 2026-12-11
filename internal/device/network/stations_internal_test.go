@@ -2,6 +2,8 @@ package network
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -246,7 +248,7 @@ func TestArpLearnListsTheInventoryWithReadAccess(t *testing.T) {
 
 	audit := newPortsAudit(t)
 
-	output, err := audit.function("arp-learn", map[string]any{paramList: true})
+	output, err := audit.listUnchanged()
 	if err != nil || !strings.Contains(output, "the inventory is empty") {
 		t.Fatalf("list without an inventory = %q, %v", output, err)
 	}
@@ -256,11 +258,32 @@ func TestArpLearnListsTheInventoryWithReadAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	output, err = audit.function("arp-learn", map[string]any{paramList: true})
+	output, err = audit.listUnchanged()
 	if err != nil || !strings.Contains(output, "LEARNED") ||
 		!regexp.MustCompile(testPrinterMAC+`\s+192\.0\.2\.50\s+eth0\s+sw-a gi1\s.*true`).MatchString(output) {
 		t.Fatalf("list = %q, %v", output, err)
 	}
+}
+
+// listUnchanged runs arp-learn with list, which reads the state and never writes it back.
+func (a *audit) listUnchanged() (string, error) {
+	a.t.Helper()
+
+	path := filepath.Join(a.cfg.Global.State, stateFile)
+
+	before, err := os.Stat(path)
+	if err != nil {
+		a.t.Fatal(err)
+	}
+
+	output, err := a.function("arp-learn", map[string]any{paramList: true})
+
+	after, statErr := os.Stat(path)
+	if statErr != nil || !os.SameFile(before, after) {
+		a.t.Fatalf("arp-learn with list wrote the state: %v", statErr)
+	}
+
+	return output, err
 }
 
 // arp-watch hears a station's IPv6 neighbor discovery too, after its ARP in the batch: the inventory keeps the

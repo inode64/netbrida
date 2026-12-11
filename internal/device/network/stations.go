@@ -467,12 +467,18 @@ func forgetKnown(req *action.Request, report *learnReport, notes *noter) error {
 	})
 }
 
-// listKnown reads the inventory, under the lock the audits take.
+// listKnown reads the inventory, as the other readers of the state do: whole, since it is replaced whole, and
+// without writing it back, which read access does not allow.
 func listKnown(req *action.Request, report *learnReport) error {
-	return updateState(req.State(), func(state *lanState) {
-		report.Stations = slices.Clone(state.Known)
-		report.Inventory, report.LearnUntil = len(state.Known), state.LearnUntil
-	})
+	state, err := loadState(req.State())
+	if err != nil {
+		return err
+	}
+
+	report.Stations = state.Known
+	report.Inventory, report.LearnUntil = len(state.Known), state.LearnUntil
+
+	return nil
 }
 
 // printKnown writes the inventory: each station with its address, switch port, when it was first and last
