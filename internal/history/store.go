@@ -85,9 +85,9 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE INDEX IF NOT EXISTS events_at ON events (at);
 `
 
-// Finding is a finding of a LAN audit.
+// Finding is a finding of a LAN audit, as its JSON object gives it.
 type Finding struct {
-	At        time.Time `json:"at,omitzero"`
+	At        time.Time `json:"at"`
 	Severity  string    `json:"severity"`
 	Kind      string    `json:"kind"`
 	IP        string    `json:"ip,omitempty"`
@@ -101,14 +101,17 @@ type Finding struct {
 
 // Event is something the monitor did with a problem, or that happened to an audit or a channel.
 type Event struct {
-	At      time.Time `json:"at"`
-	Opened  time.Time `json:"opened,omitzero"`
-	Finding *Finding  `json:"finding,omitempty"`
-	Type    string    `json:"type"`
-	Audit   string    `json:"audit,omitempty"`
-	Channel string    `json:"channel,omitempty"`
-	Problem string    `json:"problem,omitempty"`
-	Detail  string    `json:"detail,omitempty"`
+	At     time.Time `json:"at"`
+	Opened time.Time `json:"opened,omitzero"`
+	// Finding is the latest finding of the problem.
+	Finding *Finding `json:"finding,omitempty"`
+	Type    string   `json:"type"`
+	Audit   string   `json:"audit,omitempty"`
+	// Channel is the channel that could not deliver, for an undelivered event.
+	Channel string `json:"channel,omitempty"`
+	Problem string `json:"problem,omitempty"`
+	// Detail tells why an audit failed or a channel could not deliver.
+	Detail string `json:"detail,omitempty"`
 }
 
 // found is the finding of the event, an empty one when it has none.

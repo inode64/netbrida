@@ -437,13 +437,8 @@ func (d *daemon) record(ctx context.Context) {
 		return
 	}
 
-	events := make([]historydb.Event, 0, len(waiting))
-	for index := range waiting {
-		events = append(events, waiting[index].kept())
-	}
-
 	// Events of a cycle that a stop cut short are still worth keeping, and writing them takes a moment.
-	err := historydb.KeepEvents(context.WithoutCancel(ctx), d.cfg, events, d.now())
+	err := historydb.KeepEvents(context.WithoutCancel(ctx), d.cfg, waiting, d.now())
 	if err != nil {
 		d.log.Error("history not written", "events", len(waiting), "error", d.masker.Mask(err.Error()))
 

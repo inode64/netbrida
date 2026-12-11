@@ -36,19 +36,8 @@ const (
 
 var errState = errors.New("unexpected monitor state file")
 
-// finding is a finding of a LAN audit, as its JSON object gives it.
-type finding struct {
-	At        time.Time `json:"at"`
-	Severity  string    `json:"severity"`
-	Kind      string    `json:"kind"`
-	IP        string    `json:"ip,omitempty"`
-	MAC       string    `json:"mac,omitempty"`
-	Previous  string    `json:"previous,omitempty"`
-	Interface string    `json:"interface,omitempty"`
-	Where     string    `json:"where,omitempty"`
-	Detail    string    `json:"detail,omitempty"`
-	Problem   string    `json:"problem"`
-}
+// finding is a finding of a LAN audit, as its JSON object gives it and the history keeps it.
+type finding = historydb.Finding
 
 // report is what the monitor reads from the JSON object of a LAN audit.
 type report struct {
@@ -104,20 +93,8 @@ type issue struct {
 	Clean int `json:"clean"`
 }
 
-// event is something that happened to a problem, an audit or a channel.
-type event struct {
-	At     time.Time `json:"at"`
-	Opened time.Time `json:"opened,omitzero"`
-	// Finding is the latest finding of the problem.
-	Finding *finding `json:"finding,omitempty"`
-	Type    string   `json:"type"`
-	Audit   string   `json:"audit,omitempty"`
-	// Channel is the channel that could not deliver, for an undelivered event.
-	Channel string `json:"channel,omitempty"`
-	Problem string `json:"problem,omitempty"`
-	// Detail tells why an audit failed or a channel could not deliver.
-	Detail string `json:"detail,omitempty"`
-}
+// event is something that happened to a problem, an audit or a channel, as the history keeps it too.
+type event = historydb.Event
 
 // channel holds the notices waiting for one channel and whether its last delivery failed.
 type channel struct {
@@ -126,21 +103,6 @@ type channel struct {
 	// Dropped counts the notices dropped, oldest first, while it could not deliver.
 	Dropped  int `json:"dropped,omitempty"`
 	Failures int `json:"failures,omitempty"`
-}
-
-// kept is the event as the history database keeps it.
-func (e *event) kept() historydb.Event {
-	item := historydb.Event{
-		At: e.At, Opened: e.Opened, Finding: nil, Type: e.Type, Audit: e.Audit, Channel: e.Channel,
-		Problem: e.Problem, Detail: e.Detail,
-	}
-
-	if e.Finding != nil {
-		found := historydb.Finding(*e.Finding)
-		item.Finding = &found
-	}
-
-	return item
 }
 
 func newState() *state {
