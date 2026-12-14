@@ -117,7 +117,8 @@ func userSpecs(families []string) []*action.Spec {
 		webSpec(families, "user-add", config.LevelWrite, addUser,
 			"Add a user account to a Sharp through its web, and check it in the list. An existing name is "+
 				"refused. With like, the new user takes the groups and authentication of that user; otherwise the "+
-				"defaults of the printer.",
+				"defaults of the printer. The web cannot put the user on the quick login screen of the panel: "+
+				"its icons are registered only on the touch panel.",
 			addUserParams()...),
 		webSpec(families, "user-delete", config.LevelWrite, deleteUser,
 			"Delete one user account of a Sharp after matching its number and name, then check it is gone from "+

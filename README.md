@@ -594,7 +594,9 @@ owner-only file and, with `--like`, gives the new user the groups of an existing
 organizations, page limit, authority, favourite operations and authentication; without it, the defaults of
 the printer. The login name is the user name unless `--login` gives another. `user-delete` needs the
 number and the exact name from `users`, and ticks only that row. Both read the list again to check the
-change.
+change. The web has no setting for the quick login screen of the panel (*Enable Quick Login*), so a user
+added with `user-add` does not appear there: its icons, up to 20, are registered only on the touch panel,
+from that same screen, which asks for a login name, email and password of its own.
 
 ```sh
 netbrida sharp-printer users

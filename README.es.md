@@ -607,7 +607,11 @@ toma la contraseña de un fichero solo del propietario y, con `--like`, da al us
 otro que ya existe: índice, organizaciones, límite de páginas, autoridad, operaciones favoritas y
 autenticación; sin él, los valores predeterminados de la impresora. El nombre de inicio de sesión es el
 nombre del usuario salvo que `--login` dé otro. `user-delete` pide el número y el nombre exacto que da
-`users`, y marca solo esa fila. Los dos vuelven a leer la lista para comprobar el cambio.
+`users`, y marca solo esa fila. Los dos vuelven a leer la lista para comprobar el cambio. La web no tiene
+ningún ajuste para la pantalla de inicio de sesión rápido del panel (*Habilitar inicio de sesión rápido*),
+así que un usuario dado de alta con `user-add` no aparece en ella: sus iconos, hasta 20, se registran solo
+en el panel táctil, desde esa misma pantalla, que pide su propio nombre de inicio de sesión, correo y
+contraseña.
 
 ```sh
 netbrida sharp-printer users
