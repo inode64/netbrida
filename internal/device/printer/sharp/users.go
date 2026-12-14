@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -120,6 +121,29 @@ func userSpecs(families []string) []*action.Spec {
 				"defaults of the printer. The web cannot put the user on the quick login screen of the panel: "+
 				"its icons are registered only on the touch panel.",
 			addUserParams()...),
+		webSpec(families, "user-edit", config.LevelWrite, editUser,
+			"Change one user account of a Sharp through its web after matching its number and name: its email, "+
+				"and with like the groups and authentication of that user. The form is sent as the browser does, "+
+				"so the login name and the password stay as they are; then the form is read again to check the "+
+				"change. Useful for a user registered on the quick login screen of the panel, which gets the "+
+				"defaults of the printer.",
+			action.Param{
+				Name: idParam, Type: action.String, Required: true,
+				Description: "Number of the user, as users lists it.",
+			},
+			action.Param{
+				Name: nameParam, Type: action.String, Required: true,
+				Description: "Exact name of the user, to guard against changing another.",
+			},
+			action.Param{
+				Name: emailParam, Type: action.String, Required: false,
+				Description: "New email address of the user.",
+			},
+			action.Param{
+				Name: likeParam, Type: action.String, Required: false,
+				Description: "Exact name of a user whose groups (index, organizations, page limit, authority, " +
+					"favourite operations) and authentication the user takes.",
+			}),
 		webSpec(families, "user-delete", config.LevelWrite, deleteUser,
 			"Delete one user account of a Sharp after matching its number and name, then check it is gone from "+
 				"the list.",
@@ -290,6 +314,12 @@ func (s *session) prepareAdd(ctx context.Context, name, like string) ([]formCont
 		return nil, fmt.Errorf("%w: %s already has a user called %q", action.ErrArguments, s.req.Name, name)
 	}
 
+	return s.modelForm(ctx, users, like)
+}
+
+// modelForm returns the form of the user of users called like, whose groups another user takes; nil without
+// one.
+func (s *session) modelForm(ctx context.Context, users []account, like string) ([]formControl, error) {
 	if like == "" {
 		return nil, nil
 	}
@@ -334,6 +364,13 @@ func fillUser(controls []formControl, user account, loginName, password string, 
 		controls[index].value = field.value
 	}
 
+	takeGroups(controls, model)
+
+	return nil
+}
+
+// takeGroups sets in controls the choices of the lists and radios of model, the form of another user.
+func takeGroups(controls, model []formControl) {
 	for _, copied := range model {
 		if copied.disabled || (copied.kind != kindSelect && (copied.kind != kindRadio || !copied.checked)) {
 			continue
@@ -341,8 +378,6 @@ func fillUser(controls []formControl, user account, loginName, password string, 
 
 		choose(controls, copied)
 	}
-
-	return nil
 }
 
 // choose sets in controls the choice copied made in its select or radio group, when the form offers it.
@@ -407,12 +442,156 @@ func (s *session) reportAdded(ctx context.Context, req *action.Request, name str
 	return nil
 }
 
+func editUser(ctx context.Context, req *action.Request) error {
+	target := account{
+		id: strings.TrimSpace(req.Args.String(idParam)), name: req.Args.String(nameParam),
+		email: strings.TrimSpace(req.Args.String(emailParam)), authority: "",
+	}
+	like := strings.TrimSpace(req.Args.String(likeParam))
+
+	if !identified(target) {
+		return fmt.Errorf("%w: give the number and the exact name of the user", action.ErrArguments)
+	}
+
+	if target.email == "" && like == "" {
+		return fmt.Errorf("%w: give email, like or both", action.ErrArguments)
+	}
+
+	return withSession(ctx, req, func(login *session) error {
+		model, err := login.prepareEdit(ctx, target, like)
+		if err != nil {
+			return err
+		}
+
+		controls, err := login.userForm(ctx, target.id)
+		if err != nil {
+			return err
+		}
+
+		err = fillEdit(controls, target, model)
+		if err != nil {
+			return err
+		}
+
+		// The form of a user opened from its link posts back to its own page.
+		path := userEntryPage + target.id
+
+		response, err := login.web.Post(ctx, path, submission(controls), web.Referer(login.web.URL(path)))
+		if err != nil {
+			return err
+		}
+
+		if !response.Success() {
+			return fmt.Errorf("%w: the user form answered %d", errUnexpected, response.Status)
+		}
+
+		return login.reportEdited(ctx, req, target, settings(controls), response.Text())
+	})
+}
+
+// identified reports whether user has a name and a number made of digits.
+func identified(user account) bool {
+	return user.id != "" && strings.Trim(user.id, "0123456789") == "" && user.name != ""
+}
+
+// prepareEdit checks that user target.id is called target.name and returns the form of the user to copy, nil
+// without one.
+func (s *session) prepareEdit(ctx context.Context, target account, like string) ([]formControl, error) {
+	users, err := s.users(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	index := slices.IndexFunc(users, func(user account) bool { return user.id == target.id })
+
+	switch {
+	case index < 0:
+		return nil, fmt.Errorf("%w: %s has no user %s called %q", action.ErrArguments, s.req.Name, target.id,
+			target.name)
+	case users[index].name != target.name:
+		return nil, fmt.Errorf("%w: user %s of %s is %q, not %q", action.ErrArguments, target.id, s.req.Name,
+			users[index].name, target.name)
+	}
+
+	return s.modelForm(ctx, users, like)
+}
+
+// fillEdit writes into the form of user target its new email and the groups of model, when there is one. The
+// login name stays masked and the passwords empty, as the browser sends them when only other fields change.
+func fillEdit(controls []formControl, target account, model []formControl) error {
+	name := slices.IndexFunc(controls, func(c formControl) bool { return c.name == userNameField })
+	if name < 0 || strings.Join(strings.Fields(controls[name].value), " ") != target.name {
+		return fmt.Errorf("%w: the form of user %s is not the one of %q", errUnexpected, target.id, target.name)
+	}
+
+	if target.email != "" {
+		email := slices.IndexFunc(controls, func(c formControl) bool { return c.name == emailField })
+		if email < 0 || controls[email].kind != fieldText {
+			return fmt.Errorf("%w: the user form has no %s field %s", errUnexpected, fieldText, emailField)
+		}
+
+		controls[email].value = target.email
+	}
+
+	takeGroups(controls, model)
+	setValue(controls, actionField, submitButton)
+
+	return nil
+}
+
+// settings are what a form holds that user-edit may change: the email and the choice of each list and group of
+// radios.
+func settings(controls []formControl) map[string]string {
+	held := map[string]string{}
+
+	for _, current := range controls {
+		switch {
+		case current.disabled:
+		case current.name == emailField, current.kind == kindSelect, current.kind == kindRadio && current.checked:
+			held[current.name] = current.value
+		}
+	}
+
+	return held
+}
+
+// reportEdited reads the form of target again, checks that it holds wanted and prints the user as users does.
+// answer is the page the printer showed after the change, whose message tells why it refused one.
+func (s *session) reportEdited(ctx context.Context, req *action.Request, target account,
+	wanted map[string]string, answer string,
+) error {
+	controls, err := s.userForm(ctx, target.id)
+	if err != nil {
+		return err
+	}
+
+	held := settings(controls)
+
+	for _, name := range slices.Sorted(maps.Keys(wanted)) {
+		if held[name] == wanted[name] {
+			continue
+		}
+
+		reason := fmt.Sprintf("%s holds %q, not %q", name, held[name], wanted[name])
+		if hasForm(answer, userEntryForm) {
+			reason = refusal(answer)
+		}
+
+		return fmt.Errorf("%w: %s did not change user %s: %s", errRefused, s.req.Name, target.id, reason)
+	}
+
+	req.Printf("%s: user %s %s changed", req.Name, target.id, target.name)
+	printUsers(req, []account{describe(target, controls)})
+
+	return nil
+}
+
 func deleteUser(ctx context.Context, req *action.Request) error {
 	target := account{
 		id: strings.TrimSpace(req.Args.String(idParam)), name: req.Args.String(nameParam), email: "", authority: "",
 	}
 
-	if target.id == "" || strings.Trim(target.id, "0123456789") != "" || target.name == "" {
+	if !identified(target) {
 		return fmt.Errorf("%w: give the number and the exact name of the user", action.ErrArguments)
 	}
 
@@ -595,6 +774,11 @@ func (s *session) details(ctx context.Context, user account) (account, error) {
 		return user, err
 	}
 
+	return describe(user, controls), nil
+}
+
+// describe adds to user the email and the authority group of its form.
+func describe(user account, controls []formControl) account {
 	for _, current := range controls {
 		switch current.name {
 		case emailField:
@@ -608,7 +792,7 @@ func (s *session) details(ctx context.Context, user account) (account, error) {
 		}
 	}
 
-	return user, nil
+	return user
 }
 
 // listedUsers reads the users of one page of the list from the links to their forms.

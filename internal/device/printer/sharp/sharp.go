@@ -1,8 +1,8 @@
 // Package sharp reads Sharp multifunction printers through their web, with the password of the device: the
 // pages the web shows an administrator, read as tables and printed as the printer words them, since their
 // words follow the language of the web. A Sharp without a password of its own is read by SNMP, as any printer.
-// Through the same web it lists, adds and deletes the user accounts of the printer and the contacts of its
-// address book.
+// Through the same web it lists, adds, changes and deletes the user accounts of the printer, and lists, adds
+// and deletes the contacts of its address book.
 package sharp
 
 import (

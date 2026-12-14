@@ -522,7 +522,7 @@ The other functions depend on the family:
 | camera | `hikvision` | |
 | camera | `reolink` | time |
 | printer | `printer-mib` | status |
-| printer | `sharp` | status, check, uptime, users, user-add, user-delete |
+| printer | `sharp` | status, check, uptime, users, user-add, user-edit, user-delete |
 | printer | `sharp` | address-book-fields, address-book, address-book-add, address-book-delete |
 | printer | `kyocera` | status, address-book-fields, address-book, address-book-add, address-book-delete |
 | nas | `synology` | status |
@@ -588,20 +588,25 @@ form names its fields with generated identifiers, so netbrida reads them from th
 password of its own is read by SNMP, as `printer-mib`, and offers neither `check` nor `uptime`.
 
 Through the same web, `users` lists the user accounts of a Sharp with their number, name, email and
-authority group, as the printer words them; the web hides login names and passwords. `user-add` and
-`user-delete` need write access. `user-add` refuses a name already in use, takes the password from an
+authority group, as the printer words them; the web hides login names and passwords. `user-add`,
+`user-edit` and `user-delete` need write access. `user-add` refuses a name already in use, takes the password from an
 owner-only file and, with `--like`, gives the new user the groups of an existing one: index,
 organizations, page limit, authority, favourite operations and authentication; without it, the defaults of
-the printer. The login name is the user name unless `--login` gives another. `user-delete` needs the
-number and the exact name from `users`, and ticks only that row. Both read the list again to check the
-change. The web has no setting for the quick login screen of the panel (*Enable Quick Login*), so a user
-added with `user-add` does not appear there: its icons, up to 20, are registered only on the touch panel,
-from that same screen, which asks for a login name, email and password of its own.
+the printer. The login name is the user name unless `--login` gives another. `user-edit` and
+`user-delete` need the number and the exact name from `users`. `user-edit` changes the email and, with
+`--like`, gives the user the groups and authentication of another; it sends the form as the browser does,
+so the login name and the password stay as they are, and reads the form again to check the change.
+`user-delete` ticks only that row. `user-add` and `user-delete` read the list again to check the change.
+The web has no setting for the quick login screen of the panel (*Enable Quick Login*), so a user added
+with `user-add` does not appear there: its icons, up to 20, are registered only on the touch panel, from
+that same screen, which asks for a login name, email and password of its own. A user registered there
+gets the defaults of the printer, which `user-edit --like` can bring in line with the others.
 
 ```sh
 netbrida sharp-printer users
 netbrida sharp-printer user-add --name 'Jane Doe' --login jdoe --email jdoe@example.invalid \
   --password-file /root/jdoe.pass --like 'John Roe'
+netbrida sharp-printer user-edit --id 17 --name 'Jane Doe' --email jane@example.invalid --like 'John Roe'
 netbrida sharp-printer user-delete --id 17 --name 'Jane Doe'
 ```
 
@@ -1373,7 +1378,7 @@ SG2210MP and DGS-1210 formats come from real switches, so
 Printer `status` has been run on ten real printers, nine Kyocera and an HP Designjet; the `sharp` family
 (`check`, `uptime`, `status`, `users`, `user-add` and `user-delete` through the web) on a real Sharp BP-50C26
 with firmware 03.01, and `users`, `user-add`, `user-delete` and the four address book functions on it and on a
-BP-50M26 with firmware 05.13. The NAS
+BP-50M26 with firmware 05.13; `user-edit` only against a simulated printer. The NAS
 families have only been tested by SNMP against simulated agents built from their MIBs; the QTS web API
 (`check`, `uptime` and `status`), on a real QNAP TS-431XeU with QTS 4.5.4. `check`, `uptime` and
 `clock` have been run on real Dahua cameras (firmware 2.820 and 2.622) and Reolink cameras (RLC-820A 3.1

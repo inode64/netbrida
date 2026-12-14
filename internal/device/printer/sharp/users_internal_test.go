@@ -24,6 +24,8 @@ const (
 	modelName = "Ana Abello"
 	roomName  = "Sala"
 	newName   = "Neus Romero"
+	// editedEmail is the address user-edit gives.
+	editedEmail = "sala2@example.invalid"
 )
 
 // fakeUser is one account of the fake printer.
@@ -33,7 +35,8 @@ type fakeUser struct {
 }
 
 // fakeUsers is the user list of a Sharp: pages of perPage users, the page shown kept in the session, the user
-// form opened from the list and posted back to it.
+// form opened from the list and posted back to it, and the form of a user opened from its link and posted back
+// to its own page.
 type fakeUsers struct {
 	selection string
 	users     []fakeUser
@@ -42,11 +45,12 @@ type fakeUsers struct {
 	perPage   int
 	nextID    int
 	adds      int
+	edits     int
 }
 
 func newFakeUsers() *fakeUsers {
 	return &fakeUsers{
-		selection: "00,00,", deleted: nil, page: 1, perPage: 2, nextID: 13, adds: 0,
+		selection: "00,00,", deleted: nil, page: 1, perPage: 2, nextID: 13, adds: 0, edits: 0,
 		users: []fakeUser{
 			{
 				id: 1, name: "Carlos Gil", login: "Carlos Gil", email: "cgil@example.invalid", key: "k1",
@@ -80,9 +84,22 @@ func (f *fakeUsers) serve(writer http.ResponseWriter, request *http.Request) {
 	case request.URL.Path == userListPage && form.Has("accuserlistwebchange") &&
 		form.Get("token1") == testListMark:
 		f.listAction(writer, form)
-	case request.URL.Path == userListPage && form.Has("accountuserentrywebchange") &&
-		form.Get("action") == submitButton:
+	case form.Has("accountuserentrywebchange") && form.Get("action") == submitButton:
+		f.submitEntry(writer, request, form)
+	default:
+		writer.WriteHeader(http.StatusNotFound)
+	}
+}
+
+// submitEntry answers the user form: posted to the list it adds a user, posted to the page of a user it changes
+// that user.
+func (f *fakeUsers) submitEntry(writer http.ResponseWriter, request *http.Request, form url.Values) {
+	switch {
+	case request.URL.Path == userListPage:
 		f.submit(writer, form)
+	case request.Method == http.MethodPost && request.URL.Path == "/account_user_entry.html":
+		id, _ := strconv.Atoi(request.URL.Query().Get("userid")) //nolint:errcheck // Unknown users are not found.
+		f.edit(writer, id, form)
 	default:
 		writer.WriteHeader(http.StatusNotFound)
 	}
@@ -131,6 +148,39 @@ func (f *fakeUsers) submit(writer http.ResponseWriter, form url.Values) {
 	f.nextID++
 	f.adds++
 	f.users = append(f.users, user)
+
+	redirect(writer, userListPage)
+}
+
+// edit changes user id as the printer does with the form of an existing user: a login name still masked and
+// empty passwords keep the ones it has, and an email without @ is refused with the form again.
+func (f *fakeUsers) edit(writer http.ResponseWriter, id int, form url.Values) {
+	index := slices.IndexFunc(f.users, func(user fakeUser) bool { return user.id == id })
+	if index < 0 {
+		writer.WriteHeader(http.StatusNotFound)
+
+		return
+	}
+
+	f.edits++
+	user := &f.users[index]
+
+	if email := form.Get(emailField); email != "" && !strings.Contains(email, "@") {
+		writeText(writer, entryPage(*user, `<div class="errorMessage">Invalid e-mail address.</div>`))
+
+		return
+	}
+
+	if login := form.Get(loginNameField); login != strings.Repeat("*", len(user.login)) {
+		user.login = login
+	}
+
+	if key := form.Get(keyField); key != "" {
+		user.key = key
+	}
+
+	user.name, user.email, user.index = form.Get(userNameField), form.Get(emailField), form.Get("ggt_select(4)")
+	user.authority, user.auth = form.Get(authorityField), form.Get("ggt_radio(9)")
 
 	redirect(writer, userListPage)
 }
@@ -371,6 +421,114 @@ func TestUserAddNeedsAPasswordFile(t *testing.T) {
 	if !errors.Is(err, action.ErrArguments) || len(fake.requests) != 0 {
 		t.Fatalf("user-add without password_file: %v, requests %v; want refused before connecting", err,
 			fake.requests)
+	}
+}
+
+func TestUserEditTakesTheEmailAndTheGroupsOfAnotherUser(t *testing.T) {
+	t.Parallel()
+
+	fake, req, out := userRequest(t, map[string]string{
+		idParam: "10", nameParam: roomName, emailParam: editedEmail, likeParam: modelName,
+	})
+
+	err := editUser(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The login name and the password are the ones the room had.
+	want := fakeUser{
+		id: 10, name: roomName, login: roomName, email: editedEmail, key: "k3", index: "32",
+		authority: "4", auth: "1",
+	}
+	if edited := fake.users.user(10); edited != want {
+		t.Fatalf("edited %+v; want %+v", edited, want)
+	}
+
+	if out.String() != "imp1: user 10 Sala changed\n  10  Sala  sala2@example.invalid  Color prohibited\n" {
+		t.Fatalf("output %q", out.String())
+	}
+
+	if fake.count("POST /account_user_entry.html?userid=10") != 1 {
+		t.Fatalf("requests %v; want the form posted once to the page of the user", fake.requests)
+	}
+}
+
+func TestUserEditOnlyTheEmailKeepsTheGroups(t *testing.T) {
+	t.Parallel()
+
+	fake, req, _ := userRequest(t, map[string]string{
+		idParam: "2", nameParam: modelName, emailParam: editedEmail,
+	})
+
+	err := editUser(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := fakeUser{
+		id: 2, name: modelName, login: modelName, email: editedEmail, key: "k2", index: "32",
+		authority: "4", auth: "1",
+	}
+	if edited := fake.users.user(2); edited != want {
+		t.Fatalf("edited %+v; want %+v", edited, want)
+	}
+}
+
+func TestUserEditRefusals(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		args  map[string]string
+		want  error
+		name  string
+		posts int
+	}{
+		{name: "name of another user", want: action.ErrArguments, posts: 0, args: map[string]string{
+			idParam: "2", nameParam: roomName, emailParam: editedEmail,
+		}},
+		{name: "unknown number", want: action.ErrArguments, posts: 0, args: map[string]string{
+			idParam: "7", nameParam: roomName, emailParam: editedEmail,
+		}},
+		{name: "not a number", want: action.ErrArguments, posts: 0, args: map[string]string{
+			idParam: "x", nameParam: roomName, emailParam: editedEmail,
+		}},
+		{name: "nothing to change", want: action.ErrArguments, posts: 0, args: map[string]string{
+			idParam: "10", nameParam: roomName,
+		}},
+		{name: "unknown model", want: action.ErrArguments, posts: 0, args: map[string]string{
+			idParam: "10", nameParam: roomName, likeParam: "Nobody",
+		}},
+		{name: "email refused", want: errRefused, posts: 1, args: map[string]string{
+			idParam: "10", nameParam: roomName, emailParam: "sala", likeParam: modelName,
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			fake, req, _ := userRequest(t, test.args)
+
+			err := editUser(t.Context(), req)
+			if !errors.Is(err, test.want) {
+				t.Fatalf("user-edit: %v; want %v", err, test.want)
+			}
+
+			if fake.users.edits != test.posts || !slices.Equal(fake.users.users, newFakeUsers().users) {
+				t.Fatalf("%d edits, users %+v; want %d and none changed", fake.users.edits, fake.users.users,
+					test.posts)
+			}
+		})
+	}
+}
+
+func TestUserEditShowsTheMessageOfTheRefusal(t *testing.T) {
+	t.Parallel()
+
+	_, req, _ := userRequest(t, map[string]string{idParam: "10", nameParam: roomName, emailParam: "sala"})
+
+	err := editUser(t.Context(), req)
+	if err == nil || !strings.Contains(err.Error(), "Invalid e-mail address.") {
+		t.Fatalf("user-edit with a broken email: %v; want the message of the printer", err)
 	}
 }
 
