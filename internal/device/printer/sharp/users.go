@@ -941,9 +941,14 @@ func buttonEnabled(page, name string) bool {
 
 // refusal is the message of a page the printer showed again, or a description of it when it has none.
 func refusal(page string) string {
-	if match := errorBlock.FindStringSubmatch(page); len(match) > 2 && text(match[2]) != "" {
+	return cmp.Or(message(page), "it showed the form again")
+}
+
+// message is the error message a page shows, empty without one.
+func message(page string) string {
+	if match := errorBlock.FindStringSubmatch(page); match != nil {
 		return text(match[2])
 	}
 
-	return "it showed the form again"
+	return ""
 }

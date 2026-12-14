@@ -83,6 +83,8 @@ type fakeSharp struct {
 	users *fakeUsers
 	// contacts answers the pages of the address book; nil leaves them unknown.
 	contacts *fakeContacts
+	// remote answers the page of the operation settings; nil leaves it unknown.
+	remote   *fakeRemote
 	session  string
 	requests []string
 	mutex    sync.Mutex
@@ -91,7 +93,9 @@ type fakeSharp struct {
 func newSharp(t *testing.T) *fakeSharp {
 	t.Helper()
 
-	fake := &fakeSharp{server: nil, users: nil, contacts: nil, session: "", requests: nil, mutex: sync.Mutex{}}
+	fake := &fakeSharp{
+		server: nil, users: nil, contacts: nil, remote: nil, session: "", requests: nil, mutex: sync.Mutex{},
+	}
 	fake.server = httptest.NewTLSServer(http.HandlerFunc(fake.serve))
 	t.Cleanup(fake.server.Close)
 
@@ -126,14 +130,16 @@ func (f *fakeSharp) serve(writer http.ResponseWriter, request *http.Request) {
 	}
 }
 
-// serveLoggedIn answers a request of the session: the pages of the fixture, then the address book and the user
-// accounts when the test has them.
+// serveLoggedIn answers a request of the session: the pages of the fixture, then the address book, the operation
+// settings and the user accounts when the test has them.
 func (f *fakeSharp) serveLoggedIn(writer http.ResponseWriter, request *http.Request, target string) {
 	switch {
 	case sharpPages()[target] != "":
 		writeText(writer, sharpPages()[target])
 	case f.contacts != nil && (request.URL.Path == contactListPage || request.URL.Path == contactEntryPage):
 		f.contacts.serve(writer, request)
+	case f.remote != nil && request.URL.Path == operationPage:
+		f.remote.serve(writer, request)
 	case f.users != nil:
 		f.users.serve(writer, request)
 	default:

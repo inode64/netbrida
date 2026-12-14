@@ -570,7 +570,7 @@ The other functions depend on the family:
 | camera | `hikvision` | |
 | camera | `reolink` | time |
 | printer | `printer-mib` | status |
-| printer | `sharp` | status, check, uptime, users, user-add, user-edit, user-delete |
+| printer | `sharp` | status, check, uptime, users, user-add, user-edit, user-delete, remote-panel |
 | printer | `sharp` | address-book-fields, address-book, address-book-add, address-book-delete |
 | printer | `kyocera` | status, address-book-fields, address-book, address-book-add, address-book-delete |
 | nas | `synology` | status |
@@ -674,6 +674,23 @@ ID and the exact name from `address-book`, and ticks only that row.
 netbrida sharp-printer address-book
 netbrida sharp-printer address-book-add --name 'Jane Doe' --email jdoe@example.invalid
 netbrida sharp-printer address-book-delete --id 16 --name 'Jane Doe'
+```
+
+Through the same web, `remote-panel` shows, enables or disables the remote operation of the touch panel of a
+Sharp by VNC: the operational authority of remote software operation, from a VNC client on any PC, of the
+operation from a specific PC, with the PC it names, and of the operation by a user with password, which the
+service enables, as the printer words them. `enable` allows remote software operation and `disable` forbids
+all three; both need admin access, as `snmp` does, and `show`, the default, read access. The function sends
+the form of the operation settings as the browser does, reads it again to check the change, and sends
+nothing when the printer already has the state asked. A VNC client then connects to the printer, which
+listens on port 5900; Sharp's manual says that someone at the printer accepts each connection on its panel
+and that one device operates it at a time. The web numbers the fields of the form, and the function refuses
+a form whose remote operation fields are not those of the BP printers.
+
+```sh
+netbrida sharp-printer remote-panel
+netbrida sharp-printer remote-panel --state enable
+netbrida sharp-printer remote-panel --state disable
 ```
 
 For Kyocera printers with Command Center RX, set `family: kyocera` and the printer's own `user` and
@@ -1493,7 +1510,8 @@ SG2210MP and DGS-1210 formats come from real switches, so
 Printer `status` has been run on ten real printers, nine Kyocera and an HP Designjet; the `sharp` family
 (`check`, `uptime`, `status`, `users`, `user-add` and `user-delete` through the web) on a real Sharp BP-50C26
 with firmware 03.01, and `users`, `user-add`, `user-delete` and the four address book functions on it and on a
-BP-50M26 with firmware 05.13; `user-edit` only against a simulated printer. The NAS
+BP-50M26 with firmware 05.13, as `remote-panel`, which enabled and disabled remote software operation on both
+and left the other settings of the form as they were; `user-edit` only against a simulated printer. The NAS
 families have only been tested by SNMP against simulated agents built from their MIBs; the QTS web API
 (`check`, `uptime` and `status`), on a real QNAP TS-431XeU with QTS 4.5.4. `check`, `uptime` and
 `clock` have been run on real Dahua cameras (firmware 2.820 and 2.622) and Reolink cameras (RLC-820A 3.1

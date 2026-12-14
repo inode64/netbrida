@@ -584,7 +584,7 @@ Las demás funciones dependen de la familia:
 | camera | `hikvision` | |
 | camera | `reolink` | time |
 | printer | `printer-mib` | status |
-| printer | `sharp` | status, check, uptime, users, user-add, user-edit, user-delete |
+| printer | `sharp` | status, check, uptime, users, user-add, user-edit, user-delete, remote-panel |
 | printer | `sharp` | address-book-fields, address-book, address-book-add, address-book-delete |
 | printer | `kyocera` | status, address-book-fields, address-book, address-book-add, address-book-delete |
 | nas | `synology` | status |
@@ -692,6 +692,24 @@ marca solo esa fila.
 netbrida sharp-printer address-book
 netbrida sharp-printer address-book-add --name 'Jane Doe' --email jdoe@example.invalid
 netbrida sharp-printer address-book-delete --id 16 --name 'Jane Doe'
+```
+
+Por la misma web, `remote-panel` muestra, activa o desactiva el funcionamiento remoto del panel táctil de una
+Sharp por VNC: la autoridad operativa del funcionamiento con software remoto, desde un cliente VNC en
+cualquier PC, la del funcionamiento desde un PC específico, con el PC que nombra, y la del funcionamiento por
+un usuario con contraseña, que activa el servicio técnico, con las palabras de la impresora. `enable` permite
+el funcionamiento con software remoto y `disable` prohíbe los tres; ambos requieren acceso admin, como
+`snmp`, y `show`, el predeterminado, acceso read. La función envía el formulario de configuración de
+operaciones como lo hace el navegador, vuelve a leerlo para comprobar el cambio y no envía nada cuando la
+impresora ya tiene el estado pedido. Después, un cliente VNC se conecta a la impresora, que escucha en el
+puerto 5900; el manual de Sharp dice que alguien en la impresora acepta cada conexión en su panel y que solo
+un equipo la maneja a la vez. La web numera los campos del formulario, y la función rechaza un formulario
+cuyos campos de funcionamiento remoto no son los de las impresoras BP.
+
+```sh
+netbrida sharp-printer remote-panel
+netbrida sharp-printer remote-panel --state enable
+netbrida sharp-printer remote-panel --state disable
 ```
 
 En Kyocera con Command Center RX, configura `family: kyocera` y `user` y `password_file` propios de la
@@ -1540,9 +1558,10 @@ leyó para poder comprobarla.
 `status` de impresoras se ha ejecutado en diez impresoras reales, nueve Kyocera y un HP Designjet; la
 familia `sharp` (`check`, `uptime`, `status`, `users`, `user-add` y `user-delete` por la web), en una Sharp
 BP-50C26 real con firmware 03.01, y `users`, `user-add`, `user-delete` y las cuatro funciones de libreta en ella
-y en una BP-50M26 con firmware 05.13; `user-edit`, solo contra una impresora simulada. Las
-familias de NAS por SNMP solo se han probado con agentes simulados construidos a partir de sus MIB; la
-API web de QTS (`check`, `uptime` y `status`), en un QNAP TS-431XeU real con QTS 4.5.4. `check`,
+y en una BP-50M26 con firmware 05.13, como `remote-panel`, que permitió y prohibió el funcionamiento con
+software remoto en las dos y dejó como estaban los demás ajustes del formulario; `user-edit`, solo contra una
+impresora simulada. Las familias de NAS por SNMP solo se han probado con agentes simulados construidos a
+partir de sus MIB; la API web de QTS (`check`, `uptime` y `status`), en un QNAP TS-431XeU real con QTS 4.5.4. `check`,
 `uptime` y `clock` se han ejecutado en cámaras Dahua (firmware 2.820 y 2.622) y Reolink (RLC-820A 3.1 y
 Duo 2 PoE 3.0) reales, y `time` en una Dahua con firmware 2.622 que estaba en el año 2000 y una RLC-820A
 3.1 que iba 29 minutos atrasada: las dos quedaron con la hora de este servidor. El horario de verano se
