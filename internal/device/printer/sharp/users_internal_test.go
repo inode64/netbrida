@@ -412,15 +412,47 @@ func TestUserAddShowsTheMessageOfTheRefusal(t *testing.T) {
 	}
 }
 
-func TestUserAddNeedsAPasswordFile(t *testing.T) {
+func TestUserAddTakesThePasswordDirectly(t *testing.T) {
 	t.Parallel()
 
-	fake, req, _ := userRequest(t, map[string]string{nameParam: newName})
+	fake, req, out := userRequest(t, map[string]string{nameParam: newName, secretParam: testUserKey})
 
 	err := addUser(t.Context(), req)
-	if !errors.Is(err, action.ErrArguments) || len(fake.requests) != 0 {
-		t.Fatalf("user-add without password_file: %v, requests %v; want refused before connecting", err,
-			fake.requests)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if added := fake.users.user(13); added.key != testUserKey {
+		t.Fatalf("added %+v; want the password given", added)
+	}
+
+	if strings.Contains(out.String(), testUserKey) {
+		t.Fatalf("the password of the user shows: %q", out.String())
+	}
+}
+
+func TestUserAddNeedsOnePassword(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		args map[string]string
+		name string
+	}{
+		{name: "none", args: map[string]string{nameParam: newName}},
+		{name: "both", args: map[string]string{
+			nameParam: newName, secretParam: testUserKey, passwordParam: keyFile(t, testUserKey),
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			fake, req, _ := userRequest(t, test.args)
+
+			err := addUser(t.Context(), req)
+			if !errors.Is(err, action.ErrArguments) || len(fake.requests) != 0 {
+				t.Fatalf("user-add: %v, requests %v; want refused before connecting", err, fake.requests)
+			}
+		})
 	}
 }
 

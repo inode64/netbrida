@@ -355,6 +355,34 @@ func TestCallLogHidesSecrets(t *testing.T) {
 	}
 }
 
+func TestCallLogHidesSecretArguments(t *testing.T) {
+	t.Parallel()
+
+	session, dir := serveFile(t, "")
+
+	const key = "given-key-value"
+
+	text, failed := call(t, session, showTool, map[string]any{deviceKey: readDevice, textParam: "x", keyParam: key})
+	if failed || strings.Contains(text, key) || !strings.Contains(text, "key <SECRET>") {
+		t.Fatalf("show with a key answered %q", text)
+	}
+
+	data, err := os.ReadFile(filepath.Join(dir, "calls.log")) //nolint:gosec // The test's own directory.
+	if err != nil || strings.Contains(string(data), key) {
+		t.Fatalf("call log shows the key, or fails (%v):\n%s", err, data)
+	}
+
+	lines := logLines(t, dir)
+	if len(lines) != 1 {
+		t.Fatalf("call log has %d lines", len(lines))
+	}
+
+	arguments, isMap := lines[0]["arguments"].(map[string]any)
+	if !isMap || arguments[keyParam] != "<SECRET>" || arguments[textParam] != "x" {
+		t.Fatalf("logged arguments = %v", arguments)
+	}
+}
+
 func TestConfigurationChangesWithoutANewSession(t *testing.T) {
 	t.Parallel()
 

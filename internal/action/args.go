@@ -22,6 +22,9 @@ const (
 	Boolean
 	// Lines is a list of strings, such as console commands; the command line reads it from standard input.
 	Lines
+	// Secret is text such as a password given directly. It reads as String; the run hides it in its output and
+	// errors, and the MCP call log in the arguments.
+	Secret
 )
 
 // Param is one parameter of a function.
@@ -142,7 +145,7 @@ func DecodeJSON(params []Param, raw json.RawMessage) (Args, error) {
 
 func decodeValue(param Param, raw json.RawMessage) (any, error) {
 	switch param.Type {
-	case String:
+	case String, Secret:
 		var text string
 
 		err := decodeInto(param, raw, &text)

@@ -210,7 +210,7 @@ func (t *toolset) call(
 ) *mcp.CallToolResult {
 	started := time.Now()
 	device, output, err := t.run(ctx, spec, raw, progress)
-	t.record(spec.Tool(), device, raw, output, err, started)
+	t.record(spec.Tool(), device, withoutSecrets(spec.Params, raw), output, err, started)
 
 	return result(output, err)
 }
@@ -412,7 +412,7 @@ func schema(params []action.Param, devices []string) map[string]any {
 		case action.Lines:
 			property[schemaType] = "array"
 			property["items"] = map[string]any{schemaType: typeString}
-		case action.String:
+		case action.String, action.Secret:
 			property[schemaType] = typeString
 		}
 

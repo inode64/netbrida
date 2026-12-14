@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
+	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/secret"
 )
 
@@ -65,6 +67,34 @@ func (t *toolset) record(tool, device string, arguments json.RawMessage, output 
 	if writeErr != nil {
 		_, _ = fmt.Fprintf(os.Stderr, "netbrida: call log: %v\n", writeErr) //nolint:errcheck // Nowhere else to say it.
 	}
+}
+
+// withoutSecrets returns the arguments of a call with the value of each secret parameter replaced, since the
+// log keeps the arguments as the client sent them. Arguments that are not an object, which the call refuses,
+// are left out when the function takes a secret.
+func withoutSecrets(params []action.Param, raw json.RawMessage) json.RawMessage {
+	if !slices.ContainsFunc(params, func(param action.Param) bool { return param.Type == action.Secret }) {
+		return raw
+	}
+
+	var object map[string]json.RawMessage
+
+	if json.Unmarshal(raw, &object) != nil {
+		return nil
+	}
+
+	for _, param := range params {
+		if _, given := object[param.Name]; given && param.Type == action.Secret {
+			object[param.Name] = json.RawMessage(`"<SECRET>"`)
+		}
+	}
+
+	hidden, err := json.Marshal(object)
+	if err != nil {
+		return nil
+	}
+
+	return hidden
 }
 
 // masked hides the secrets in every string of a decoded JSON value.

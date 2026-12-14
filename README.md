@@ -400,8 +400,9 @@ call in order.
 With `global.mcp.log` set to an absolute path, or the `log` of the client, the server appends one JSON
 line per call to that file, on the host it runs on: time, client, tool, device, arguments, result or
 error, the first 4 KiB of the output, its size and the duration. Every configured password and the
-community are hidden in all of them, also in the arguments, which runs do not mask. The file is created
-with mode `0600`. Reloads are logged too.
+community are hidden in all of them, also in the arguments, which runs do not mask. A secret given as an
+argument, such as the `password` of `user-add`, is logged as `<SECRET>`, and the run hides it in its
+output and errors. The file is created with mode `0600`. Reloads are logged too.
 
 The server reads the configuration file again before a request when the file changed, so a device added
 to it is offered without a new session: the lists of tools and resources follow, and the client is told
@@ -636,23 +637,27 @@ password of its own is read by SNMP, as `printer-mib`, and offers neither `check
 
 Through the same web, `users` lists the user accounts of a Sharp with their number, name, email and
 authority group, as the printer words them; the web hides login names and passwords. `user-add`,
-`user-edit` and `user-delete` need write access. `user-add` refuses a name already in use, takes the password from an
-owner-only file and, with `--like`, gives the new user the groups of an existing one: index,
-organizations, page limit, authority, favourite operations and authentication; without it, the defaults of
-the printer. The login name is the user name unless `--login` gives another. `user-edit` and
-`user-delete` need the number and the exact name from `users`. `user-edit` changes the email and, with
-`--like`, gives the user the groups and authentication of another; it sends the form as the browser does,
-so the login name and the password stay as they are, and reads the form again to check the change.
-`user-delete` ticks only that row. `user-add` and `user-delete` read the list again to check the change.
-The web has no setting for the quick login screen of the panel (*Enable Quick Login*), so a user added
-with `user-add` does not appear there: its icons, up to 20, are registered only on the touch panel, from
-that same screen, which asks for a login name, email and password of its own. A user registered there
-gets the defaults of the printer, which `user-edit --like` can bring in line with the others.
+`user-edit` and `user-delete` need write access. `user-add` refuses a name already in use and takes the
+password from an owner-only file, or directly with `--password`, which on the command line stays in the
+shell history and shows in `ps` to the other users of the host. With `--like`, it gives the new user the
+groups of an existing one: index, organizations, page limit, authority, favourite operations and
+authentication; without it, the defaults of the printer. The login name is the user name unless
+`--login` gives another. `user-edit` and `user-delete` need the number and the exact name from `users`.
+`user-edit` changes the email and, with `--like`, gives the user the groups and authentication of
+another; it sends the form as the browser does, so the login name and the password stay as they are, and
+reads the form again to check the change. `user-delete` ticks only that row. `user-add` and
+`user-delete` read the list again to check the change. The web has no setting for the quick login screen
+of the panel (*Enable Quick Login*), so a user added with `user-add` does not appear there: its icons, up
+to 20, are registered only on the touch panel, from that same screen, which asks for a login name, email
+and password of its own. A user registered there gets the defaults of the printer, which
+`user-edit --like` can bring in line with the others.
 
 ```sh
 netbrida sharp-printer users
 netbrida sharp-printer user-add --name 'Jane Doe' --login jdoe --email jdoe@example.invalid \
   --password-file /root/jdoe.pass --like 'John Roe'
+read -rs -p 'Password: ' p; printf '%s' "$p" | netbrida sharp-printer user-add --name 'Jane Doe' \
+  --password-file /dev/stdin; unset p
 netbrida sharp-printer user-edit --id 17 --name 'Jane Doe' --email jane@example.invalid --like 'John Roe'
 netbrida sharp-printer user-delete --id 17 --name 'Jane Doe'
 ```

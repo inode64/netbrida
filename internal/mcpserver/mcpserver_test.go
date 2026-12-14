@@ -18,12 +18,17 @@ import (
 func echo(_ context.Context, req *action.Request) error {
 	req.Printf("%s %s %v", req.Name, req.Args.String(textParam), req.Args.Lines("items"))
 
+	if key := req.Args.String(keyParam); key != "" {
+		req.Printf("key %s", key)
+	}
+
 	return nil
 }
 
 const (
 	ledTool     = "switch_led"
 	textParam   = "text"
+	keyParam    = "key"
 	deviceKey   = "device"
 	readDevice  = "sw-read"
 	writeDevice = "sw-write"
@@ -40,6 +45,7 @@ func testCatalog(t *testing.T) *action.Catalog {
 	params := []action.Param{
 		{Name: textParam, Description: "Text.", Type: action.String, Required: true},
 		{Name: "items", Description: "Items.", Type: action.Lines, Required: false},
+		{Name: keyParam, Description: "Key.", Type: action.Secret, Required: false},
 	}
 
 	catalog, err := action.NewCatalog([]action.Kind{

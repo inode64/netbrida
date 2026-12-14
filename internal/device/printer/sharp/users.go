@@ -56,7 +56,9 @@ const (
 	loginParam    = "login"
 	emailParam    = "email"
 	passwordParam = "password_file"
-	likeParam     = "like"
+	// secretParam takes the password of the user directly.
+	secretParam = "password"
+	likeParam   = "like"
 )
 
 var (
@@ -169,8 +171,13 @@ func addUserParams() []action.Param {
 			Description: "Login name; the user name when empty.",
 		},
 		{
-			Name: passwordParam, Type: action.String, Required: true,
-			Description: "Owner-only file with the password of the user.",
+			Name: passwordParam, Type: action.String, Required: false,
+			Description: "Owner-only file with the password of the user; this or password is required.",
+		},
+		{
+			Name: secretParam, Type: action.Secret, Required: false,
+			Description: "Password of the user, given directly instead of password_file. Typed on the command " +
+				"line it stays in the shell history and shows in ps to the other users of the host.",
 		},
 		{
 			Name: emailParam, Type: action.String, Required: false,
@@ -283,11 +290,19 @@ func addUser(ctx context.Context, req *action.Request) error {
 	})
 }
 
-// userPassword reads the password of the new user from its owner-only file.
+// userPassword is the password of the new user, given directly or read from its owner-only file.
 func userPassword(req *action.Request) (string, error) {
-	path := req.Args.String(passwordParam)
-	if path == "" {
-		return "", fmt.Errorf("%w: the user needs password_file", action.ErrArguments)
+	path, given := req.Args.String(passwordParam), req.Args.String(secretParam)
+
+	switch {
+	case path != "" && given != "":
+		return "", fmt.Errorf("%w: give password or password_file, not both", action.ErrArguments)
+	case given != "":
+		req.Masker.Add(given, "<USER_PASSWORD>")
+
+		return given, nil
+	case path == "":
+		return "", fmt.Errorf("%w: the user needs password or password_file", action.ErrArguments)
 	}
 
 	holder := new(config.Device)

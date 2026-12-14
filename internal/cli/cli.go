@@ -362,7 +362,7 @@ func setArg(args action.Args, param action.Param, value string, hasValue bool) e
 		args.Set(param.Name, number)
 	case action.Lines:
 		args.Set(param.Name, append(args.Lines(param.Name), value))
-	case action.String:
+	case action.String, action.Secret:
 		args.Set(param.Name, value)
 	}
 
@@ -578,6 +578,8 @@ func typeName(kind action.ParamType) string {
 		return "LINE..."
 	case action.String:
 		return "TEXT"
+	case action.Secret:
+		return "SECRET"
 	}
 
 	return ""

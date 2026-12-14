@@ -409,7 +409,9 @@ Con `global.mcp.log` apuntando a una ruta absoluta, o el `log` del cliente, el s
 fichero una línea JSON por llamada, en el host donde corre: hora, cliente, herramienta, equipo,
 argumentos, resultado o error, los primeros 4 KiB de la salida, su tamaño y la duración. Todas las
 contraseñas configuradas y la comunidad se ocultan en todos ellos, también en los argumentos, que las
-ejecuciones no enmascaran. El fichero se crea con modo `0600`. También se registran las recargas.
+ejecuciones no enmascaran. Un secreto dado como argumento, como el `password` de `user-add`, se registra
+como `<SECRET>`, y la ejecución lo oculta en su salida y sus errores. El fichero se crea con modo `0600`.
+También se registran las recargas.
 
 El servidor vuelve a leer el fichero de configuración antes de una petición cuando ha cambiado, así que
 un equipo añadido se ofrece sin abrir otra sesión: las listas de herramientas y resources lo siguen, y
@@ -650,25 +652,29 @@ Sharp sin contraseña propia se lee por SNMP, como `printer-mib`, y no ofrece `c
 
 Por la misma web, `users` lista las cuentas de usuario de una Sharp con su número, nombre, correo y grupo
 de autoridad, con las palabras de la impresora; la web oculta los nombres de inicio de sesión y las
-contraseñas. `user-add`, `user-edit` y `user-delete` requieren acceso write. `user-add` rechaza un nombre que ya existe,
-toma la contraseña de un fichero solo del propietario y, con `--like`, da al usuario nuevo los grupos de
-otro que ya existe: índice, organizaciones, límite de páginas, autoridad, operaciones favoritas y
-autenticación; sin él, los valores predeterminados de la impresora. El nombre de inicio de sesión es el
-nombre del usuario salvo que `--login` dé otro. `user-edit` y `user-delete` piden el número y el nombre
-exacto que da `users`. `user-edit` cambia el correo y, con `--like`, da al usuario los grupos y la
-autenticación de otro; envía el formulario como lo hace el navegador, así que el nombre de inicio de sesión
-y la contraseña no cambian, y vuelve a leer el formulario para comprobar el cambio. `user-delete` marca
-solo esa fila. `user-add` y `user-delete` vuelven a leer la lista para comprobar el cambio. La web no tiene
-ningún ajuste para la pantalla de inicio de sesión rápido del panel (*Habilitar inicio de sesión rápido*),
-así que un usuario dado de alta con `user-add` no aparece en ella: sus iconos, hasta 20, se registran solo
-en el panel táctil, desde esa misma pantalla, que pide su propio nombre de inicio de sesión, correo y
-contraseña. Un usuario registrado ahí recibe los valores predeterminados de la impresora, que
-`user-edit --like` puede igualar a los de los demás.
+contraseñas. `user-add`, `user-edit` y `user-delete` requieren acceso write. `user-add` rechaza un nombre
+que ya existe y toma la contraseña de un fichero solo del propietario, o directamente con `--password`,
+que en la línea de órdenes queda en el historial de la shell y la ven en `ps` los demás usuarios del
+servidor. Con `--like`, da al usuario nuevo los grupos de otro que ya existe: índice, organizaciones,
+límite de páginas, autoridad, operaciones favoritas y autenticación; sin él, los valores predeterminados
+de la impresora. El nombre de inicio de sesión es el nombre del usuario salvo que `--login` dé otro.
+`user-edit` y `user-delete` piden el número y el nombre exacto que da `users`. `user-edit` cambia el
+correo y, con `--like`, da al usuario los grupos y la autenticación de otro; envía el formulario como lo
+hace el navegador, así que el nombre de inicio de sesión y la contraseña no cambian, y vuelve a leer el
+formulario para comprobar el cambio. `user-delete` marca solo esa fila. `user-add` y `user-delete`
+vuelven a leer la lista para comprobar el cambio. La web no tiene ningún ajuste para la pantalla de
+inicio de sesión rápido del panel (*Habilitar inicio de sesión rápido*), así que un usuario dado de alta
+con `user-add` no aparece en ella: sus iconos, hasta 20, se registran solo en el panel táctil, desde esa
+misma pantalla, que pide su propio nombre de inicio de sesión, correo y contraseña. Un usuario
+registrado ahí recibe los valores predeterminados de la impresora, que `user-edit --like` puede igualar
+a los de los demás.
 
 ```sh
 netbrida sharp-printer users
 netbrida sharp-printer user-add --name 'Jane Doe' --login jdoe --email jdoe@example.invalid \
   --password-file /root/jdoe.pass --like 'John Roe'
+read -rs -p 'Contraseña: ' p; printf '%s' "$p" | netbrida sharp-printer user-add --name 'Jane Doe' \
+  --password-file /dev/stdin; unset p
 netbrida sharp-printer user-edit --id 17 --name 'Jane Doe' --email jane@example.invalid --like 'John Roe'
 netbrida sharp-printer user-delete --id 17 --name 'Jane Doe'
 ```

@@ -127,6 +127,18 @@ func TestFunctionsDescribesParameters(t *testing.T) {
 			t.Fatalf("functions output lacks %q:\n%s", want, output)
 		}
 	}
+
+	// A password given directly is named as a secret.
+	output, _, err = run(t, "", functionsCommand, "printer")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, want := range []string{"printer user-add (write access; sharp)", "--password SECRET:", "printer user-edit"} {
+		if !strings.Contains(output, want) {
+			t.Fatalf("functions output lacks %q:\n%s", want, output)
+		}
+	}
 }
 
 // writeConfig stores an owner-only configuration with one switch at address.

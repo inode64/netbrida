@@ -206,6 +206,8 @@ func (c *Catalog) run(ctx context.Context, inv *Invocation, masker *secret.Maske
 		return err
 	}
 
+	hideSecrets(masker, spec, inv.Args)
+
 	if needs := spec.Needs(inv.Args); needs > inv.Limit {
 		what := spec.Name
 		if needs != spec.Level {
@@ -234,6 +236,15 @@ func (c *Catalog) run(ctx context.Context, inv *Invocation, masker *secret.Maske
 	}
 
 	return request.Err()
+}
+
+// hideSecrets registers in masker the secrets that args give to spec, as the configured ones are.
+func hideSecrets(masker *secret.Masker, spec *Spec, args Args) {
+	for _, param := range spec.Params {
+		if param.Type == Secret {
+			masker.Add(args.String(param.Name), "<SECRET>")
+		}
+	}
 }
 
 // limitOn is the access a run nested in inv has on the named device: the caller's on it, within inv's limit.

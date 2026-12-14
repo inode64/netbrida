@@ -125,6 +125,40 @@ func TestRunResolvesFamilyChecksLevelAndMasks(t *testing.T) {
 	}
 }
 
+func TestRunHidesSecretArguments(t *testing.T) {
+	t.Parallel()
+
+	const key = "given-key-value"
+
+	catalog := testCatalog(t, &action.Spec{
+		Kind: config.KindSwitch, Name: "enroll", Summary: "Enroll.", Families: nil, Change: nil,
+		Level:  config.LevelWrite,
+		Params: []action.Param{{Name: "key", Description: "Key.", Type: action.Secret, Required: true}},
+		Run: func(_ context.Context, req *action.Request) error {
+			req.Printf("enrolled with %s", req.Args.String("key"))
+
+			return fmt.Errorf("%w with %s", errProbe, req.Args.String("key"))
+		},
+	})
+
+	args := action.NewArgs()
+	args.Set("key", key)
+
+	var out bytes.Buffer
+
+	err := catalog.Run(t.Context(), &action.Invocation{
+		Progress: nil, Access: nil, Config: testConfig(t), Out: &out, Args: args, Device: device,
+		Function: "enroll", Limit: config.LevelWrite,
+	})
+	if !errors.Is(err, errProbe) || strings.Contains(err.Error(), key) {
+		t.Fatalf("enroll error = %v; want errProbe with the key hidden", err)
+	}
+
+	if out.String() != "enrolled with <SECRET>\n" {
+		t.Fatalf("enroll output = %q", out.String())
+	}
+}
+
 func TestRunChecksNetworkArguments(t *testing.T) {
 	t.Parallel()
 
