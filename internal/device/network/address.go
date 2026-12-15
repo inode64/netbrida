@@ -137,37 +137,23 @@ func neighborIndex(index string, physical bool) (netip.Addr, string) {
 
 // arpMAC finds addr in the ARP tables of an agent; empty when they do not hold it.
 func arpMAC(ctx context.Context, client snmpclient.Agent, addr netip.Addr) (string, error) {
-	octets := make([]string, 0, len(addr.AsSlice()))
-	for _, octet := range addr.AsSlice() {
-		octets = append(octets, strconv.Itoa(int(octet)))
-	}
-
-	kind := inetIPv4
-	if addr.Is6() {
-		kind = inetIPv6
-	}
-
-	tables := map[string]string{
-		ipNetToPhysicalPhysAddress: "." + kind + "." + strconv.Itoa(len(octets)) + "." + strings.Join(octets, "."),
-	}
-	if addr.Is4() {
-		tables[ipNetToMediaPhysAddress] = "." + strings.Join(octets, ".")
-	}
-
+	addr = addr.WithZone("")
 	for _, root := range []string{ipNetToPhysicalPhysAddress, ipNetToMediaPhysAddress} {
-		suffix, asked := tables[root]
-		if !asked {
-			continue
+		if root == ipNetToMediaPhysAddress && !addr.Is4() {
+			break
 		}
 
 		var found string
 
-		err := client.Walk(ctx, root, false, func(variable snmpclient.Variable) error {
-			if mac, ok := macValue(variable); ok && found == "" && strings.HasSuffix(variable.OID, suffix) {
-				found = mac
+		err := walkNeighborTable(ctx, client, root, func(index, mac string) {
+			if found != "" {
+				return
 			}
 
-			return nil
+			candidate, _ := neighborIndex(index, root == ipNetToPhysicalPhysAddress)
+			if candidate.IsValid() && candidate == addr {
+				found = mac
+			}
 		})
 		if err != nil {
 			return "", fmt.Errorf("walk %s: %w", root, err)

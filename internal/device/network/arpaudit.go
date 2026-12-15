@@ -435,17 +435,10 @@ func arpEntries(ctx context.Context, client snmpclient.Agent) map[netip.Addr]str
 	entries := map[netip.Addr]string{}
 
 	for _, root := range []string{ipNetToPhysicalPhysAddress, ipNetToMediaPhysAddress} {
-		prefix := strings.TrimPrefix(root, ".") + "."
-
-		_ = client.Walk(ctx, root, false, func(variable snmpclient.Variable) error { //nolint:errcheck // See above.
-			mac, isMAC := macValue(variable)
-			addr, isIPv4 := arpIndex(strings.TrimPrefix(variable.OID, prefix), root == ipNetToPhysicalPhysAddress)
-
-			if isMAC && isIPv4 {
+		_ = walkNeighborTable(ctx, client, root, func(index, mac string) { //nolint:errcheck // See above.
+			if addr, isIPv4 := arpIndex(index, root == ipNetToPhysicalPhysAddress); isIPv4 {
 				entries[addr] = mac
 			}
-
-			return nil
 		})
 
 		if len(entries) > 0 {
@@ -459,19 +452,7 @@ func arpEntries(ctx context.Context, client snmpclient.Agent) map[netip.Addr]str
 // arpIndex reads the IPv4 address at the end of an index of the ARP tables: ifIndex.1.4.a.b.c.d in
 // ipNetToPhysical, ifIndex.a.b.c.d in ipNetToMedia.
 func arpIndex(index string, physical bool) (netip.Addr, bool) {
-	const ipv4Arcs = 4
+	addr, _ := neighborIndex(index, physical)
 
-	arcs := strings.Split(index, ".")
-	if len(arcs) < ipv4Arcs+1 {
-		return netip.Addr{}, false
-	}
-
-	tail := arcs[len(arcs)-ipv4Arcs:]
-	if physical && (len(arcs) != ipv4Arcs+3 || arcs[1] != inetIPv4 || arcs[2] != strconv.Itoa(ipv4Arcs)) {
-		return netip.Addr{}, false
-	}
-
-	addr, err := netip.ParseAddr(strings.Join(tail, "."))
-
-	return addr, err == nil && addr.Is4()
+	return addr, addr.Is4()
 }
