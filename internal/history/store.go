@@ -193,8 +193,8 @@ func (s *Store) Close() error {
 }
 
 // Record keeps what a run of audit found at now: a finding reported again within sameWithin of its last report,
-// with the same problem, severity, addresses and previous value, updates its entry. It then drops what was last
-// reported before kept.
+// with the same audit, problem, severity, addresses and previous value, updates its entry. It then drops
+// what was last reported before kept.
 func (s *Store) Record(ctx context.Context, audit string, found []Finding, now time.Time, kept time.Duration) error {
 	return s.write(ctx, now, kept, func(batch *sql.Tx) error {
 		for index := range found {
@@ -213,9 +213,11 @@ func record(ctx context.Context, batch *sql.Tx, audit string, item *Finding, now
 
 	var entry int64
 
-	err := batch.QueryRowContext(ctx, `SELECT id FROM findings WHERE problem = ? AND severity = ? AND ip = ? AND
-		mac = ? AND previous = ? AND reported >= ? ORDER BY reported DESC LIMIT 1`, item.Problem, item.Severity,
-		item.IP, item.MAC, item.Previous, now.Add(-sameWithin).UnixNano()).Scan(&entry)
+	// Concurrent runs may acquire the write lock in the opposite order to their reports.
+	err := batch.QueryRowContext(ctx, `SELECT id FROM findings WHERE audit = ? AND problem = ? AND severity = ?
+		AND ip = ? AND mac = ? AND previous = ? AND reported BETWEEN ? AND ? ORDER BY reported DESC LIMIT 1`,
+		audit, item.Problem, item.Severity, item.IP, item.MAC, item.Previous,
+		now.Add(-sameWithin).UnixNano(), now.Add(sameWithin).UnixNano()).Scan(&entry)
 	if errors.Is(err, sql.ErrNoRows) {
 		_, err = batch.ExecContext(ctx, `INSERT INTO findings (audit, problem, severity, kind, ip, mac, previous,
 			interface, place, detail, first_seen, last_seen, reported, reports)
@@ -225,8 +227,10 @@ func record(ctx context.Context, batch *sql.Tx, audit string, item *Finding, now
 		// The latest report tells the port and the detail, but what it leaves out stays.
 		_, err = batch.ExecContext(ctx, `UPDATE findings SET first_seen = min(first_seen, ?1),
 			last_seen = max(last_seen, ?1), reported = max(reported, ?2), reports = reports + 1,
-			interface = coalesce(nullif(?3, ''), interface), place = coalesce(nullif(?4, ''), place),
-			detail = coalesce(nullif(?5, ''), detail) WHERE id = ?6`, seen, now.UnixNano(), item.Interface,
+			interface = iif(interface = '' OR (?2 >= reported AND ?3 <> ''), ?3, interface),
+			place = iif(place = '' OR (?2 >= reported AND ?4 <> ''), ?4, place),
+			detail = iif(detail = '' OR (?2 >= reported AND ?5 <> ''), ?5, detail)
+			WHERE id = ?6`, seen, now.UnixNano(), item.Interface,
 			item.Where, item.Detail, entry)
 	}
 
