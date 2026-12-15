@@ -112,7 +112,7 @@ func (c *Catalog) CloseSessions(ctx context.Context) {
 func Keep[S Session](
 	ctx context.Context, req *Request, kind string, open func(context.Context) (S, error), work func(S) error,
 ) error {
-	session, opened, reused := take[S](ctx, req, kind)
+	session, opened, reused := req.take[S](ctx, kind)
 	if !reused {
 		var err error
 
@@ -164,27 +164,27 @@ func logout(ctx context.Context, session Session, reused bool, err error) error 
 // not is logged out, so the device never holds two from this host.
 //
 //nolint:ireturn // S is the concrete session type of the caller, as open returns it.
-func take[S Session](ctx context.Context, req *Request, kind string) (S, time.Time, bool) {
+func (r *Request) take[S Session](ctx context.Context, kind string) (S, time.Time, bool) {
 	var none S
 
-	if req.sessions == nil {
+	if r.sessions == nil {
 		return none, time.Time{}, false
 	}
 
-	entry := req.sessions.remove(req.Name)
+	entry := r.sessions.remove(r.Name)
 	if entry == nil {
 		return none, time.Time{}, false
 	}
 
 	session, typed := entry.session.(S)
-	if !typed || entry.kind != kind || entry.device != req.Device || time.Since(entry.opened) > req.sessions.age ||
+	if !typed || entry.kind != kind || entry.device != r.Device || time.Since(entry.opened) > r.sessions.age ||
 		!alive(ctx, entry.session) {
 		closeQuietly(ctx, entry.session)
 
 		return none, time.Time{}, false
 	}
 
-	entry.secrets.Share(req.Masker)
+	entry.secrets.Share(r.Masker)
 
 	return session, entry.opened, true
 }

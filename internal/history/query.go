@@ -60,7 +60,7 @@ func (f *Filter) arguments() []any {
 
 // Findings are the entries reported since Since that started by Until, the latest reported first.
 func (s *Store) Findings(ctx context.Context, asked *Filter) ([]Entry, error) {
-	return query(ctx, s, asked, `SELECT first_seen, last_seen, reported, audit, problem, severity, kind,
+	return s.query(ctx, asked, `SELECT first_seen, last_seen, reported, audit, problem, severity, kind,
 		ip, mac, previous, interface, place, detail, reports FROM findings
 		WHERE reported >= ?1 AND first_seen <= ?2 AND `+matches+` ORDER BY reported DESC, id DESC LIMIT ?9`,
 		scanEntry)
@@ -86,15 +86,15 @@ func scanEntry(rows *sql.Rows) (Entry, error) {
 // Events are the events of the monitor from Since to Until, the latest first. Events without a finding
 // have empty fields and rank zero, so the same filters apply to them.
 func (s *Store) Events(ctx context.Context, asked *Filter) ([]Event, error) {
-	return query(ctx, s, asked, `SELECT at, opened, type, audit, channel, problem, detail, found_at,
+	return s.query(ctx, asked, `SELECT at, opened, type, audit, channel, problem, detail, found_at,
 		severity, kind, ip, mac, previous, interface, place, found_detail FROM events
 		WHERE at >= ?1 AND at <= ?2 AND `+matches+` ORDER BY at DESC, id DESC LIMIT ?9`, scanEvent)
 }
 
-func query[T any](ctx context.Context, store *Store, asked *Filter, statement string,
+func (s *Store) query[T any](ctx context.Context, asked *Filter, statement string,
 	scan func(*sql.Rows) (T, error),
 ) ([]T, error) {
-	rows, err := store.db.QueryContext(ctx, statement, asked.arguments()...)
+	rows, err := s.db.QueryContext(ctx, statement, asked.arguments()...)
 	if err != nil {
 		return nil, fmt.Errorf("read the history: %w", err)
 	}

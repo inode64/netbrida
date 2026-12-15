@@ -134,7 +134,7 @@ func lookupDNS[T any](
 			limited, cancel := context.WithTimeout(ctx, settings.Deadline())
 			defer cancel()
 
-			results[index] = queryDNS(limited, resolver, query, kind, lookup)
+			results[index] = resolver.query(limited, query, kind, lookup)
 		})
 	}
 
@@ -165,21 +165,21 @@ func lookupDNS[T any](
 	return values, responses, errors.Join(failures...)
 }
 
-func queryDNS[T any](ctx context.Context, resolver *dnsResolver, query, kind string,
+func (r *dnsResolver) query[T any](ctx context.Context, query, kind string,
 	lookup func(context.Context, *net.Resolver) ([]T, error),
 ) dnsResult[T] {
-	found, err := lookup(ctx, resolver.resolver)
+	found, err := lookup(ctx, r.resolver)
 
 	response := DNSResponse{
-		Server: resolver.server, Source: "dns", Query: query, Type: kind, Answers: []string{}, Error: "",
+		Server: r.server, Source: "dns", Query: query, Type: kind, Answers: []string{}, Error: "",
 	}
 	for _, value := range found {
 		response.Answers = append(response.Answers, fmt.Sprint(value))
 	}
 
-	if resolver.server == systemResolver {
+	if r.server == systemResolver {
 		response.Source = systemResolver
-	} else if len(found) > 0 && !resolver.contacted.Load() {
+	} else if len(found) > 0 && !r.contacted.Load() {
 		response.Source, response.Server = "local", ""
 	}
 
