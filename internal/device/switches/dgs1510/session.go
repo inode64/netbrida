@@ -42,7 +42,7 @@ var (
 
 // Family is the web login of the DGS-1510.
 func Family() *switches.Family {
-	return &switches.Family{CheckConsole: nil, CloseStale: nil, Login: login, Name: switches.DGS1510, EOL: "\n"}
+	return &switches.Family{CheckConsole: nil, CloseStale: nil, Login: login, Name: switches.DGS1510}
 }
 
 // Session is a logged-in web session, identified by the RpWebID cookie.

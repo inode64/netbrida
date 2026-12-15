@@ -19,6 +19,13 @@ import (
 	"github.com/inode64/netbrida/internal/transport/snmpclient/snmpfake"
 )
 
+const (
+	lldpRemChassisID = lldpRemEntry + "." + lldpChassisColumn
+	lldpRemPortID    = lldpRemEntry + "." + lldpPortIDColumn
+	lldpRemPortDesc  = lldpRemEntry + "." + lldpPortDescColumn
+	lldpRemSysName   = lldpRemEntry + "." + lldpSysNameColumn
+)
+
 const locateConfig = `global:
   user: admin
   password: Secret123

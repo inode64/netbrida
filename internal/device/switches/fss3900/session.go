@@ -31,7 +31,7 @@ var (
 
 // Family is the web login of the FS S3900.
 func Family() *switches.Family {
-	return &switches.Family{CheckConsole: nil, CloseStale: nil, Login: login, Name: switches.FSS3900, EOL: "\r\n"}
+	return &switches.Family{CheckConsole: nil, CloseStale: nil, Login: login, Name: switches.FSS3900}
 }
 
 // Session is a logged-in web session, kept in the token cookie.

@@ -29,7 +29,7 @@ var gambitField = regexp.MustCompile(`name="Gambit" value="([0-9A-F]{32,})"`)
 
 // Family is the web login of the DGS-1210.
 func Family() *switches.Family {
-	return &switches.Family{CheckConsole: nil, CloseStale: nil, Login: login, Name: switches.DGS1210, EOL: "\n"}
+	return &switches.Family{CheckConsole: nil, CloseStale: nil, Login: login, Name: switches.DGS1210}
 }
 
 // Session is a logged-in web session. The login Gambit identifies it; each form carries its own Gambit,

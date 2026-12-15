@@ -15,6 +15,11 @@ import (
 	"github.com/inode64/netbrida/internal/transport/snmpclient/snmpfake"
 )
 
+const (
+	lldpRemotePort = lldpRemoteEntry + ".7"
+	lldpRemoteName = lldpRemoteEntry + ".9"
+)
+
 func diagnosticAgent() *snmpfake.Agent {
 	return snmpfake.Lines(
 		ifType+".7 6",

@@ -25,13 +25,8 @@ const (
 	dot1dBasePortIfIndex = ".1.3.6.1.2.1.17.1.4.1.2"
 	dot1dTpFdbPort       = ".1.3.6.1.2.1.17.4.3.1.2"
 	dot1qTpFdbPort       = ".1.3.6.1.2.1.17.7.1.2.2.1.2"
-	lldpLocPortID        = ".1.0.8802.1.1.2.1.3.7.1.3"
 	lldpLocChassisID     = ".1.0.8802.1.1.2.1.3.2.0"
 	lldpRemEntry         = ".1.0.8802.1.1.2.1.4.1.1"
-	lldpRemChassisID     = lldpRemEntry + "." + lldpChassisColumn
-	lldpRemPortID        = lldpRemEntry + "." + lldpPortIDColumn
-	lldpRemPortDesc      = lldpRemEntry + "." + lldpPortDescColumn
-	lldpRemSysName       = lldpRemEntry + "." + lldpSysNameColumn
 )
 
 // Columns of the LLDP remote table.

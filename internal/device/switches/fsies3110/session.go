@@ -34,7 +34,7 @@ var (
 
 // Family is the web login of the FS IES3110.
 func Family() *switches.Family {
-	return &switches.Family{CheckConsole: nil, CloseStale: nil, Login: login, Name: switches.FSIES3110, EOL: "\r\n"}
+	return &switches.Family{CheckConsole: nil, CloseStale: nil, Login: login, Name: switches.FSIES3110}
 }
 
 // Session is a logged-in web session: the session number the browser made up and the deviceid cookie.

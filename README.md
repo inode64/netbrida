@@ -1566,6 +1566,8 @@ answer without credentials (the Digest challenge) comes from a real one.
 | --- | --- |
 | `make tools` | Install the pinned analysis tools into `bin/` (versions in `tools/versions.mk`). |
 | `make check` | Static analysis, security checks, build, and tests; the same gate CI runs. |
+| `make deadcode` | Find unreachable functions, unused test helpers and production functions reached only by tests. |
+| `make lint-production` | Check unused declarations and parameters without test callers. |
 | `make fmt` | Format the Go code. |
 | `make test` | Run the tests with the race detector and write coverage to `bin/coverage.out`. |
 | `make fuzz FUZZ_PACKAGE=./internal/x FUZZ_TARGET=FuzzX` | Fuzz one target. |

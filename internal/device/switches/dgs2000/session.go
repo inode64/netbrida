@@ -40,7 +40,7 @@ var (
 
 // Family is the web login of the DGS-2000.
 func Family() *switches.Family {
-	return &switches.Family{CheckConsole: nil, CloseStale: nil, Login: login, Name: switches.DGS2000, EOL: "\n"}
+	return &switches.Family{CheckConsole: nil, CloseStale: nil, Login: login, Name: switches.DGS2000}
 }
 
 // Session is a logged-in web session; its gambit goes as a Bearer token in every request.

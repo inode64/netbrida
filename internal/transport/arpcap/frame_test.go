@@ -21,17 +21,16 @@ func TestParseReadsRequestsRepliesAndTags(t *testing.T) {
 
 	request, err := arpcap.Parse(arpcaptest.Request(testMAC, testSender, testTarget))
 	if err != nil || request.Op != arpcap.OpRequest || request.SenderMAC != testMAC ||
-		request.EtherSource != testMAC || request.EtherTarget != "ff:ff:ff:ff:ff:ff" ||
-		request.SenderIP != netip.MustParseAddr(testSender) || request.TargetIP != netip.MustParseAddr(testTarget) ||
-		request.VLAN != 0 {
+		request.EtherSource != testMAC ||
+		request.SenderIP != netip.MustParseAddr(testSender) || request.TargetIP != netip.MustParseAddr(testTarget) {
 		t.Errorf("request = %+v, %v", request, err)
 	}
 
 	reply, err := arpcap.Parse(arpcaptest.Tagged(
 		arpcaptest.FromOther(arpcaptest.Reply(testMAC, testSender, testOther, testTarget), testOther), 10,
 	))
-	if err != nil || reply.Op != arpcap.OpReply || reply.VLAN != 10 || reply.EtherSource != testOther ||
-		reply.SenderMAC != testMAC || reply.TargetMAC != testOther {
+	if err != nil || reply.Op != arpcap.OpReply || reply.EtherSource != testOther ||
+		reply.SenderMAC != testMAC || reply.TargetIP != netip.MustParseAddr(testTarget) {
 		t.Errorf("tagged reply = %+v, %v", reply, err)
 	}
 }
@@ -87,7 +86,7 @@ func FuzzParse(f *testing.F) {
 		}
 
 		if frame.Op != arpcap.OpRequest && frame.Op != arpcap.OpReply || !frame.SenderIP.Is4() ||
-			!frame.TargetIP.Is4() || frame.VLAN < 0 || frame.VLAN > 4095 || len(frame.SenderMAC) != 17 {
+			!frame.TargetIP.Is4() || len(frame.EtherSource) != 17 || len(frame.SenderMAC) != 17 {
 			t.Fatalf("Parse(%x) = %+v", data, frame)
 		}
 	})

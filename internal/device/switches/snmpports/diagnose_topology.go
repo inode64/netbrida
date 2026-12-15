@@ -15,13 +15,10 @@ import (
 )
 
 const (
-	dot1qFdbPort      = ".1.3.6.1.2.1.17.7.1.2.2.1.2"
-	dot1dFdbPort      = ".1.3.6.1.2.1.17.4.3.1.2"
-	lldpLocalID       = ".1.0.8802.1.1.2.1.3.7.1.3"
-	lldpRemoteEntry   = ".1.0.8802.1.1.2.1.4.1.1"
-	lldpRemotePort    = lldpRemoteEntry + ".7"
-	lldpRemoteName    = ".1.0.8802.1.1.2.1.4.1.1.9"
-	lldpRemoteChassis = ".1.0.8802.1.1.2.1.4.1.1.5"
+	dot1qFdbPort    = ".1.3.6.1.2.1.17.7.1.2.2.1.2"
+	dot1dFdbPort    = ".1.3.6.1.2.1.17.4.3.1.2"
+	lldpLocalID     = ".1.0.8802.1.1.2.1.3.7.1.3"
+	lldpRemoteEntry = ".1.0.8802.1.1.2.1.4.1.1"
 )
 
 func diagnoseBridgePorts(ctx context.Context, client snmpclient.Agent, selected port) ([]string, error) {

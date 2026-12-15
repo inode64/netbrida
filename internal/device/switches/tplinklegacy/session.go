@@ -41,7 +41,6 @@ func Family() *switches.Family {
 		CloseStale:   closeStale,
 		Login:        login,
 		Name:         switches.TPLinkLegacy,
-		EOL:          "\r\n",
 	}
 }
 

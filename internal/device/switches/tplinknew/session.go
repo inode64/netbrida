@@ -38,7 +38,7 @@ var success = regexp.MustCompile(`"success": *true`)
 func Family() *switches.Family {
 	return &switches.Family{
 		CheckConsole: func(ctx context.Context, req *action.Request) error { return NewCLI(req).check(ctx) },
-		CloseStale:   nil, Login: login, Name: switches.TPLinkNew, EOL: "\r\n",
+		CloseStale:   nil, Login: login, Name: switches.TPLinkNew,
 	}
 }
 

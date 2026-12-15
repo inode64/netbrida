@@ -70,19 +70,13 @@ type Family struct {
 	// slow one; nil when check cannot use the console.
 	CheckConsole func(ctx context.Context, req *action.Request) error
 	Name         string
-	// EOL is the line ending its telnet console expects, unless the device configuration says otherwise.
-	EOL string
 }
 
 // Conn is an open web session with a switch.
 type Conn struct {
 	Web     *web.Session
 	Session Session
-	family  *Family
 }
-
-// Family returns the family of the switch.
-func (c *Conn) Family() *Family { return c.family }
 
 // Close logs out.
 func (c *Conn) Close(ctx context.Context) error {
@@ -136,7 +130,7 @@ func login(
 
 	req.Masker.Add(logged.Token(), "<TOKEN>")
 
-	return &Conn{Web: session, Session: logged, family: family}, nil
+	return &Conn{Web: session, Session: logged}, nil
 }
 
 // webSession is the kind of session With keeps between runs.

@@ -34,7 +34,6 @@ const (
 	typeDiscover     = 1
 	typeOffer        = 2
 	ipv4Header       = 20
-	ipv6Header       = 40
 	neighborHops     = 255
 	optionUnit       = 1
 	sourceLink       = 1

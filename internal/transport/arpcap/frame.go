@@ -22,7 +22,6 @@ const (
 	etherVLAN    = 0x8100
 	etherHeader  = 14
 	vlanTag      = 4
-	vlanID       = 0x0fff
 	hardwareARP  = 1
 	macLength    = 6
 	ipv4Length   = 4
@@ -39,22 +38,19 @@ const (
 // ErrNotARP is a frame that is no ARP packet for IPv4 over Ethernet.
 var ErrNotARP = errors.New("not an ARP frame for IPv4 over Ethernet")
 
-// Frame is an ARP packet for IPv4 over Ethernet with the addresses of its Ethernet header. MAC addresses are
+// Frame is an ARP packet for IPv4 over Ethernet with its Ethernet source address. MAC addresses are
 // written in lower case with colons.
 type Frame struct {
-	SenderIP, TargetIP                             netip.Addr
-	EtherSource, EtherTarget, SenderMAC, TargetMAC string
-	// VLAN is the VLAN ID of an 802.1Q tag, 0 without one.
-	VLAN int
-	Op   int
+	SenderIP, TargetIP     netip.Addr
+	EtherSource, SenderMAC string
+	Op                     int
 }
 
 // Parse reads an Ethernet II frame with at most one 802.1Q tag that carries an ARP request or reply for IPv4.
 // Bytes after the ARP packet, the padding of short frames, are left out.
 func Parse(data []byte) (Frame, error) {
 	frame := Frame{
-		SenderIP: netip.Addr{}, TargetIP: netip.Addr{}, EtherSource: "", EtherTarget: "", SenderMAC: "",
-		TargetMAC: "", VLAN: 0, Op: 0,
+		SenderIP: netip.Addr{}, TargetIP: netip.Addr{}, EtherSource: "", SenderMAC: "", Op: 0,
 	}
 
 	if len(data) < etherHeader+arpLength {
@@ -65,7 +61,6 @@ func Parse(data []byte) (Frame, error) {
 	kind := binary.BigEndian.Uint16(data[typeOffset:])
 
 	if kind == etherVLAN {
-		frame.VLAN = int(binary.BigEndian.Uint16(data[etherHeader:]) & vlanID)
 		kind = binary.BigEndian.Uint16(data[etherHeader+2:])
 		offset += vlanTag
 	}
@@ -84,11 +79,9 @@ func Parse(data []byte) (Frame, error) {
 	}
 
 	target := sender + macLength + ipv4Length
-	frame.EtherTarget = net.HardwareAddr(data[:macLength]).String()
 	frame.EtherSource = net.HardwareAddr(data[macOffset : macOffset+macLength]).String()
 	frame.SenderMAC = net.HardwareAddr(packet[sender : sender+macLength]).String()
 	frame.SenderIP = netip.AddrFrom4([ipv4Length]byte(packet[sender+macLength : target]))
-	frame.TargetMAC = net.HardwareAddr(packet[target : target+macLength]).String()
 	frame.TargetIP = netip.AddrFrom4([ipv4Length]byte(packet[target+macLength : target+macLength+ipv4Length]))
 
 	return frame, nil

@@ -1616,6 +1616,8 @@ probado con cámaras simuladas; su respuesta sin credenciales (el desafío Diges
 | --- | --- |
 | `make tools` | Instala en `bin/` las herramientas de análisis fijadas (versiones en `tools/versions.mk`). |
 | `make check` | Análisis estático, comprobaciones de seguridad, compilación y pruebas; lo mismo que CI. |
+| `make deadcode` | Detecta código inaccesible, auxiliares sin uso y funciones que solo usan las pruebas. |
+| `make lint-production` | Comprueba declaraciones y parámetros sin contar las llamadas de las pruebas. |
 | `make fmt` | Formatea el código Go. |
 | `make test` | Ejecuta las pruebas con el detector de carreras y deja la cobertura en `bin/coverage.out`. |
 | `make fuzz FUZZ_PACKAGE=./internal/x FUZZ_TARGET=FuzzX` | Fuzzing de un objetivo. |

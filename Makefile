@@ -40,7 +40,7 @@ endef
 
 check: check-static check-security build test
 
-check-static: lint-config modules fmt-check lint nilaway deadcode lint-shell lint-workflows yaml markdown
+check-static: lint-config modules fmt-check lint nilaway deadcode lint-production lint-shell lint-workflows yaml markdown
 
 check-security: publication-check privacy-check vuln retracted vuln-binaries secrets secrets-staged secrets-history
 
@@ -73,6 +73,11 @@ modules:
 lint:
 	$(call with_packages,golangci-lint run ./...)
 
+# Test calls can hide unused declarations and constant arguments.
+.PHONY: lint-production
+lint-production:
+	golangci-lint run --tests=false --enable-only=unused,unparam ./...
+
 nilaway:
 	$(call with_packages,nilaway -include-pkgs=github.com/inode64/netbrida -exclude-test-files=false ./...)
 
@@ -94,9 +99,7 @@ retracted:
 		if [ -n "$$output" ]; then printf '%s\n' "$$output" >&2; exit 1; fi
 
 deadcode:
-	@set -eu; output=$$(mktemp); trap 'rm -f "$$output"' 0; \
-		deadcode ./cmd/netbrida > "$$output"; \
-		cat "$$output"; test ! -s "$$output"
+	@sh tools/check-deadcode.sh "$(GO)"
 
 # Every tracked shell script, so a new one is checked without editing this list.
 lint-shell:
