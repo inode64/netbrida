@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -232,22 +231,11 @@ func addressEntries(ctx context.Context, client snmpclient.Agent) ([]neighbour, 
 	)
 
 	for _, root := range []string{ipNetToPhysicalPhysAddress, ipNetToMediaPhysAddress} {
-		prefix := strings.TrimPrefix(root, ".") + "."
-
-		err := client.Walk(ctx, root, false, func(variable snmpclient.Variable) error {
-			index, under := strings.CutPrefix(strings.TrimPrefix(variable.OID, "."), prefix)
-			if !under {
-				return nil
-			}
-
+		err := walkNeighborTable(ctx, client, root, func(index, mac string) {
 			addr, iface := neighborIndex(index, root == ipNetToPhysicalPhysAddress)
-
-			mac, valid := macValue(variable)
-			if addr.IsValid() && valid {
-				entries = append(entries, neighbour{ip: addr, mac: mac, device: "ifIndex " + iface})
+			if addr.IsValid() {
+				entries = append(entries, neighbour{ip: addr.Unmap(), mac: mac, device: "ifIndex " + iface})
 			}
-
-			return nil
 		})
 		if err != nil {
 			failures = append(failures, fmt.Errorf("walk %s: %w", root, err))
@@ -259,57 +247,4 @@ func addressEntries(ctx context.Context, client snmpclient.Agent) ([]neighbour, 
 	}
 
 	return entries, errors.Join(failures...)
-}
-
-// neighborIndex validates the interface, address type, length and octets of an IP-MIB neighbor index.
-func neighborIndex(index string, physical bool) (netip.Addr, string) {
-	const (
-		ipv4Size = 4
-		ipv6Size = 16
-	)
-
-	arcs := strings.Split(index, ".")
-
-	iface, err := strconv.ParseUint(arcs[0], 10, 31)
-	if err != nil || iface == 0 {
-		return netip.Addr{}, ""
-	}
-
-	size, start := ipv4Size, 1
-
-	if physical {
-		const physicalStart = 3
-		if len(arcs) < physicalStart || (arcs[1] != inetIPv4 && arcs[1] != inetIPv6) {
-			return netip.Addr{}, ""
-		}
-
-		start = physicalStart
-
-		if arcs[1] == inetIPv6 {
-			size = ipv6Size
-		}
-
-		if arcs[2] != strconv.Itoa(size) {
-			return netip.Addr{}, ""
-		}
-	}
-
-	if len(arcs) != start+size {
-		return netip.Addr{}, ""
-	}
-
-	octets := make([]byte, size)
-
-	for index, arc := range arcs[start:] {
-		octet, parseErr := strconv.ParseUint(arc, 10, 8)
-		if parseErr != nil {
-			return netip.Addr{}, ""
-		}
-
-		octets[index] = byte(octet)
-	}
-
-	addr, _ := netip.AddrFromSlice(octets)
-
-	return addr.Unmap(), strconv.FormatUint(iface, 10)
 }

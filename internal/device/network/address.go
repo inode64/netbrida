@@ -69,6 +69,72 @@ func ipQuery(ctx context.Context, req *action.Request, value string) (netip.Addr
 	return addr.Unmap(), nil
 }
 
+// walkNeighborTable leaves partial results with the caller if the agent stops mid-walk.
+func walkNeighborTable(ctx context.Context, client snmpclient.Agent, root string, visit func(index, mac string)) error {
+	prefix := strings.TrimPrefix(root, ".") + "."
+
+	return client.Walk(ctx, root, false, func(variable snmpclient.Variable) error {
+		index, under := strings.CutPrefix(strings.TrimPrefix(variable.OID, "."), prefix)
+		if !under {
+			return nil
+		}
+
+		if mac, valid := macValue(variable); valid {
+			visit(index, mac)
+		}
+
+		return nil
+	})
+}
+
+// neighborIndex validates the interface, address type, length and octets of an IP-MIB neighbor index.
+func neighborIndex(index string, physical bool) (netip.Addr, string) {
+	arcs := strings.Split(index, ".")
+
+	iface, err := strconv.ParseUint(arcs[0], 10, 31)
+	if err != nil || iface == 0 {
+		return netip.Addr{}, ""
+	}
+
+	size, start := net.IPv4len, 1
+
+	if physical {
+		const physicalStart = 3
+		if len(arcs) < physicalStart || (arcs[1] != inetIPv4 && arcs[1] != inetIPv6) {
+			return netip.Addr{}, ""
+		}
+
+		start = physicalStart
+
+		if arcs[1] == inetIPv6 {
+			size = net.IPv6len
+		}
+
+		if arcs[2] != strconv.Itoa(size) {
+			return netip.Addr{}, ""
+		}
+	}
+
+	if len(arcs) != start+size {
+		return netip.Addr{}, ""
+	}
+
+	octets := make([]byte, size)
+
+	for index, arc := range arcs[start:] {
+		octet, parseErr := strconv.ParseUint(arc, 10, 8)
+		if parseErr != nil {
+			return netip.Addr{}, ""
+		}
+
+		octets[index] = byte(octet)
+	}
+
+	addr, _ := netip.AddrFromSlice(octets)
+
+	return addr, strconv.FormatUint(iface, 10)
+}
+
 // arpMAC finds addr in the ARP tables of an agent; empty when they do not hold it.
 func arpMAC(ctx context.Context, client snmpclient.Agent, addr netip.Addr) (string, error) {
 	octets := make([]string, 0, len(addr.AsSlice()))
