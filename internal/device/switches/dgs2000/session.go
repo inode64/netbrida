@@ -4,9 +4,10 @@
 package dgs2000
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"fmt"
 	"regexp"
 	"strings"
@@ -175,18 +176,13 @@ func (s *Session) Post(ctx context.Context, params []any) (string, error) {
 
 // rpc posts RPC=<JSON> to rpc.js with the gambit as Bearer token, as the web does.
 func (s *Session) rpc(ctx context.Context, call rpcCall, options ...web.Option) (string, error) {
-	var body bytes.Buffer
-
 	// As the web sends them: a password with < or & must not arrive as \u003c, which the switch may not decode.
-	encoder := json.NewEncoder(&body)
-	encoder.SetEscapeHTML(false)
-
-	err := encoder.Encode(call)
+	body, err := jsonv2.Marshal(call, json.DefaultOptionsV1(), jsontext.EscapeForHTML(false))
 	if err != nil {
 		return "", fmt.Errorf("encode rpc: %w", err)
 	}
 
-	response, err := s.web.Post(ctx, "/iss/specific/rpc.js", web.Values("RPC", strings.TrimSpace(body.String())),
+	response, err := s.web.Post(ctx, "/iss/specific/rpc.js", web.Values("RPC", string(body)),
 		append(options, s.authorized())...)
 	if err != nil {
 		return "", err

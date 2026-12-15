@@ -1,8 +1,9 @@
 package mcpserver
 
 import (
-	"bytes"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"os"
@@ -116,13 +117,8 @@ func masked(secrets *secret.Masker, value any) any {
 }
 
 func (l *callLog) append(path string, line *entry) error {
-	var data bytes.Buffer
-
-	encoder := json.NewEncoder(&data)
 	// The labels of hidden secrets, such as <PASSWORD>, stay readable.
-	encoder.SetEscapeHTML(false)
-
-	err := encoder.Encode(line)
+	data, err := jsonv2.Marshal(line, json.DefaultOptionsV1(), jsontext.EscapeForHTML(false))
 	if err != nil {
 		return fmt.Errorf("encode %s: %w", path, err)
 	}
@@ -135,7 +131,7 @@ func (l *callLog) append(path string, line *entry) error {
 		return fmt.Errorf("open %s: %w", path, err)
 	}
 
-	_, err = file.Write(data.Bytes())
+	_, err = file.Write(append(data, '\n'))
 
 	return errors.Join(err, file.Close())
 }
