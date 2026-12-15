@@ -411,6 +411,8 @@ func multiAddress(batch []observation, scope *lanScope, now time.Time) []finding
 	found := []finding{}
 
 	for mac, held := range byMAC {
+		// Both audits order the batch by IP. The same address can appear on several interfaces.
+		held = slices.CompactFunc(held, func(a, b observation) bool { return a.ip == b.ip })
 		if len(held) < severalAddresses {
 			continue
 		}
