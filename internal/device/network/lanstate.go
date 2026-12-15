@@ -373,17 +373,30 @@ func (s *lanState) add(seen observation, now time.Time) {
 	})
 }
 
-// prune drops what is older than its retention, then the oldest beyond the caps, and sorts the pairs by
-// address and the events by time.
-func (s *lanState) prune(now time.Time) {
+// expireAddresses also runs before arp-learn builds an inventory from the last month of observations.
+func (s *lanState) expireAddresses(now time.Time) {
 	s.Pairs = slices.DeleteFunc(s.Pairs, func(item pair) bool { return now.Sub(item.LastSeen) > pairRetention })
 	s.Devices = slices.DeleteFunc(s.Devices, func(item learnedMAC) bool {
 		return now.Sub(item.LastSeen) > pairRetention
 	})
+}
 
-	slices.SortStableFunc(s.Devices, func(left, right learnedMAC) int { return right.LastSeen.Compare(left.LastSeen) })
-	s.Devices = s.Devices[:min(len(s.Devices), mostDevices)]
+func (s *lanState) trimDevices() {
+	if len(s.Devices) > mostDevices {
+		slices.SortStableFunc(s.Devices, func(left, right learnedMAC) int {
+			return right.LastSeen.Compare(left.LastSeen)
+		})
+		s.Devices = s.Devices[:mostDevices]
+	}
+
 	slices.SortFunc(s.Devices, func(left, right learnedMAC) int { return strings.Compare(left.MAC, right.MAC) })
+}
+
+// prune drops what is older than its retention, then the oldest beyond the caps, and sorts the pairs by
+// address and the events by time.
+func (s *lanState) prune(now time.Time) {
+	s.expireAddresses(now)
+	s.trimDevices()
 	s.Events = slices.DeleteFunc(s.Events, func(item finding) bool { return now.Sub(item.At) > eventRetention })
 	s.Tallies = slices.DeleteFunc(s.Tallies, func(item askedBy) bool { return now.Sub(item.Last) > eventRetention })
 
@@ -403,7 +416,6 @@ func (s *lanState) prune(now time.Time) {
 	})
 
 	s.pruneTables(now)
-	s.pruneKnown(now)
 }
 
 // recentEvents are the events still recent on the interfaces this run audits and in the ARP tables of the

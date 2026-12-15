@@ -62,6 +62,9 @@ func (s *lanState) see(seen []stationSighting, now time.Time, learned bool) int 
 		return 0
 	}
 
+	// A station returning after the retention is new, even if no audit ran in the meantime.
+	s.expireKnown(now)
+
 	index := make(map[string]int, len(s.Known))
 	for at, item := range s.Known {
 		index[item.MAC] = at
@@ -134,15 +137,21 @@ func (s *lanState) newStations(now time.Time, scope *lanScope) []finding {
 	return found
 }
 
-// pruneKnown drops the stations unseen for longer than knownRetention, then the least recently seen beyond
-// mostKnown, and sorts the rest by MAC address.
-func (s *lanState) pruneKnown(now time.Time) {
+func (s *lanState) expireKnown(now time.Time) {
 	s.Known = slices.DeleteFunc(s.Known, func(item knownStation) bool {
 		return now.Sub(item.LastSeen) > knownRetention
 	})
+}
 
-	slices.SortStableFunc(s.Known, func(left, right knownStation) int { return right.LastSeen.Compare(left.LastSeen) })
-	s.Known = s.Known[:min(len(s.Known), mostKnown)]
+// trimKnown applies the cap after the run has refreshed the stations it saw.
+func (s *lanState) trimKnown() {
+	if len(s.Known) > mostKnown {
+		slices.SortStableFunc(s.Known, func(left, right knownStation) int {
+			return right.LastSeen.Compare(left.LastSeen)
+		})
+		s.Known = s.Known[:mostKnown]
+	}
+
 	slices.SortFunc(s.Known, func(left, right knownStation) int { return strings.Compare(left.MAC, right.MAC) })
 }
 
@@ -256,7 +265,9 @@ func (f *functions) stationFindings(state *lanState, run *portAudit) []finding {
 			added)
 	}
 
+	// Report all the new stations, even if they do not all fit in the saved inventory.
 	found := state.newStations(run.now, run.scope)
+	state.trimKnown()
 	f.describeNew(found, "not in the inventory of arp-learn")
 
 	return found
@@ -326,7 +337,7 @@ func (f *functions) arpLearn(ctx context.Context, req *action.Request) error {
 
 	switch {
 	case req.Args.Bool(paramList):
-		err = listKnown(req, report)
+		err = listKnown(req, report, f.now())
 	case req.Args.Bool(paramForget):
 		err = forgetKnown(req, report, notes)
 	case req.Args.Has(paramMACs):
@@ -388,14 +399,14 @@ func (f *functions) learnLAN(ctx context.Context, req *action.Request, report *l
 			state.LearnUntil = until
 		}
 
+		state.expireAddresses(now)
 		current := state.sightings(batch, view.accessPorts(lan.Uplinks), lan)
 		past := state.history()
-		report.Added = state.see(slices.Concat(current, past), now, true)
-		report.Learned = len(distinctMACs(current, past))
-		report.Inventory, report.LearnUntil = len(state.Known), state.LearnUntil
+		report.learn(state, slices.Concat(current, past), now)
+		report.LearnUntil = state.LearnUntil
 
 		notes.notef("learned %d stations: %d seen now and %d the audits kept from the last 30 days; %d new to the "+
-			"inventory, which holds %d", report.Learned, len(distinctMACs(current)), len(distinctMACs(past)),
+			"inventory, which holds %d", report.Learned, distinctMACs(current), distinctMACs(past),
 			report.Added, report.Inventory)
 
 		if window > 0 {
@@ -407,17 +418,20 @@ func (f *functions) learnLAN(ctx context.Context, req *action.Request, report *l
 	})
 }
 
-// distinctMACs are the MAC addresses of the sightings, each once.
-func distinctMACs(lists ...[]stationSighting) map[string]bool {
-	macs := map[string]bool{}
+func (r *learnReport) learn(state *lanState, seen []stationSighting, now time.Time) {
+	r.Added = state.see(seen, now, true)
+	state.trimKnown()
 
-	for _, list := range lists {
-		for _, item := range list {
-			macs[item.mac] = true
-		}
+	r.Learned, r.Inventory = distinctMACs(seen), len(state.Known)
+}
+
+func distinctMACs(seen []stationSighting) int {
+	macs := map[string]bool{}
+	for _, item := range seen {
+		macs[item.mac] = true
 	}
 
-	return macs
+	return len(macs)
 }
 
 // learnMACs learns the MAC addresses asked for, such as new stations the user accepts.
@@ -443,8 +457,7 @@ func (f *functions) learnMACs(req *action.Request, report *learnReport, notes *n
 			return
 		}
 
-		report.Added = state.see(seen, f.now(), true)
-		report.Learned, report.Inventory = len(distinctMACs(seen)), len(state.Known)
+		report.learn(state, seen, f.now())
 		notes.notef("learned %d MAC addresses, %d new to the inventory, which holds %d", report.Learned,
 			report.Added, report.Inventory)
 	})
@@ -469,12 +482,14 @@ func forgetKnown(req *action.Request, report *learnReport, notes *noter) error {
 
 // listKnown reads the inventory, as the other readers of the state do: whole, since it is replaced whole, and
 // without writing it back, which read access does not allow.
-func listKnown(req *action.Request, report *learnReport) error {
+func listKnown(req *action.Request, report *learnReport, now time.Time) error {
 	state, err := loadState(req.State())
 	if err != nil {
 		return err
 	}
 
+	state.expireKnown(now)
+	state.trimKnown()
 	report.Stations = state.Known
 	report.Inventory, report.LearnUntil = len(state.Known), state.LearnUntil
 

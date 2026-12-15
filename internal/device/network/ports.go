@@ -208,6 +208,7 @@ func (s *lanState) learn(ports map[string]*accessPort, lan *config.LAN, now time
 	}
 
 	s.record(ports, lan, now)
+	defer s.trimDevices()
 
 	found := []finding{}
 	if s.DevicesSince.IsZero() {
