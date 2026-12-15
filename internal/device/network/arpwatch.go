@@ -246,8 +246,11 @@ func (f *functions) watchReport(req *action.Request, scope *lanScope, watch *wat
 			notes.notef("first run: baseline of %d stations recorded; later runs report the changes", len(batch))
 		}
 
-		// A capture knows no switch port: earlier runs of arp-audit may.
-		locate(found, state.placeOf)
+		// Capture findings use saved ports before merge expires the old observations.
+		if len(found) > 0 {
+			state.expireAddresses(now)
+			locate(found, state.placeOf)
+		}
 
 		state.Events = append(state.Events, slices.DeleteFunc(slices.Clone(found), func(item finding) bool {
 			return item.Severity == severityInfo

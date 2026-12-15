@@ -152,6 +152,9 @@ func orEmpty[T any](items []T) []T {
 // and changes of the hosts it exempts, are no finding. The findings about a MAC address tell the switch port
 // it was last seen on when the batch does not. Alerts and warnings stay as events.
 func (s *lanState) merge(batch []observation, scope *lanScope, now time.Time) []finding {
+	// A returning pair must not refresh an expired entry or inherit its old port.
+	s.expireAddresses(now)
+
 	baseline := s.Updated.IsZero()
 	found := []finding{}
 	held := map[string][]netip.Addr{}
