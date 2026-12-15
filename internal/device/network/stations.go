@@ -395,7 +395,7 @@ func (f *functions) learnLAN(ctx context.Context, req *action.Request, report *l
 			state.KnownSince = now
 		}
 
-		if until := now.Add(window); until.After(state.LearnUntil) {
+		if until := now.Add(window); req.Args.Has(paramDuration) || until.After(state.LearnUntil) {
 			state.LearnUntil = until
 		}
 
