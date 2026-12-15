@@ -83,15 +83,16 @@ func (m *Masker) Write(data []byte) (int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	m.pending = append(m.pending, data...)
+	// The pending fragment has no newline. Search only the new bytes even for long, fragmented lines.
+	complete, tail, found := bytes.CutLast(data, []byte{'\n'})
+	if !found {
+		m.pending = append(m.pending, data...)
 
-	end := bytes.LastIndexByte(m.pending, '\n')
-	if end < 0 {
 		return len(data), nil
 	}
 
-	lines := string(m.pending[:end+1])
-	m.pending = slices.Clone(m.pending[end+1:])
+	lines := string(m.pending) + string(complete) + "\n"
+	m.pending = slices.Clone(tail)
 
 	_, err := io.WriteString(m.out, m.mask(lines))
 	if err != nil {
