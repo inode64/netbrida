@@ -3,6 +3,7 @@ package monitor
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -148,6 +149,9 @@ func (s *state) fill() {
 	if s.Channels == nil {
 		s.Channels = map[string]*channel{}
 	}
+
+	maps.DeleteFunc(s.Runs, func(_ string, last *run) bool { return last == nil })
+	maps.DeleteFunc(s.Channels, func(_ string, box *channel) bool { return box == nil })
 
 	s.Open = slices.DeleteFunc(s.Open, func(item *issue) bool { return item == nil })
 	if s.Open == nil {
