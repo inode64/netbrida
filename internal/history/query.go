@@ -60,63 +60,64 @@ func (f *Filter) arguments() []any {
 
 // Findings are the entries reported since Since that started by Until, the latest reported first.
 func (s *Store) Findings(ctx context.Context, asked *Filter) ([]Entry, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT first_seen, last_seen, reported, audit, problem, severity, kind,
+	return query(ctx, s, asked, `SELECT first_seen, last_seen, reported, audit, problem, severity, kind,
 		ip, mac, previous, interface, place, detail, reports FROM findings
 		WHERE reported >= ?1 AND first_seen <= ?2 AND `+matches+` ORDER BY reported DESC, id DESC LIMIT ?9`,
-		asked.arguments()...)
-	if err != nil {
-		return nil, fmt.Errorf("read the history: %w", err)
-	}
-
-	defer func() { _ = rows.Close() }() //nolint:errcheck // Read only.
-
-	entries := []Entry{}
-
-	for rows.Next() {
-		var (
-			entry                 Entry
-			first, last, reported int64
-		)
-
-		err = rows.Scan(&first, &last, &reported, &entry.Audit, &entry.Problem, &entry.Severity, &entry.Kind,
-			&entry.IP, &entry.MAC, &entry.Previous, &entry.Interface, &entry.Where, &entry.Detail, &entry.Reports)
-		if err != nil {
-			return nil, fmt.Errorf("read the history: %w", err)
-		}
-
-		entry.FirstSeen, entry.LastSeen, entry.Reported = fromUnix(first), fromUnix(last), fromUnix(reported)
-		entries = append(entries, entry)
-	}
-
-	return entries, finished(rows)
+		scanEntry)
 }
 
-// Events are the events of the monitor from Since to Until, the latest first. Severity and the other fields of
-// a finding leave out an event without one, such as an audit that failed, only when they ask for something.
+func scanEntry(rows *sql.Rows) (Entry, error) {
+	var (
+		entry                 Entry
+		first, last, reported int64
+	)
+
+	err := rows.Scan(&first, &last, &reported, &entry.Audit, &entry.Problem, &entry.Severity, &entry.Kind,
+		&entry.IP, &entry.MAC, &entry.Previous, &entry.Interface, &entry.Where, &entry.Detail, &entry.Reports)
+	if err != nil {
+		return entry, fmt.Errorf("read the history: %w", err)
+	}
+
+	entry.FirstSeen, entry.LastSeen, entry.Reported = fromUnix(first), fromUnix(last), fromUnix(reported)
+
+	return entry, nil
+}
+
+// Events are the events of the monitor from Since to Until, the latest first. Events without a finding
+// have empty fields and rank zero, so the same filters apply to them.
 func (s *Store) Events(ctx context.Context, asked *Filter) ([]Event, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT at, opened, type, audit, channel, problem, detail, found_at,
+	return query(ctx, s, asked, `SELECT at, opened, type, audit, channel, problem, detail, found_at,
 		severity, kind, ip, mac, previous, interface, place, found_detail FROM events
-		WHERE at >= ?1 AND at <= ?2 AND (?6 = '' OR audit = ?6) AND
-		(severity = '' AND ?3 = '' AND ?4 = '' AND ?5 = '' AND ?7 = '' AND ?8 = 0 OR `+matches+`)
-		ORDER BY at DESC, id DESC LIMIT ?9`, asked.arguments()...)
+		WHERE at >= ?1 AND at <= ?2 AND `+matches+` ORDER BY at DESC, id DESC LIMIT ?9`, scanEvent)
+}
+
+func query[T any](ctx context.Context, store *Store, asked *Filter, statement string,
+	scan func(*sql.Rows) (T, error),
+) ([]T, error) {
+	rows, err := store.db.QueryContext(ctx, statement, asked.arguments()...)
 	if err != nil {
 		return nil, fmt.Errorf("read the history: %w", err)
 	}
 
 	defer func() { _ = rows.Close() }() //nolint:errcheck // Read only.
 
-	events := []Event{}
+	items := []T{}
 
 	for rows.Next() {
-		item, err := scanEvent(rows)
-		if err != nil {
-			return nil, err
+		item, scanErr := scan(rows)
+		if scanErr != nil {
+			return nil, scanErr
 		}
 
-		events = append(events, item)
+		items = append(items, item)
 	}
 
-	return events, finished(rows)
+	err = rows.Err()
+	if err != nil {
+		return items, fmt.Errorf("read the history: %w", err)
+	}
+
+	return items, nil
 }
 
 func scanEvent(rows *sql.Rows) (Event, error) {
@@ -141,15 +142,6 @@ func scanEvent(rows *sql.Rows) (Event, error) {
 	}
 
 	return item, nil
-}
-
-func finished(rows *sql.Rows) error {
-	err := rows.Err()
-	if err != nil {
-		return fmt.Errorf("read the history: %w", err)
-	}
-
-	return nil
 }
 
 // fromUnix is the time of Unix nanoseconds, the zero time for 0.
