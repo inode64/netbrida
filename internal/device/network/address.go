@@ -143,12 +143,7 @@ func macText(data []byte) (string, bool) {
 		return "", false
 	}
 
-	octets := make([]string, 0, macOctets)
-	for _, octet := range data {
-		octets = append(octets, fmt.Sprintf("%02x", octet))
-	}
-
-	return strings.Join(octets, ":"), true
+	return net.HardwareAddr(data).String(), true
 }
 
 // localMAC finds addr among the complete entries of this host's ARP table, a file such as /proc/net/arp;

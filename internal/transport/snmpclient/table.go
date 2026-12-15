@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"net"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -62,6 +64,30 @@ func (t Table) Indexes(prefix string) []string {
 	slices.SortFunc(indexes, CompareOIDs)
 
 	return indexes
+}
+
+// MACIndex reads the last six decimal arcs of a forwarding table index as a MAC address and
+// returns it with the prefix, if any. An invalid address yields two empty strings.
+func MACIndex(index string) (string, string) {
+	const octets = 6
+
+	address := make(net.HardwareAddr, octets)
+	for pos := len(address) - 1; pos >= 0; pos-- {
+		prefix, arc, found := strings.CutLast(index, ".")
+		if !found {
+			prefix, arc = "", index
+		}
+
+		value, err := strconv.ParseUint(arc, 10, 8)
+		if err != nil {
+			return "", ""
+		}
+
+		address[pos] = byte(value)
+		index = prefix
+	}
+
+	return address.String(), index
 }
 
 // CompareOIDs orders numeric OIDs, or the indexes of table rows, arc by arc, so that 1.10 follows 1.9. A

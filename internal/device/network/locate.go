@@ -343,17 +343,16 @@ func forwarding(ctx context.Context, client snmpclient.Agent, interfaces map[int
 
 		for index, value := range ports {
 			port, convErr := strconv.Atoi(value)
-			parts := strings.Split(index, ".")
 
 			// Port 0 is the switch itself or an address it does not know the port of.
-			if convErr != nil || port == 0 || len(parts) < macOctets {
+			if convErr != nil || port == 0 {
 				continue
 			}
 
-			mac, ok := macOf(parts[len(parts)-macOctets:])
-			if ok {
+			mac, prefix := snmpclient.MACIndex(index)
+			if mac != "" {
 				macs = append(macs, sighting{
-					mac: mac, vlan: strings.Join(parts[:len(parts)-macOctets], "."), port: bridgePort(interfaces, port),
+					mac: mac, vlan: prefix, port: bridgePort(interfaces, port),
 				})
 			}
 		}
@@ -407,22 +406,6 @@ func bridgePort(interfaces map[int]int, port int) int {
 	}
 
 	return port
-}
-
-// macOf writes the six decimal sub-identifiers of an index as a MAC address.
-func macOf(parts []string) (string, bool) {
-	octets := make([]string, 0, macOctets)
-
-	for _, part := range parts {
-		value, err := strconv.ParseUint(part, 10, 8)
-		if err != nil {
-			return "", false
-		}
-
-		octets = append(octets, fmt.Sprintf("%02x", value))
-	}
-
-	return strings.Join(octets, ":"), true
 }
 
 // neighbors reads the LLDP remote table, indexed by time mark, local port and remote index. The local

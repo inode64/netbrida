@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"maps"
-	"net"
 	"slices"
 	"strconv"
 	"strings"
@@ -87,25 +86,14 @@ func diagnoseMACs(ctx context.Context, req *action.Request, client snmpclient.Ag
 	return errNotReported
 }
 
+// Only Q-BRIDGE adds a prefix to the address, a single filtering database ID.
 func diagnosticMAC(index string) (string, string) {
-	const octets = 6
-
-	parts := strings.Split(index, ".")
-	if len(parts) != octets && len(parts) != octets+1 {
+	mac, database := snmpclient.MACIndex(index)
+	if strings.Contains(database, ".") {
 		return "", ""
 	}
 
-	address := make(net.HardwareAddr, octets)
-	for position, part := range parts[len(parts)-octets:] {
-		value, err := strconv.ParseUint(part, 10, 8)
-		if err != nil {
-			return "", ""
-		}
-
-		address[position] = byte(value)
-	}
-
-	return address.String(), strings.Join(parts[:len(parts)-octets], ".")
+	return mac, database
 }
 
 func diagnoseLLDP(ctx context.Context, req *action.Request, client snmpclient.Agent, selected port, list []port) error {
