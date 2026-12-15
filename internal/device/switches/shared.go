@@ -2,6 +2,8 @@ package switches
 
 import (
 	"context"
+	"encoding/json"
+	"encoding/json/jsontext"
 	"fmt"
 	"regexp"
 	"strings"
@@ -272,6 +274,24 @@ func Required(req *action.Request, name string) (string, error) {
 	}
 
 	return value, nil
+}
+
+// JSONText reads a field from a decoded switch reply. A missing or null field is empty, and numbers
+// keep their exact spelling when sent back in a form.
+func JSONText(raw jsontext.Value) string {
+	kind := raw.Kind()
+	if kind == jsontext.KindNull {
+		return ""
+	}
+
+	if kind == jsontext.KindString {
+		var text string
+		if json.Unmarshal(raw, &text) == nil {
+			return text
+		}
+	}
+
+	return string(raw)
 }
 
 var longHex = regexp.MustCompile(`[0-9A-F]{32,}`)

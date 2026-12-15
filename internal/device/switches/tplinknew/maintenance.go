@@ -43,7 +43,7 @@ func backup(ctx context.Context, req *action.Request) error {
 
 		_ = json.Unmarshal(response.Body, &check) //nolint:errcheck // A bad answer reads as no configuration.
 
-		if exist := rawText(check.Data["exist"]); exist != "1" && exist != jsonTrue {
+		if exist := switches.JSONText(check.Data["exist"]); exist != "1" && exist != jsonTrue {
 			return fmt.Errorf("%w: the switch says it has no startup configuration to back up: %s",
 				switches.ErrUnexpected, switches.Brief(response.Text(), briefLength))
 		}

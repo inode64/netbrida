@@ -3,6 +3,7 @@ package dgs2000
 import (
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"regexp"
@@ -52,21 +53,12 @@ type value string
 
 // UnmarshalJSON takes a JSON string or number.
 func (v *value) UnmarshalJSON(data []byte) error {
-	var text string
-	if json.Unmarshal(data, &text) == nil {
-		*v = value(text)
-
-		return nil
-	}
-
-	var number json.Number
-
-	err := json.Unmarshal(data, &number)
-	if err != nil {
+	kind := jsontext.Value(data).Kind()
+	if kind != jsontext.KindString && kind != jsontext.KindNumber && kind != jsontext.KindNull {
 		return fmt.Errorf("%w: %s is neither text nor a number", switches.ErrUnexpected, data)
 	}
 
-	*v = value(number.String())
+	*v = value(switches.JSONText(data))
 
 	return nil
 }

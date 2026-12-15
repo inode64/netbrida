@@ -368,9 +368,13 @@ func portRows(page string) ([]portRow, error) {
 	for index := range count {
 		base := index * fields
 		row := portRow{
-			label: labels[index], description: text(settings[base]), state: text(settings[base+1]),
-			speed: text(settings[base+2]), flowControl: text(settings[base+3]), row: index + 1,
-			inLAG: text(settings[base+fields-1]) != "0",
+			label:       labels[index],
+			description: switches.JSONText(settings[base]),
+			state:       switches.JSONText(settings[base+1]),
+			speed:       switches.JSONText(settings[base+2]),
+			flowControl: switches.JSONText(settings[base+3]),
+			row:         index + 1,
+			inLAG:       switches.JSONText(settings[base+fields-1]) != "0",
 		}
 
 		if !digits.MatchString(row.state) || !digits.MatchString(row.speed) || !digits.MatchString(row.flowControl) {

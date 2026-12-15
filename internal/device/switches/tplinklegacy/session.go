@@ -185,33 +185,18 @@ func rowLevel(body, user string) (string, string, error) {
 	}
 
 	for _, row := range rows {
-		if len(row) < 4 || text(row[1]) != user {
+		if len(row) < 4 || switches.JSONText(row[1]) != user {
 			continue
 		}
 
-		if text(row[2]) != "Admin" {
+		if switches.JSONText(row[2]) != "Admin" {
 			return "", "", fmt.Errorf("%w: user %s is not Admin", switches.ErrUnexpected, user)
 		}
 
-		return adminLevel, text(row[3]), nil
+		return adminLevel, switches.JSONText(row[3]), nil
 	}
 
 	return "", "", fmt.Errorf("%w: user %s not found in the web", switches.ErrUnexpected, user)
-}
-
-// text returns a JSON string or number as the switch expects it back in a form.
-func text(raw json.RawMessage) string {
-	var value string
-	if json.Unmarshal(raw, &value) == nil {
-		return value
-	}
-
-	var number json.Number
-	if json.Unmarshal(raw, &number) == nil {
-		return number.String()
-	}
-
-	return strings.TrimSpace(string(raw))
 }
 
 // Save does what Save Config does; it may take a while. The page says it saved when result[0] is 0

@@ -9,6 +9,7 @@ package tplinknew
 import (
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"fmt"
 	"regexp"
 	"time"
@@ -82,8 +83,8 @@ func login(ctx context.Context, browser *web.Session, user, password string) (sw
 
 	_ = json.Unmarshal(answer["data"], &data) //nolint:errcheck // See above.
 
-	if token := rawText(data[tidField]); string(answer["success"]) == jsonTrue && token != "" {
-		return &Session{web: browser, tid: token, level: rawText(data[levelField])}, nil
+	if token := switches.JSONText(data[tidField]); answer["success"].Kind() == jsontext.KindTrue && token != "" {
+		return &Session{web: browser, tid: token, level: switches.JSONText(data[levelField])}, nil
 	}
 
 	waitTime, waits := answer["waitTime"]
@@ -91,22 +92,12 @@ func login(ctx context.Context, browser *web.Session, user, password string) (sw
 		return nil, switches.ErrLogin
 	}
 
-	reason := "errorcode " + rawText(answer["errorcode"])
+	reason := "errorcode " + switches.JSONText(answer["errorcode"])
 	if waits {
-		reason += ", wait " + rawText(waitTime) + " s"
+		reason += ", wait " + switches.JSONText(waitTime) + " s"
 	}
 
 	return nil, fmt.Errorf("%w: the login does not fail on the password (%s)", switches.ErrBlocked, reason)
-}
-
-// rawText returns a JSON string or number as text.
-func rawText(raw json.RawMessage) string {
-	var text string
-	if json.Unmarshal(raw, &text) == nil {
-		return text
-	}
-
-	return string(raw)
 }
 
 // Token is the _tid_ of the session.
@@ -172,7 +163,7 @@ func (s *Session) ChangePassword(ctx context.Context, user, current, next string
 
 func findUser(rows []map[string]json.RawMessage, user string) map[string]json.RawMessage {
 	for _, row := range rows {
-		if rawText(row["user_name"]) == user {
+		if switches.JSONText(row["user_name"]) == user {
 			return row
 		}
 	}
