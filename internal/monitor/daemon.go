@@ -250,7 +250,7 @@ func (d *daemon) args(name string, values map[string]any, every time.Duration) (
 	given := map[string]any{}
 
 	for key, value := range values {
-		if !takes(spec, key) || slices.Contains(ownParams(), key) {
+		if !spec.HasParam(key) || slices.Contains(ownParams(), key) {
 			return action.Args{}, fmt.Errorf("%w: %s", errParameter, key)
 		}
 
@@ -272,10 +272,6 @@ func (d *daemon) args(name string, values map[string]any, every time.Duration) (
 	return action.DecodeJSON(spec.Params, raw)
 }
 
-func takes(spec *action.Spec, name string) bool {
-	return slices.ContainsFunc(spec.Params, func(param action.Param) bool { return param.Name == name })
-}
-
 // defaults fills what the period decides: arp-watch listens for most of it, so little passes unheard, and a
 // long period stretches recent so alerts do not leave the report between two runs.
 func defaults(spec *action.Spec, given map[string]any, every time.Duration) {
@@ -283,7 +279,7 @@ func defaults(spec *action.Spec, given map[string]any, every time.Duration) {
 		given[paramDuration] = min(time.Duration(watchShare*float64(every)), mostWatch).String()
 	}
 
-	if _, set := given[paramRecent]; takes(spec, paramRecent) && !set && recentPeriods*every > auditRecent {
+	if _, set := given[paramRecent]; spec.HasParam(paramRecent) && !set && recentPeriods*every > auditRecent {
 		given[paramRecent] = (recentPeriods * every).String()
 	}
 }

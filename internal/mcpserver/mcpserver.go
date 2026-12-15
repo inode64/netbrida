@@ -277,7 +277,7 @@ func arguments(spec *action.Spec, raw json.RawMessage) (string, action.Args, err
 			if err != nil {
 				return "", action.NewArgs(), fmt.Errorf("%w: device must be a name", ErrArguments)
 			}
-		case !slices.ContainsFunc(spec.Params, func(param action.Param) bool { return param.Name == name }):
+		case !spec.HasParam(name):
 			return "", action.NewArgs(), fmt.Errorf("%w: %s takes no %q", ErrArguments, spec.Tool(), name)
 		}
 	}

@@ -190,7 +190,7 @@ func (c *command) functionWords(cfg *config.Config, kind config.Kind, family str
 func parameters(cfg *config.Config, params []action.Param, words []string) []string {
 	if len(words) > 0 {
 		name, isOption := strings.CutPrefix(words[len(words)-1], "--")
-		param, known := findParam(params, strings.ReplaceAll(name, "-", "_"))
+		param, known := action.FindParam(params, strings.ReplaceAll(name, "-", "_"))
 
 		if isOption && known && param.Type != action.Boolean {
 			return values(cfg, param.Name)

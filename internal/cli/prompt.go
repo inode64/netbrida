@@ -42,7 +42,7 @@ func contactParams(spec *action.Spec, data []byte) ([]action.Param, error) {
 
 	params := make([]action.Param, 0, len(fields.Fields))
 	for _, field := range fields.Fields {
-		param, found := findParam(spec.Params, field.Name)
+		param, found := action.FindParam(spec.Params, field.Name)
 		if !found {
 			return nil, fmt.Errorf("%w: unknown printer field %s", ErrUsage, field.Name)
 		}

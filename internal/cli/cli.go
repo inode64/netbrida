@@ -305,7 +305,7 @@ func parseArgs(params []action.Param, words []string, stdin io.Reader) (action.A
 		name, value, hasValue := strings.Cut(strings.TrimLeft(word, "-"), "=")
 		name = strings.ReplaceAll(name, "-", "_")
 
-		param, found := findParam(params, name)
+		param, found := action.FindParam(params, name)
 		if !found {
 			return args, fmt.Errorf("%w: unknown parameter --%s", ErrUsage, name)
 		}
@@ -326,16 +326,6 @@ func parseArgs(params []action.Param, words []string, stdin io.Reader) (action.A
 	}
 
 	return args, readMissingLines(params, args, stdin)
-}
-
-func findParam(params []action.Param, name string) (action.Param, bool) {
-	for _, param := range params {
-		if param.Name == name {
-			return param, true
-		}
-	}
-
-	return action.Param{Name: "", Description: "", Type: action.String, Required: false}, false
 }
 
 func setArg(args action.Args, param action.Param, value string, hasValue bool) error {

@@ -94,7 +94,7 @@ func (s *Spec) Check(args Args) error {
 	}
 
 	for name := range args.values {
-		if !s.hasParam(name) {
+		if !s.HasParam(name) {
 			return fmt.Errorf("%w: %s has no parameter %s", ErrArguments, s.Name, name)
 		}
 	}
@@ -102,14 +102,22 @@ func (s *Spec) Check(args Args) error {
 	return nil
 }
 
-func (s *Spec) hasParam(name string) bool {
-	for _, param := range s.Params {
+// HasParam reports whether the function declares a parameter of this name.
+func (s *Spec) HasParam(name string) bool {
+	_, found := FindParam(s.Params, name)
+
+	return found
+}
+
+// FindParam looks up a parameter by its declared name.
+func FindParam(params []Param, name string) (Param, bool) {
+	for _, param := range params {
 		if param.Name == name {
-			return true
+			return param, true
 		}
 	}
 
-	return false
+	return Param{Name: "", Description: "", Type: String, Required: false}, false
 }
 
 // DecodeJSON reads the arguments for params from a JSON object.
