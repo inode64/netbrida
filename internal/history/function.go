@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"net/netip"
 	"os"
 	"strconv"
@@ -142,7 +143,7 @@ func read(ctx context.Context, path string, use func(store *Store) error) error 
 func (r *reader) filter(args action.Args) (*Filter, error) {
 	now := r.now()
 	asked := &Filter{
-		Since: time.Time{}, Until: time.Time{}, IP: "", MAC: "", Kind: args.String(paramKind),
+		Since: time.Time{}, Until: now, IP: "", MAC: "", Kind: args.String(paramKind),
 		Audit: args.String(paramAudit), Where: args.String(paramWhere), Severity: 0, Limit: defaultLimit,
 	}
 
@@ -153,7 +154,7 @@ func (r *reader) filter(args action.Args) (*Filter, error) {
 	}
 
 	// Without since, the day before until: an until further back than a day asks for that day, not an error.
-	asked.Since = cmp.Or(asked.Until, now).Add(-defaultSince)
+	asked.Since = asked.Until.Add(-defaultSince)
 	if err == nil && args.Has(paramSince) {
 		asked.Since, err = moment(args.String(paramSince), now, paramSince)
 	}
@@ -196,7 +197,7 @@ func (f *Filter) addresses(args action.Args) error {
 	return nil
 }
 
-// bounds reads the severity and limit parameters.
+// bounds checks the severity, limit and time range.
 func (f *Filter) bounds(args action.Args) error {
 	severity := cmp.Or(args.String(paramSeverity), severityInfo)
 	if severity != severityInfo && config.SeverityRank(severity) == 0 {
@@ -212,8 +213,13 @@ func (f *Filter) bounds(args action.Args) error {
 		}
 	}
 
-	if !f.Until.IsZero() && f.Until.Before(f.Since) {
+	if f.Until.Before(f.Since) {
 		return fmt.Errorf("%w: until is before since", action.ErrArguments)
+	}
+
+	// UnixNano wraps dates outside the range of SQLite's signed 64-bit timestamps.
+	if f.Since.Before(time.Unix(0, math.MinInt64)) || f.Until.After(time.Unix(0, math.MaxInt64)) {
+		return fmt.Errorf("%w: time range outside the dates the history can store", action.ErrArguments)
 	}
 
 	return nil
