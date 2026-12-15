@@ -239,9 +239,13 @@ func (s *state) see(audit string, item finding, now time.Time, rules *policy) {
 	open := s.Open[index]
 	open.LastSeen, open.Finding, open.Clean = now, item, 0
 
+	if !rules.notifies(item.Severity) {
+		return
+	}
+
 	switch {
 	// A severity that goes down and up again, as the spanning tree changing now and a while ago, was told.
-	case rules.notifies(item.Severity) && config.SeverityRank(item.Severity) > config.SeverityRank(open.NotifiedSeverity):
+	case config.SeverityRank(item.Severity) > config.SeverityRank(open.NotifiedSeverity):
 		open.Notified, open.NotifiedSeverity = now, item.Severity
 		s.note(open.event(eventEscalated, now), rules, true)
 	case rules.remind > 0 && open.NotifiedSeverity != "" && now.Sub(open.Notified) >= rules.remind:
