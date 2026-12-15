@@ -49,9 +49,11 @@ func (t *toolset) record(tool, device string, arguments json.RawMessage, output 
 	// The output and the error come masked from the run; every configured secret is hidden once more, in
 	// the arguments too, which are the client's own, before JSON escapes any of them.
 	secrets := t.secrets.Load()
+	// Truncating first would leave a partial secret at the boundary that the masker cannot recognize.
+	safeOutput := secrets.Mask(output)
 	line := entry{
 		Time: started.Format(time.RFC3339), Client: t.cfg().ClientName(), Tool: tool, Device: device, Arguments: nil,
-		Result: "ok", Error: "", Output: secrets.Mask(output[:min(len(output), logOutput)]), Bytes: len(output),
+		Result: "ok", Error: "", Output: safeOutput[:min(len(safeOutput), logOutput)], Bytes: len(output),
 		Seconds: time.Since(started).Round(time.Millisecond).Seconds(),
 	}
 
