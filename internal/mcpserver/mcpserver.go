@@ -210,7 +210,7 @@ func (t *toolset) call(
 ) *mcp.CallToolResult {
 	started := time.Now()
 	device, output, err := t.run(ctx, spec, raw, progress)
-	t.record(spec.Tool(), device, withoutSecrets(spec.Params, raw), output, err, started)
+	t.record(spec.Tool(), device, raw, spec.Params, output, err, started)
 
 	return result(output, err)
 }
@@ -315,9 +315,10 @@ func (t *toolset) listDevices(_ context.Context, req *mcp.CallToolRequest) (*mcp
 		text = []byte("No device is available to MCP clients: set mcp.access in the configuration.\n")
 	}
 
-	t.record("list_devices", "", req.Params.Arguments, string(text), nil, started)
+	output := string(text)
+	t.record("list_devices", "", req.Params.Arguments, nil, output, nil, started)
 
-	return result(string(text), nil), nil
+	return result(output, nil), nil
 }
 
 // describe is the entry of list_devices for one device the client may use.

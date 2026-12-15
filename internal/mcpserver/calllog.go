@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"slices"
 	"sync"
 	"time"
 
@@ -40,8 +39,12 @@ type entry struct {
 
 // record logs a call when the configuration names a log. A log that cannot be written does not fail the
 // call: the server says so on its standard error, which MCP clients keep in their own log.
-func (t *toolset) record(tool, device string, arguments json.RawMessage, output string, err error, started time.Time) {
-	path := t.cfg().CallLog()
+func (t *toolset) record(
+	tool, device string, raw json.RawMessage, params []action.Param, output string, err error, started time.Time,
+) {
+	cfg := t.cfg()
+
+	path := cfg.CallLog()
 	if path == "" {
 		return
 	}
@@ -52,14 +55,10 @@ func (t *toolset) record(tool, device string, arguments json.RawMessage, output 
 	// Truncating first would leave a partial secret at the boundary that the masker cannot recognize.
 	safeOutput := secrets.Mask(output)
 	line := entry{
-		Time: started.Format(time.RFC3339), Client: t.cfg().ClientName(), Tool: tool, Device: device, Arguments: nil,
-		Result: "ok", Error: "", Output: safeOutput[:min(len(safeOutput), logOutput)], Bytes: len(output),
+		Time: started.Format(time.RFC3339), Client: cfg.ClientName(), Tool: tool, Device: device,
+		Arguments: logArguments(secrets, params, raw),
+		Result:    "ok", Error: "", Output: safeOutput[:min(len(safeOutput), logOutput)], Bytes: len(output),
 		Seconds: time.Since(started).Round(time.Millisecond).Seconds(),
-	}
-
-	var decoded any
-	if json.Unmarshal(arguments, &decoded) == nil {
-		line.Arguments = masked(secrets, decoded)
 	}
 
 	if err != nil {
@@ -72,32 +71,31 @@ func (t *toolset) record(tool, device string, arguments json.RawMessage, output 
 	}
 }
 
-// withoutSecrets returns the arguments of a call with the value of each secret parameter replaced, since the
-// log keeps the arguments as the client sent them. Arguments that are not an object, which the call refuses,
-// are left out when the function takes a secret.
-func withoutSecrets(params []action.Param, raw json.RawMessage) json.RawMessage {
-	if !slices.ContainsFunc(params, func(param action.Param) bool { return param.Type == action.Secret }) {
-		return raw
-	}
-
-	var object map[string]json.RawMessage
-
-	if json.Unmarshal(raw, &object) != nil {
+// logArguments hides secret parameters even when the call failed validation. If the tool takes a
+// secret, only an object lets us identify which values to hide.
+func logArguments(secrets *secret.Masker, params []action.Param, raw json.RawMessage) any {
+	var decoded any
+	if len(raw) == 0 || json.Unmarshal(raw, &decoded) != nil {
 		return nil
 	}
 
+	object, isObject := decoded.(map[string]any)
+
 	for _, param := range params {
-		if _, given := object[param.Name]; given && param.Type == action.Secret {
-			object[param.Name] = json.RawMessage(`"<SECRET>"`)
+		if param.Type != action.Secret {
+			continue
+		}
+
+		if !isObject {
+			return nil
+		}
+
+		if _, given := object[param.Name]; given {
+			object[param.Name] = "<SECRET>"
 		}
 	}
 
-	hidden, err := json.Marshal(object)
-	if err != nil {
-		return nil
-	}
-
-	return hidden
+	return masked(secrets, decoded)
 }
 
 // masked hides the secrets in every string of a decoded JSON value.

@@ -45,7 +45,7 @@ func (t *toolset) reload() {
 	}
 
 	if err != nil {
-		t.record("reload", "", nil, "", fmt.Errorf("%s: %w; the previous configuration stays in use", path, err),
+		t.record("reload", "", nil, nil, "", fmt.Errorf("%s: %w; the previous configuration stays in use", path, err),
 			started)
 
 		return
@@ -56,10 +56,10 @@ func (t *toolset) reload() {
 	if t.client != "" {
 		err = cfg.Select(t.client)
 		if err != nil {
-			t.record("reload", "", nil, "", fmt.Errorf("%s: %w; no access is left", path, err), started)
+			t.record("reload", "", nil, nil, "", fmt.Errorf("%s: %w; no access is left", path, err), started)
 		}
 	}
 
 	t.install(cfg)
-	t.record("reload", "", nil, fmt.Sprintf("%s: %d devices", path, len(cfg.Devices)), nil, started)
+	t.record("reload", "", nil, nil, fmt.Sprintf("%s: %d devices", path, len(cfg.Devices)), nil, started)
 }
