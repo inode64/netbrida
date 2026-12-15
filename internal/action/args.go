@@ -3,6 +3,7 @@ package action
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"fmt"
 	"maps"
 	"math"
@@ -128,7 +129,7 @@ func DecodeJSON(params []Param, raw json.RawMessage) (Args, error) {
 
 	for _, param := range params {
 		value, given := object[param.Name]
-		if !given || string(value) == "null" {
+		if !given || value.Kind() == jsontext.KindNull {
 			continue
 		}
 
@@ -171,19 +172,22 @@ func decodeValue(param Param, raw json.RawMessage) (any, error) {
 
 		return flag, err
 	case Lines:
-		var lines []string
-
-		err := decodeInto(param, raw, &lines)
-		if err != nil {
+		if raw.Kind() == jsontext.KindString {
 			var text string
-			if json.Unmarshal(raw, &text) != nil {
+
+			err := decodeInto(param, raw, &text)
+			if err != nil {
 				return nil, err
 			}
 
-			lines = strings.Split(strings.TrimRight(text, "\n"), "\n")
+			return strings.Split(strings.TrimRight(text, "\n"), "\n"), nil
 		}
 
-		return lines, nil
+		var lines []string
+
+		err := decodeInto(param, raw, &lines)
+
+		return lines, err
 	default:
 		return nil, fmt.Errorf("%w: %s has an unknown type", ErrArguments, param.Name)
 	}
