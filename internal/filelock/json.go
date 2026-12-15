@@ -1,8 +1,8 @@
 package filelock
 
 import (
-	"bytes"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -46,13 +46,12 @@ func ReadJSON(path string, limit int, value any, strict bool) (bool, error) {
 		return true, fmt.Errorf("read %s: %w", path, err)
 	}
 
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	if strict {
-		decoder.DisallowUnknownFields()
+	if len(data) > limit {
+		return true, ErrNotJSON
 	}
 
-	err = decoder.Decode(value)
-	if len(data) > limit || err != nil || decoder.Decode(new(any)) != io.EOF {
+	err = jsonv2.Unmarshal(data, value, json.DefaultOptionsV1(), jsonv2.RejectUnknownMembers(strict))
+	if err != nil {
 		return true, ErrNotJSON
 	}
 

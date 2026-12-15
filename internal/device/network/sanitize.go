@@ -1,13 +1,12 @@
 package network
 
 import (
-	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"regexp"
 	"slices"
@@ -39,18 +38,11 @@ type rules struct {
 }
 
 func parseRules(data []byte) (*rules, error) {
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-
 	parsed := new(rules)
 
-	err := decoder.Decode(parsed)
+	err := jsonv2.Unmarshal(data, parsed, json.DefaultOptionsV1(), jsonv2.RejectUnknownMembers(true))
 	if err != nil {
 		return nil, fmt.Errorf("%w: rules: %w", action.ErrArguments, err)
-	}
-
-	if decoder.Decode(new(any)) != io.EOF {
-		return nil, fmt.Errorf("%w: rules must contain a single JSON document", action.ErrArguments)
 	}
 
 	for _, pair := range parsed.Replace {

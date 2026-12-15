@@ -1,12 +1,11 @@
 package network
 
 import (
-	"bytes"
 	"cmp"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -146,12 +145,8 @@ func readAddressHistory(path string) ([]resolvedAddress, error) {
 
 	var history addressHistory
 
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-
-	err = decoder.Decode(&history)
-	if err != nil || history.Version != stateVersion ||
-		decoder.Decode(new(any)) != io.EOF || len(history.Entries) > mostPairs {
+	err = jsonv2.Unmarshal(data, &history, json.DefaultOptionsV1(), jsonv2.RejectUnknownMembers(true))
+	if err != nil || history.Version != stateVersion || len(history.Entries) > mostPairs {
 		return nil, fmt.Errorf("%w: invalid %s; existing file preserved", errState, resolveHistoryFile)
 	}
 
