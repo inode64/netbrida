@@ -27,9 +27,10 @@ const (
 	// sameWithin is how long after its last report a finding reported again updates its entry rather than
 	// opening another: a problem that lasts is one entry, one that comes back days later another.
 	sameWithin = 24 * time.Hour
-	// options wait for a run that writes, as the monitor and a command line may at once; WAL lets them read
-	// meanwhile, and an immediate transaction takes the lock before reading what it updates.
-	options = "_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_txlock=immediate"
+	// Only writers set WAL and take the write lock before reading what they update.
+	timeout      = "_pragma=busy_timeout(10000)"
+	writeOptions = timeout + "&_pragma=journal_mode(WAL)&_txlock=immediate"
+	readOptions  = timeout + "&mode=ro"
 )
 
 var errSchema = errors.New("unexpected history database")
@@ -152,6 +153,15 @@ func Open(ctx context.Context, path string) (*Store, error) {
 
 	_ = file.Close() //nolint:errcheck // Only created.
 
+	return connect(ctx, path, false)
+}
+
+func connect(ctx context.Context, path string, readOnly bool) (*Store, error) {
+	options := writeOptions
+	if readOnly {
+		options = readOptions
+	}
+
 	database, err := sql.Open("sqlite", "file:"+uriPath(path)+"?"+options)
 	if err != nil {
 		return nil, fmt.Errorf("open the history %s: %w", path, err)
@@ -162,7 +172,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 
 	store := &Store{db: database}
 
-	err = store.prepare(ctx, path)
+	err = store.prepare(ctx, path, readOnly)
 	if err != nil {
 		_ = database.Close() //nolint:errcheck // The error that matters is the one returned.
 
@@ -248,9 +258,8 @@ func (s *Store) RecordEvents(ctx context.Context, events []Event, now time.Time,
 	})
 }
 
-// prepare creates the tables of a new database, under the lock, so two runs that start together create them
-// once.
-func (s *Store) prepare(ctx context.Context, path string) error {
+// prepare checks the version. Only a writer may initialize the schema, under the write lock.
+func (s *Store) prepare(ctx context.Context, path string, readOnly bool) error {
 	batch, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("%w: %s: %w", errSchema, path, err)
@@ -272,6 +281,10 @@ func (s *Store) prepare(ctx context.Context, path string) error {
 
 	if version == schemaVersion {
 		return nil
+	}
+
+	if readOnly {
+		return fmt.Errorf("%w: %s has version %d, expected %d", errSchema, path, version, schemaVersion)
 	}
 
 	_, err = batch.ExecContext(ctx, schema+fmt.Sprintf("PRAGMA user_version = %d;", schemaVersion))

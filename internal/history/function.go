@@ -130,7 +130,12 @@ func read(ctx context.Context, path string, use func(store *Store) error) error 
 		return fmt.Errorf("history: %w", err)
 	}
 
-	return using(ctx, path, use)
+	store, err := connect(ctx, path, true)
+	if err != nil {
+		return err
+	}
+
+	return errors.Join(use(store), store.Close())
 }
 
 // filter reads the parameters of a call.
