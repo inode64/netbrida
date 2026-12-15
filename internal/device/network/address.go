@@ -180,13 +180,16 @@ func macValue(variable snmpclient.Variable) (string, bool) {
 
 // octetsOf is the bytes of an OCTET STRING, which the client gives in hexadecimal when they are not text.
 func octetsOf(variable snmpclient.Variable) ([]byte, bool) {
-	if variable.Type != snmpclient.TagHexString {
+	switch variable.Type {
+	case snmpclient.TagString:
 		return []byte(variable.Value), true
+	case snmpclient.TagHexString:
+		decoded, err := hex.DecodeString(variable.Value)
+
+		return decoded, err == nil
+	default:
+		return nil, false
 	}
-
-	decoded, err := hex.DecodeString(variable.Value)
-
-	return decoded, err == nil
 }
 
 // macText writes the six bytes of a MAC address; none for all zeros.
