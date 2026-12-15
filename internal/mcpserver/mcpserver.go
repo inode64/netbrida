@@ -286,7 +286,7 @@ func arguments(spec *action.Spec, raw json.RawMessage) (string, action.Args, err
 		return "", action.NewArgs(), fmt.Errorf("%w: %s needs a device", ErrArguments, spec.Tool())
 	}
 
-	args, err := action.DecodeJSON(spec.Params, raw)
+	args, err := action.DecodeFields(spec.Params, object)
 
 	return device, args, err
 }

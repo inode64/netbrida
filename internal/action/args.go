@@ -112,20 +112,25 @@ func (s *Spec) hasParam(name string) bool {
 	return false
 }
 
-// DecodeJSON reads MCP arguments, a JSON object, for params; device is skipped, the caller reads it.
+// DecodeJSON reads the arguments for params from a JSON object.
 func DecodeJSON(params []Param, raw json.RawMessage) (Args, error) {
-	args := NewArgs()
-
 	if len(bytes.TrimSpace(raw)) == 0 {
-		return args, nil
+		return NewArgs(), nil
 	}
 
 	var object map[string]json.RawMessage
 
 	err := json.Unmarshal(raw, &object)
 	if err != nil {
-		return args, fmt.Errorf("%w: arguments must be a JSON object: %w", ErrArguments, err)
+		return NewArgs(), fmt.Errorf("%w: arguments must be a JSON object: %w", ErrArguments, err)
 	}
+
+	return DecodeFields(params, object)
+}
+
+// DecodeFields reads only the declared parameters. The MCP server handles the device field separately.
+func DecodeFields(params []Param, object map[string]json.RawMessage) (Args, error) {
+	args := NewArgs()
 
 	for _, param := range params {
 		value, given := object[param.Name]
