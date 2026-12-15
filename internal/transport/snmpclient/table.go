@@ -67,17 +67,27 @@ func (t Table) Indexes(prefix string) []string {
 // CompareOIDs orders numeric OIDs, or the indexes of table rows, arc by arc, so that 1.10 follows 1.9. A
 // leading dot is ignored.
 func CompareOIDs(left, right string) int {
-	leftArcs := strings.Split(strings.TrimPrefix(left, "."), ".")
-	rightArcs := strings.Split(strings.TrimPrefix(right, "."), ".")
+	left, right = strings.TrimPrefix(left, "."), strings.TrimPrefix(right, ".")
 
-	for index := range min(len(leftArcs), len(rightArcs)) {
-		order := compareArc(leftArcs[index], rightArcs[index])
-		if order != 0 {
+	for {
+		leftArc, leftRest, leftMore := strings.Cut(left, ".")
+		rightArc, rightRest, rightMore := strings.Cut(right, ".")
+
+		if order := compareArc(leftArc, rightArc); order != 0 {
 			return order
 		}
-	}
 
-	return cmp.Compare(len(leftArcs), len(rightArcs))
+		switch {
+		case !leftMore && !rightMore:
+			return 0
+		case !leftMore:
+			return -1
+		case !rightMore:
+			return 1
+		}
+
+		left, right = leftRest, rightRest
+	}
 }
 
 // compareArc compares two decimal arcs of any length without converting them, as an arc may exceed int64.
