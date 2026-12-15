@@ -39,17 +39,11 @@ func (m *Masker) Add(value, label string) {
 		return
 	}
 
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	for _, form := range []string{value, url.QueryEscape(value), url.PathEscape(value)} {
-		if !slices.ContainsFunc(m.secrets, func(e entry) bool { return e.value == form }) {
-			m.secrets = append(m.secrets, entry{value: form, label: label})
-		}
-	}
-
-	// Longer values first, so a secret containing another is not half replaced.
-	slices.SortFunc(m.secrets, func(a, b entry) int { return len(b.value) - len(a.value) })
+	m.register(
+		entry{value: value, label: label},
+		entry{value: url.QueryEscape(value), label: label},
+		entry{value: url.PathEscape(value), label: label},
+	)
 }
 
 // Error returns err with its message masked: errors reach the operator too, and an HTTP error quotes the
@@ -133,9 +127,23 @@ func (m *Masker) Share(other *Masker) {
 	secrets := slices.Clone(m.secrets)
 	m.mu.Unlock()
 
-	for _, secret := range secrets {
-		other.Add(secret.value, secret.label)
+	other.register(secrets...)
+}
+
+// register merges ready-to-mask forms. Escaping them again on each session reuse would keep
+// adding new encodings of the same secret.
+func (m *Masker) register(forms ...entry) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	for _, form := range forms {
+		if !slices.ContainsFunc(m.secrets, func(e entry) bool { return e.value == form.value }) {
+			m.secrets = append(m.secrets, form)
+		}
 	}
+
+	// Longer values first, so a secret containing another is not half replaced.
+	slices.SortFunc(m.secrets, func(a, b entry) int { return len(b.value) - len(a.value) })
 }
 
 func (m *Masker) mask(text string) string {
