@@ -145,6 +145,8 @@ func (s *state) failed(audit string, started, now time.Time, reason string, rule
 	last.Notes, last.Unanswered, last.Alerts, last.Warnings = nil, nil, 0, 0
 	last.Failures++
 
+	s.resetClean(audit)
+
 	if last.Failures == 1 {
 		s.note(&event{
 			At: now, Type: eventFailed, Audit: audit, Channel: "", Problem: "", Detail: reason, Finding: nil,
@@ -188,6 +190,8 @@ func (s *state) succeeded(audit string, started, now time.Time, found *report, r
 	// A switch that did not answer hides what it would tell: the run proves no problem over.
 	if len(found.Unanswered) == 0 {
 		s.clear(audit, seen, now, rules)
+	} else {
+		s.resetClean(audit)
 	}
 
 	return last
@@ -251,6 +255,15 @@ func (s *state) see(audit string, item finding, now time.Time, rules *policy) {
 	case rules.remind > 0 && open.NotifiedSeverity != "" && now.Sub(open.Notified) >= rules.remind:
 		open.Notified = now
 		s.note(open.event(eventReminded, now), rules, true)
+	}
+}
+
+// A failed or incomplete audit breaks the sequence of clean runs for its problems.
+func (s *state) resetClean(audit string) {
+	for _, open := range s.Open {
+		if open.Audit == audit {
+			open.Clean = 0
+		}
 	}
 }
 
