@@ -55,6 +55,9 @@ func Kinds() []Kind {
 // ErrInvalid marks a configuration that does not follow the documented format.
 var ErrInvalid = errors.New("invalid configuration")
 
+// ErrEmptySecret distinguishes an unprovisioned secret from a file that cannot be read safely.
+var ErrEmptySecret = errors.New("secret file is empty")
+
 // reservedNames are CLI words that cannot also name a device.
 func reservedNames() []string {
 	return []string{"completion", "devices", "functions", "help", "mcp", "monitor", "net", "version"}
@@ -523,7 +526,7 @@ func secretValue(inline, file string) (string, error) {
 
 	value := strings.TrimRight(string(data), "\r\n")
 	if value == "" {
-		return "", fmt.Errorf("%w: %s is empty", ErrInvalid, file)
+		return "", fmt.Errorf("%w: %s: %w", ErrInvalid, file, ErrEmptySecret)
 	}
 
 	return value, nil

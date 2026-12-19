@@ -119,7 +119,9 @@ clients:
   trabaja siempre con `admin`.
 
 La configuración y cada fichero de contraseña o comunidad deben tener modo `0600` o `0400`; si no,
-netbrida se niega a leerlos.
+netbrida se niega a leerlos. Si `community_file` está vacío, `arp-audit` comprueba la tabla ARP local y
+`resolve` omite la consulta de vecinos por SNMP. Ambos avisan de la omisión. Las órdenes que requieren
+SNMP siguen fallando. Si el fichero falta o no se puede leer, se mantiene el error.
 
 Las conexiones SSH (incluido SCP) verifican la clave del equipo con `~/.ssh/known_hosts` del usuario que
 ejecuta netbrida. Para usar otro fichero, indica una ruta absoluta en `ssh.known_hosts` del equipo, como

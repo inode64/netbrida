@@ -462,6 +462,45 @@ func TestArpAuditWithoutSwitchesReadsThisHostOnly(t *testing.T) {
 	}
 }
 
+func TestArpAuditWithEmptyCommunityFile(t *testing.T) {
+	t.Parallel()
+
+	audit := newAudit(t, loopConfig)
+	file := filepath.Join(t.TempDir(), "community")
+	audit.cfg.Global.SNMP.Community = ""
+	audit.cfg.Global.SNMP.CommunityFile = file
+	audit.table("192.0.2.50 00:00:5e:00:53:01 eth0")
+
+	err := os.WriteFile(file, []byte("\r\n"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var report arpReport
+
+	audit.read("arp-audit", map[string]any{paramStrict: true}, &report)
+
+	if len(report.Stations) != 1 || report.Stations[0].IP != testPrinter ||
+		!slices.Contains(report.Notes, "no SNMP community: the switches are not read") {
+		t.Fatalf("local audit with empty community = %+v", report)
+	}
+
+	_, err = audit.loops(nil)
+	if !errors.Is(err, action.ErrNoCommunity) || !strings.Contains(err.Error(), file) {
+		t.Fatalf("loop audit with empty community = %v", err)
+	}
+
+	err = os.Remove(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = audit.run(nil)
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("local audit with missing community file = %v", err)
+	}
+}
+
 func TestArpAuditFiltersStoredEventsByInterface(t *testing.T) {
 	t.Parallel()
 

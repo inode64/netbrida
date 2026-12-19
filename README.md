@@ -119,7 +119,9 @@ clients:
   runs with `admin`.
 
 The configuration and every password or community file must be mode `0600` or `0400`; netbrida
-refuses to read them otherwise.
+refuses to read them otherwise. An empty `community_file` leaves SNMP unconfigured. `arp-audit` still
+checks the local ARP table and `resolve` skips SNMP neighbor lookup. Both report the omission.
+Commands that require SNMP still fail. A missing or unreadable file remains an error.
 
 SSH connections (including SCP) verify the device key against `~/.ssh/known_hosts` of the user running
 netbrida. Set `ssh.known_hosts` on a device to use another file, with an absolute path, such as

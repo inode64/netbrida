@@ -225,6 +225,10 @@ func (r *Request) Community() (string, error) {
 // configuration has none.
 func (r *Request) SNMPCommunity() (string, error) {
 	community, err := r.Community()
+	if errors.Is(err, config.ErrEmptySecret) {
+		return "", fmt.Errorf("%w: %w", ErrNoCommunity, err)
+	}
+
 	if err != nil {
 		return "", err
 	}
