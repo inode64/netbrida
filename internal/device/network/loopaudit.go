@@ -567,7 +567,7 @@ func knownChassis(read []loopSwitch) map[string]bool {
 	for index := range read {
 		for _, sample := range []loopSample{read[index].first, read[index].second} {
 			for _, oid := range []string{lldpLocChassisID, baseBridgeAddress} {
-				if mac, isMAC := macValue(sample.values[oid]); isMAC {
+				if mac, isMAC := chassisMAC(sample.values[oid]); isMAC {
 					known[mac] = true
 				}
 			}

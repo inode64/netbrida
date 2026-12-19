@@ -418,13 +418,25 @@ func TestLoopAuditCountsASwitchLostBetweenReadingsAsUnanswered(t *testing.T) {
 func TestLoopAuditFindsABridgeOnAnAccessPort(t *testing.T) {
 	t.Parallel()
 
+	for _, ids := range [][3]string{
+		{"0x00005e0053b0", "0x00005e0053b0", "0x00005e0053c1"},
+		{`"00:00:5E:00:53:B0"`, "0x00005e0053b0", `"00-00-5E-00-53-C1"`},
+		{"0x00005e0053b0", `"00-00-5e-00-53-b0"`, "0x00005e0053c1"},
+	} {
+		checkBridgeOnAccessPort(t, ids[0], ids[1], ids[2])
+	}
+}
+
+func checkBridgeOnAccessPort(t *testing.T, remote, local, unknown string) {
+	t.Helper()
+
 	audit := newAudit(t, strings.Replace(loopConfig, "global:\n",
 		"global:\n  lan:\n    shared_ports: [{switch: sw-a, port: gi3}]\n", 1))
 	values := loopValuesA()
-	values[lldpRemChassisID+".0.24.1"], values[lldpRemEntry+".12.0.24.1"] = "0x00005e0053b0", "0x28"
+	values[lldpRemChassisID+".0.24.1"], values[lldpRemEntry+".12.0.24.1"] = remote, "0x28"
 
 	for port, neighbor := range map[string][3]string{
-		"1": {"rogue-sw", "0x00005e0053c1", "0x20"},
+		"1": {"rogue-sw", unknown, "0x20"},
 		"2": {"phone-7", "0x00005e0053c2", "0x24"},
 		"3": {"ap-hall", "0x00005e0053c3", "0x30"},
 	} {
@@ -438,7 +450,7 @@ func TestLoopAuditFindsABridgeOnAnAccessPort(t *testing.T) {
 		testSwitchAddress: agent,
 		"192.0.2.25": snmpfake.With(map[string]string{
 			sysUpTime: "1000", dot1dBasePortIfIndex + ".1": "1", ifName + ".1": `"gi1"`,
-			dot1qTpFdbPort + ".1.0.0.94.0.83.1": "1", lldpLocChassisID: "0x00005e0053b0",
+			dot1qTpFdbPort + ".1.0.0.94.0.83.1": "1", lldpLocChassisID: local,
 		}),
 	}
 	audit.between = func() { agent.Set(sysUpTime, "2000") }
@@ -448,7 +460,7 @@ func TestLoopAuditFindsABridgeOnAnAccessPort(t *testing.T) {
 		!strings.Contains(output, "alert     lldp-bridge  -   00:00:5e:00:53:c1  -         -          sw-a gi1") ||
 		!strings.Contains(output, "rogue-sw port 1 advertises itself by LLDP as bridge, on a port") ||
 		!strings.Contains(output, "1 alerts, 0 warnings") {
-		t.Fatalf("loop-audit = %v\n%s", err, output)
+		t.Fatalf("loop-audit with chassis %s and %s = %v\n%s", remote, local, err, output)
 	}
 }
 

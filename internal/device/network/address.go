@@ -178,6 +178,26 @@ func macValue(variable snmpclient.Variable) (string, bool) {
 	return macText(data)
 }
 
+// Some LLDP agents expose chassis MACs as colon- or hyphen-separated text
+// even when the other end reports the same identifier as six raw octets.
+func chassisMAC(variable snmpclient.Variable) (string, bool) {
+	data, ok := octetsOf(variable)
+	if !ok {
+		return "", false
+	}
+
+	if len(data) == macOctets {
+		return macText(data)
+	}
+
+	hardware, err := net.ParseMAC(string(data))
+	if err != nil {
+		return "", false
+	}
+
+	return macText(hardware)
+}
+
 // octetsOf is the bytes of an OCTET STRING, which the client gives in hexadecimal when they are not text.
 func octetsOf(variable snmpclient.Variable) ([]byte, bool) {
 	switch variable.Type {

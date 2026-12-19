@@ -441,7 +441,7 @@ func neighbors(ctx context.Context, client snmpclient.Agent) []neighbor {
 		}
 
 		// Without a chassis ID that is a MAC address the neighbor counts as an uplink.
-		chassis, _ := macValue(row[lldpChassisColumn])
+		chassis, _ := chassisMAC(row[lldpChassisColumn])
 
 		found = append(found, neighbor{
 			system:  cmp.Or(system.Text(), "?"),
