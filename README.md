@@ -12,6 +12,14 @@ offered both as a command and as an MCP tool, limited by the access level the co
 > **Status:** early development. The functions come from field-tested shell scripts; some families
 > have only been tested against simulated devices. See [Families](#families).
 
+[Build](#building-from-source) · [Supported devices](#families) · [MCP server](#mcp-server)
+
+After setup, list the configured devices and access levels before choosing an operation.
+
+```sh
+netbrida devices
+```
+
 ## Contents
 
 - [Requirements](#requirements)

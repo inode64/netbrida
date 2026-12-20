@@ -12,6 +12,14 @@ se ofrece como orden y como herramienta MCP, limitada por el nivel de acceso que
 > **Estado:** desarrollo inicial. Las funciones vienen de scripts de shell probados en producción;
 > algunas familias solo se han probado con equipos simulados. Ver [Familias](#familias).
 
+[Compilación](#compilar-desde-el-código-fuente) · [Familias](#familias) · [Servidor MCP](#servidor-mcp)
+
+Con la configuración preparada, lista los equipos y sus niveles de acceso antes de elegir una operación.
+
+```sh
+netbrida devices
+```
+
 ## Contenido
 
 - [Requisitos](#requisitos)
