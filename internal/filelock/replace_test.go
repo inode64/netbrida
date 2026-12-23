@@ -27,8 +27,12 @@ func TestReplaceLeavesOnlyTheNewOwnerOnlyFile(t *testing.T) {
 	}
 
 	info, err := os.Stat(path)
-	if err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("Replace left mode %v, %v; want 0600", info.Mode().Perm(), err)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("Replace left mode %v; want 0600", info.Mode().Perm())
 	}
 
 	entries, err := os.ReadDir(dir)

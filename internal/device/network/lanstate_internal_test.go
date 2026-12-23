@@ -97,8 +97,12 @@ func TestUpdateStateKeepsConcurrentUpdates(t *testing.T) {
 	}
 
 	info, err := os.Stat(filepath.Join(dir, stateFile))
-	if err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("state file mode %v, %v; want 0600", info.Mode().Perm(), err)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("state file mode %v; want 0600", info.Mode().Perm())
 	}
 }
 
