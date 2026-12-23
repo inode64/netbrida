@@ -22,12 +22,16 @@ import (
 const (
 	contactListPage  = "/addressbook.html"
 	contactEntryPage = "/addressbook_entry.html"
+	// contactFormPage is the form of a listed contact, by its id.
+	contactFormPage  = contactEntryPage + "?profid="
 	contactListForm  = "adrbook"
 	contactEntryForm = "addressentry"
 	// Fields of the contact form. The email field is the new address of the form, which the printer adds to the
 	// contact, as its default one, when the form is sent.
 	contactNameField  = "ggt_textbox(14)"
 	contactEmailField = "ggt_textbox(50)"
+	// contactFrequentField is the check box that also shows the contact in the Frequent Use tab of the panel.
+	contactFrequentField = "ggt_checkbox(24)"
 	// contactRowField is the check box of a row of the list; its value is the row on the page, the id of the
 	// contact and its name.
 	contactRowField = "ggt_table(11,0)"
@@ -113,6 +117,15 @@ func (s *session) contactForm(ctx context.Context) ([]formControl, printer.Conta
 	}
 
 	for _, param := range printer.AddressBookAddParams() {
+		if param.Name == printer.ContactFrequent && hasFrequent(controls) {
+			fields.Fields = append(fields.Fields, printer.ContactField{
+				Name: param.Name, Description: param.Description, Type: "boolean", Destination: contactDestination,
+				Requires: nil, MaxLength: 0, Required: false,
+			})
+
+			continue
+		}
+
 		input, written := inputs[param.Name]
 		if !written {
 			continue
@@ -131,6 +144,13 @@ func (s *session) contactForm(ctx context.Context) ([]formControl, printer.Conta
 	}
 
 	return controls, fields, nil
+}
+
+// hasFrequent reports whether the contact form lets the browser tick the box of the frequently used addresses.
+func hasFrequent(controls []formControl) bool {
+	box, found := findControl(controls, contactFrequentField)
+
+	return found && box.kind == kindCheckbox && !box.disabled
 }
 
 // findControl returns the control called name.
@@ -176,13 +196,15 @@ func addContact(ctx context.Context, req *action.Request) error {
 		Email: strings.TrimSpace(req.Args.String(printer.ContactEmail)), Host: "", Path: "", User: "",
 	}
 
+	frequent := req.Args.Bool(printer.ContactFrequent)
+
 	err := checkContact(req.Args, entry)
 	if err != nil {
 		return err
 	}
 
 	return withSession(ctx, req, func(login *session) error {
-		controls, err := login.prepareContact(ctx, entry)
+		controls, err := login.prepareContact(ctx, entry, frequent)
 		if err != nil {
 			return err
 		}
@@ -204,8 +226,35 @@ func addContact(ctx context.Context, req *action.Request) error {
 			return fmt.Errorf("%w: %s added %q with the address %q", errRefused, req.Name, entry.Name, added.Email)
 		}
 
+		if frequent {
+			err = login.checkFrequent(ctx, added)
+			if err != nil {
+				return err
+			}
+		}
+
 		return output(req, added)
 	})
+}
+
+// checkFrequent reads the form of the contact just added, since the list does not tell the frequently used ones.
+func (s *session) checkFrequent(ctx context.Context, added contact) error {
+	page, err := s.page(ctx, contactFormPage+added.ID)
+	if err != nil {
+		return fmt.Errorf("contact %s was added; check its frequent use: %w", added.ID, err)
+	}
+
+	controls, err := formControls(page, contactEntryForm)
+	if err != nil {
+		return fmt.Errorf("contact %s was added; check its frequent use: %w", added.ID, err)
+	}
+
+	if box, found := findControl(controls, contactFrequentField); !found || !box.checked {
+		return fmt.Errorf("%w: %s added %q as contact %s, but not to the frequently used addresses", errRefused,
+			s.req.Name, added.Name, added.ID)
+	}
+
+	return nil
 }
 
 // checkContact refuses, before connecting, a contact netbrida does not add to a Sharp.
@@ -234,9 +283,9 @@ func checkContact(args action.Args, entry contact) error {
 	return nil
 }
 
-// prepareContact refuses a name already in the address book or longer than its field, and returns the empty
-// form.
-func (s *session) prepareContact(ctx context.Context, entry contact) ([]formControl, error) {
+// prepareContact refuses a name already in the address book or longer than its field, and frequent use on a
+// printer without it, and returns the empty form, with the box of frequent use ticked when asked.
+func (s *session) prepareContact(ctx context.Context, entry contact, frequent bool) ([]formControl, error) {
 	contacts, err := s.contacts(ctx)
 	if err != nil {
 		return nil, err
@@ -255,9 +304,22 @@ func (s *session) prepareContact(ctx context.Context, entry contact) ([]formCont
 
 	for _, field := range fields.Fields {
 		value := map[string]string{printer.ContactName: entry.Name, printer.ContactEmail: entry.Email}[field.Name]
-		if len(utf16.Encode([]rune(value))) > field.MaxLength {
+		if field.MaxLength > 0 && len(utf16.Encode([]rune(value))) > field.MaxLength {
 			return nil, fmt.Errorf("%w: %s exceeds this printer's limit of %d", action.ErrArguments, field.Name,
 				field.MaxLength)
+		}
+	}
+
+	if frequent {
+		if !hasFrequent(controls) {
+			return nil, fmt.Errorf("%w: the contact form of %s has no frequent use; query address-book-fields",
+				action.ErrUnsupported, s.req.Name)
+		}
+
+		for index := range controls {
+			if controls[index].name == contactFrequentField {
+				controls[index].checked = true
+			}
 		}
 	}
 

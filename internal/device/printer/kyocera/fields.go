@@ -214,8 +214,9 @@ func checkFields(fields printer.ContactFields, args action.Args, password string
 	}
 
 	for _, param := range printer.AddressBookAddParams() {
+		// A switch has no text: one that is on needs its field as much as a value does.
 		value := args.String(param.Name)
-		if value == "" {
+		if value == "" && !args.Bool(param.Name) {
 			continue
 		}
 

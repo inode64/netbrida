@@ -18,6 +18,7 @@ const (
 	ContactUser         = "user"
 	ContactPath         = "path"
 	ContactPasswordFile = "password_file"
+	ContactFrequent     = "frequent"
 )
 
 // AddressBook is how a family reads and changes the address book of a printer.
@@ -94,6 +95,11 @@ func AddressBookAddParams() []action.Param {
 		{
 			Name: ContactPasswordFile, Type: action.String, Required: false,
 			Description: "Owner-only file containing the SMB password; optional for a passwordless share.",
+		},
+		{
+			Name: ContactFrequent, Type: action.Boolean, Required: false,
+			Description: "Also show the contact among the frequently used addresses of the panel, true or false; " +
+				"only on a printer whose address-book-fields lists it.",
 		},
 	}
 }

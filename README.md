@@ -677,12 +677,15 @@ its user accounts: a user added with `user-add` is not among them until it has a
 password of its own answers the address book functions below through its web. There `address-book` lists the
 contacts of the first view of the book, all of kind `contact`, with their ID, search number, name and default
 email. `address-book-add` takes only a name and an email address; the printer gives the contact the first free
-search number and the defaults of its form, and SMB destinations are refused. `address-book-delete` needs the
-ID and the exact name from `address-book`, and ticks only that row.
+search number and the defaults of its form, and SMB destinations are refused. With `--frequent` it also ticks
+the box of the form that registers the address in *Frequent Use*, the contacts the panel shows first, and
+reads the form of the new contact to check it; `address-book-fields` lists `frequent` when the form has the
+box. This is not the quick login screen, which shows users. `address-book-delete` needs the ID and the exact
+name from `address-book`, and ticks only that row.
 
 ```sh
 netbrida sharp-printer address-book
-netbrida sharp-printer address-book-add --name 'Jane Doe' --email jdoe@example.invalid
+netbrida sharp-printer address-book-add --name 'Jane Doe' --email jdoe@example.invalid --frequent
 netbrida sharp-printer address-book-delete --id 16 --name 'Jane Doe'
 ```
 

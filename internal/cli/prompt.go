@@ -6,12 +6,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/device/printer"
 )
+
+// promptFlag asks address-book-add to read the missing fields from the terminal.
+const promptFlag = "--prompt"
 
 func (c *command) contactParams(
 	ctx context.Context,
@@ -67,15 +71,18 @@ func contactPrompt(spec *action.Spec, words []string) ([]string, bool) {
 	// An explicit flag keeps unattended commands from waiting for terminal input.
 	for index := 0; index < len(words); index++ {
 		word := words[index]
-		if word == "--prompt" {
+		if word == promptFlag {
 			result := append([]string{}, words[:index]...)
 			result = append(result, words[index+1:]...)
 
 			return result, true
 		}
 
-		// Contact fields take string values, which may themselves be named "--prompt".
-		if strings.HasPrefix(word, "-") && !strings.Contains(word, "=") {
+		// Contact fields take values, which may themselves be named "--prompt", except switches.
+		name := strings.ReplaceAll(strings.TrimLeft(word, "-"), "-", "_")
+		param, _ := action.FindParam(spec.Params, name)
+
+		if strings.HasPrefix(word, "-") && !strings.Contains(word, "=") && param.Type != action.Boolean {
 			index++
 		}
 	}
@@ -91,28 +98,43 @@ func promptContact(params []action.Param, args action.Args, streams IO) error {
 			continue
 		}
 
-		_, err := fmt.Fprintf(streams.Stderr, "%s — %s: ", param.Name, param.Description)
+		value, err := askField(scanner, param, streams.Stderr)
 		if err != nil {
-			return fmt.Errorf("write contact prompt: %w", err)
+			return err
 		}
 
-		if !scanner.Scan() {
-			if scanner.Err() != nil {
-				return fmt.Errorf("read contact field: %w", scanner.Err())
-			}
-
-			return fmt.Errorf("%w: input ended before %s", ErrUsage, param.Name)
+		if value == "" {
+			continue
 		}
 
-		value := strings.TrimSpace(scanner.Text())
-		if value == "" && param.Required {
-			return fmt.Errorf("%w: %s cannot be empty", ErrUsage, param.Name)
-		}
-
-		if value != "" {
-			args.Set(param.Name, value)
+		err = setArg(args, param, value, true)
+		if err != nil {
+			return err
 		}
 	}
 
 	return nil
+}
+
+// askField asks for param on prompts and returns the line read, empty only when it is optional.
+func askField(scanner *bufio.Scanner, param action.Param, prompts io.Writer) (string, error) {
+	_, err := fmt.Fprintf(prompts, "%s — %s: ", param.Name, param.Description)
+	if err != nil {
+		return "", fmt.Errorf("write contact prompt: %w", err)
+	}
+
+	if !scanner.Scan() {
+		if scanner.Err() != nil {
+			return "", fmt.Errorf("read contact field: %w", scanner.Err())
+		}
+
+		return "", fmt.Errorf("%w: input ended before %s", ErrUsage, param.Name)
+	}
+
+	value := strings.TrimSpace(scanner.Text())
+	if value == "" && param.Required {
+		return "", fmt.Errorf("%w: %s cannot be empty", ErrUsage, param.Name)
+	}
+
+	return value, nil
 }

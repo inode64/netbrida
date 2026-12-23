@@ -31,6 +31,7 @@ const (
 type fakeContact struct {
 	name, email string
 	id, number  int
+	frequent    bool
 }
 
 // fakeContacts is the address book of a Sharp: pages of perPage contacts ordered by name, the page shown kept
@@ -44,16 +45,19 @@ type fakeContacts struct {
 	page      int
 	perPage   int
 	nextID    int
+	// noFrequent leaves the box of frequent use out of the form; dropFrequent ignores it when ticked.
+	noFrequent, dropFrequent bool
 }
 
 func newFakeContacts() *fakeContacts {
 	return &fakeContacts{
 		posted: nil, selection: "00,00,", count: "0", deleted: nil, page: 1, perPage: 2, nextID: 16,
+		noFrequent: false, dropFrequent: false,
 		contacts: []fakeContact{
-			{id: 1, number: 1, name: "Luis Lopez", email: "llopez@example.invalid"},
-			{id: 5, number: 5, name: "Ana Abelló", email: "aabello@example.invalid"},
-			{id: 14, number: 7, name: "Alba Alcazar", email: "aalcazar@example.invalid"},
-			{id: 15, number: 123, name: roomContact, email: ""},
+			{id: 1, number: 1, name: "Luis Lopez", email: "llopez@example.invalid", frequent: true},
+			{id: 5, number: 5, name: "Ana Abelló", email: "aabello@example.invalid", frequent: false},
+			{id: 14, number: 7, name: "Alba Alcazar", email: "aalcazar@example.invalid", frequent: false},
+			{id: 15, number: 123, name: roomContact, email: "", frequent: false},
 		},
 	}
 }
@@ -66,7 +70,7 @@ func (f *fakeContacts) serve(writer http.ResponseWriter, request *http.Request) 
 	case request.Method == http.MethodGet && request.URL.Path == contactListPage:
 		writeText(writer, f.listPage())
 	case request.Method == http.MethodGet && request.URL.Path == contactEntryPage:
-		writeText(writer, contactEntryHTML("ok", ""))
+		writeText(writer, f.entryPage(request.URL.Query().Get("profid"), "ok", ""))
 	case request.URL.Path == contactListPage && form.Has("addressbook2Webchange") &&
 		form.Get("token1") == testContactMark:
 		f.listAction(writer, form)
@@ -105,12 +109,15 @@ func (f *fakeContacts) submit(writer http.ResponseWriter, form url.Values) {
 	f.posted = form
 
 	if form.Get(contactEmailField) == refusedEmail {
-		writeText(writer, contactEntryHTML("err", "Enter a valid address."))
+		writeText(writer, f.entryPage("", "err", "Enter a valid address."))
 
 		return
 	}
 
-	entry := fakeContact{id: f.nextID, number: 1, name: form.Get(contactNameField), email: form.Get(contactEmailField)}
+	entry := fakeContact{
+		id: f.nextID, number: 1, name: form.Get(contactNameField), email: form.Get(contactEmailField),
+		frequent: form.Has(contactFrequentField) && !f.dropFrequent,
+	}
 	for slices.ContainsFunc(f.contacts, func(other fakeContact) bool { return other.number == entry.number }) {
 		entry.number++
 	}
@@ -118,7 +125,32 @@ func (f *fakeContacts) submit(writer http.ResponseWriter, form url.Values) {
 	f.nextID++
 	f.contacts = append(f.contacts, entry)
 
-	writeText(writer, contactEntryHTML("ok", "Your request has been processed successfully."))
+	writeText(writer, f.entryPage("", "ok", "Your request has been processed successfully."))
+}
+
+// entryPage is the form of contact id, or the empty one, after a message of class kind.
+func (f *fakeContacts) entryPage(id, kind, message string) string {
+	entry := fakeContact{id: 0, number: 0, name: "", email: "", frequent: false}
+
+	for _, listed := range f.contacts {
+		if strconv.Itoa(listed.id) == id {
+			entry = listed
+		}
+	}
+
+	text := contactEntryHTML(kind, message)
+	box := `<input name="ggt_checkbox(24)" type="checkbox" value="1"   >`
+
+	switch {
+	case f.noFrequent:
+		text = strings.Replace(text, box, "", 1)
+	case entry.frequent:
+		text = strings.Replace(text, box, strings.Replace(box, "  >", ` checked="checked">`, 1), 1)
+	}
+
+	name := `maxlength="36" value="`
+
+	return strings.Replace(text, name, name+html.EscapeString(entry.name), 1)
 }
 
 func (f *fakeContacts) pages() int { return max(1, (len(f.contacts)+f.perPage-1)/f.perPage) }
@@ -245,8 +277,62 @@ func TestAddressBookFieldsDescribesTheForm(t *testing.T) {
 		got = append(got, fmt.Sprintf("%s/%s/%d/%t", field.Name, field.Destination, field.MaxLength, field.Required))
 	}
 
-	if !slices.Equal(got, []string{"name/contact/36/true", "email/email/255/true"}) || len(fields.Requirements) == 0 {
-		t.Fatalf("fields %v, requirements %v; want name and email from the form", got, fields.Requirements)
+	want := []string{"name/contact/36/true", "email/email/255/true", "frequent/contact/0/false"}
+	if !slices.Equal(got, want) || len(fields.Requirements) == 0 {
+		t.Fatalf("fields %v, requirements %v; want %v from the form", got, fields.Requirements, want)
+	}
+}
+
+func TestAddressBookAddFrequent(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		want                     error
+		prepare                  func(fake *fakeContacts)
+		name                     string
+		frequent, added, checked bool
+	}{
+		{name: "frequent", want: nil, frequent: true, added: true, checked: true, prepare: func(*fakeContacts) {}},
+		{name: "not frequent", want: nil, frequent: false, added: true, checked: false, prepare: func(*fakeContacts) {}},
+		{
+			name: "form without it", want: action.ErrUnsupported, frequent: true, added: false, checked: false,
+			prepare: func(fake *fakeContacts) { fake.noFrequent = true },
+		},
+		{
+			name: "form without it, not asked", want: nil, frequent: false, added: true, checked: false,
+			prepare: func(fake *fakeContacts) { fake.noFrequent = true },
+		},
+		{
+			name: "dropped by the printer", want: errRefused, frequent: true, added: true, checked: false,
+			prepare: func(fake *fakeContacts) { fake.dropFrequent = true },
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			fake, req, _ := contactRequest(t, map[string]string{
+				printer.ContactName: newName, printer.ContactEmail: newEmail,
+			})
+			req.Args.Set(printer.ContactFrequent, test.frequent)
+			test.prepare(fake.contacts)
+
+			err := addContact(t.Context(), req)
+			if !errors.Is(err, test.want) {
+				t.Fatalf("address-book-add: %v; want %v", err, test.want)
+			}
+
+			contacts := fake.contacts.contacts
+			last := contacts[len(contacts)-1]
+
+			if (last.name == newName) != test.added || (last.name == newName && last.frequent != test.checked) {
+				t.Fatalf("last contact %+v; want added %t, frequent %t", last, test.added, test.checked)
+			}
+
+			// The box is sent only when asked, as the browser sends it.
+			if sent := fake.contacts.posted.Get(contactFrequentField); (sent == "1") != (test.frequent && test.added) {
+				t.Fatalf("sent %q for frequent use; asked %t", sent, test.frequent)
+			}
+		})
 	}
 }
 

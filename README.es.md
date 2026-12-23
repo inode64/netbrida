@@ -695,12 +695,15 @@ contacto. Una Sharp con contraseña propia atiende por su web las funciones de l
 `address-book` lista los contactos de la primera vista de la libreta, todos de tipo `contact`, con su ID,
 número de búsqueda, nombre y correo predeterminado. `address-book-add` admite solo un nombre y un correo; la
 impresora da al contacto el primer número de búsqueda libre y los valores predeterminados de su formulario, y
-los destinos SMB se rechazan. `address-book-delete` pide el ID y el nombre exacto que da `address-book`, y
-marca solo esa fila.
+los destinos SMB se rechazan. Con `--frequent` marca además la casilla del formulario que registra la
+dirección en *Uso Frecuente*, los contactos que el panel muestra primero, y lee la ficha del contacto nuevo
+para comprobarlo; `address-book-fields` incluye `frequent` cuando el formulario tiene la casilla. No es la
+pantalla de inicio de sesión rápido, que muestra usuarios. `address-book-delete` pide el ID y el nombre
+exacto que da `address-book`, y marca solo esa fila.
 
 ```sh
 netbrida sharp-printer address-book
-netbrida sharp-printer address-book-add --name 'Jane Doe' --email jdoe@example.invalid
+netbrida sharp-printer address-book-add --name 'Jane Doe' --email jdoe@example.invalid --frequent
 netbrida sharp-printer address-book-delete --id 16 --name 'Jane Doe'
 ```
 

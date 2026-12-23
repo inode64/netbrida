@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
 
@@ -14,12 +15,12 @@ func TestContactPrompt(t *testing.T) {
 
 	spec := kyocera.Specs()[2]
 
-	words, prompt := contactPrompt(spec, []string{"--name", "Existing value", "--prompt"})
+	words, prompt := contactPrompt(spec, []string{"--name", "Existing value", promptFlag})
 	if !prompt || len(words) != 2 {
 		t.Fatalf("prompt flag: %v, %v", words, prompt)
 	}
 
-	valueWords, valuePrompt := contactPrompt(spec, []string{"--name", "--prompt"})
+	valueWords, valuePrompt := contactPrompt(spec, []string{"--name", promptFlag})
 	if valuePrompt || len(valueWords) != 2 {
 		t.Fatal("a contact field value was interpreted as the prompt option")
 	}
@@ -30,11 +31,12 @@ func TestContactPrompt(t *testing.T) {
 	var out, prompts bytes.Buffer
 
 	err := promptContact(spec.Params, args, IO{
-		Stdin:  strings.NewReader("scan@example.invalid\nfiles.example.invalid\nscanner\nscans\n\n"),
+		Stdin:  strings.NewReader("scan@example.invalid\nfiles.example.invalid\nscanner\nscans\n\ntrue\n"),
 		Stdout: &out, Stderr: &prompts,
 	})
 	if err != nil || args.String("name") != "Existing value" || args.String("user") != "scanner" ||
-		args.String("host") != "files.example.invalid" || args.Has("password_file") || out.Len() != 0 {
+		args.String("host") != "files.example.invalid" || args.Has("password_file") || !args.Bool("frequent") ||
+		out.Len() != 0 {
 		t.Fatalf("contact prompt: %v, %s", err, prompts.String())
 	}
 
@@ -55,6 +57,26 @@ func TestContactPromptRequiresCompleteInput(t *testing.T) {
 		if err == nil {
 			t.Fatalf("accepted incomplete input %q", input)
 		}
+	}
+}
+
+func TestContactPromptSwitch(t *testing.T) {
+	t.Parallel()
+
+	words, prompt := contactPrompt(kyocera.Specs()[2], []string{"--frequent", promptFlag})
+	if !prompt || len(words) != 1 {
+		t.Fatalf("a switch hid the prompt option: %v, %v", words, prompt)
+	}
+
+	var out bytes.Buffer
+
+	param, _ := action.FindParam(kyocera.Specs()[2].Params, "frequent")
+
+	err := promptContact([]action.Param{param}, action.NewArgs(), IO{
+		Stdin: strings.NewReader("perhaps\n"), Stdout: &out, Stderr: &out,
+	})
+	if !errors.Is(err, ErrUsage) {
+		t.Fatalf("frequent took %q: %v; want a usage error", "perhaps", err)
 	}
 }
 

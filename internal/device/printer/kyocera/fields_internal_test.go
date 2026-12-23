@@ -45,7 +45,9 @@ func TestFieldsFollowDeviceAndForm(t *testing.T) {
 func TestAddUsesLiveLimitsAndRejectsUnsupportedFields(t *testing.T) {
 	t.Parallel()
 
-	for _, scenario := range []string{longSupported, "long-rejected", "unsupported-smb", "missing-form", "utf16"} {
+	for _, scenario := range []string{
+		longSupported, "long-rejected", "unsupported-smb", "unsupported-frequent", "missing-form", "utf16",
+	} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
 
@@ -63,6 +65,9 @@ func TestAddUsesLiveLimitsAndRejectsUnsupportedFields(t *testing.T) {
 				req.Args.Set(pathField, "scans")
 
 				fake.capabilities = strings.ReplaceAll(fake.capabilities, literal("f_SMB_Support", "1"), "")
+			case "unsupported-frequent":
+				req.Args.Set(nameField, "Contact")
+				req.Args.Set(printer.ContactFrequent, true)
 			case "missing-form":
 				fake.form = "<html>Login</html>"
 			case "utf16":
