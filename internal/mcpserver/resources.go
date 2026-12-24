@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -83,13 +82,8 @@ func (t *toolset) addResources(cfg *config.Config) []string {
 			continue
 		}
 
+		// The configuration takes only names that are valid URI hosts: AddResource panics with any other.
 		entry, latest := deviceScheme+name, backupScheme+name+latestPath
-
-		// A name that is no valid URI host, which AddResource would refuse with a panic, has no resources.
-		_, err = url.Parse(latest)
-		if err != nil {
-			continue
-		}
 
 		t.server.AddResource(resource(entry, name, "Type, family, address, access and functions of "+name+
 			", and with backup access the name of its latest backup."), t.readDevice)
