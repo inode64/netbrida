@@ -331,6 +331,54 @@ func TestLoopAuditTakesNoTableThatNeverNamesItsPortChannel(t *testing.T) {
 	}
 }
 
+// Phones make up their MAC address and roam between access points, so theirs moving alone is no loop; those of
+// virtual machines and of the hosts of the configuration are made up too, and one that moves may be stolen.
+func TestLoopAuditTellsARoamingPhoneFromALoop(t *testing.T) {
+	t.Parallel()
+
+	const (
+		phone   = dot1qTpFdbPort + ".1.206.0.94.0.83.1"
+		virtual = dot1qTpFdbPort + ".1.82.84.0.0.83.2"
+		host    = dot1qTpFdbPort + ".1.202.0.94.0.83.3"
+	)
+
+	withHost := strings.Replace(loopConfig, "devices:\n",
+		"  lan:\n    hosts:\n      - ip: 192.0.2.9\n        mac: 'ca:00:5e:00:53:03'\ndevices:\n", 1)
+
+	for name, test := range map[string]struct {
+		severity string
+		moved    []string
+	}{
+		"phone":              {severityWarning, []string{phone}},
+		"phone and laptop":   {severityAlert, []string{phone, fdbLaptop}},
+		"virtual machine":    {severityAlert, []string{virtual}},
+		"host of the config": {severityAlert, []string{host}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			values := loopValuesA()
+			for _, entry := range []string{phone, virtual, host} {
+				values[entry] = "2"
+			}
+
+			audit, agent := newAudit(t, withHost), snmpfake.With(values)
+			audit.agents = map[string]*snmpfake.Agent{testSwitchAddress: agent}
+			audit.between = func() {
+				for _, entry := range test.moved {
+					agent.Set(entry, "3")
+				}
+			}
+
+			output, err := audit.loops(map[string]any{})
+			if err != nil || strings.Count(output, "mac-flap") != len(test.moved) ||
+				strings.Count(output, "\n"+test.severity+" ") != len(test.moved) {
+				t.Fatalf("moved %v = %v\n%s", test.moved, err, output)
+			}
+		})
+	}
+}
+
 func TestLoopAuditWarnsOfABridgeOfThisHostWithoutSTP(t *testing.T) {
 	t.Parallel()
 

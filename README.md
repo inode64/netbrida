@@ -1232,7 +1232,9 @@ twice, `--interval` apart (10s by default, 1s to 5m), and reports:
 - warnings: STP off on the ports that are up (a port whose link is down reads disabled anyway, and a
   member of a link aggregation on which STP runs is covered by it, as `ifStackTable` or the LAG column of
   TP-Link tells; a TP-Link SG3428 reads STP off on its members), a change of the spanning tree within
-  `--recent`, and a bridge of this host with STP off and two ports or more;
+  `--recent`, a bridge of this host with STP off and two ports or more, and a `mac-flap` of random or locally
+  administered MAC addresses alone, as those of phones that change access point: a loop moves the others too.
+  Those of QEMU virtual machines (`52:54:00`) and of the hosts of `global.lan` stay an alert;
 - info: the ports STP blocks, where a loop would be.
 
 A port with an LLDP neighbor counts as a link between switches: no reflection is looked for there, and it may

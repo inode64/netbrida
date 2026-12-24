@@ -27,8 +27,11 @@ const (
 	// localAdministered is the bit of the first octet of a MAC address set by its owner rather than its
 	// maker, as randomized addresses of phones are: no OUI names them.
 	localAdministered = 0x02
-	vendorWidth       = 28
-	megabitsPerGiga   = 1000
+	// qemuPrefix starts the MAC addresses QEMU and libvirt give to virtual machines, which are locally
+	// administered.
+	qemuPrefix      = "52:54:00:"
+	vendorWidth     = 28
+	megabitsPerGiga = 1000
 )
 
 // Address types of InetAddressType.

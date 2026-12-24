@@ -1274,7 +1274,10 @@ separadas por `--interval` (10s por defecto, de 1s a 5m), y avisa de:
 - avisos: STP apagado en los puertos levantados (un puerto sin enlace se lee desactivado de todos modos,
   y a un miembro de un agregado con STP lo cubre el agregado, según `ifStackTable` o la columna LAG de
   TP-Link; un TP-Link SG3428 da el STP apagado en sus miembros), un cambio del spanning tree dentro de
-  `--recent`, y un bridge de este servidor con STP apagado y dos puertos o más;
+  `--recent`, un bridge de este servidor con STP apagado y dos puertos o más, y un `mac-flap` solo de MAC
+  aleatorias o administradas localmente, como las de los teléfonos que cambian de punto de acceso: un bucle
+  mueve también las demás. Las de máquinas virtuales de QEMU (`52:54:00`) y las de los equipos de `global.lan`
+  siguen siendo alerta;
 - información: los puertos que bloquea el STP, donde estaría un bucle.
 
 Un puerto con vecino LLDP cuenta como enlace entre switches: ahí no se busca reflexión, y puede ser el camino

@@ -140,12 +140,14 @@ func (f *functions) loopAuditSpec() *action.Spec {
 
 // loopSettings are the thresholds of a run.
 type loopSettings struct {
+	// known tells the stations the configuration knows.
+	known                        func(ip, mac string) bool
 	interval, recent             time.Duration
 	storm, multicast, reflection float64
 }
 
 func loopSettingsOf(req *action.Request) (loopSettings, error) {
-	settings := loopSettings{interval: 0, recent: 0, storm: 0, multicast: 0, reflection: 0}
+	settings := loopSettings{known: nil, interval: 0, recent: 0, storm: 0, multicast: 0, reflection: 0}
 
 	interval, err := duration(req, paramInterval, defaultLoopWait, leastLoopWait, mostLoopWait)
 	if err != nil {
@@ -233,6 +235,11 @@ func (f *functions) loopAudit(ctx context.Context, req *action.Request) error {
 	}
 
 	settings.recent = scope.recent
+
+	settings.known, err = knownByConfig(&req.Config.Global.LAN, scope)
+	if err != nil {
+		return err
+	}
 
 	read, err := f.readLoops(ctx, req, settings.interval)
 	if err != nil {
@@ -432,7 +439,7 @@ func (s *loopSwitch) check(settings *loopSettings, notes *noter, now time.Time) 
 		found = append(found, rateFindings(&port, settings, now)...)
 	}
 
-	found = append(found, s.flaps(notes, now)...)
+	found = append(found, s.flaps(settings, notes, now)...)
 	found = append(found, s.stpFindings(notes, now)...)
 
 	return ports, append(found, s.topology(settings.recent, now)...)
@@ -615,8 +622,11 @@ func forwards(peer *neighbor) bool {
 		!slices.Contains(peer.capabilities, capabilityTelephone)
 }
 
-// flaps finds the MAC addresses the two readings of the forwarding table put on different ports.
-func (s *loopSwitch) flaps(notes *noter, now time.Time) []finding {
+// flaps finds the MAC addresses the two readings of the forwarding table put on different ports. A loop moves the
+// addresses of all who speak, so when only made-up ones moved it is a warning: phones use them and roam from one
+// access point to another. Virtual machines and hosts have made-up ones too, which another station may steal, so
+// those of QEMU and those the configuration knows stay an alert.
+func (s *loopSwitch) flaps(settings *loopSettings, notes *noter, now time.Time) []finding {
 	found := []finding{}
 
 	switch {
@@ -635,14 +645,26 @@ func (s *loopSwitch) flaps(notes *noter, now time.Time) []finding {
 		before[[2]string{seen.vlan, seen.mac}] = seen.port
 	}
 
+	roaming := true
+
 	for _, seen := range s.later {
 		port, known := before[[2]string{seen.vlan, seen.mac}]
 		if known && port != seen.port {
+			_, assigned := prefixOf(seen.mac)
+			roaming = roaming && !assigned && !strings.HasPrefix(seen.mac, qemuPrefix) && !settings.known("", seen.mac)
+
 			found = append(found, finding{
 				At: now, Severity: severityAlert, Kind: kindMACFlap, IP: "", MAC: seen.mac, Previous: "", Interface: "",
 				Where:  s.name + " " + portName(s.found.ports, seen.port),
 				Detail: "was on " + portName(s.found.ports, port) + " a moment before",
 			})
+		}
+	}
+
+	if roaming {
+		for index := range found {
+			found[index].Severity = severityWarning
+			found[index].Detail += "; random or locally administered MAC address, as of a phone that changes access point"
 		}
 	}
 
