@@ -660,3 +660,88 @@ func TestLoadStateFillsWhatAFileLeavesOutAndRefusesOneWithoutVersion(t *testing.
 		t.Errorf("state without version = %v", err)
 	}
 }
+
+// A problem that opens while no channel is configured is told to the first one the configuration gets.
+func TestMonitorTellsAnOpenProblemToTheFirstChannel(t *testing.T) {
+	t.Parallel()
+
+	test := newMonitorTest(t, monitorConfig)
+	configured := test.plan.rules.channels
+	test.plan.senders, test.plan.rules.channels = nil, nil
+	test.report(auditARPAudit, nil, problemFinding(config.SeverityAlert, problemClaim))
+	test.cycle()
+	test.cycle()
+
+	if open := test.daemon.state.Open; len(open) != 1 || !open[0].Notified.IsZero() ||
+		len(test.daemon.state.Events) != 1 {
+		t.Fatalf("open %+v with %d events; want one, notified to nobody", open, len(test.daemon.state.Events))
+	}
+
+	test.plan.senders, test.plan.rules.channels = []sender{test.slack}, configured
+	test.cycle()
+	test.cycle()
+
+	if len(test.slack.sent) != 1 || test.daemon.state.Open[0].Notified.IsZero() {
+		t.Fatalf("the new channel got %q; want the open problem once", subjects(test.slack))
+	}
+}
+
+// ending ends the run of the monitor once it has sent the message, and fails with fail.
+type ending struct {
+	*fakeSender
+
+	end  context.CancelFunc
+	fail error
+}
+
+func (e *ending) Send(ctx context.Context, message *notify.Message) error {
+	err := e.fakeSender.Send(ctx, message)
+	e.end()
+
+	return errors.Join(err, e.fail)
+}
+
+func TestMonitorForgetsTheNoticesAChannelTook(t *testing.T) {
+	t.Parallel()
+
+	for name, fail := range map[string]error{
+		"while the monitor stops":  nil,
+		"for some recipients only": fmt.Errorf("%w: 550", notify.ErrPartial),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			test := newMonitorTest(t, monitorConfig)
+			ctx, cancel := context.WithCancel(t.Context())
+
+			defer cancel()
+
+			end := cancel
+			if fail != nil {
+				end = func() {}
+			}
+
+			test.plan.senders = []sender{&ending{fakeSender: test.slack, end: end, fail: fail}}
+			test.report(auditARPAudit, nil, problemFinding(config.SeverityAlert, problemClaim))
+			test.daemon.cycle(ctx, test.plan)
+
+			box := test.daemon.state.channel(test.slack.Name())
+			if len(test.slack.sent) != 1 || len(box.Pending) != 0 || box.Failures != 0 {
+				t.Fatalf("sent %d, box %+v", len(test.slack.sent), box)
+			}
+		})
+	}
+}
+
+func TestMonitorOnceCutShortIsNoSuccess(t *testing.T) {
+	t.Parallel()
+
+	test := newMonitorTest(t, monitorConfig)
+	ctx, cancel := context.WithCancel(t.Context())
+	test.audits.during = cancel
+
+	err := test.daemon.serve(ctx, true)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("serve = %v; want the signal that cut the audits short", err)
+	}
+}

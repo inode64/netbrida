@@ -137,7 +137,14 @@ func ipv6Packet(from, to netip.Addr, next, hops byte, length uint16, payload []b
 	pseudo = binary.BigEndian.AppendUint32(pseudo, uint32(length))
 	pseudo = append(pseudo, make([]byte, pseudoNextAfter)...)
 	pseudo = append(pseudo, next)
-	binary.BigEndian.PutUint16(payload[offsetSum:], checksum(append(pseudo, payload...)))
+
+	sum := checksum(append(pseudo, payload...))
+	if sum == 0 && next == protocolUDP {
+		// RFC 8200, section 8.1: 0 says there is no checksum, and receivers drop the datagram.
+		sum = ^sum
+	}
+
+	binary.BigEndian.PutUint16(payload[offsetSum:], sum)
 
 	packet := make([]byte, ipv6Header, ipv6Header+int(length))
 	packet[0] = ipv6Version << versionShift

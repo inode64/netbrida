@@ -18,6 +18,8 @@ import (
 const (
 	functionsCommand = "functions"
 	mcpCommand       = "mcp"
+	devicesCommand   = "devices"
+	clientFlag       = "--client"
 )
 
 func run(t *testing.T, stdin string, args ...string) (string, string, error) {
@@ -167,20 +169,20 @@ func TestDevicesAndDetect(t *testing.T) {
 
 	path := writeConfig(t, strings.TrimPrefix(server.URL, "http://"))
 
-	output, _, err := run(t, "", "-c", path, "devices")
+	output, _, err := run(t, "", "-c", path, devicesCommand)
 	if err != nil || !strings.Contains(output, "sw1") || !strings.Contains(output, "(detected)") ||
 		!strings.Contains(output, "read") {
 		t.Fatalf("devices = %q, %v", output, err)
 	}
 
 	for _, filter := range [][]string{{"--type", "ups"}, {"--tag", "rack-1"}} {
-		output, _, err = run(t, "", append([]string{"-c", path, "devices"}, filter...)...)
+		output, _, err = run(t, "", append([]string{"-c", path, devicesCommand}, filter...)...)
 		if err != nil || strings.Contains(output, "sw1") {
 			t.Fatalf("devices %q = %q, %v", filter, output, err)
 		}
 	}
 
-	_, _, err = run(t, "", "-c", path, "devices", "--type", "router")
+	_, _, err = run(t, "", "-c", path, devicesCommand, "--type", "router")
 	if !errors.Is(err, cli.ErrUsage) {
 		t.Fatalf("devices --type router error = %v; want ErrUsage", err)
 	}
@@ -242,15 +244,16 @@ func TestClientOfTheConfiguration(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	output, _, err := run(t, "", "-c", path, "devices", "--client", "helpdesk")
+	output, _, err := run(t, "", "-c", path, devicesCommand, clientFlag, "helpdesk")
 	if err != nil || !strings.Contains(output, "admin") || strings.Contains(output, "read") {
 		t.Fatalf("devices --client helpdesk = %q, %v; want admin", output, err)
 	}
 
 	// The MCP server does not start for a client the file does not have, or with other words.
 	for _, args := range [][]string{
-		{"devices", "--client", "nobody"},
-		{mcpCommand, "--client", "nobody"},
+		{devicesCommand, clientFlag, "nobody"},
+		{devicesCommand, clientFlag, ""},
+		{mcpCommand, clientFlag, "nobody"},
 		{mcpCommand, "extra"},
 		{mcpCommand, "--bogus", "1"},
 		{"monitor", "--once", "--test-notify"},
@@ -276,5 +279,19 @@ func TestMonitorTestNeedsAChannel(t *testing.T) {
 	_, _, err = run(t, "", "-c", path, "monitor", "--test-notify")
 	if err == nil || !strings.Contains(err.Error(), "no notification channel") {
 		t.Fatalf("monitor --test-notify without channels = %v", err)
+	}
+}
+
+// What a function needs is asked for before the device is contacted, as a mistake of the command line.
+func TestAMissingParameterIsAUsageError(t *testing.T) {
+	t.Parallel()
+
+	path := writeConfig(t, "127.0.0.1:1")
+
+	for _, args := range [][]string{{"net", "snmp-walk"}, {"sw1", "password"}} {
+		_, _, err := run(t, "", append([]string{"-c", path}, args...)...)
+		if !errors.Is(err, cli.ErrUsage) {
+			t.Errorf("Run(%q) = %v; want ErrUsage", args, err)
+		}
 	}
 }

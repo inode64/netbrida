@@ -232,3 +232,18 @@ func TestAdvertiseTellsTheAddressAndDNSOffered(t *testing.T) {
 		t.Errorf("truncated = %+v, %t", server, isServer)
 	}
 }
+
+// RFC 8200, section 8.1: receivers drop a UDP datagram whose checksum is 0, which one transaction in 65536 gets.
+func TestSolicitNeverGoesOutWithoutAChecksum(t *testing.T) {
+	t.Parallel()
+
+	source := netip.MustParseAddr("fe80::200:5eff:fe00:5301")
+	client := net.HardwareAddr{0x00, 0x00, 0x5e, 0x00, 0x53, 0x01}
+
+	for number := range uint32(1 << 16) {
+		packet := dhcpv6Solicit(source, client, [xidLength]byte{0, byte(number >> 8), byte(number)})
+		if binary.BigEndian.Uint16(packet[ipv6Header+offsetUDPChecksum:]) == 0 {
+			t.Fatalf("transaction %#x goes out with checksum 0", number)
+		}
+	}
+}

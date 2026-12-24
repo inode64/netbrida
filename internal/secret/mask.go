@@ -3,7 +3,10 @@ package secret
 
 import (
 	"bytes"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
+	"html"
 	"io"
 	"net/url"
 	"slices"
@@ -32,7 +35,8 @@ func NewMasker(out io.Writer) *Masker {
 	return &Masker{out: out, secrets: nil, pending: nil, mu: sync.Mutex{}}
 }
 
-// Add registers value, shown as label from now on, also in the encoded form it takes in a URL.
+// Add registers value, shown as label from now on, also in the encoded forms it takes in a URL, in JSON and in a
+// web page.
 func (m *Masker) Add(value, label string) {
 	value = strings.TrimSpace(value)
 	if len(value) < minLength {
@@ -43,7 +47,20 @@ func (m *Masker) Add(value, label string) {
 		entry{value: value, label: label},
 		entry{value: url.QueryEscape(value), label: label},
 		entry{value: url.PathEscape(value), label: label},
+		entry{value: jsonText(value, false), label: label},
+		entry{value: jsonText(value, true), label: label},
+		entry{value: html.EscapeString(value), label: label},
 	)
+}
+
+// jsonText is value as a JSON string holds it, without its quotes. Many encoders also escape what HTML does.
+func jsonText(value string, escapeHTML bool) string {
+	quoted, err := json.Marshal(value, jsontext.EscapeForHTML(escapeHTML), jsontext.AllowInvalidUTF8(true))
+	if err != nil {
+		return value
+	}
+
+	return string(quoted[1 : len(quoted)-1])
 }
 
 // Error returns err with its message masked: errors reach the operator too, and an HTTP error quotes the

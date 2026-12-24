@@ -30,6 +30,10 @@ const (
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 
+	// The first signal ends the work in progress; the next one ends the process, also one that waits for
+	// standard input, which no context interrupts.
+	context.AfterFunc(ctx, stop)
+
 	err := cli.Run(ctx, os.Args[1:], cli.IO{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr})
 
 	stop()

@@ -71,24 +71,7 @@ func serveFileAs(t *testing.T, extra, client string) (*mcp.ClientSession, string
 		}
 	}
 
-	serverTransport, clientTransport := mcp.NewInMemoryTransports()
-
-	_, err = mcpserver.NewServer(cfg, testCatalog(t), "test").Connect(t.Context(), serverTransport, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	implementation := new(mcp.Implementation)
-	implementation.Name = "test"
-
-	session, err := mcp.NewClient(implementation, nil).Connect(t.Context(), clientTransport, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	t.Cleanup(func() { _ = session.Close() }) //nolint:errcheck // Test cleanup.
-
-	return session, dir
+	return connectTo(t, mcpserver.NewServer(cfg, testCatalog(t), "test"), nil), dir
 }
 
 func readResource(t *testing.T, session *mcp.ClientSession, uri string) ([]*mcp.ResourceContents, error) {
@@ -492,5 +475,30 @@ func TestClientHasItsLevelAndLogUntilItIsRemoved(t *testing.T) {
 	refusal, isText := lines[1]["error"].(string)
 	if !isText || !strings.Contains(refusal, "no client called") {
 		t.Fatalf("revocation logged as %v", lines[1])
+	}
+}
+
+// The password file changes in place, as an operator rotates it: the log hides the new password too.
+func TestCallLogHidesAPasswordChangedWhileServing(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	path, file := filepath.Join(dir, "netbrida.yaml"), filepath.Join(dir, "switches.pass")
+	writeFile(t, file, "OldSecret1\n")
+	writeFile(t, path, strings.Replace(fileConfig(dir, ""), "password: "+fixturePassword, "password_file: "+file, 1))
+
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	session := connectTo(t, mcpserver.NewServer(cfg, testCatalog(t), "test"), nil)
+
+	writeFile(t, file, "NewSecret2\n")
+	call(t, session, showTool, map[string]any{deviceKey: readDevice, textParam: "NewSecret2"})
+
+	data, err := os.ReadFile(filepath.Join(dir, "calls.log")) //nolint:gosec // The test's own directory.
+	if err != nil || !strings.Contains(string(data), showTool) || strings.Contains(string(data), "NewSecret2") {
+		t.Fatalf("call log shows the new password, or fails (%v):\n%s", err, data)
 	}
 }

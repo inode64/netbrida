@@ -425,3 +425,40 @@ func TestShortAnswerOnOpenConnection(t *testing.T) {
 		t.Fatalf("status %d", response.Status)
 	}
 }
+
+// An answer cut before the end it announced is no answer: half a configuration would be kept as a backup.
+func TestAnAnswerCutHalfwayIsAnError(t *testing.T) {
+	t.Parallel()
+
+	const sized = "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\nhostname sw-a\n"
+
+	const unsized = "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nhostname sw-a\n"
+
+	for name, test := range map[string]struct {
+		answer string
+		hold   bool
+	}{
+		"connection lost":        {answer: sized, hold: false},
+		"timeout":                {answer: sized, hold: true},
+		"timeout without length": {answer: unsized, hold: true},
+		"chunk without its bytes": {
+			answer: "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n400\r\nhostname sw-a\n", hold: false,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			response, err := web.New(serveRaw(t, test.hold, test.answer)).Get(t.Context(), "/config",
+				web.Timeout(300*time.Millisecond))
+			if err == nil {
+				t.Fatalf("an answer cut after %d bytes is taken as whole: %q", len(response.Body), response.Text())
+			}
+		})
+	}
+
+	// Closing the connection is how an answer without a length ends.
+	response, err := web.New(serveRaw(t, false, unsized)).Get(t.Context(), "/config")
+	if err != nil || response.Text() != "hostname sw-a\n" {
+		t.Fatalf("answer without a length = %+v, %v", response, err)
+	}
+}

@@ -23,6 +23,8 @@ const (
 	testToken    = "fixture-token"
 	testUser     = "netbrida@example.net"
 	testPassword = "Secret123"
+	// goneUser is the recipient the fake server refuses.
+	goneUser = "gone@example.net"
 )
 
 func testMessage() *Message {
@@ -92,6 +94,8 @@ type smtpServer struct {
 	roots    *x509.CertPool
 	sessions chan *session
 	startTLS bool
+	// hangsUp closes the connection at QUIT without an answer.
+	hangsUp bool
 }
 
 func newSMTPServer(t *testing.T, startTLS, implicit bool) *smtpServer {
@@ -121,6 +125,7 @@ func newSMTPServer(t *testing.T, startTLS, implicit bool) *smtpServer {
 
 	server := &smtpServer{
 		listener: listener, tls: settings, roots: roots, sessions: make(chan *session, 1), startTLS: startTLS,
+		hangsUp: false,
 	}
 
 	t.Cleanup(func() { _ = listener.Close() }) //nolint:errcheck // The test is over.
@@ -191,6 +196,12 @@ func (s *smtpServer) handle(client *smtpConn, line string) bool {
 
 		client.reply("250 ok")
 	case "RCPT":
+		if strings.Contains(rest, goneUser) {
+			client.reply("550 no such user")
+
+			break
+		}
+
 		client.got.to = append(client.got.to, rest)
 
 		client.reply("250 ok")
@@ -201,7 +212,9 @@ func (s *smtpServer) handle(client *smtpConn, line string) bool {
 
 		client.reply("250 queued")
 	case "QUIT":
-		client.reply("221 bye")
+		if !s.hangsUp {
+			client.reply("221 bye")
+		}
 
 		return false
 	default:
@@ -341,5 +354,44 @@ func TestEmailGivesUpWhenItsContextEnds(t *testing.T) {
 	err = NewEmail(&settings, "").Send(ctx, testMessage())
 	if err == nil || time.Since(started) > 5*time.Second {
 		t.Fatalf("Send = %v after %s", err, time.Since(started))
+	}
+}
+
+// A server that takes the mail and closes without answering QUIT has it: an error would send it every cycle.
+func TestEmailTakenIsSentAlthoughTheServerHangsUp(t *testing.T) {
+	t.Parallel()
+
+	server := newSMTPServer(t, true, false)
+	server.hangsUp = true
+
+	err := server.email("", true).Send(t.Context(), testMessage())
+	if got := <-server.sessions; err != nil || got.data == "" {
+		t.Fatalf("Send = %v, data %q", err, got.data)
+	}
+}
+
+func TestEmailReachesTheOthersWhenARecipientIsGone(t *testing.T) {
+	t.Parallel()
+
+	server := newSMTPServer(t, true, false)
+	email := server.email("", true)
+	email.settings.To = []string{goneUser, "ops@example.net"}
+
+	err := email.Send(t.Context(), testMessage())
+	if got := <-server.sessions; err == nil || !errors.Is(err, ErrPartial) ||
+		!strings.Contains(err.Error(), goneUser) ||
+		got.data == "" ||
+		strings.Contains(got.data, goneUser) {
+		t.Fatalf("Send = %v, to %q, data %q", err, got.to, got.data)
+	}
+
+	// Without anyone left there is no mail to send.
+	server = newSMTPServer(t, true, false)
+	email = server.email("", true)
+	email.settings.To = []string{goneUser}
+
+	err = email.Send(t.Context(), testMessage())
+	if got := <-server.sessions; err == nil || errors.Is(err, ErrPartial) || got.data != "" {
+		t.Fatalf("Send to nobody = %v, data %q", err, got.data)
 	}
 }

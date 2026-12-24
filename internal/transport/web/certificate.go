@@ -3,12 +3,11 @@ package web
 import (
 	"context"
 	"crypto/sha256"
-	"crypto/tls"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"net"
-	"net/netip"
+	"sync/atomic"
 	"time"
 
 	"github.com/inode64/netbrida/internal/hostlookup"
@@ -33,31 +32,24 @@ func ReadCertificate(ctx context.Context, host, port string) (Certificate, error
 	ctx, cancel := context.WithTimeout(ctx, connectTimeout)
 	defer cancel()
 
-	dialer := new(net.Dialer)
-	address := net.JoinHostPort(host, port)
-
-	conn, err := hostlookup.Dial(ctx, dialer, "tcp", address)
-	if err != nil {
-		return none, fmt.Errorf("tls %s: %w", address, err)
-	}
-
 	config := legacyTLS()
 	// codeql[go/disabled-certificate-check] The certificate is read to be compared, never trusted.
 	config.InsecureSkipVerify = true //nolint:gosec // Read to be compared, never trusted.
 
-	// A name asks the server for its certificate; an address is no server name.
-	_, err = netip.ParseAddr(host)
-	if err != nil {
-		config.ServerName = host
+	dialer := &unverifiedDial{
+		dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+			return hostlookup.Dial(ctx, new(net.Dialer), network, address)
+		},
+		config: config, legacy: atomic.Bool{},
 	}
+	address := net.JoinHostPort(host, port)
 
-	client := tls.Client(conn, config)
-	defer client.Close() //nolint:errcheck // Nothing was sent that a close could lose.
-
-	err = client.HandshakeContext(ctx)
+	client, err := dialer.connect(ctx, "tcp", address)
 	if err != nil {
 		return none, fmt.Errorf("tls %s: %w", address, err)
 	}
+
+	defer client.Close() //nolint:errcheck // Nothing was sent that a close could lose.
 
 	chain := client.ConnectionState().PeerCertificates
 	if len(chain) == 0 {

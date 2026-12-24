@@ -564,3 +564,74 @@ func TestSetDevicePasswordFileKeepsConcurrentUpdates(t *testing.T) {
 		}
 	}
 }
+
+// The configuration may be a link to a file other tools manage: the file is updated and the link stays.
+func TestSetDevicePasswordFileFollowsALink(t *testing.T) {
+	t.Parallel()
+
+	path := writeConfig(t)
+	link := filepath.Join(t.TempDir(), "netbrida.yaml")
+
+	err := os.Symlink(path, link)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = config.SetDevicePasswordFile(link, "ups1", "/root/new.pass")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	info, err := os.Lstat(link)
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("the link became %v, %v", info, err)
+	}
+
+	data, err := os.ReadFile(path) //nolint:gosec // The file was created under t.TempDir.
+	if err != nil || !strings.Contains(string(data), "password_file: /root/new.pass") {
+		t.Fatalf("the file behind the link = %v:\n%s", err, data)
+	}
+}
+
+// Devices may share a password with a YAML anchor: the one whose password changes stops sharing it.
+func TestSetDevicePasswordFileKeepsWhatOthersShare(t *testing.T) {
+	t.Parallel()
+
+	const (
+		device = "    address: 192.0.2.1\n    type: switch\n    family: dlink-dgs1210\n    user: admin\n"
+		next   = "/root/new.pass"
+		one    = "sw1"
+		two    = "sw2"
+	)
+
+	for _, test := range []struct{ changed, other, first, second string }{
+		{one, two, "password_file: &shared /root/old.pass", "password_file: *shared"},
+		{two, one, "password_file: &shared /root/old.pass", "password_file: *shared"},
+		{one, two, "password: &shared Secret123", "password: *shared"},
+		{two, one, "password: &shared Secret123", "password: *shared"},
+	} {
+		path := filepath.Join(t.TempDir(), "netbrida.yaml")
+		text := "devices:\n  sw1:\n" + device + "    " + test.first + "\n  sw2:\n" + device + "    " + test.second + "\n"
+
+		err := os.WriteFile(path, []byte(text), 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		err = config.SetDevicePasswordFile(path, test.changed, next)
+		if err != nil {
+			t.Fatalf("%s with %s: %v", test.changed, test.first, err)
+		}
+
+		cfg, err := config.Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		changed, other := cfg.Devices[test.changed], cfg.Devices[test.other]
+		if changed == nil || other == nil || changed.Credentials.PasswordFile != next ||
+			other.Credentials.PasswordFile == next {
+			t.Errorf("%s with %s: the devices are %+v and %+v", test.changed, test.first, changed, other)
+		}
+	}
+}

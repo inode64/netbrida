@@ -5,12 +5,19 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/inode64/netbrida/internal/transport/telnet"
+)
+
+const (
+	passwordPrompt = "Password:"
+	testPassword   = "Secret1"
 )
 
 // console accepts one connection on a random port, negotiates like a switch and answers a login.
@@ -44,7 +51,7 @@ func console(t *testing.T, eol string) (string, chan []byte) {
 
 		reader := bufio.NewReader(conn)
 
-		for _, prompt := range []string{"Password:", "switch>"} {
+		for _, prompt := range []string{passwordPrompt, "switch>"} {
 			line, err := reader.ReadString(eol[len(eol)-1])
 			all.WriteString(line) //nolint:errcheck // bytes.Buffer writes do not fail.
 
@@ -68,7 +75,7 @@ func TestDialogAnswersNegotiationAndPrompts(t *testing.T) {
 	defer cancel()
 
 	steps, err := telnet.ParseDialog(";; comment\nUser:\tadmin\t5\nPassword:\t@KEY@\t5\n>\t-\t5\n",
-		map[string]string{"KEY": "Secret1"})
+		map[string]string{"KEY": testPassword})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +148,7 @@ func slowConsole(t *testing.T, delay time.Duration) string {
 
 		reader := bufio.NewReader(conn)
 
-		for _, answer := range []string{"Password:", "switch>", ""} {
+		for _, answer := range []string{passwordPrompt, "switch>", ""} {
 			_, err = reader.ReadString('\n')
 			if err != nil {
 				return
@@ -171,10 +178,100 @@ func TestSessionPausesAfterTheLastCommand(t *testing.T) {
 	address := slowConsole(t, pause-500*time.Millisecond)
 
 	transcript, err := telnet.SessionAddress(t.Context(), address, &telnet.SessionOptions{
-		User: "admin", Password: "Secret1", EOL: "\r\n", Commands: []string{"show running-config"},
+		User: "admin", Password: testPassword, EOL: "\r\n", Commands: []string{"show running-config"},
 		LoginWait: 10 * time.Millisecond, Pause: pause, Timeout: 30 * time.Second,
 	})
 	if err != nil || !strings.Contains(transcript, "slow output") {
 		t.Fatalf("Session() = %q, %v; want the output of the last command", transcript, err)
+	}
+}
+
+// scripted accepts one connection and leaves it to play, then closes it.
+func scripted(t *testing.T, play func(conn net.Conn)) string {
+	t.Helper()
+
+	var config net.ListenConfig
+
+	listener, err := config.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { listener.Close() }) //nolint:errcheck,gosec // Test cleanup.
+
+	go func() {
+		conn, acceptErr := listener.Accept()
+		if acceptErr != nil {
+			return
+		}
+
+		defer conn.Close() //nolint:errcheck // Test server.
+
+		play(conn)
+	}()
+
+	return listener.Addr().String()
+}
+
+// A console that offers to echo in two segments gets its answer, and its prompt comes clean.
+func TestNegotiationCutBetweenSegmentsIsAnswered(t *testing.T) {
+	t.Parallel()
+
+	replies := make(chan []byte, 1)
+	address := scripted(t, func(conn net.Conn) {
+		for _, part := range []string{"\xff", "\xfb", "\x01User:"} {
+			_, _ = io.WriteString(conn, part) //nolint:errcheck // Test server.
+
+			time.Sleep(50 * time.Millisecond)
+		}
+
+		answer := make([]byte, 3)
+
+		_, _ = io.ReadFull(conn, answer) //nolint:errcheck // The test compares what came.
+
+		replies <- answer
+	})
+
+	conn, err := telnet.DialAddress(t.Context(), address, "\r\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	text, err := conn.Expect(t.Context(), regexp.MustCompile(`User:`), 5*time.Second)
+	if err != nil || text != "User:" {
+		t.Errorf("Expect() = %q, %v; want the prompt alone", text, err)
+	}
+
+	if got := <-replies; !bytes.Equal(got, []byte{255, 253, 1}) {
+		t.Errorf("the offer to echo is answered with %v; want IAC DO ECHO", got)
+	}
+
+	err = conn.Close()
+	if err != nil {
+		t.Error(err)
+	}
+}
+
+// A console that hangs up after the login never gets the command, which must not pass for run.
+func TestSessionTellsAConsoleThatHungUpBeforeTheCommand(t *testing.T) {
+	t.Parallel()
+
+	address := scripted(t, func(conn net.Conn) {
+		reader := bufio.NewReader(conn)
+
+		for _, prompt := range []string{"User:", passwordPrompt} {
+			_, _ = io.WriteString(conn, prompt) //nolint:errcheck // Test server.
+			_, _ = reader.ReadString('\n')      //nolint:errcheck // Test server.
+		}
+
+		_, _ = io.WriteString(conn, "Too many sessions\r\n") //nolint:errcheck // Test server.
+	})
+
+	transcript, err := telnet.SessionAddress(t.Context(), address, &telnet.SessionOptions{
+		User: "admin", Password: testPassword, EOL: "\r\n", Commands: []string{"reboot"},
+		LoginWait: 300 * time.Millisecond, Pause: 10 * time.Millisecond, Timeout: 30 * time.Second,
+	})
+	if !errors.Is(err, telnet.ErrClosed) || !strings.Contains(transcript, "Too many sessions") {
+		t.Fatalf("Session() = %q, %v; want ErrClosed with what the console said", transcript, err)
 	}
 }

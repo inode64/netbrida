@@ -583,3 +583,78 @@ func TestReadHostKeyLogsInNowhere(t *testing.T) {
 		t.Fatalf("ReadHostKey on a closed port = %v", err)
 	}
 }
+
+// stalling forwards to address until stalled is set: then it swallows what the device answers and keeps the
+// connection open, as a device whose console hangs after the login.
+func stalling(t *testing.T, address string) (string, *atomic.Bool) {
+	t.Helper()
+
+	var listenConfig net.ListenConfig
+
+	listener, err := listenConfig.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = listener.Close() }) //nolint:errcheck // Test cleanup.
+
+	stalled := new(atomic.Bool)
+
+	go func() {
+		client, acceptErr := listener.Accept()
+		if acceptErr != nil {
+			return
+		}
+
+		server, dialErr := new(net.Dialer).DialContext(t.Context(), "tcp", address)
+		if dialErr != nil {
+			return
+		}
+
+		t.Cleanup(func() { _ = client.Close() }) //nolint:errcheck // Test cleanup.
+		t.Cleanup(func() { _ = server.Close() }) //nolint:errcheck // Test cleanup.
+
+		go func() { _, _ = io.Copy(server, client) }() //nolint:errcheck // Until the test ends.
+
+		buffer := make([]byte, 64<<10)
+
+		for {
+			size, readErr := server.Read(buffer)
+			if readErr != nil {
+				return
+			}
+
+			if !stalled.Load() {
+				_, _ = client.Write(buffer[:size]) //nolint:errcheck // The client tells.
+			}
+		}
+	}()
+
+	return listener.Addr().String(), stalled
+}
+
+func TestShellEndsWithTheRunOnADeviceThatHangsAfterTheLogin(t *testing.T) {
+	t.Parallel()
+
+	fake, address := startDevice(t)
+	proxy, stalled := stalling(t, address)
+
+	client, err := dial(t, proxy, testPassword, writeKnownHosts(t, knownhosts.Line([]string{proxy}, fake.key)))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer client.Close() //nolint:errcheck // Test cleanup.
+
+	stalled.Store(true)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+
+	_, err = client.Shell(ctx, []string{"show version"}, 0, 0)
+	if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 5*time.Second {
+		t.Fatalf("Shell() on a console that hangs = %v after %s; want the end of the run", err, time.Since(start))
+	}
+}

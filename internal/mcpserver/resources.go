@@ -25,10 +25,15 @@ const (
 
 // secretKey finds keys and keywords that name a secret in configuration files, as users.1.password=...,
 // wpa.1.psk=..., snmp-server community NAME or "password":"...", up to where the value starts: a backup holds
-// secrets the configuration of netbrida does not know, such as the key of a radio link. Its groups are the
-// separator when it is = or :, and the quote that opens the value.
-var secretKey = regexp.MustCompile(`(?i)[\w.-]*(?:password|passwd|secret|psk|passphrase|community|key)[\w.-]*` +
-	`["']?(?:[ \t]*([=:])[ \t]*|[ \t]+)(["']?)(?:\d[ \t]+)?`)
+// secrets the configuration of netbrida does not know, such as the key of a radio link. Before the value, a
+// console command may tell the level it is for and how it is written, as in password level 15 7 or password
+// encrypted. The settings of a Grandstream are P and a number, SIP passwords too: none of them tells which.
+// Its groups are the separator when it is =, and the quote that opens the value.
+var secretKey = regexp.MustCompile(
+	`(?im)(?:^P\d+|[\w.-]*(?:password|passwd|secret|psk|passphrase|community|key)[\w.-]*)` +
+		`["']?(?:[ \t]*(=)[ \t]*|(?:[ \t]*:[ \t]*|[ \t]+)(?:level[ \t]+\d+[ \t]+)?` +
+		`(?:(?:\d|encrypted|unencrypted|md5)[ \t]+)*)(["']?)`,
+)
 
 // hideSecrets replaces the value of each secretKey with <HIDDEN>. A quoted value ends at its quote; one after =
 // at the end of the line, as airOS writes a passphrase with spaces; another at a space or punctuation, as in a
@@ -51,14 +56,11 @@ func hideSecrets(text string) string {
 		switch {
 		case match[5] > match[4]:
 			ends = text[match[4]:match[5]] + "\r\n"
-		case match[2] >= 0 && text[match[2]] == '=':
+		case match[2] >= 0:
 			ends = "\r\n"
 		}
 
-		end := strings.IndexAny(rest, ends)
-		if end < 0 {
-			end = len(rest)
-		}
+		end := valueEnd(rest, ends)
 
 		if end > 0 {
 			parts = append(parts, text[last:match[1]], "<HIDDEN>")
@@ -67,6 +69,24 @@ func hideSecrets(text string) string {
 	}
 
 	return strings.Join(append(parts, text[last:]), "")
+}
+
+// valueEnd is where the first of ends is in text, or its length without any. A quote escaped with a backslash, as
+// JSON writes one, is part of the value.
+func valueEnd(text, ends string) int {
+	for index := 0; index < len(text); index++ {
+		if text[index] == '\\' && index+1 < len(text) && (text[index+1] == '"' || text[index+1] == '\\') {
+			index++
+
+			continue
+		}
+
+		if strings.IndexByte(ends, text[index]) >= 0 {
+			return index
+		}
+	}
+
+	return len(text)
 }
 
 // addResources registers the entry of each device a client may read, and the latest backup of each one it
@@ -177,7 +197,7 @@ func (t *toolset) readBackup(_ context.Context, req *mcp.ReadResourceRequest) (*
 
 	result := contents("", uri)
 	result.Contents = result.Contents[:0]
-	secrets := t.secrets.Load()
+	secrets := cfg.Masker()
 
 	for _, file := range files {
 		data, readErr := root.ReadFile(file)

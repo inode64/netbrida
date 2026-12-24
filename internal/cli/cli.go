@@ -275,6 +275,12 @@ func (c *command) invoke(ctx context.Context, cfg *config.Config, device string,
 		}
 	}
 
+	// What the function lacks is a mistake of the command line, told before the device is contacted.
+	err = spec.Check(args)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrUsage, err)
+	}
+
 	return c.catalog.Run(ctx, &action.Invocation{
 		Progress: nil, Access: nil, Config: cfg, Out: c.streams.Stdout, Args: args, Device: device, Function: spec.Name,
 		Limit: config.LevelAdmin,
@@ -421,14 +427,14 @@ func monitorParams() []action.Param {
 	}
 }
 
-// selectClient selects the client --client names, if any.
+// selectClient selects the client --client names, if any. An empty name, as a wrapper with an unset variable
+// gives, is an unknown client: without one, the levels of the whole file would apply.
 func selectClient(cfg *config.Config, args action.Args) error {
-	name := args.String(paramClient)
-	if name == "" {
+	if !args.Has(paramClient) {
 		return nil
 	}
 
-	err := cfg.Select(name)
+	err := cfg.Select(args.String(paramClient))
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrUsage, err)
 	}

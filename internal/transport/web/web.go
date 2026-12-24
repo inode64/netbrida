@@ -563,8 +563,10 @@ func (s *Session) send(
 	defer response.Body.Close() //nolint:errcheck // The body has been read; a close error loses nothing.
 
 	data, err := io.ReadAll(io.LimitReader(response.Body, maxBody))
-	// Some devices close TLS without notice after a complete answer; keep what arrived.
-	if err != nil && len(data) == 0 {
+	// Some devices close TLS without notice after a complete answer; keep what arrived, unless the answer told
+	// where it ends or ctx cut it: half a configuration would pass for a whole backup.
+	cut := ctx.Err() != nil || response.ContentLength >= 0 || len(response.TransferEncoding) > 0
+	if err != nil && (cut || len(data) == 0) {
 		return nil, fmt.Errorf("%s %s: %w", method, target, err)
 	}
 

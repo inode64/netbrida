@@ -320,3 +320,20 @@ func TestTLSFallsBackForUnverifiedDevicesThatRefuseTheHello(t *testing.T) {
 			hellos.Load(), requests.Load())
 	}
 }
+
+// The certificate of a device that refuses the first hello is read with the second one, as its sessions connect.
+func TestReadCertificateFallsBackAsSessionsDo(t *testing.T) {
+	t.Parallel()
+
+	server, hellos, _ := pickyServer(t)
+
+	address, port, err := net.SplitHostPort(host(server))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	read, err := web.ReadCertificate(t.Context(), address, port)
+	if err != nil || read.Fingerprint == "" || hellos.Load() != 2 {
+		t.Fatalf("ReadCertificate = %+v, %v after %d hellos", read, err, hellos.Load())
+	}
+}

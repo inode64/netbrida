@@ -264,17 +264,17 @@ func (c *Client) Close() error {
 // returns the transcript without carriage returns. The session is closed after a last pause: consoles that
 // never send an exit status are not an error.
 func (c *Client) Shell(ctx context.Context, commands []string, initial, pause time.Duration) (string, error) {
+	// Opening the session, the terminal and the shell waits for the server without a context. Only closing the
+	// connection ends the wait: closing the session asks the server first.
+	stop := context.AfterFunc(ctx, func() { _ = c.Close() }) //nolint:errcheck // ctx's error is reported.
+	defer stop()
+
 	session, err := c.client.NewSession()
 	if err != nil {
-		return "", fmt.Errorf("ssh session: %w", err)
+		return "", fmt.Errorf("ssh session: %w", cmp.Or(ctx.Err(), err))
 	}
 
 	defer session.Close() //nolint:errcheck // Closed on purpose; the transcript is the result.
-
-	// Asking for the terminal and the shell waits for the server without a context: closing the session ends
-	// the wait.
-	stop := context.AfterFunc(ctx, func() { _ = session.Close() }) //nolint:errcheck // ctx's error is reported.
-	defer stop()
 
 	var output buffer
 

@@ -23,6 +23,10 @@ type unverifiedDial struct {
 }
 
 func (d *unverifiedDial) DialTLSContext(ctx context.Context, network, address string) (net.Conn, error) {
+	return d.connect(ctx, network, address)
+}
+
+func (d *unverifiedDial) connect(ctx context.Context, network, address string) (*tls.Conn, error) {
 	if d.legacy.Load() {
 		return d.handshake(ctx, network, address, tls.VersionTLS11)
 	}
@@ -43,7 +47,7 @@ func (d *unverifiedDial) DialTLSContext(ctx context.Context, network, address st
 }
 
 // handshake connects and completes TLS with maxVersion as the highest version, zero for the highest Go has.
-func (d *unverifiedDial) handshake(ctx context.Context, network, address string, maxVersion uint16) (net.Conn, error) {
+func (d *unverifiedDial) handshake(ctx context.Context, network, address string, maxVersion uint16) (*tls.Conn, error) {
 	conn, err := d.dial(ctx, network, address)
 	if err != nil {
 		return nil, err

@@ -231,7 +231,7 @@ func (s *state) see(audit string, item finding, now time.Time, rules *policy) {
 		notify := rules.notifies(item.Severity)
 
 		if notify {
-			open.Notified, open.NotifiedSeverity = now, item.Severity
+			open.notified(item.Severity, now, rules)
 		}
 
 		s.Open = append(s.Open, open)
@@ -250,11 +250,22 @@ func (s *state) see(audit string, item finding, now time.Time, rules *policy) {
 	switch {
 	// A severity that goes down and up again, as the spanning tree changing now and a while ago, was told.
 	case config.SeverityRank(item.Severity) > config.SeverityRank(open.NotifiedSeverity):
-		open.Notified, open.NotifiedSeverity = now, item.Severity
+		open.notified(item.Severity, now, rules)
 		s.note(open.event(eventEscalated, now), rules, true)
-	case rules.remind > 0 && open.NotifiedSeverity != "" && now.Sub(open.Notified) >= rules.remind:
+	case len(rules.channels) == 0 || open.NotifiedSeverity == "":
+	// One no channel was there for is told to the first one the configuration gets.
+	case open.Notified.IsZero(), rules.remind > 0 && now.Sub(open.Notified) >= rules.remind:
 		open.Notified = now
 		s.note(open.event(eventReminded, now), rules, true)
+	}
+}
+
+// notified records the severity the history tells of the problem, and when the channels got it, if there are any.
+func (i *issue) notified(severity string, now time.Time, rules *policy) {
+	i.NotifiedSeverity = severity
+
+	if len(rules.channels) > 0 {
+		i.Notified = now
 	}
 }
 

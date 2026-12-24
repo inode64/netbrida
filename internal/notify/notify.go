@@ -27,6 +27,10 @@ import (
 // sendTimeout bounds one delivery, so a server that does not answer does not hold the next run.
 const sendTimeout = 30 * time.Second
 
+// ErrPartial reports a mail the server took for some recipients and refused for others: sending it again would
+// repeat it to those who have it.
+var ErrPartial = errors.New("not every recipient was accepted")
+
 // Errors of a delivery.
 var (
 	errRefused    = errors.New("refused")
@@ -122,7 +126,8 @@ func NewEmail(settings *config.Email, password string) *Email {
 // Name names the channel in the history and the log.
 func (*Email) Name() string { return "email" }
 
-// Send delivers the message to every recipient, encrypted unless the configuration says none.
+// Send delivers the message to every recipient the server accepts, encrypted unless the configuration says none.
+// The error is ErrPartial when it refused some.
 func (e *Email) Send(ctx context.Context, message *Message) error {
 	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
 	defer cancel()
@@ -224,6 +229,9 @@ func (e *Email) deliver(client *smtp.Client, message *Message) error {
 
 	recipients := make([]string, 0, len(e.settings.To))
 
+	// An address that no longer exists must not leave the others without the mail.
+	var refused error
+
 	for _, text := range e.settings.To {
 		recipient, parseErr := mail.ParseAddress(text)
 		if parseErr != nil {
@@ -232,10 +240,16 @@ func (e *Email) deliver(client *smtp.Client, message *Message) error {
 
 		err = client.Rcpt(recipient.Address)
 		if err != nil {
-			return fmt.Errorf("recipient %s: %w", recipient.Address, err)
+			refused = errors.Join(refused, fmt.Errorf("recipient %s: %w", recipient.Address, err))
+
+			continue
 		}
 
 		recipients = append(recipients, recipient.String())
+	}
+
+	if len(recipients) == 0 {
+		return refused
 	}
 
 	writer, err := client.Data()
@@ -252,9 +266,11 @@ func (e *Email) deliver(client *smtp.Client, message *Message) error {
 		return fmt.Errorf("data: %w", err)
 	}
 
-	err = client.Quit()
-	if err != nil {
-		return fmt.Errorf("quit: %w", err)
+	// The server has the mail: one that hangs up without answering must not get it again.
+	_ = client.Quit() //nolint:errcheck // See above.
+
+	if refused != nil {
+		return fmt.Errorf("%w: %w", ErrPartial, refused)
 	}
 
 	return nil

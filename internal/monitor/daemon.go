@@ -110,7 +110,12 @@ type daemon struct {
 	host     string
 	unheard  string
 	watching config.Canary
-	stamp    config.Stamp
+	// hits and missed are the connections to the canary its state could not take yet, and told whether the state
+	// tells where the canary listens.
+	hits   []canary.Hit
+	stamp  config.Stamp
+	missed int
+	told   bool
 }
 
 // Run runs the monitor until ctx ends, or once with Options.Once.
@@ -122,7 +127,8 @@ func newDaemon(cfg *config.Config, catalog *action.Catalog, log *slog.Logger) *d
 	return &daemon{
 		catalog: catalog, cfg: cfg, masker: cfg.Masker(), state: nil, log: log, now: time.Now, wait: sleep.For,
 		senders: channels, listen: openCanary, canary: nil, dir: action.StateDir(cfg), host: hostname(), unheard: "",
-		watching: config.Canary{Addresses: nil, Ports: nil}, stamp: config.StampOf(cfg.Path),
+		watching: config.Canary{Addresses: nil, Ports: nil}, stamp: config.StampOf(cfg.Path), hits: nil, missed: 0,
+		told: true,
 	}
 }
 
@@ -181,6 +187,11 @@ func (d *daemon) serve(ctx context.Context, once bool) error {
 		d.cycle(ctx, current)
 
 		if once {
+			// The audits a signal cut short say nothing about the network.
+			if ctx.Err() != nil {
+				return fmt.Errorf("monitor stopped: %w", ctx.Err())
+			}
+
 			return d.outcome(current)
 		}
 
@@ -457,20 +468,24 @@ func (d *daemon) watch(ctx context.Context) {
 	same := slices.Equal(settings.Ports, d.watching.Ports) && slices.Equal(settings.Addresses, d.watching.Addresses)
 
 	if wanted && d.canary != nil && same || !wanted && d.canary == nil && d.unheard == "" {
+		if !d.told {
+			d.tell()
+		}
+
 		return
 	}
 
 	d.unwatch()
 
-	listening, reason := []string{}, ""
+	reason := ""
 
 	if wanted {
 		opened, err := d.listen(ctx, &settings)
 		if err != nil {
 			reason = d.masker.Mask(err.Error())
 		} else {
-			d.canary, listening = opened, opened.Listening()
-			d.log.Info("canary listening", "on", strings.Join(listening, ","))
+			d.canary = opened
+			d.log.Info("canary listening", "on", strings.Join(opened.Listening(), ","))
 		}
 	}
 
@@ -480,17 +495,28 @@ func (d *daemon) watch(ctx context.Context) {
 	}
 
 	d.unheard, d.watching = reason, settings
-
-	d.keep(d.now(), func(kept *canary.State) { kept.Listening, kept.Error = listening, reason })
+	d.tell()
 }
 
-// keep updates the state of the canary, which canary-audit reads. One that cannot be saved is logged and
-// tried again at the next cycle, as the state of the monitor is.
-func (d *daemon) keep(now time.Time, change func(*canary.State)) {
+// tell writes in the state where the canary listens, or why it does not.
+func (d *daemon) tell() {
+	listening := []string{}
+	if d.canary != nil {
+		listening = d.canary.Listening()
+	}
+
+	d.told = d.keep(d.now(), func(kept *canary.State) { kept.Listening, kept.Error = listening, d.unheard })
+}
+
+// keep updates the state of the canary, which canary-audit reads, and tells whether it did. One that cannot be
+// saved is logged and tried again at the next cycle, as the state of the monitor is.
+func (d *daemon) keep(now time.Time, change func(*canary.State)) bool {
 	err := canary.Update(d.dir, now, change)
 	if err != nil {
 		d.log.Error("canary state not saved", "error", err.Error())
 	}
+
+	return err == nil
 }
 
 func (d *daemon) unwatch() {
@@ -509,17 +535,27 @@ func (d *daemon) collect() {
 	hits, missed := d.canary.Take()
 	now := d.now()
 
-	d.keep(now, func(kept *canary.State) {
-		kept.Hits = append(kept.Hits, hits...)
-
-		if missed > 0 {
-			kept.Missed, kept.MissedAt = kept.Missed+missed, now
-		}
-	})
-
 	for _, hit := range hits {
 		d.log.Warn("canary connection", "source", hit.Source, "port", hit.Port, "count", hit.Count)
 	}
+
+	d.hits, d.missed = append(d.hits, hits...), d.missed+missed
+
+	saved := d.keep(now, func(kept *canary.State) {
+		kept.Hits = append(kept.Hits, d.hits...)
+
+		if d.missed > 0 {
+			kept.Missed, kept.MissedAt = kept.Missed+d.missed, now
+		}
+	})
+	if saved {
+		d.hits, d.missed = nil, 0
+
+		return
+	}
+
+	// The state would keep no more than these either.
+	d.hits = d.hits[max(len(d.hits)-canary.MostHits, 0):]
 }
 
 // audit runs one audit and reads its JSON object.
@@ -581,8 +617,15 @@ func (d *daemon) deliver(ctx context.Context, current *plan) {
 		}
 
 		err := out.Send(ctx, compose(d.host, box))
-		if ctx.Err() != nil {
+		if err != nil && ctx.Err() != nil {
 			return
+		}
+
+		if err != nil && errors.Is(err, notify.ErrPartial) {
+			d.log.Warn("notification refused for some recipients", "channel", out.Name(),
+				"error", d.masker.Mask(err.Error()))
+
+			err = nil
 		}
 
 		if err != nil {

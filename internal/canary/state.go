@@ -17,7 +17,8 @@ const (
 	version   = 1
 	limit     = 4 << 20
 	retention = 7 * 24 * time.Hour
-	mostHits  = 4096
+	// MostHits is how many connections the state keeps, the latest ones.
+	MostHits = 4096
 )
 
 // ErrState tells that the state file is not one this version writes.
@@ -74,6 +75,6 @@ func Update(dir string, now time.Time, change func(*State)) error {
 
 		state.Updated = now
 		state.Hits = slices.DeleteFunc(state.Hits, func(hit Hit) bool { return now.Sub(hit.Last) > retention })
-		state.Hits = state.Hits[max(len(state.Hits)-mostHits, 0):]
+		state.Hits = state.Hits[max(len(state.Hits)-MostHits, 0):]
 	})
 }

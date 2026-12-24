@@ -118,9 +118,16 @@ devices:
 		t.Fatal(err)
 	}
 
+	return connectTo(t, mcpserver.NewServer(cfg, testCatalog(t), "test"), options)
+}
+
+// connectTo opens a client session with server.
+func connectTo(t *testing.T, server *mcp.Server, options *mcp.ClientOptions) *mcp.ClientSession {
+	t.Helper()
+
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
 
-	_, err = mcpserver.NewServer(cfg, testCatalog(t), "test").Connect(t.Context(), serverTransport, nil)
+	_, err := server.Connect(t.Context(), serverTransport, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

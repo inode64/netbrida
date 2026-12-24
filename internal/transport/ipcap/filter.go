@@ -20,6 +20,11 @@ const (
 	accept        = 0x06 // BPF_RET | BPF_K
 	// keepWhole is the length a filter keeps of a frame it accepts: all of it.
 	keepWhole = 0xffff
+	// takenTag is the offset at which the kernel gives the VLAN tag it took off a frame (SKF_AD_OFF +
+	// SKF_AD_VLAN_TAG), 0 without one, and vlanNumber the bits of it that number the VLAN: a tag that only sets
+	// a priority belongs to the untagged network.
+	takenTag   = 0xfffff000 + 44
+	vlanNumber = 0x0fff
 )
 
 // filter6 keeps the frames of an IPv6 packet that carries ICMPv6 with no extension header between and is a
@@ -73,17 +78,22 @@ func Answers4() []packetsock.Instruction { return slices.Concat(version(ipv4Vers
 func Answers6() []packetsock.Instruction { return slices.Concat(version(ipv6Version), answers6()) }
 
 // version drops what is no IP packet of version number, and leaves the others to the instructions after it. A
-// socket that takes the frames of every EtherType needs it: one bound to an EtherType only gets its packets.
+// socket that takes the frames of every EtherType needs it: one bound to an EtherType only gets its packets. It
+// also gets, on a trunk, the frames of every VLAN: those belong to another network, not to the interface.
 func version(number uint32) []packetsock.Instruction {
-	// The version is the high half of the first byte. Each jump skips the instruction that drops the packet.
+	// The version is the high half of the first byte. Each jump leads to the instruction that drops the packet or
+	// skips it.
 	const (
 		lowHalf = 0x0f
 		skip    = 1
+		tagged  = 3
 	)
 
 	first := number << versionShift
 
 	return []packetsock.Instruction{
+		{Code: loadHalf, True: 0, False: 0, K: takenTag},
+		{Code: jumpAnySet, True: tagged, False: 0, K: vlanNumber},
 		{Code: loadByte, True: 0, False: 0, K: 0},
 		{Code: jumpFrom, True: 0, False: skip, K: first},
 		{Code: jumpAbove, True: 0, False: skip, K: first | lowHalf},

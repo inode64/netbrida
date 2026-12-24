@@ -175,21 +175,25 @@ func TestAnswerFiltersKeepWhatServersAndRoutersAnswer(t *testing.T) {
 	for name, test := range map[string]struct {
 		program []packetsock.Instruction
 		packet  []byte
+		vlan    uint32
 		kept    bool
 	}{
-		"DHCP offer":                 {program: Answers4(), packet: offer, kept: true},
-		"fragment of an offer":       {program: Answers4(), packet: fragment, kept: false},
-		"IPv6 on the IPv4 socket":    {program: Answers4(), packet: advertisement, kept: false},
-		"ARP on the IPv4 socket":     {program: Answers4(), packet: make([]byte, len(offer)), kept: false},
-		"router advertisement":       {program: Answers6(), packet: advertisement, kept: true},
-		"DHCPv6 answer":              {program: Answers6(), packet: answer, kept: true},
-		"DHCPv6 question":            {program: Answers6(), packet: asked, kept: false},
-		"neighbor solicitation":      {program: Answers6(), packet: solicitation, kept: false},
-		"IPv4 on the IPv6 socket":    {program: Answers6(), packet: offer, kept: false},
-		"short packet on the IPv6":   {program: Answers6(), packet: answer[:offsetNext], kept: false},
-		"nothing on the IPv4 socket": {program: Answers4(), packet: nil, kept: false},
+		"DHCP offer":                 {program: Answers4(), packet: offer, vlan: 0, kept: true},
+		"fragment of an offer":       {program: Answers4(), packet: fragment, vlan: 0, kept: false},
+		"IPv6 on the IPv4 socket":    {program: Answers4(), packet: advertisement, vlan: 0, kept: false},
+		"ARP on the IPv4 socket":     {program: Answers4(), packet: make([]byte, len(offer)), vlan: 0, kept: false},
+		"router advertisement":       {program: Answers6(), packet: advertisement, vlan: 0, kept: true},
+		"DHCPv6 answer":              {program: Answers6(), packet: answer, vlan: 0, kept: true},
+		"DHCPv6 question":            {program: Answers6(), packet: asked, vlan: 0, kept: false},
+		"neighbor solicitation":      {program: Answers6(), packet: solicitation, vlan: 0, kept: false},
+		"IPv4 on the IPv6 socket":    {program: Answers6(), packet: offer, vlan: 0, kept: false},
+		"short packet on the IPv6":   {program: Answers6(), packet: answer[:offsetNext], vlan: 0, kept: false},
+		"router of a VLAN":           {program: Answers6(), packet: advertisement, vlan: 20, kept: false},
+		"offer in a VLAN":            {program: Answers4(), packet: offer, vlan: 0x2014, kept: false},
+		"router with a priority tag": {program: Answers6(), packet: advertisement, vlan: 0xe000, kept: true},
+		"nothing on the IPv4 socket": {program: Answers4(), packet: nil, vlan: 0, kept: false},
 	} {
-		if kept := run(t, test.program, test.packet) != 0; kept != test.kept {
+		if kept := run(t, test.program, test.packet, test.vlan) != 0; kept != test.kept {
 			t.Errorf("%s: kept %t, want %t", name, kept, test.kept)
 		}
 	}
@@ -204,14 +208,15 @@ func filtered(t *testing.T, frame []byte) uint32 {
 		program = filter6()
 	}
 
-	return run(t, program, frame)
+	return run(t, program, frame, 0)
 }
 
-// run is a classic BPF machine for the instructions the filters use; a load past the frame keeps nothing.
-func run(t *testing.T, program []packetsock.Instruction, frame []byte) uint32 {
+// run is a classic BPF machine for the instructions the filters use, on a frame the kernel took the tag vlan off;
+// a load past the frame keeps nothing.
+func run(t *testing.T, program []packetsock.Instruction, frame []byte, vlan uint32) uint32 {
 	t.Helper()
 
-	machine := &bpfMachine{frame: frame, accumulator: 0, index: 0}
+	machine := &bpfMachine{frame: frame, vlan: vlan, accumulator: 0, index: 0}
 
 	for step := 0; step < len(program); step++ {
 		code := program[step]
@@ -238,8 +243,8 @@ func run(t *testing.T, program []packetsock.Instruction, frame []byte) uint32 {
 
 // bpfMachine is the state of a classic BPF program running on frame.
 type bpfMachine struct {
-	frame              []byte
-	accumulator, index uint32
+	frame                    []byte
+	vlan, accumulator, index uint32
 }
 
 // execute runs a load or a jump and tells whether code jumps and whether the jump is taken; false for a load
@@ -277,6 +282,12 @@ func (m *bpfMachine) execute(code packetsock.Instruction) (bool, bool, bool) {
 
 // load reads size bytes of the frame at offset into the accumulator; false past the frame.
 func (m *bpfMachine) load(offset, size uint32) bool {
+	if offset == takenTag {
+		m.accumulator = m.vlan
+
+		return true
+	}
+
 	if int(offset+size) > len(m.frame) {
 		return false
 	}

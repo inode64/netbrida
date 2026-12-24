@@ -19,7 +19,6 @@ import (
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/hostlookup"
-	"github.com/inode64/netbrida/internal/secret"
 )
 
 // maxOutput bounds what one call returns; device pages and transcripts rarely come close.
@@ -89,7 +88,7 @@ func NewServer(cfg *config.Config, catalog *action.Catalog, version string) *mcp
 
 	server := mcp.NewServer(implementation, options)
 	tools := &toolset{
-		config: atomic.Pointer[config.Config]{}, secrets: atomic.Pointer[secret.Masker]{}, catalog: catalog,
+		config: atomic.Pointer[config.Config]{}, catalog: catalog,
 		server: server, client: cfg.ClientName(), tools: nil, resources: nil, log: callLog{mu: sync.Mutex{}},
 		stamp: config.StampOf(cfg.Path), heartbeat: heartbeat, mu: sync.Mutex{},
 	}
@@ -107,9 +106,7 @@ func NewServer(cfg *config.Config, catalog *action.Catalog, version string) *mcp
 
 type toolset struct {
 	// config is the configuration in use, which a reload replaces while calls run.
-	config atomic.Pointer[config.Config]
-	// secrets hides the passwords and the community of the configuration in the call log.
-	secrets atomic.Pointer[secret.Masker]
+	config  atomic.Pointer[config.Config]
 	catalog *action.Catalog
 	server  *mcp.Server
 	// client is the client the server was started for, which each reload selects again; empty for none.
@@ -129,7 +126,6 @@ func (t *toolset) cfg() *config.Config { return t.config.Load() }
 // does; the server tells clients that the lists changed.
 func (t *toolset) install(cfg *config.Config) {
 	t.config.Store(cfg)
-	t.secrets.Store(cfg.Masker())
 
 	var tools []string
 

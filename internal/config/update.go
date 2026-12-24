@@ -2,7 +2,9 @@ package config
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"path/filepath"
 	"time"
 
 	"go.yaml.in/yaml/v3"
@@ -13,6 +15,8 @@ import (
 const (
 	yamlIndent = 2
 	stringTag  = "!!str"
+
+	passwordFileKey = "password_file"
 )
 
 // SetDevicePasswordFile points the device at file for its password, dropping any inline password, so a
@@ -20,6 +24,12 @@ const (
 // included, is kept, and the previous file is copied next to it first. Updates of the same file come one
 // after another: each rewrites the whole file, and would drop what another recorded meanwhile.
 func SetDevicePasswordFile(path, device, file string) error {
+	// Replacing a link would leave the file it names, which other tools may manage, with the old password.
+	path, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return fmt.Errorf("find the configuration: %w", err)
+	}
+
 	unlock, err := filelock.Dir(path)
 	if err != nil {
 		return err
@@ -48,25 +58,19 @@ func SetDevicePasswordFile(path, device, file string) error {
 		return fmt.Errorf("%w: %s has no device %q", ErrInvalid, path, device)
 	}
 
+	for _, key := range []string{"password", passwordFileKey} {
+		detach(&root, mappingValue(entry, key))
+	}
+
 	removeKey(entry, "password")
-	setScalar(entry, "password_file", file)
+	setScalar(entry, passwordFileKey, file)
 
-	var out bytes.Buffer
-
-	encoder := yaml.NewEncoder(&out)
-	encoder.SetIndent(yamlIndent)
-
-	err = encoder.Encode(&root)
+	updated, err := encode(&root)
 	if err != nil {
 		return fmt.Errorf("encode %s: %w", path, err)
 	}
 
-	err = encoder.Close()
-	if err != nil {
-		return fmt.Errorf("encode %s: %w", path, err)
-	}
-
-	_, err = Parse(out.Bytes())
+	_, err = Parse(updated)
 	if err != nil {
 		return fmt.Errorf("updated %s would be invalid: %w", path, err)
 	}
@@ -76,7 +80,33 @@ func SetDevicePasswordFile(path, device, file string) error {
 		return err
 	}
 
-	return filelock.Replace(path, out.Bytes())
+	return filelock.Replace(path, updated)
+}
+
+func encode(root *yaml.Node) ([]byte, error) {
+	var out bytes.Buffer
+
+	encoder := yaml.NewEncoder(&out)
+	encoder.SetIndent(yamlIndent)
+
+	err := errors.Join(encoder.Encode(root), encoder.Close())
+
+	return out.Bytes(), err
+}
+
+// detach gives each alias of value, a scalar, a copy of it: the other devices that share it keep it.
+func detach(node, value *yaml.Node) {
+	if value == nil || value.Anchor == "" {
+		return
+	}
+
+	for index, child := range node.Content {
+		if child.Kind == yaml.AliasNode && child.Alias == value {
+			node.Content[index] = scalar(value.Value)
+		} else {
+			detach(child, value)
+		}
+	}
 }
 
 func mappingValue(node *yaml.Node, key string) *yaml.Node {
@@ -106,6 +136,7 @@ func removeKey(node *yaml.Node, key string) {
 func setScalar(node *yaml.Node, key, value string) {
 	if existing := mappingValue(node, key); existing != nil {
 		existing.Kind, existing.Tag, existing.Value, existing.Style = yaml.ScalarNode, stringTag, value, 0
+		existing.Anchor, existing.Alias = "", nil
 
 		return
 	}

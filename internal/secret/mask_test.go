@@ -60,3 +60,23 @@ func TestMaskerErrorKeepsTheChain(t *testing.T) {
 		t.Fatal("Error changes errors without secrets")
 	}
 }
+
+// Devices echo a password as their format writes it: the masker knows those forms too.
+func TestMaskerHidesTheEncodedFormsOfASecret(t *testing.T) {
+	t.Parallel()
+
+	const value = `Se"c<r>e\\t&1`
+
+	masker := secret.NewMasker(new(bytes.Buffer))
+	masker.Add(value, "<PASSWORD>")
+
+	for _, text := range []string{
+		`{"password":"Se\"c<r>e\\\\t&1"}`,
+		`{"password":"Se\"c\u003cr\u003ee\\\\t\u00261"}`,
+		`<input value="Se&#34;c&lt;r&gt;e\\t&amp;1">`,
+	} {
+		if got := masker.Mask(text); !strings.Contains(got, "<PASSWORD>") {
+			t.Errorf("Mask(%s) = %s; want the password hidden", text, got)
+		}
+	}
+}

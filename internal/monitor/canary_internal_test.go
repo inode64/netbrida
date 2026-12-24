@@ -3,6 +3,8 @@ package monitor
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -149,5 +151,57 @@ func TestMonitorTellsWhyItsCanaryDoesNotListenAndTriesAgain(t *testing.T) {
 
 	if !fakes.opened[0].closed {
 		t.Fatal("the canary stays open")
+	}
+}
+
+// spoiled runs work while the state of the canary cannot be read, and puts it back.
+func (m *monitorTest) spoiled(work func()) {
+	m.t.Helper()
+
+	path := filepath.Join(m.daemon.dir, canary.File)
+	aside := path + ".aside"
+
+	err := errors.Join(os.Rename(path, aside), os.Mkdir(path, 0o700))
+	if err != nil {
+		m.t.Fatal(err)
+	}
+
+	work()
+
+	err = errors.Join(os.Remove(path), os.Rename(aside, path))
+	if err != nil {
+		m.t.Fatal(err)
+	}
+}
+
+func TestMonitorKeepsWhatTheCanaryStateCouldNotTake(t *testing.T) {
+	t.Parallel()
+
+	test := newMonitorTest(t, canaryMonitor)
+	fakes := test.listening(nil)
+	test.daemon.watch(t.Context())
+
+	fakes.opened[0].hits = []canary.Hit{{
+		First: test.clock, Last: test.clock, Source: "192.0.2.50", Local: "192.0.2.250", Port: 23, Count: 1,
+	}}
+	fakes.opened[0].missed = 2
+
+	test.spoiled(test.daemon.collect)
+	test.daemon.collect()
+	test.daemon.collect()
+
+	if state := test.canaryState(); len(state.Hits) != 1 || state.Missed != 2 {
+		t.Fatalf("hits %+v, missed %d; want what came while the state could not be saved, once\n%s", state.Hits,
+			state.Missed, test.log)
+	}
+
+	// Where it listens is written later too, without opening the ports again.
+	test.daemon.cfg.Global.Monitor.Canary.Addresses = []string{"192.0.2.251"}
+
+	test.spoiled(func() { test.daemon.watch(t.Context()) })
+	test.daemon.watch(t.Context())
+
+	if on := test.canaryState().Listening; !slices.Equal(on, []string{"192.0.2.251:23"}) || len(fakes.opened) != 2 {
+		t.Fatalf("listening on %q after opening %d\n%s", on, len(fakes.opened), test.log)
 	}
 }

@@ -66,6 +66,8 @@ type Conn struct {
 	replied map[[2]byte]bool
 	eol     string
 	buffer  []byte
+	// cut is the start of a negotiation whose rest has not come yet; only read uses it.
+	cut     []byte
 	mu      sync.Mutex
 	writeMu sync.Mutex
 }
@@ -86,7 +88,7 @@ func dial(ctx context.Context, address, eol string) (*Conn, error) {
 
 	console := &Conn{
 		conn: conn, readErr: nil, notify: make(chan struct{}, 1), done: make(chan struct{}),
-		replied: map[[2]byte]bool{}, eol: eol, buffer: nil, mu: sync.Mutex{}, writeMu: sync.Mutex{},
+		replied: map[[2]byte]bool{}, eol: eol, buffer: nil, cut: nil, mu: sync.Mutex{}, writeMu: sync.Mutex{},
 	}
 
 	go console.read()
@@ -156,6 +158,20 @@ func (c *Conn) Expect(ctx context.Context, pattern *regexp.Regexp, timeout time.
 	}
 }
 
+// sendOpen sends line unless the console ended the connection: the first write to one that did still succeeds,
+// and the command would pass for run.
+func (c *Conn) sendOpen(line string) error {
+	c.mu.Lock()
+	ended := c.readErr != nil
+	c.mu.Unlock()
+
+	if ended {
+		return fmt.Errorf("%w before every command was sent", ErrClosed)
+	}
+
+	return c.Send(line)
+}
+
 func (c *Conn) write(data []byte) error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
@@ -205,6 +221,7 @@ func (c *Conn) signal() {
 // filter removes the negotiation from data and answers it as a line-mode client: it accepts the echo and
 // suppress-go-ahead options the console offers and refuses everything else, once per option.
 func (c *Conn) filter(data []byte) []byte {
+	data, c.cut = append(c.cut, data...), nil
 	out := make([]byte, 0, len(data))
 
 	for len(data) > 0 {
@@ -220,10 +237,12 @@ func (c *Conn) filter(data []byte) []byte {
 	return out
 }
 
-// command consumes the sequence that starts with IAC at the beginning of data; a sequence cut by the
-// end of the read is dropped.
+// command consumes the sequence that starts with IAC at the beginning of data; one cut by the end of the read
+// waits for the next one.
 func (c *Conn) command(data, out []byte) ([]byte, []byte) {
 	if len(data) < 2 { //nolint:mnd // IAC and the command.
+		c.wait(data)
+
 		return nil, out
 	}
 
@@ -233,12 +252,16 @@ func (c *Conn) command(data, out []byte) ([]byte, []byte) {
 	case command == cmdSB:
 		end := bytes.Index(data, []byte{cmdIAC, cmdSE})
 		if end < 0 {
+			c.wait(data)
+
 			return nil, out
 		}
 
 		return data[end+2:], out
 	case command >= cmdWill && command <= cmdDont:
 		if len(data) < 3 { //nolint:mnd // IAC, the command and the option.
+			c.wait(data)
+
 			return nil, out
 		}
 
@@ -247,6 +270,13 @@ func (c *Conn) command(data, out []byte) ([]byte, []byte) {
 		return data[3:], out
 	default:
 		return data[2:], out
+	}
+}
+
+// wait keeps data for the next read. A subnegotiation that never ends is dropped.
+func (c *Conn) wait(data []byte) {
+	if len(data) <= readBuffer {
+		c.cut = bytes.Clone(data)
 	}
 }
 
@@ -322,7 +352,7 @@ func session(ctx context.Context, address string, options *SessionOptions) (stri
 			line = options.Password
 		}
 
-		err = console.Send(line)
+		err = console.sendOpen(line)
 		if err != nil {
 			break
 		}
