@@ -264,6 +264,11 @@ func TestCallsCheckDevicesAndArguments(t *testing.T) {
 		!strings.Contains(text, "network (no device): access read") {
 		t.Fatalf("list_devices = %q", text)
 	}
+
+	text, isError = call(t, session, listTool, map[string]any{"other": 1})
+	if !isError || !strings.Contains(text, `list_devices takes no "other"`) {
+		t.Fatalf("list_devices with an unknown argument = %q, error %v; want a refusal", text, isError)
+	}
 }
 
 func TestCallsCheckTheLevelOfAChange(t *testing.T) {

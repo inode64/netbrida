@@ -35,6 +35,8 @@ const (
 )
 
 const (
+	// devicesTool lists the devices: the only tool that is no function of the catalog.
+	devicesTool = "list_devices"
 	deviceParam = "device"
 	schemaType  = "type"
 	typeString  = "string"
@@ -93,7 +95,7 @@ func NewServer(cfg *config.Config, catalog *action.Catalog, version string) *mcp
 		stamp: config.StampOf(cfg.Path), heartbeat: heartbeat, mu: sync.Mutex{},
 	}
 
-	server.AddTool(tool("list_devices", "List the devices you may use: type, family, address, description, "+
+	server.AddTool(tool(devicesTool, "List the devices you may use: type, family, address, description, "+
 		"access level and the functions that level allows.", config.LevelRead, config.LevelRead, schema(nil, nil)),
 		tools.listDevices)
 
@@ -255,13 +257,9 @@ func (t *toolset) run(ctx context.Context, spec *action.Spec, raw json.RawMessag
 
 // arguments splits the device from the function arguments and refuses names the tool does not take.
 func arguments(spec *action.Spec, raw json.RawMessage) (string, action.Args, error) {
-	var object map[string]json.RawMessage
-
-	if len(bytes.TrimSpace(raw)) > 0 {
-		err := json.Unmarshal(raw, &object)
-		if err != nil {
-			return "", action.NewArgs(), fmt.Errorf("%w: arguments must be a JSON object: %w", ErrArguments, err)
-		}
+	object, err := argumentFields(raw)
+	if err != nil {
+		return "", action.NewArgs(), err
 	}
 
 	var device string
@@ -269,7 +267,7 @@ func arguments(spec *action.Spec, raw json.RawMessage) (string, action.Args, err
 	for name, value := range object {
 		switch {
 		case name == deviceParam && spec.Kind != config.KindNetwork:
-			err := json.Unmarshal(value, &device)
+			err = json.Unmarshal(value, &device)
 			if err != nil {
 				return "", action.NewArgs(), fmt.Errorf("%w: device must be a name", ErrArguments)
 			}
@@ -287,15 +285,46 @@ func arguments(spec *action.Spec, raw json.RawMessage) (string, action.Args, err
 	return device, args, err
 }
 
+// argumentFields splits the arguments of a call by name; a call without arguments has none.
+func argumentFields(raw json.RawMessage) (map[string]json.RawMessage, error) {
+	var object map[string]json.RawMessage
+
+	if len(bytes.TrimSpace(raw)) > 0 {
+		err := json.Unmarshal(raw, &object)
+		if err != nil {
+			return nil, fmt.Errorf("%w: arguments must be a JSON object: %w", ErrArguments, err)
+		}
+	}
+
+	return object, nil
+}
+
 func (t *toolset) listDevices(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	started := time.Now()
+	output, err := t.describeDevices(req.Params.Arguments)
+	t.record(devicesTool, "", req.Params.Arguments, nil, output, err, started)
+
+	return result(output, err), nil
+}
+
+// describeDevices is the output of list_devices, which takes no arguments.
+func (t *toolset) describeDevices(raw json.RawMessage) (string, error) {
+	object, err := argumentFields(raw)
+	if err != nil {
+		return "", err
+	}
+
+	for name := range object {
+		return "", fmt.Errorf("%w: %s takes no %q", ErrArguments, devicesTool, name)
+	}
+
 	cfg := t.cfg()
 
 	var text []byte
 
 	for _, name := range cfg.Names() {
-		device, err := cfg.Device(name)
-		if err != nil || cfg.Access(device) == config.LevelNone {
+		device, deviceErr := cfg.Device(name)
+		if deviceErr != nil || cfg.Access(device) == config.LevelNone {
 			continue
 		}
 
@@ -311,10 +340,7 @@ func (t *toolset) listDevices(_ context.Context, req *mcp.CallToolRequest) (*mcp
 		text = []byte("No device is available to MCP clients: set mcp.access in the configuration.\n")
 	}
 
-	output := string(text)
-	t.record("list_devices", "", req.Params.Arguments, nil, output, nil, started)
-
-	return result(output, nil), nil
+	return string(text), nil
 }
 
 // describe is the entry of list_devices for one device the client may use.
