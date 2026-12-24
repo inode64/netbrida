@@ -396,6 +396,11 @@ comprueba el nivel de cada llamada.
 {"name": "bmc_power", "_meta": {"io.github.inode64/access": "admin"}}
 ```
 
+Todo resultado lleva su texto y, en `structuredContent`, un objeto JSON: `list_devices` da `devices` y
+`network`; una función que escribe un objeto JSON, como las que tienen un parámetro `json` cuando vale
+`true`, da ese objeto; y cualquier otra da su salida como `{"text": "…"}`. Una llamada que falla añade el
+motivo en `error`.
+
 Dentro de un mismo proceso `netbrida mcp`, una llamada a un equipo reutiliza la sesión que dejó en él la
 anterior en vez de volver a entrar. Vale para la web de todas las familias de switch, la consola
 TP-Link, la web de Supermicro que usa `backup` y la conexión SSH de airOS. Una sesión espera dos minutos

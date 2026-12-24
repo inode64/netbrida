@@ -84,7 +84,9 @@ func (t *toolset) readDevice(_ context.Context, req *mcp.ReadResourceRequest) (*
 		return nil, err
 	}
 
-	text := t.describe(cfg, name, device)
+	entry := t.describe(cfg, name, device)
+
+	text := entry.text()
 	if cfg.Access(device) < config.LevelBackup {
 		return contents(text, uri), nil
 	}

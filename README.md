@@ -389,6 +389,11 @@ of every call.
 {"name": "bmc_power", "_meta": {"io.github.inode64/access": "admin"}}
 ```
 
+Every result carries its text and, in `structuredContent`, a JSON object: `list_devices` gives `devices` and
+`network`; a function that writes a JSON object, as those with a `json` parameter do when it is `true`, gives
+that object; and any other gives its output as `{"text": "…"}`. A call that failed adds the reason under
+`error`.
+
 Within one `netbrida mcp` process, a call on a device reuses the session the previous call left on it
 instead of logging in again. This covers the web of every switch family, the TP-Link console, the
 Supermicro web that `backup` uses and the airOS SSH connection. A session waits two minutes for the next

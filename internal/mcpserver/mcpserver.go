@@ -4,6 +4,7 @@ package mcpserver
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -304,26 +305,60 @@ func argumentFields(raw json.RawMessage) (map[string]json.RawMessage, error) {
 
 func (t *toolset) listDevices(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	started := time.Now()
-	output, err := t.describeDevices(req.Params.Arguments)
+
+	var output string
+
+	found, err := t.available(req.Params.Arguments)
+	if err == nil {
+		output = found.text()
+	}
+
 	t.record(devicesTool, "", req.Params.Arguments, nil, output, err, started)
 
-	return result(output, err), nil
+	answer := result(output, err)
+	if err == nil {
+		answer.StructuredContent = found
+	}
+
+	return answer, nil
 }
 
-// describeDevices is the output of list_devices, which takes no arguments.
-func (t *toolset) describeDevices(raw json.RawMessage) (string, error) {
+// listing is what list_devices answers: the devices the client may use, and the network when it may run some
+// function on it.
+type listing struct {
+	Network *networkEntry `json:"network,omitempty"`
+	Devices []deviceEntry `json:"devices"`
+}
+
+type networkEntry struct {
+	Access    string   `json:"access"`
+	Functions []string `json:"functions"`
+}
+
+type deviceEntry struct {
+	Name string      `json:"name"`
+	Type config.Kind `json:"type"`
+	// Family is missing when it is detected on use.
+	Family      string   `json:"family,omitempty"`
+	Address     string   `json:"address"`
+	Access      string   `json:"access"`
+	Description string   `json:"description,omitempty"`
+	Functions   []string `json:"functions"`
+}
+
+// available is the answer of list_devices, which takes no arguments.
+func (t *toolset) available(raw json.RawMessage) (*listing, error) {
 	object, err := argumentFields(raw)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 
 	for name := range object {
-		return "", fmt.Errorf("%w: %s takes no %q", ErrArguments, devicesTool, name)
+		return nil, fmt.Errorf("%w: %s takes no %q", ErrArguments, devicesTool, name)
 	}
 
 	cfg := t.cfg()
-
-	var text []byte
+	found := &listing{Network: nil, Devices: []deviceEntry{}}
 
 	for _, name := range cfg.Names() {
 		device, deviceErr := cfg.Device(name)
@@ -331,42 +366,58 @@ func (t *toolset) describeDevices(raw json.RawMessage) (string, error) {
 			continue
 		}
 
-		text = append(text, t.describe(cfg, name, device)...)
+		found.Devices = append(found.Devices, t.describe(cfg, name, device))
 	}
 
-	if network := t.allowedNetwork(cfg); len(network) > 0 {
-		text = fmt.Appendf(text, "network (no device): access %s\n    functions: %s\n", cfg.Access(nil),
-			strings.Join(network, ", "))
+	if functions := t.allowedNetwork(cfg); len(functions) > 0 {
+		found.Network = &networkEntry{Access: cfg.Access(nil).String(), Functions: functions}
+	}
+
+	return found, nil
+}
+
+func (l *listing) text() string {
+	var text []byte
+
+	for index := range l.Devices {
+		text = append(text, l.Devices[index].text()...)
+	}
+
+	if l.Network != nil {
+		text = fmt.Appendf(text, "network (no device): access %s\n    functions: %s\n", l.Network.Access,
+			strings.Join(l.Network.Functions, ", "))
 	}
 
 	if len(text) == 0 {
-		text = []byte("No device is available to MCP clients: set mcp.access in the configuration.\n")
+		return "No device is available to MCP clients: set mcp.access in the configuration.\n"
 	}
 
-	return string(text), nil
+	return string(text)
 }
 
 // describe is the entry of list_devices for one device the client may use.
-func (t *toolset) describe(cfg *config.Config, name string, device *config.Device) string {
+func (t *toolset) describe(cfg *config.Config, name string, device *config.Device) deviceEntry {
 	level := cfg.Access(device)
 
-	family := device.Family
-	if family == "" {
-		family = "detected on use"
+	return deviceEntry{
+		Name: name, Type: device.Type, Family: device.Family, Address: device.Address, Access: level.String(),
+		Description: device.Description, Functions: t.allowed(device, level),
+	}
+}
+
+func (e *deviceEntry) text() string {
+	text := fmt.Sprintf("%s: %s, family %s, address %s, access %s", e.Name, e.Type,
+		cmp.Or(e.Family, "detected on use"), e.Address, e.Access)
+
+	if e.Description != "" {
+		text += ", " + e.Description
 	}
 
-	text := fmt.Sprintf("%s: %s, family %s, address %s, access %s", name, device.Type, family, device.Address,
-		level)
-
-	if device.Description != "" {
-		text += ", " + device.Description
-	}
-
-	return text + "\n    functions: " + strings.Join(t.allowed(device, level), ", ") + "\n"
+	return text + "\n    functions: " + strings.Join(e.Functions, ", ") + "\n"
 }
 
 func (t *toolset) allowed(device *config.Device, level config.Level) []string {
-	var names []string
+	names := []string{}
 
 	for _, spec := range t.catalog.Functions(device.Type) {
 		families := t.catalog.Implementers(device.Type, spec.Name)
@@ -455,8 +506,10 @@ func schema(params []action.Param, devices []string) map[string]any {
 	}
 }
 
+// result answers a call with its output twice: as text and, for programs, as a JSON object.
 func result(output string, err error) *mcp.CallToolResult {
 	answer := new(mcp.CallToolResult)
+	answer.StructuredContent = structured(output, err)
 
 	if err != nil {
 		answer.IsError = true
@@ -473,6 +526,27 @@ func result(output string, err error) *mcp.CallToolResult {
 	answer.Content = []mcp.Content{text}
 
 	return answer
+}
+
+// structured is the JSON object of an output: the one the function wrote, else its text under text. A call that
+// failed adds why under error.
+func structured(output string, err error) map[string]any {
+	object := map[string]any{"text": output}
+
+	// Raw values keep the numbers as the function wrote them.
+	var fields map[string]json.RawMessage
+	if json.Unmarshal([]byte(output), &fields) == nil && fields != nil {
+		object = make(map[string]any, len(fields)+1)
+		for name, value := range fields {
+			object[name] = value
+		}
+	}
+
+	if err != nil {
+		object["error"] = err.Error()
+	}
+
+	return object
 }
 
 // limitedBuffer keeps the first maxOutput bytes and notes that the rest was cut.

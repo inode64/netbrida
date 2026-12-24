@@ -2,6 +2,7 @@ package mcpserver_test
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -278,6 +279,32 @@ func TestCallsCheckDevicesAndArguments(t *testing.T) {
 	text, isError = call(t, session, listTool, map[string]any{"other": 1})
 	if !isError || !strings.Contains(text, `list_devices takes no "other"`) {
 		t.Fatalf("list_devices with an unknown argument = %q, error %v; want a refusal", text, isError)
+	}
+}
+
+func TestListDevicesAnswersAnObject(t *testing.T) {
+	t.Parallel()
+
+	params := new(mcp.CallToolParams)
+	params.Name = listTool
+
+	result, err := connect(t).CallTool(t.Context(), params)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := json.Marshal(result.StructuredContent)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := `{"devices":[` +
+		`{"access":"read","address":"192.0.2.2","family":"fam-b","functions":["switch_show","switch_led"],` +
+		`"name":"sw-read","type":"switch"},` +
+		`{"access":"write","address":"192.0.2.1","family":"fam-a","functions":["switch_show","switch_led"],` +
+		`"name":"sw-write","type":"switch"}],"network":{"access":"read","functions":["network_sweep"]}}`
+	if string(got) != want {
+		t.Errorf("list_devices = %s; want %s", got, want)
 	}
 }
 
