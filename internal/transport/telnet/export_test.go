@@ -3,6 +3,7 @@ package telnet
 import (
 	"context"
 	"io"
+	"net"
 )
 
 // Play exposes the dialog player to the tests, which run their console on a random port.
@@ -10,9 +11,12 @@ func Play(ctx context.Context, console *Conn, steps []Step, out io.Writer) error
 	return play(ctx, console, steps, out)
 }
 
-// SessionAddress runs a paced session on a test console listening on address.
-func SessionAddress(ctx context.Context, address string, options *SessionOptions) (string, error) {
-	return session(ctx, address, options)
+// NewConn talks to a test console on the other end of conn.
+func NewConn(conn net.Conn, eol string) *Conn { return newConn(conn, eol) }
+
+// RunSession runs a paced session on a test console.
+func RunSession(ctx context.Context, console *Conn, options *SessionOptions) (string, error) {
+	return session(ctx, console, options)
 }
 
 // DialAddress connects to a test console listening on address.

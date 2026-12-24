@@ -86,6 +86,10 @@ func dial(ctx context.Context, address, eol string) (*Conn, error) {
 		return nil, fmt.Errorf("telnet %s: %w", address, err)
 	}
 
+	return newConn(conn, eol), nil
+}
+
+func newConn(conn net.Conn, eol string) *Conn {
 	console := &Conn{
 		conn: conn, readErr: nil, notify: make(chan struct{}, 1), done: make(chan struct{}),
 		replied: map[[2]byte]bool{}, eol: eol, buffer: nil, cut: nil, mu: sync.Mutex{}, writeMu: sync.Mutex{},
@@ -93,7 +97,7 @@ func dial(ctx context.Context, address, eol string) (*Conn, error) {
 
 	go console.read()
 
-	return console, nil
+	return console
 }
 
 // Close ends the connection.
@@ -322,17 +326,19 @@ type SessionOptions struct {
 // transcript without carriage returns. A command @PASSWORD@ sends the password, for consoles that ask for
 // it again. Consoles close the connection at logout, so a close at the end is not an error.
 func Session(ctx context.Context, host string, options *SessionOptions) (string, error) {
-	return session(ctx, net.JoinHostPort(host, port), options)
-}
-
-func session(ctx context.Context, address string, options *SessionOptions) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, options.Timeout)
 	defer cancel()
 
-	console, err := dial(ctx, address, options.EOL)
+	console, err := Dial(ctx, host, options.EOL)
 	if err != nil {
 		return "", err
 	}
+
+	return session(ctx, console, options)
+}
+
+func session(ctx context.Context, console *Conn, options *SessionOptions) (string, error) {
+	var err error
 
 	lines := append([]string{options.User, options.Password}, options.Commands...)
 	waits := []time.Duration{options.LoginWait, loginPause, options.LoginWait}
