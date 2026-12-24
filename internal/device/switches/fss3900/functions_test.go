@@ -18,6 +18,7 @@ import (
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/device/switches"
 	"github.com/inode64/netbrida/internal/device/switches/fss3900"
+	"github.com/inode64/netbrida/internal/device/switches/switchtest"
 	"github.com/inode64/netbrida/internal/device/uniform"
 )
 
@@ -338,10 +339,10 @@ func TestRebootWaitsForTheWeb(t *testing.T) {
 	t.Parallel()
 
 	device := newFake("0")
-	bounce := newBouncer(t, device.handler())
-	device.reboot = bounce.reboot
+	bounce := switchtest.NewBouncer(t, device.handler())
+	device.reboot = func() { bounce.Reboot(t.Context()) }
 
-	cfg, catalog := setup(t, bounce.address)
+	cfg, catalog := setup(t, bounce.Address)
 
 	output, err := run(t, cfg, catalog, "reboot", action.NewArgs())
 	if err != nil || device.form("/goform/RebootDevice").Get("Kerry") != "GC" ||

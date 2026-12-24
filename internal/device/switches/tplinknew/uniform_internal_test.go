@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -679,78 +678,6 @@ func TestConsoleRebootAnswersNoToSavingAndYesToRebooting(t *testing.T) {
 	}
 }
 
-// restartingServer serves handler and, when told, stops answering for a moment on the same address, as a
-// switch that reboots.
-type restartingServer struct {
-	handler http.Handler
-	server  *http.Server
-	address string
-	stopped bool
-	mu      sync.Mutex
-}
-
-func newRestartingServer(t *testing.T, handler http.Handler) *restartingServer {
-	t.Helper()
-
-	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	server := &restartingServer{
-		handler: handler, server: nil, address: listener.Addr().String(), stopped: false, mu: sync.Mutex{},
-	}
-	server.serve(listener)
-
-	t.Cleanup(func() {
-		server.mu.Lock()
-		defer server.mu.Unlock()
-
-		server.stopped = true
-		_ = server.server.Close() //nolint:errcheck // Test server.
-	})
-
-	return server
-}
-
-func (s *restartingServer) serve(listener net.Listener) {
-	server := new(http.Server)
-	server.Handler = s.handler
-	server.ReadHeaderTimeout = time.Second
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if s.stopped {
-		_ = listener.Close() //nolint:errcheck // Test server.
-
-		return
-	}
-
-	s.server = server
-
-	go func() { _ = server.Serve(listener) }() //nolint:errcheck // Ends when the test closes it.
-}
-
-// restart closes the server once the current answer has gone and serves again a few seconds later.
-func (s *restartingServer) restart(ctx context.Context) {
-	go func() {
-		time.Sleep(100 * time.Millisecond)
-
-		s.mu.Lock()
-		_ = s.server.Close() //nolint:errcheck // Test server.
-		s.mu.Unlock()
-
-		// Longer than the probe interval of reach, so the wait sees the switch down.
-		time.Sleep(4 * time.Second)
-
-		listener, err := new(net.ListenConfig).Listen(ctx, "tcp", s.address)
-		if err == nil {
-			s.serve(listener)
-		}
-	}()
-}
-
 // maintenanceSwitch answers the backup and reboot forms and leaves the rest to fake, recording every body.
 const configExists = "/data/sysConfigIsExists.json"
 
@@ -833,17 +760,17 @@ func TestRebootSubmitsTheLoadedFormUntickedAndWaits(t *testing.T) {
 
 	fake := &fakeSwitch{bodies: map[string][]string{}, mu: sync.Mutex{}}
 
-	var server *restartingServer
+	var server *switchtest.Bouncer
 
-	server = newRestartingServer(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+	server = switchtest.NewBouncer(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		maintenanceSwitch(fake).ServeHTTP(writer, request)
 
 		if request.URL.Path == "/data/sysReboot.json" && len(fake.received(request.URL.Path)) == 2 {
-			server.restart(context.WithoutCancel(request.Context()))
+			server.Reboot(request.Context())
 		}
 	}))
 
-	req, out := switchtest.Request(t, switches.TPLinkNew, server.address, t.TempDir(), action.NewArgs())
+	req, out := switchtest.Request(t, switches.TPLinkNew, server.Address, t.TempDir(), action.NewArgs())
 
 	err := switchtest.Run(t, Specs(), req, uniform.Reboot)
 	if err != nil {
@@ -875,17 +802,17 @@ func TestRestoreUploadsTheFileAndWaitsForTheReboot(t *testing.T) {
 
 	fake := &fakeSwitch{bodies: map[string][]string{}, mu: sync.Mutex{}}
 
-	var server *restartingServer
+	var server *switchtest.Bouncer
 
-	server = newRestartingServer(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+	server = switchtest.NewBouncer(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		fake.ServeHTTP(writer, request)
 
 		if request.URL.Path == "/data/sysConfigRestore.json" {
-			server.restart(context.WithoutCancel(request.Context()))
+			server.Reboot(request.Context())
 		}
 	}))
 
-	req, out := switchtest.Request(t, switches.TPLinkNew, server.address, t.TempDir(), action.NewArgs())
+	req, out := switchtest.Request(t, switches.TPLinkNew, server.Address, t.TempDir(), action.NewArgs())
 
 	path, err := uniform.SaveBackup(req, configSuffix, []byte("!SG3210\nhostname \"SW1\"\n"))
 	if err != nil {

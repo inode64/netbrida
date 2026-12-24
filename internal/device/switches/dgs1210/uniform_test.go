@@ -12,6 +12,7 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/device/switches"
+	"github.com/inode64/netbrida/internal/device/switches/switchtest"
 )
 
 // Data scripts as a DGS-1210-20 (F2, 6.33.004) serves them, shortened to four ports, with the name, addresses
@@ -184,10 +185,10 @@ func TestRestoreLoadsTheBootConfigurationAndWaitsForTheReboot(t *testing.T) {
 
 	fake := newFake(t, "Current1")
 	fake.bootConfig = "2"
-	bounce := newBouncer(t, http.HandlerFunc(fake.serve))
-	fake.reboot = bounce.reboot
+	bounce := switchtest.NewBouncer(t, http.HandlerFunc(fake.serve))
+	fake.reboot = func() { bounce.Reboot(t.Context()) }
 
-	cfg, catalog := setup(t, bounce.address)
+	cfg, catalog := setup(t, bounce.Address)
 	saved := []byte("config text\n")
 
 	err := os.MkdirAll(cfg.Global.Backups, 0o700)

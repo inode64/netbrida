@@ -63,6 +63,7 @@ func sendUDP(ctx context.Context, destination netip.AddrPort, packet []byte) err
 	return nil
 }
 
+// wakeSubnets are the IPv4 networks of the interfaces that take a broadcast.
 func wakeSubnets() ([]netip.Prefix, error) {
 	interfaces, err := net.Interfaces()
 	if err != nil {
@@ -71,22 +72,14 @@ func wakeSubnets() ([]netip.Prefix, error) {
 
 	prefixes := []netip.Prefix{}
 
-	for _, iface := range interfaces {
+	for index := range interfaces {
+		iface := &interfaces[index]
 		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagBroadcast == 0 || iface.Flags&net.FlagLoopback != 0 {
 			continue
 		}
 
-		addresses, addrErr := iface.Addrs()
-		if addrErr != nil {
-			return nil, fmt.Errorf("read addresses of %s: %w", iface.Name, addrErr)
-		}
-
-		for _, address := range addresses {
-			prefix, parseErr := netip.ParsePrefix(address.String())
-			if parseErr == nil && prefix.Addr().Is4() {
-				prefixes = append(prefixes, prefix)
-			}
-		}
+		_, nets := ipv4Networks(iface)
+		prefixes = append(prefixes, nets...)
 	}
 
 	return prefixes, nil
