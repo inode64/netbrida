@@ -1591,6 +1591,8 @@ with `make test`; `make fuzz-smoke FUZZ_TIME=5s` discovers and fuzzes every targ
 For a longer run: `make fuzz FUZZ_PACKAGE=./internal/secret FUZZ_TARGET=FuzzMaskerWrites FUZZ_TIME=5m`.
 Session expiry and periodic MCP notifications use [synctest](https://pkg.go.dev/testing/synctest)
 with simulated time. The ordinary suite also builds the executable and checks MCP over stdio.
+It also checks both READMEs: their configurations must load, their commands and the table of the
+families must match the function catalog, and the translation must keep the outline.
 
 Optional independent labs install into `bin/`, without adding runtime dependencies:
 

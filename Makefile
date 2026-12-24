@@ -101,14 +101,17 @@ retracted:
 deadcode:
 	@sh tools/check-deadcode.sh "$(GO)"
 
-# Every tracked shell script, so a new one is checked without editing this list.
+# Every tracked shell script, so a new one is checked without editing this list. OpenRC reads the variables of a
+# service script (SC2034) and runs it with a shell its #! line does not name.
 lint-shell:
 	@set -eu; scripts=$$(git ls-files -- '*.sh'); \
 	if [ -z "$$scripts" ]; then \
 		printf '%s\n' 'SKIP $@: There are no shell scripts yet.'; \
 	else \
 		shellcheck $$scripts; \
-	fi
+	fi; \
+	services=$$(git ls-files -- '*.openrc'); \
+	if [ -n "$$services" ]; then shellcheck --shell=sh --exclude=SC2034 $$services; fi
 
 lint-workflows:
 	actionlint

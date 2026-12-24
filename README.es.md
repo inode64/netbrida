@@ -1642,7 +1642,9 @@ objetivos por separado. Para prolongarlo:
 `make fuzz FUZZ_PACKAGE=./internal/secret FUZZ_TARGET=FuzzMaskerWrites FUZZ_TIME=5m`.
 La caducidad de sesiones y las notificaciones periódicas MCP usan
 [synctest](https://pkg.go.dev/testing/synctest), con tiempo simulado. La suite habitual también
-compila el ejecutable y comprueba MCP mediante stdin/stdout.
+compila el ejecutable y comprueba MCP mediante stdin/stdout. También comprueba los dos README: sus
+configuraciones deben cargarse, sus órdenes y la tabla de familias deben coincidir con el catálogo de
+funciones, y la traducción debe conservar la estructura.
 
 Los laboratorios independientes se instalan en `bin/`, sin dependencias nuevas en producción:
 
