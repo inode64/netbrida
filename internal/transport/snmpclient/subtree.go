@@ -51,6 +51,8 @@ func (s *subtree) after(oid string) ([]gosnmp.SnmpPDU, error) {
 	}
 
 	switch {
+	case err != nil && oid == s.root:
+		return nil, fmt.Errorf("nothing read: %w", err)
 	case err != nil:
 		return nil, fmt.Errorf("after %s: %w", oid, err)
 	case response.Error == gosnmp.NoError:
