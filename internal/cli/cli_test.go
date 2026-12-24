@@ -19,6 +19,7 @@ const (
 	functionsCommand = "functions"
 	mcpCommand       = "mcp"
 	devicesCommand   = "devices"
+	metricsCommand   = "metrics"
 	clientFlag       = "--client"
 )
 
@@ -258,6 +259,7 @@ func TestClientOfTheConfiguration(t *testing.T) {
 		{mcpCommand, "--bogus", "1"},
 		{"monitor", "--once", "--test-notify"},
 		{"monitor", "now"},
+		{metricsCommand, "now"},
 	} {
 		stdout, _, err := run(t, "", append([]string{"-c", path}, args...)...)
 		if !errors.Is(err, cli.ErrUsage) || stdout != "" {

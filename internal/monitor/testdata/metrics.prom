@@ -1,0 +1,53 @@
+# HELP netbrida_monitor_last_save_timestamp_seconds When netbrida monitor last saved its state, as Unix time.
+# TYPE netbrida_monitor_last_save_timestamp_seconds gauge
+netbrida_monitor_last_save_timestamp_seconds 1767607506
+# HELP netbrida_monitor_period_seconds How often netbrida monitor runs the LAN audits.
+# TYPE netbrida_monitor_period_seconds gauge
+netbrida_monitor_period_seconds 300
+# HELP netbrida_audit_last_run_timestamp_seconds When the last run of the audit started, as Unix time.
+# TYPE netbrida_audit_last_run_timestamp_seconds gauge
+netbrida_audit_last_run_timestamp_seconds{audit="arp-watch"} 1767607500
+netbrida_audit_last_run_timestamp_seconds{audit="arp-audit"} 1767607501.5
+netbrida_audit_last_run_timestamp_seconds{audit="loop-audit"} 1767607503
+netbrida_audit_last_run_timestamp_seconds{audit="poison-audit"} 1767607504.5
+# HELP netbrida_audit_last_run_duration_seconds How long the last run of the audit took.
+# TYPE netbrida_audit_last_run_duration_seconds gauge
+netbrida_audit_last_run_duration_seconds{audit="arp-watch"} 1.5
+netbrida_audit_last_run_duration_seconds{audit="arp-audit"} 1.5
+netbrida_audit_last_run_duration_seconds{audit="loop-audit"} 1.5
+netbrida_audit_last_run_duration_seconds{audit="poison-audit"} 1.5
+# HELP netbrida_audit_failed_runs Runs of the audit that failed in a row, 0 when the last one worked.
+# TYPE netbrida_audit_failed_runs gauge
+netbrida_audit_failed_runs{audit="arp-watch"} 1
+netbrida_audit_failed_runs{audit="arp-audit"} 0
+netbrida_audit_failed_runs{audit="loop-audit"} 0
+netbrida_audit_failed_runs{audit="poison-audit"} 0
+# HELP netbrida_audit_findings Problems the last run of the audit found, missing when it failed.
+# TYPE netbrida_audit_findings gauge
+netbrida_audit_findings{audit="arp-audit",severity="alert"} 1
+netbrida_audit_findings{audit="arp-audit",severity="warning"} 0
+netbrida_audit_findings{audit="loop-audit",severity="alert"} 0
+netbrida_audit_findings{audit="loop-audit",severity="warning"} 1
+netbrida_audit_findings{audit="poison-audit",severity="alert"} 0
+netbrida_audit_findings{audit="poison-audit",severity="warning"} 0
+# HELP netbrida_audit_unanswered_devices Devices that did not answer the last run of the audit, missing when it failed.
+# TYPE netbrida_audit_unanswered_devices gauge
+netbrida_audit_unanswered_devices{audit="arp-audit"} 0
+netbrida_audit_unanswered_devices{audit="loop-audit"} 1
+netbrida_audit_unanswered_devices{audit="poison-audit"} 0
+# HELP netbrida_open_problems Problems of the audit that last.
+# TYPE netbrida_open_problems gauge
+netbrida_open_problems{audit="arp-audit",severity="alert"} 1
+netbrida_open_problems{audit="arp-audit",severity="warning"} 0
+netbrida_open_problems{audit="loop-audit",severity="alert"} 0
+netbrida_open_problems{audit="loop-audit",severity="warning"} 1
+netbrida_open_problems{audit="poison-audit",severity="alert"} 0
+netbrida_open_problems{audit="poison-audit",severity="warning"} 0
+# HELP netbrida_channel_waiting_notices Notices the channel has yet to deliver.
+# TYPE netbrida_channel_waiting_notices gauge
+netbrida_channel_waiting_notices{channel="email"} 0
+netbrida_channel_waiting_notices{channel="slack"} 2
+# HELP netbrida_channel_failed_deliveries Deliveries of the channel that failed in a row, 0 when the last one worked.
+# TYPE netbrida_channel_failed_deliveries gauge
+netbrida_channel_failed_deliveries{channel="email"} 0
+netbrida_channel_failed_deliveries{channel="slack"} 1

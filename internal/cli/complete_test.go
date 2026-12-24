@@ -44,7 +44,7 @@ func TestCompletionOffersWhatTheConfigurationAndCatalogHold(t *testing.T) {
 		"devices --type u":      "ups\n",
 		"mcp --":                "--client\n",
 		"mcp --client ":         "auditor\nhelpdesk\n",
-		"mo":                    "monitor\n",
+		"m":                     "mcp\nmetrics\nmonitor\n",
 		"monitor --":            "--once\n--test-notify\n",
 		"completion ":           "bash\nfish\nzsh\n",
 		"net clock --json ":     "--devices\n--tag\n--type\n--parallel\n--max-drift\n",

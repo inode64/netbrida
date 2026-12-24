@@ -39,6 +39,7 @@ const (
 	commandCompletion = "completion"
 	commandDevices    = "devices"
 	commandMCP        = "mcp"
+	commandMetrics    = "metrics"
 	commandMonitor    = "monitor"
 	commandNet        = "net"
 )
@@ -61,6 +62,7 @@ const usageText = `Usage:
   netbrida [-c FILE] mcp [--client NAME]     serve the functions over MCP on stdin and stdout
   netbrida [-c FILE] monitor [--once] [--test-notify]
                                              run the LAN audits every period and notify problems
+  netbrida [-c FILE] metrics                 print what this host keeps as Prometheus metrics
   netbrida completion bash|zsh|fish          print the shell completion script
   netbrida -version                          print the build identity
 
@@ -153,6 +155,11 @@ func (c *command) run(ctx context.Context, flags *flag.FlagSet) error {
 		return c.complete(c.args[1:])
 	}
 
+	return c.configured(ctx)
+}
+
+// configured runs the commands that need the configuration.
+func (c *command) configured(ctx context.Context) error {
 	cfg, err := c.load()
 	if err != nil {
 		return err
@@ -163,6 +170,8 @@ func (c *command) run(ctx context.Context, flags *flag.FlagSet) error {
 		return devices(cfg, c.args[1:], c.streams)
 	case commandMCP:
 		return c.serve(ctx, cfg)
+	case commandMetrics:
+		return c.metrics(ctx, cfg)
 	case commandMonitor:
 		return c.monitor(ctx, cfg)
 	case commandNet:

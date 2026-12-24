@@ -28,6 +28,7 @@ netbrida devices
 - [Línea de órdenes](#línea-de-órdenes)
 - [Monitor](#monitor)
 - [Historial](#historial)
+- [Métricas](#métricas)
 - [Servidor MCP](#servidor-mcp)
 - [Familias](#familias)
 - [Seguridad](#seguridad)
@@ -356,6 +357,37 @@ netbrida net history --events --since 168h                  # lo que abrió y re
 
 `netbrida net monitor-events` sigue mostrando los problemas abiertos y los últimos eventos que el monitor
 guarda en su estado; el historial los guarda durante su retención y permite buscarlos.
+
+## Métricas
+
+`netbrida metrics` escribe lo que este servidor ya guarda en el formato de texto de Prometheus: el estado de
+[`netbrida monitor`](#monitor) y el directorio de copias. No contacta con ningún equipo ni cambia nada, así que
+puede ejecutarse cada minuto, como para el recolector textfile de node_exporter:
+
+```sh
+netbrida metrics | sponge /var/lib/node_exporter/textfile_collector/netbrida.prom
+```
+
+Todas son de tipo gauge, y sus etiquetas son solo nombres de la configuración y de netbrida, nunca una
+dirección ni un mensaje:
+
+| Métrica | Etiquetas | Valor |
+| --- | --- | --- |
+| `netbrida_monitor_last_save_timestamp_seconds` | | Cuándo guardó el monitor su estado. |
+| `netbrida_monitor_period_seconds` | | Cada cuánto audita: va con retraso tras dos periodos. |
+| `netbrida_audit_last_run_timestamp_seconds` | `audit` | Cuándo empezó la última pasada. |
+| `netbrida_audit_last_run_duration_seconds` | `audit` | Cuánto duró. |
+| `netbrida_audit_failed_runs` | `audit` | Pasadas seguidas que fallaron. |
+| `netbrida_audit_findings` | `audit`, `severity` | Problemas de la última pasada; no está si falló. |
+| `netbrida_audit_unanswered_devices` | `audit` | Equipos que no le respondieron; no está si falló. |
+| `netbrida_open_problems` | `audit`, `severity` | Problemas que duran; `arp-audit` da los de `arp-watch`. |
+| `netbrida_channel_waiting_notices` | `channel` | Avisos por entregar. |
+| `netbrida_channel_failed_deliveries` | `channel` | Entregas seguidas que fallaron. |
+| `netbrida_backup_last_timestamp_seconds` | `device` | Cuándo se hizo su última copia; 0 sin ninguna. |
+
+La última abarca los equipos cuya familia tiene `backup`; un teléfono sin `family` configurada aparece cuando
+tiene una copia. Lo que no se puede leer se omite y se avisa por la salida de error; si no se puede leer nada, o
+no hay nada que contar, la orden falla. Ningún equipo puede llamarse `metrics`.
 
 ## Servidor MCP
 

@@ -60,7 +60,7 @@ var ErrEmptySecret = errors.New("secret file is empty")
 
 // reservedNames are CLI words that cannot also name a device.
 func reservedNames() []string {
-	return []string{"completion", "devices", "functions", "help", "mcp", "monitor", "net", "version"}
+	return []string{"completion", "devices", "functions", "help", "mcp", "metrics", "monitor", "net", "version"}
 }
 
 var deviceName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)

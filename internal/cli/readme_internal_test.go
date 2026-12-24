@@ -249,6 +249,10 @@ func acceptCommand(functions *action.Catalog, words []string) error {
 		_, err := parseArgs(mcpParams(), words[1:], stdin)
 
 		return err
+	case commandMetrics:
+		_, err := parseArgs(nil, words[1:], stdin)
+
+		return err
 	case commandMonitor:
 		_, err := parseArgs(monitorParams(), words[1:], stdin)
 

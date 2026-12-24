@@ -130,8 +130,8 @@ func configOption(path string, words []string) (string, []string, bool) {
 func (c *command) candidates(cfg *config.Config, before []string) []string {
 	if len(before) == 0 {
 		return append([]string{
-			commandCompletion, commandDevices, commandFunctions, commandHelp, commandMCP, commandMonitor, commandNet,
-			commandVersion,
+			commandCompletion, commandDevices, commandFunctions, commandHelp, commandMCP, commandMetrics,
+			commandMonitor, commandNet, commandVersion,
 		}, deviceNames(cfg)...)
 	}
 
@@ -146,7 +146,7 @@ func (c *command) candidates(cfg *config.Config, before []string) []string {
 		return parameters(cfg, mcpParams(), before[1:])
 	case commandMonitor:
 		return parameters(cfg, monitorParams(), before[1:])
-	case commandHelp, commandVersion:
+	case commandHelp, commandMetrics, commandVersion:
 		return nil
 	case commandNet:
 		return c.functionWords(cfg, config.KindNetwork, "", before[1:])

@@ -28,6 +28,7 @@ netbrida devices
 - [Command line](#command-line)
 - [Monitor](#monitor)
 - [History](#history)
+- [Metrics](#metrics)
 - [MCP server](#mcp-server)
 - [Families](#families)
 - [Security](#security)
@@ -350,6 +351,37 @@ netbrida net history --events --since 168h                  # what the monitor o
 
 `netbrida net monitor-events` still shows the open problems and the latest events the monitor keeps in its
 state; the history keeps them for its retention and can be searched.
+
+## Metrics
+
+`netbrida metrics` writes what this host already keeps in the Prometheus text format: the state of
+[`netbrida monitor`](#monitor) and the backups directory. It contacts no device and changes nothing, so it can
+run every minute, as for the textfile collector of node_exporter:
+
+```sh
+netbrida metrics | sponge /var/lib/node_exporter/textfile_collector/netbrida.prom
+```
+
+All of them are gauges, and their labels are only names of the configuration and of netbrida, never an address
+or a message:
+
+| Metric | Labels | Value |
+| --- | --- | --- |
+| `netbrida_monitor_last_save_timestamp_seconds` | | When the monitor last saved its state. |
+| `netbrida_monitor_period_seconds` | | How often it runs the audits: it is late after two periods. |
+| `netbrida_audit_last_run_timestamp_seconds` | `audit` | When the last run started. |
+| `netbrida_audit_last_run_duration_seconds` | `audit` | How long it took. |
+| `netbrida_audit_failed_runs` | `audit` | Runs that failed in a row. |
+| `netbrida_audit_findings` | `audit`, `severity` | Problems the last run found; missing when it failed. |
+| `netbrida_audit_unanswered_devices` | `audit` | Devices that did not answer it; missing when it failed. |
+| `netbrida_open_problems` | `audit`, `severity` | Problems that last; `arp-audit` has those of `arp-watch`. |
+| `netbrida_channel_waiting_notices` | `channel` | Notices yet to deliver. |
+| `netbrida_channel_failed_deliveries` | `channel` | Deliveries that failed in a row. |
+| `netbrida_backup_last_timestamp_seconds` | `device` | When its latest backup was made; 0 without any. |
+
+The last one covers the devices whose family has `backup`; a phone without a configured `family` appears once it
+has a backup. What cannot be read is left out and told on standard error; when nothing can be read, or there is
+nothing to tell, the command fails. No device may be named `metrics`.
 
 ## MCP server
 
