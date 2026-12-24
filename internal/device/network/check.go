@@ -28,7 +28,8 @@ func (f *functions) checkSpec() *action.Spec {
 		"and of the console with the configured credentials where the family has a login check (the check "+
 		"function of each device), and ask the SNMP agent for sysName with the configured community. A web "+
 		"without a login check is only probed by TCP; a console without one is left alone, as TP-Link "+
-		"switches count bare telnet connections as failed logins. The failures follow the table.", f.check,
+		"switches count bare telnet connections as failed logins. A device that nothing answers for, by web, "+
+		"SNMP or, on phones, SIP, is a failure too. The failures follow the table.", f.check,
 		slices.Concat(deviceSelection(), []action.Param{
 			checkParallel().param("Devices checked"),
 		}, reportParams())...,

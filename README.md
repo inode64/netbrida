@@ -844,22 +844,23 @@ and `inventory`, and `--devices` and `--tag` the switches of `locate`, `resolve`
 device must carry every tag given. Through MCP they take only the devices the client
 may read.
 
-`fleet` summarizes the configured devices in one line each without logging in to any: whether they
-answer SNMP, or else TCP 443 or 80 (never the console port, as TP-Link switches count bare telnet
-connections as failed logins), family, uptime, on switches the Ethernet ports up and the enabled ports
-with a description that are down, and on UPS cards the PowerNet-MIB and UPS-MIB alarms. Phones are asked
-by SIP OPTIONS instead, and show the model and firmware they name: one that does not answer SIP is down
-even if its web answers, since it cannot ring. `--devices`
-picks devices and `--parallel` sets how many are asked at once (8 by default, at most 32). Through
-MCP it shows only the devices the client may read.
+`fleet` summarizes the configured devices in one line each without logging in to any: whether they answer
+SNMP, or else TCP 443 or 80 (never the console port, as TP-Link switches count bare telnet connections as
+failed logins), family, uptime, on switches the Ethernet ports up and the enabled ports with a description
+that are down, saying of how many the description was not read, and on UPS cards the PowerNet-MIB and UPS-MIB
+alarms. Phones are asked by SIP OPTIONS instead, and show the model and firmware they name: one that does not
+answer SIP is down even if its web answers, since it cannot ring. `--devices` picks devices and `--parallel`
+sets how many are asked at once (8 by default, at most 32). Through MCP it shows only the devices the client
+may read.
 
-`check` runs the `check` of every configured device through the web and through the console, and asks
-its SNMP agent for `sysName` with the configured community; it prints one line per device and then the
-failures, such as a refused password or a closed console port. A web without a login check is only
-probed by TCP, and a console without one is left alone. Each device takes one or two logins:
-`--parallel` is 4 by default, at most 16. `fleet` and `check` take `--json`, which prints one JSON
-object instead of the table, and `--strict`, which ends with status 3 when the summary finds a problem
-(a device that does not answer, a port down, a UPS alarm, a failed login), for monitoring.
+`check` runs the `check` of every configured device through the web and through the console, and asks its SNMP
+agent for `sysName` with the configured community; it prints one line per device and then the failures, such
+as a refused password or a closed console port. A web without a login check is only probed by TCP, and a
+console without one is left alone; a device with no login to check that answers neither by web nor by SNMP,
+nor by SIP when it is a phone, is a failure too. Each device takes one or two logins: `--parallel` is 4 by
+default, at most 16. `fleet` and `check` take `--json`, which prints one JSON object instead of the table, and
+`--strict`, which ends with status 3 when the summary finds a problem (a device that does not answer, a port
+down, a UPS alarm, a failed login), for monitoring.
 
 `clock` reads the clock of every device with its own `clock` function and lists them by their drift
 from this host's, those beyond `--max-drift` (5s by default) first; its RULE column tells whether their
@@ -1116,21 +1117,21 @@ global:
     dhcp_exempt: ['00:00:5e:00:53:41']
 ```
 
-`global.lan.hosts` lists stations with the address and MAC address they must have, such as a printer, a
-camera or a server, and every run checks them as alerts: another MAC address holding the address of one
-(`host-mac`), unless `global.lan.expected` allows it; its MAC address holding another address and not its
-own (`host-ip`); one unseen for longer than `offline_after` (`host-offline`, 10 minutes by default, 1m to
-24h); and, for one that names the access port it hangs from with `switch` and `port`, its MAC address learned
-on another port (`host-port`): a device that takes the MAC address of another hangs elsewhere, and the
-switch learns it where it last sent from. Without `switch` and `port` the port of a host is only shown, and
-while a switch does not answer it is not checked. `watch` limits a host to some of `ip`, `mac`, `offline`
-and `port`. To know who holds those addresses now,
-not what an old ARP entry remembers, `arp-audit` sends one byte to UDP port 9 (discard) of each one on the
-networks of this host, and of the addresses where an ARP table puts its MAC address, which makes the kernel
-ask by ARP; it waits for the answers in `ip neigh`, a few seconds and 12 at most, without privileges. A host
-on another network is checked with the ARP and forwarding tables of the switches, and is reported offline
-only when every switch answered. [`netbrida monitor`](#monitor) follows these alerts as the others, so it
-notifies a host that changes address or MAC address or goes offline, and when it is back.
+`global.lan.hosts` lists stations with the address and MAC address they must have, such as a printer, a camera
+or a server, and every run checks them as alerts: another MAC address holding the address of one (`host-mac`),
+unless `global.lan.expected` allows it; its MAC address holding another address and not its own (`host-ip`);
+one unseen for longer than `offline_after` (`host-offline`, 10 minutes by default, 1m to 24h); and, for one
+that names the access port it hangs from with `switch` and `port`, its MAC address learned on another port
+(`host-port`): a device that takes the MAC address of another hangs elsewhere, and the switch learns it where
+it last sent from. Without `switch` and `port` the port of a host is only shown, and while a switch does not
+answer, or the switch of the host gives no forwarding table to rely on, it is not checked. `watch` limits a
+host to some of `ip`, `mac`, `offline` and `port`. To know who holds those addresses now, not what an old ARP
+entry remembers, `arp-audit` sends one byte to UDP port 9 (discard) of each one on the networks of this host,
+and of the addresses where an ARP table puts its MAC address, which makes the kernel ask by ARP; it waits for
+the answers in `ip neigh`, a few seconds and 12 at most, without privileges. A host on another network is
+checked with the ARP and forwarding tables of the switches, and is reported offline only when every switch
+answered. [`netbrida monitor`](#monitor) follows these alerts as the others, so it notifies a host that
+changes address or MAC address or goes offline, and when it is back.
 
 `arp-watch` listens to the ARP frames and the IPv6 neighbor discovery that reach this host for
 `--duration` (one minute by default, 5s to 30m), on the interfaces of `--interface` (the same default, at
@@ -1219,20 +1220,22 @@ twice, `--interval` apart (10s by default, 1s to 5m), and reports:
   (`own-mac`); a change of the spanning tree during the interval; a broken STP port; a root of the
   spanning tree other than `global.lan.stp_root` (`stp-root`); and an LLDP neighbor that advertises the
   bridge or router capability turned on, on a port that `global.lan.uplinks` and `shared_ports` do not list
-  (`lldp-bridge`), but the switches it reads and the phones;
+  (`lldp-bridge`), but the switches it reads and the phones; it is a warning while a configured switch was
+  not read, since it may be that one;
 - warnings: STP off on the ports that are up (a port whose link is down reads disabled anyway, and a
   member of a link aggregation on which STP runs is covered by it, as `ifStackTable` or the LAG column of
   TP-Link tells; a TP-Link SG3428 reads STP off on its members), a change of the spanning tree within
   `--recent`, and a bridge of this host with STP off and two ports or more;
 - info: the ports STP blocks, where a loop would be.
 
-A port with an LLDP neighbor counts as a link between switches: no reflection is looked for there, and it
-may be the way toward this host. So a switch or a router plugged into an access port, or a device that
-speaks LLDP to look like one, is an alert of its own, `lldp-bridge`, with the chassis ID, name, port and
-capabilities it advertises (`lldpRemSysCapEnabled`). The switches loop-audit reads are no finding, known by
-the chassis ID (`lldpLocChassisId`) or bridge address each gives, and neither is a neighbor that advertises
-the telephone capability too, as an IP phone does for the computer plugged into it. Another switch or an
-access point on purpose goes in `shared_ports`.
+A port with an LLDP neighbor counts as a link between switches: no reflection is looked for there, and it may
+be the way toward this host. So a switch or a router plugged into an access port, or a device that speaks LLDP
+to look like one, is an alert of its own, `lldp-bridge`, with the chassis ID, name, port and capabilities it
+advertises (`lldpRemSysCapEnabled`). The switches loop-audit reads are no finding, known by the chassis ID
+(`lldpLocChassisId`) or bridge address each gives, and neither is a neighbor that advertises the telephone
+capability too, as an IP phone does for the computer plugged into it. Another switch or an access point on
+purpose goes in `shared_ports`. A switch whose LLDP neighbors could not be read counts as one that did not
+answer: neither reflections nor the ports of this host are looked for on it.
 
 The way toward this host is a port with an LLDP neighbor, a port of `global.lan.uplinks`, or else the port
 where the first run found its MAC address, which the state keeps. A first run that finds it on several
@@ -1429,13 +1432,13 @@ netbrida net hardening-audit --checks bpdu-guard --checks storm-control --strict
 ```
 
 In the JSON object of `arp-audit`, `arp-watch`, `canary-audit`, `loop-audit`, `poison-audit`, `rogue-audit`,
-`management-audit` and `hardening-audit` each finding
-has a `problem`: a name that stays the same from run to run while the problem lasts, for monitoring to follow
-it. It leaves out what changes meanwhile, such as which of two MAC addresses claimed an address first, the
-port a flapping MAC address was last seen on or the rates of a storm, so a loop that moves many MAC addresses
-is one problem of its switch. `unanswered` lists the switches that did not answer, whose findings are missing;
-for `loop-audit`, also one that answered the first reading and not the second, for `management-audit` the
-devices, and for `hardening-audit` the switches whose configuration it did not read.
+`management-audit` and `hardening-audit` each finding has a `problem`: a name that stays the same from run to
+run while the problem lasts, for monitoring to follow it. It leaves out what changes meanwhile, such as which
+of two MAC addresses claimed an address first, the port a flapping MAC address was last seen on or the rates
+of a storm, so a loop that moves many MAC addresses is one problem of its switch. `unanswered` lists the
+switches that did not answer or whose LLDP neighbors were not read, whose findings are missing; for
+`loop-audit`, also one that answered the first reading and not the second, for `management-audit` the devices,
+and for `hardening-audit` the switches whose configuration it did not read.
 
 `contain` goes from a finding to the switch port. It takes the MAC address a finding of `rogue-audit`,
 `poison-audit`, `arp-audit` or `canary-audit` gives (`--mac`), or an address a single MAC address holds
@@ -1454,12 +1457,15 @@ tells why:
 - a port of `global.lan.uplinks` or `shared_ports`, and one that holds more MAC addresses than
   `global.lan.max_port_macs` (4 by default), which may lead to a switch netbrida does not read. The other MAC
   addresses of a port it does propose are listed, since they lose the network too;
-- this host, a device of the configuration whose address the ARP table of this host gives that MAC address,
-  and a server or a router that `dhcp_servers`, `dns_servers`, `gateways`, `ipv6_routers` or
-  `dhcpv6_servers` of `global.lan` allow;
+- this host, a device of the configuration whose address the ARP table of this host or of a switch gives that
+  MAC address, and a server or a router that `dhcp_servers`, `dns_servers`, `gateways`, `ipv6_routers` or
+  `dhcpv6_servers` of `global.lan` allow, by MAC address or by such an address. The refusal names the table: a
+  host that answers for the address of a router looks the same there. A device configured by a name that does
+  not resolve only gets a warning;
 - an address two MAC addresses hold, which is what a host that answers for another leaves: give `--mac`;
 - a search where a switch did not answer, since the device may hang behind it; a MAC address no switch
-  learned on a port without an LLDP neighbor; and a port whose name it cannot tell for sure;
+  learned on a port without an LLDP neighbor; and a port whose name it cannot tell for sure. A switch that
+  answers and gives no forwarding table to rely on only gets a warning, as the device may hang from it;
 - a `--confirm` that names another port than the one the device hangs from now, as after it moved.
 
 ```sh

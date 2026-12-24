@@ -207,8 +207,8 @@ func (f *functions) sanitizeSpec() *action.Spec {
 		param(paramOutput, action.String, true, "Fixture file to create there."),
 		param(paramRules, action.String, true, `JSON rules, or the name of a .json file in the backups directory: `+
 			`{"keep": [OID prefixes, default all], "drop": [prefixes], "replace": [[old, new]], `+
-			`"set": {OID: value}, "forbid": [expressions]}. In replace, hex:aabbcc stands for those bytes in the `+
-			`hexadecimal values.`))
+			`"set": {OID: value}, "forbid": [expressions]}. In replace and set, hex:aabbcc stands for those `+
+			`bytes in the hexadecimal values.`))
 }
 
 func (*functions) sanitize(_ context.Context, req *action.Request) error {

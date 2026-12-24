@@ -870,22 +870,23 @@ comparan, leyendo y escribiendo solo en el directorio de copias.
 llevar todas las etiquetas dadas. Por MCP solo toman los equipos que el
 cliente puede leer.
 
-`fleet` resume los equipos configurados en una línea cada uno sin entrar en ninguno: si responden por
-SNMP, o si no por TCP 443 u 80 (nunca el puerto de consola, porque los switches TP-Link cuentan las
-conexiones telnet sin login como intentos fallidos), familia, uptime, en los switches los puertos
-Ethernet activos y los puertos habilitados con descripción que están caídos, y en los SAI las alarmas
-de PowerNet-MIB y UPS-MIB. A los teléfonos se les pregunta en su lugar por SIP OPTIONS, y muestran el modelo
-y el firmware que dan: uno que no contesta SIP sale caído aunque responda su web, porque no puede sonar.
-`--devices` elige equipos y `--parallel` cuántos se consultan a la vez (8
-por defecto, 32 como mucho). Por MCP muestra solo los equipos que el cliente puede leer.
+`fleet` resume los equipos configurados en una línea cada uno sin entrar en ninguno: si responden por SNMP, o
+si no por TCP 443 u 80 (nunca el puerto de consola, porque los switches TP-Link cuentan las conexiones telnet
+sin login como intentos fallidos), familia, uptime, en los switches los puertos Ethernet activos y los puertos
+habilitados con descripción que están caídos, diciendo de cuántos no se leyó la descripción, y en los SAI las
+alarmas de PowerNet-MIB y UPS-MIB. A los teléfonos se les pregunta en su lugar por SIP OPTIONS, y muestran el
+modelo y el firmware que dan: uno que no contesta SIP sale caído aunque responda su web, porque no puede
+sonar. `--devices` elige equipos y `--parallel` cuántos se consultan a la vez (8 por defecto, 32 como mucho).
+Por MCP muestra solo los equipos que el cliente puede leer.
 
 `check` ejecuta el `check` de cada equipo configurado por la web y por la consola, y pide `sysName` a su
-agente SNMP con la comunidad de la configuración; imprime una línea por equipo y después los fallos,
-como una contraseña rechazada o un puerto de consola cerrado. Una web sin comprobación de login solo se
-sondea por TCP, y una consola sin ella no se toca. Cada equipo cuesta uno o dos logins: `--parallel` es
-4 por defecto, 16 como mucho. `fleet` y `check` admiten `--json`, que imprime un objeto JSON en vez de
-la tabla, y `--strict`, que termina con estado 3 cuando el resumen encuentra un problema (un equipo que
-no responde, un puerto caído, una alarma de SAI, un login fallido), para la monitorización.
+agente SNMP con la comunidad de la configuración; imprime una línea por equipo y después los fallos, como una
+contraseña rechazada o un puerto de consola cerrado. Una web sin comprobación de login solo se sondea por TCP,
+y una consola sin ella no se toca; un equipo sin login que comprobar que no responde ni por la web ni por
+SNMP, ni por SIP si es un teléfono, también es un fallo. Cada equipo cuesta uno o dos logins: `--parallel` es
+4 por defecto, 16 como mucho. `fleet` y `check` admiten `--json`, que imprime un objeto JSON en vez de la
+tabla, y `--strict`, que termina con estado 3 cuando el resumen encuentra un problema (un equipo que no
+responde, un puerto caído, una alarma de SAI, un login fallido), para la monitorización.
 
 `clock` lee el reloj de cada equipo con su propia función `clock` y los ordena por su deriva respecto a
 este servidor, primero los que pasan de `--max-drift` (5s por defecto); su columna RULE dice si su zona
@@ -1155,16 +1156,16 @@ global:
 
 `global.lan.hosts` lista equipos con la dirección y la MAC que deben tener, como una impresora, una cámara o
 un servidor, y cada pasada los comprueba como alertas: otra MAC con la dirección de uno (`host-mac`), salvo
-que `global.lan.expected` lo permita; su MAC con otra dirección y no la suya (`host-ip`); uno sin verse más
-de `offline_after` (`host-offline`, 10 minutos por defecto, de 1m a 24h); y, para uno que nombra con `switch`
-y `port` el puerto de acceso del que cuelga, su MAC aprendida en otro puerto (`host-port`): un equipo que se
+que `global.lan.expected` lo permita; su MAC con otra dirección y no la suya (`host-ip`); uno sin verse más de
+`offline_after` (`host-offline`, 10 minutos por defecto, de 1m a 24h); y, para uno que nombra con `switch` y
+`port` el puerto de acceso del que cuelga, su MAC aprendida en otro puerto (`host-port`): un equipo que se
 queda la MAC de otro cuelga de otro sitio, y el switch la aprende donde envió por última vez. Sin `switch` y
-`port` el puerto de un equipo solo se muestra, y mientras un switch no responde no se comprueba. `watch`
-limita un equipo a parte de `ip`, `mac`, `offline` y `port`. Para saber quién tiene ahora esas direcciones, y
-no lo que recuerda una entrada
-ARP antigua, `arp-audit` envía un byte al puerto UDP 9 (discard) de cada equipo que esté en las redes de
-este servidor, y de las direcciones en las que una tabla ARP pone su MAC, con lo que el kernel pregunta por
-ARP; espera las respuestas en `ip neigh`, unos segundos y 12 como mucho, sin privilegios. Un equipo de otra red se comprueba
+`port` el puerto de un equipo solo se muestra, y mientras un switch no responde, o el del equipo no da una
+tabla de reenvío de la que fiarse, no se comprueba. `watch` limita un equipo a parte de `ip`, `mac`, `offline`
+y `port`. Para saber quién tiene ahora esas direcciones, y no lo que recuerda una entrada ARP antigua,
+`arp-audit` envía un byte al puerto UDP 9 (discard) de cada equipo que esté en las redes de este servidor, y
+de las direcciones en las que una tabla ARP pone su MAC, con lo que el kernel pregunta por ARP; espera las
+respuestas en `ip neigh`, unos segundos y 12 como mucho, sin privilegios. Un equipo de otra red se comprueba
 con las tablas ARP y de reenvío de los switches, y solo se da por offline cuando respondieron todos.
 [`netbrida monitor`](#monitor) sigue estas alertas como las demás, así que avisa de un equipo que cambia de
 dirección o de MAC o queda offline, y de cuando vuelve.
@@ -1260,20 +1261,23 @@ separadas por `--interval` (10s por defecto, de 1s a 5m), y avisa de:
   (`own-mac`); un cambio del spanning tree durante el intervalo; un puerto STP roto; una raíz del spanning
   tree que no es `global.lan.stp_root` (`stp-root`); y un vecino LLDP que anuncia activada la capacidad de
   bridge o de router en un puerto que no listan `global.lan.uplinks` ni `shared_ports` (`lldp-bridge`), salvo
-  los switches que lee y los teléfonos;
+  los switches que lee y los teléfonos; es un aviso mientras no se haya leído un switch de la configuración,
+  porque puede ser ese;
 - avisos: STP apagado en los puertos levantados (un puerto sin enlace se lee desactivado de todos modos,
   y a un miembro de un agregado con STP lo cubre el agregado, según `ifStackTable` o la columna LAG de
   TP-Link; un TP-Link SG3428 da el STP apagado en sus miembros), un cambio del spanning tree dentro de
   `--recent`, y un bridge de este servidor con STP apagado y dos puertos o más;
 - información: los puertos que bloquea el STP, donde estaría un bucle.
 
-Un puerto con vecino LLDP cuenta como enlace entre switches: ahí no se busca reflexión, y puede ser el
-camino hacia este servidor. Por eso un switch o un router enchufado en un puerto de acceso, o un equipo que
-habla LLDP para parecerlo, es una alerta propia, `lldp-bridge`, con el chassis ID, el nombre, el puerto y las
+Un puerto con vecino LLDP cuenta como enlace entre switches: ahí no se busca reflexión, y puede ser el camino
+hacia este servidor. Por eso un switch o un router enchufado en un puerto de acceso, o un equipo que habla
+LLDP para parecerlo, es una alerta propia, `lldp-bridge`, con el chassis ID, el nombre, el puerto y las
 capacidades que anuncia (`lldpRemSysCapEnabled`). Los switches que lee loop-audit no son hallazgo, reconocidos
 por el chassis ID (`lldpLocChassisId`) o la dirección de bridge que da cada uno, ni tampoco un vecino que
 anuncia además la capacidad de teléfono, como hace un teléfono IP para el ordenador enchufado a él. Otro
-switch o un punto de acceso puestos a propósito van en `shared_ports`.
+switch o un punto de acceso puestos a propósito van en `shared_ports`. Un switch cuyos vecinos LLDP no se han
+podido leer cuenta como uno que no respondió: en él no se buscan ni la reflexión ni los puertos de este
+servidor.
 
 El camino hacia este servidor es un puerto con vecino LLDP, un puerto de `global.lan.uplinks` o, si no, el
 puerto donde la primera pasada encontró su MAC, que guarda el estado. Una primera pasada que la encuentra
@@ -1477,12 +1481,12 @@ netbrida net hardening-audit --checks bpdu-guard --checks storm-control --strict
 ```
 
 En el objeto JSON de `arp-audit`, `arp-watch`, `canary-audit`, `loop-audit`, `poison-audit`, `rogue-audit`,
-`management-audit` y `hardening-audit` cada hallazgo
-lleva un `problem`: un nombre que se mantiene de una pasada a otra mientras dura el problema, para que una
-vigilancia lo siga. Deja fuera lo que cambia entretanto, como cuál de dos MAC reclamó antes una dirección, el
-puerto donde se vio por última vez una MAC que salta o las tasas de una tormenta, así que un bucle que mueve
-muchas MAC es un solo problema de su switch. `unanswered` lista los switches que no respondieron, cuyos
-hallazgos faltan; en `loop-audit`, también el que respondió a la primera lectura y no a la segunda, en
+`management-audit` y `hardening-audit` cada hallazgo lleva un `problem`: un nombre que se mantiene de una
+pasada a otra mientras dura el problema, para que una vigilancia lo siga. Deja fuera lo que cambia entretanto,
+como cuál de dos MAC reclamó antes una dirección, el puerto donde se vio por última vez una MAC que salta o
+las tasas de una tormenta, así que un bucle que mueve muchas MAC es un solo problema de su switch.
+`unanswered` lista los switches que no respondieron o cuyos vecinos LLDP no se leyeron, cuyos hallazgos
+faltan; en `loop-audit`, también el que respondió a la primera lectura y no a la segunda, en
 `management-audit` los equipos, y en `hardening-audit` los switches cuya configuración no leyó.
 
 `contain` lleva de un hallazgo al puerto del switch. Toma la MAC que da un hallazgo de `rogue-audit`,
@@ -1501,12 +1505,16 @@ formas distintas (`gigabitEthernet 1/0/5` y `Gi1/0/5`, `Slot0/5` y `5`), así qu
 - un puerto de `global.lan.uplinks` o de `shared_ports`, y uno con más MAC que `global.lan.max_port_macs`
   (4 por defecto), que puede llevar a un switch que netbrida no lee. Las demás MAC de un puerto que sí
   propone se listan, porque también se quedan sin red;
-- este servidor, un equipo de la configuración cuya dirección tiene esa MAC en la tabla ARP de este servidor,
-  y un servidor o un router que permiten `dhcp_servers`, `dns_servers`, `gateways`, `ipv6_routers` o
-  `dhcpv6_servers` de `global.lan`;
+- este servidor, un equipo de la configuración cuya dirección tiene esa MAC en la tabla ARP de este servidor o
+  de un switch, y un servidor o un router que permiten `dhcp_servers`, `dns_servers`, `gateways`,
+  `ipv6_routers` o `dhcpv6_servers` de `global.lan`, por su MAC o por una dirección así. El rechazo nombra la
+  tabla: un equipo que responde por la dirección de un router se ve ahí igual. Un equipo configurado por un
+  nombre que no resuelve solo da un aviso;
 - una dirección que tienen dos MAC, que es lo que deja un equipo que responde por otro: indica `--mac`;
 - una búsqueda en la que un switch no respondió, porque el equipo puede colgar detrás de él; una MAC que
-  ningún switch aprendió en un puerto sin vecino LLDP; y un puerto cuyo nombre no puede dar con certeza;
+  ningún switch aprendió en un puerto sin vecino LLDP; y un puerto cuyo nombre no puede dar con certeza. Un
+  switch que responde y no da una tabla de reenvío de la que fiarse solo da un aviso, porque el equipo puede
+  colgar de él;
 - un `--confirm` que nombra otro puerto que aquel del que cuelga el equipo ahora, como cuando se ha movido.
 
 ```sh

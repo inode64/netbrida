@@ -36,8 +36,10 @@ func (f *functions) containSpec() *action.Spec {
 		"asks the interfaces function of that switch for the name port-state gives the port. It refuses a "+
 		"port of global.lan.uplinks or shared_ports, one that holds more MAC addresses than "+
 		"global.lan.max_port_macs, this host, a device of the configuration, a server or a router the lists "+
-		"of global.lan allow, an address several MAC addresses hold, and a search where a switch did not "+
-		"answer. With confirm set to the switch and the port the proposal named, and write access to that "+
+		"of global.lan allow, by MAC address or by its address in the ARP tables of this host and the switches, "+
+		"an address several MAC addresses hold, and a search where a switch did not answer; it warns of one "+
+		"that gives no forwarding table to rely on. With confirm set to the switch and the port the "+
+		"proposal named, and write access to that "+
 		"switch, it runs port-state there with state disable, which checks the change and does not save it: "+
 		"a restart of the switch turns the port on again, as port-state with state enable does. Nothing runs "+
 		"it on its own: ask the user before you give confirm.",
