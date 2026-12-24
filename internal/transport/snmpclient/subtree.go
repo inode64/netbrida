@@ -1,6 +1,7 @@
 package snmpclient
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -9,6 +10,9 @@ import (
 
 // bulkRows is how many instances each GETBULK asks for.
 const bulkRows = 50
+
+// errStopped comes before the OID an agent answered nothing after.
+var errStopped = errors.New("no answer after")
 
 // subtree walks the instances under root. The walk of gosnmp ends without an error when the agent answers with
 // one, as it does at the end of the table, so half a table would pass for the whole one.
@@ -54,7 +58,7 @@ func (s *subtree) after(oid string) ([]gosnmp.SnmpPDU, error) {
 	case err != nil && oid == s.root:
 		return nil, fmt.Errorf("nothing read: %w", err)
 	case err != nil:
-		return nil, fmt.Errorf("after %s: %w", oid, err)
+		return nil, fmt.Errorf("%w %s: %w", errStopped, oid, err)
 	case response.Error == gosnmp.NoError:
 		return response.Variables, nil
 	case response.Error == gosnmp.NoSuchName || oid == s.root:

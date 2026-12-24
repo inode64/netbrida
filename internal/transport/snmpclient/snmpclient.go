@@ -197,11 +197,12 @@ var errRepeated = errors.New("unordered walk repeated an OID")
 
 // walkUnordered walks root taking indexes out of order. A table that changes during such a walk can make the
 // agent go back to an index it gave, as a TP-Link SG3428 does now and then with its forwarding table: one more
-// walk usually goes through, and each may then see an instance twice.
+// walk usually goes through. A D-Link DGS-1510 answers nothing after some index of its LLDP table, and gives the
+// whole table by GETBULK from its start. After a second walk each may have seen an instance twice.
 func (c *Client) walkUnordered(ctx context.Context, root string, each func(Variable) error) error {
 	err := c.walk(ctx, root, false, true, each)
-	if errors.Is(err, errRepeated) {
-		err = c.walk(ctx, root, false, true, each)
+	if errors.Is(err, errRepeated) || errors.Is(err, errStopped) {
+		err = c.walk(ctx, root, errors.Is(err, errStopped), true, each)
 	}
 
 	return err

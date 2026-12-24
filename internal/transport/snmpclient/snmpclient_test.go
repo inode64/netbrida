@@ -265,6 +265,46 @@ func TestWalkTellsTheErrorOfTheAgent(t *testing.T) {
 	}
 }
 
+// The agent of a D-Link DGS-1510 answers no request that starts at some index of its LLDP table, and gives the
+// rows after it to a GETBULK from the start of the table.
+func TestUnorderedWalkTakesByGetBulkWhatGetNextDoesNotGive(t *testing.T) {
+	t.Parallel()
+
+	const root = ".1.3.6.1.2.1"
+
+	port := agentFilling(t, func(request, response *gosnmp.SnmpPacket) {
+		if request.Variables[0].Name == mib()[2].Name {
+			response.RequestID++ // The client leaves out what answers no request of its own.
+		}
+
+		response.Variables = answer(request)
+	})
+
+	_, err := walked(t, port, root, false)
+	if err == nil {
+		t.Fatal("the agent answers after every index")
+	}
+
+	want, err := walked(t, port, root, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var lines []string
+
+	err = snmpclient.Unordered(dial(port, community)).Walk(t.Context(), root, false,
+		func(variable snmpclient.Variable) error {
+			if line := variable.Snmprec(); !slices.Contains(lines, line) {
+				lines = append(lines, line)
+			}
+
+			return nil
+		})
+	if err != nil || !slices.Equal(lines, want) {
+		t.Fatalf("Walk() = %q, %v; want %q", lines, err, want)
+	}
+}
+
 // The walk of an instance gives the instance, as that of net-snmp does.
 func TestWalkOfAnInstance(t *testing.T) {
 	t.Parallel()
