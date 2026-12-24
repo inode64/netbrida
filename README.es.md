@@ -400,20 +400,21 @@ operador, y las consolas de DGS-1510 e IES3110 siguen entrando y saliendo en cad
 órdenes siempre cierra la sesión.
 
 El servidor ofrece también resources y prompts. `device://NOMBRE` es la entrada de `list_devices` de un
-equipo, con acceso `backup` también el nombre de su última copia, y `backup://NOMBRE/latest` es esa
-copia: los ficheros más recientes que la función de copia dejó para el equipo en el directorio de
-copias. Los ficheros de texto se muestran con las contraseñas y la comunidad de la configuración
-ocultas, y con el valor que sigue a cualquier clave o palabra que nombre una contraseña, secreto, clave,
-PSK o comunidad; los binarios, como el `.bin` de Supermicro, solo se nombran. `device://` necesita
-acceso `read` al equipo y `backup://`, acceso `backup`. Los prompts `port_down` (equipo y puerto),
-`maintenance_window` (equipos, opcional), `ups_review` (equipo), `server_down` (BMC y, opcionales, la
-MAC del servidor y su SAI: alimentación, eventos, sensores, puerto de switch y SAI), `radio_link_check`
-(las radios de los dos extremos: el enlace de cada una, y los errores y el PoE de los puertos de switch
-que las alimentan) y `lan_problem` (opcional, la interfaz de este servidor: bucles, ARP spoofing y
-direcciones usadas dos veces, servidores DHCP, DNS y DHCPv6 y routers IPv6 no permitidos, equipos que
-contestan por nombres que no tienen, con `monitor-events`, `loop-audit`, `arp-audit`, `arp-watch`,
-`rogue-audit`, `poison-audit` y los puertos que señalan) son procedimientos cortos de solo lectura que nombran
-las herramientas a llamar en orden.
+equipo, con acceso `backup` también el nombre de su última copia, y `backup://NOMBRE/latest` es esa copia:
+los ficheros más recientes que la función de copia dejó para el equipo en el directorio de copias, no los
+que `download` trae de una tarjeta de SAI (`NOMBRE-download-…`). Los ficheros de texto se muestran con las
+contraseñas y la comunidad de la configuración ocultas, y con el valor que sigue a cualquier clave o
+palabra que nombre una contraseña, secreto, clave, PSK o comunidad, como los oculta `console` en la
+transcripción de un switch; los binarios, como el `.bin` de Supermicro, solo se nombran. `device://`
+necesita acceso `read` al equipo y `backup://`, acceso `backup`. Los prompts `port_down` (equipo y puerto),
+`maintenance_window` (equipos, opcional), `ups_review` (equipo), `server_down` (BMC y, opcionales, la MAC
+del servidor y su SAI: alimentación, eventos, sensores, puerto de switch y SAI), `radio_link_check` (las
+radios de los dos extremos: el enlace de cada una, y los errores y el PoE de los puertos de switch que las
+alimentan) y `lan_problem` (opcional, la interfaz de este servidor: bucles, ARP spoofing y direcciones
+usadas dos veces, servidores DHCP, DNS y DHCPv6 y routers IPv6 no permitidos, equipos que contestan por
+nombres que no tienen, con `monitor-events`, `loop-audit`, `arp-audit`, `arp-watch`, `rogue-audit`,
+`poison-audit` y los puertos que señalan) son procedimientos cortos de solo lectura que nombran las
+herramientas a llamar en orden.
 
 Con `global.mcp.log` apuntando a una ruta absoluta, o el `log` del cliente, el servidor añade a ese
 fichero una línea JSON por llamada, en el host donde corre: hora, cliente, herramienta, equipo,
@@ -613,7 +614,8 @@ minutos, y `--force` corta la alimentación. `uid` muestra la luz de identificac
 potencia que consume el servidor (Thermal y Power de Redfish) y el sensor de intrusión del chasis, y repite
 al final las lecturas cuya salud no es OK y una intrusión. `boot` muestra el arranque forzado con acceso
 read; `--target pxe`, `bios`, `cd`, `hdd`, `usb` o `none` lo fija para el siguiente arranque (para todos
-con `--persistent`) y necesita admin. No reinicia nada: el servidor lo toma en su siguiente arranque.
+con `--persistent`) y necesita admin. No reinicia nada: el servidor lo toma en su siguiente arranque. `uid` y
+`boot` releen el valor y fallan si el BMC conservó el anterior.
 
 `intrusion` muestra el sensor de intrusión del chasis de un BMC Supermicro (`PhysicalSecurity` del Chassis
 de Redfish) con acceso read: `Normal`, o `HardwareIntrusion` desde que se abrió el chasis. El sensor sigue
@@ -759,11 +761,11 @@ admite firmware Command Center RX compatible; las libretas de Brother y HP aún 
 
 En NAS, `status` lee por SNMP con acceso read el modelo, el número de serie y el firmware, el estado
 general (estado, temperatura, fuentes de alimentación y ventiladores), cada volumen con su estado y su
-espacio libre, y cada disco con su modelo, estado y temperatura, y lista las alarmas: un ventilador o
-una fuente averiados, un volumen degradado o caído, un disco dañado o con mala salud. Los Synology
-responden con las MIB SYNOLOGY-SYSTEM, DISK y RAID; los QNAP con las tablas de sistema de NAS-MIB, cuyos
-estados de volumen y SMART se muestran con las palabras del NAS. Ninguna de las dos familias se distingue
-por su web ni por `sysDescr`, así que un `nas` necesita `family`.
+espacio libre, y cada disco con su modelo, estado y temperatura, y lista las alarmas: un ventilador o una
+fuente averiados, un volumen degradado o caído, un disco dañado o con mala salud. Los Synology responden
+con las MIB SYNOLOGY-SYSTEM, DISK y RAID; los QNAP con las tablas de sistema de NAS-MIB, cuyos estados de
+volumen y SMART se muestran con las palabras del NAS; un SMART `Warning` o `Abnormal` es una alarma.
+Ninguna de las dos familias se distingue por su web ni por `sysDescr`, así que un `nas` necesita `family`.
 
 Un QNAP cuya entrada tiene contraseña propia se lee en su lugar por la API web de QTS, solo por HTTPS,
 porque QTS envía la contraseña solo en base64: `status` (con `authLogin.cgi` y después `manaRequest.cgi`,
@@ -844,8 +846,9 @@ Panasonic y los de otros fabricantes no tienen funciones web.
 - `backup` guarda el `config.bin` cifrado de un Yealink o la configuración en texto de un Grandstream,
   contraseñas SIP incluidas, en el directorio de copias con permisos solo para el propietario; `restore` la
   carga, y el teléfono reinicia para aplicarla.
-- `reboot`, `firmware`, `restore` y un cambio de `dns` rechazan un teléfono en llamada, y los tres primeros
-  esperan a que el puerto de la web vuelva a contestar.
+- `reboot`, `firmware`, `restore` y un cambio de `dns` rechazan un teléfono en llamada, y un adaptador cuya
+  página de estado no lista ningún puerto que lo diga; los tres primeros esperan a que el puerto de la web
+  vuelva a contestar.
 
 Se probaron en teléfonos Yealink SIP-T42U (firmware 108.86.0.70, 108.86.0.90 y 108.87.0.20) y SIP-T27G
 (69.84.0.15 y 69.86.0.165) y en un adaptador Grandstream HT812 (1.0.3.7 y 1.0.39.4); `firmware` pasó dos T27G

@@ -392,20 +392,21 @@ new login; a change is not. The APC console, which allows a single session that 
 and the DGS-1510 and IES3110 consoles still log in and out on every call. The command line always logs
 out.
 
-The server also offers resources and prompts. `device://NAME` is the `list_devices` entry of a device,
-with `backup` access also the name of its latest backup, and `backup://NAME/latest` is that backup: the
-newest files the backup function left for the device in the backups directory. Text files are shown with
-the configured passwords and community hidden, and with the value after any key or keyword that names a
-password, secret, key, PSK or community; binary files, such as a Supermicro `.bin`, are only named.
+The server also offers resources and prompts. `device://NAME` is the `list_devices` entry of a device, with
+`backup` access also the name of its latest backup, and `backup://NAME/latest` is that backup: the newest
+files the backup function left for the device in the backups directory, not those `download` copies from a
+UPS card (`NAME-download-…`). Text files are shown with the configured passwords and community hidden, and
+with the value after any key or keyword that names a password, secret, key, PSK or community, as `console`
+hides them in the transcript of a switch; binary files, such as a Supermicro `.bin`, are only named.
 `device://` needs `read` access to the device and `backup://` needs `backup`. The prompts `port_down`
-(device and port), `maintenance_window` (optional devices), `ups_review` (device), `server_down` (BMC,
-and optionally the MAC address of the server and its UPS: power, events, sensors, switch port and UPS),
-`radio_link_check` (the radios at both ends: the link of each, and the errors and PoE of the switch
-ports that feed them) and `lan_problem` (optionally the interface of this host: loops, ARP spoofing and
-addresses used twice, DHCP, DNS and DHCPv6 servers and IPv6 routers that are not allowed, hosts that
-answer for names they do not hold, with `monitor-events`, `loop-audit`, `arp-audit`, `arp-watch`,
-`rogue-audit`, `poison-audit` and the ports they name) are short read-only procedures that name the tools to
-call in order.
+(device and port), `maintenance_window` (optional devices), `ups_review` (device), `server_down` (BMC, and
+optionally the MAC address of the server and its UPS: power, events, sensors, switch port and UPS),
+`radio_link_check` (the radios at both ends: the link of each, and the errors and PoE of the switch ports
+that feed them) and `lan_problem` (optionally the interface of this host: loops, ARP spoofing and addresses
+used twice, DHCP, DNS and DHCPv6 servers and IPv6 routers that are not allowed, hosts that answer for names
+they do not hold, with `monitor-events`, `loop-audit`, `arp-audit`, `arp-watch`, `rogue-audit`,
+`poison-audit` and the ports they name) are short read-only procedures that name the tools to call in
+order.
 
 With `global.mcp.log` set to an absolute path, or the `log` of the client, the server appends one JSON
 line per call to that file, on the host it runs on: time, client, tool, device, arguments, result or
@@ -590,16 +591,16 @@ The other functions depend on the family:
 | phone | `panasonic` | sip-options |
 | phone | `sip` | sip-options |
 
-On Supermicro BMCs, `events` lists the system event log (SEL) through Redfish, oldest first.
-`power` shows the server's power state with read access; `on`, `off` and `cycle` need admin access.
-`off` asks the operating system to shut down and waits up to five minutes, and `--force` cuts the
-power instead. `uid` shows the identify light with read access, and `blink`, `on` and `off` need
-write access. `reboot` restarts only the BMC; the server stays on. `sensors` shows the temperatures and
-their thresholds, the fans, the power supplies with their redundancy and the power the server draws
-(Redfish Thermal and Power) and the chassis intrusion sensor, and lists again at the end any reading whose
-health is not OK and an intrusion. `boot` shows the boot override with read access; `--target pxe`,
-`bios`, `cd`, `hdd`, `usb` or `none` sets it for the next boot (every boot with `--persistent`) and needs
-admin access. Nothing restarts: the server takes it at its next boot.
+On Supermicro BMCs, `events` lists the system event log (SEL) through Redfish, oldest first. `power` shows
+the server's power state with read access; `on`, `off` and `cycle` need admin access. `off` asks the
+operating system to shut down and waits up to five minutes, and `--force` cuts the power instead. `uid`
+shows the identify light with read access, and `blink`, `on` and `off` need write access. `reboot` restarts
+only the BMC; the server stays on. `sensors` shows the temperatures and their thresholds, the fans, the
+power supplies with their redundancy and the power the server draws (Redfish Thermal and Power) and the
+chassis intrusion sensor, and lists again at the end any reading whose health is not OK and an intrusion.
+`boot` shows the boot override with read access; `--target pxe`, `bios`, `cd`, `hdd`, `usb` or `none` sets
+it for the next boot (every boot with `--persistent`) and needs admin access. Nothing restarts: the server
+takes it at its next boot. `uid` and `boot` read the value back and fail when the BMC kept the old one.
 
 `intrusion` shows the chassis intrusion sensor of a Supermicro BMC (Redfish Chassis `PhysicalSecurity`)
 with read access: `Normal`, or `HardwareIntrusion` once the chassis was opened. The sensor stays asserted
@@ -737,12 +738,13 @@ exact ID and name from the listing, refuses groups and verifies absence. Writes 
 automatically; if their outcome is uncertain, read the book before retrying. This adapter supports
 compatible Command Center RX firmware; address books on Brother and HP are not implemented.
 
-On NAS, `status` reads by SNMP with read access the model, serial and firmware, the general state
-(status, temperature, power supplies and fans), each volume with its state and free space, and each disk
-with its model, state and temperature, and lists the alarms: a failed fan or power supply, a degraded or
-crashed volume, a damaged disk or one in bad health. Synology NAS answer through SYNOLOGY-SYSTEM, DISK
-and RAID MIBs; QNAP NAS through the system tables of NAS-MIB, whose volume and SMART states are shown as
-the NAS words them. Neither family can be told apart by its web or `sysDescr`, so a `nas` needs `family`.
+On NAS, `status` reads by SNMP with read access the model, serial and firmware, the general state (status,
+temperature, power supplies and fans), each volume with its state and free space, and each disk with its
+model, state and temperature, and lists the alarms: a failed fan or power supply, a degraded or crashed
+volume, a damaged disk or one in bad health. Synology NAS answer through SYNOLOGY-SYSTEM, DISK and RAID
+MIBs; QNAP NAS through the system tables of NAS-MIB, whose volume and SMART states are shown as the NAS
+words them, a SMART `Warning` or `Abnormal` being an alarm. Neither family can be told apart by its web or
+`sysDescr`, so a `nas` needs `family`.
 
 A QNAP whose entry has a password of its own is read instead through the QTS web API, over HTTPS only,
 since QTS sends the password merely in base64: `status` (by `authLogin.cgi`, then `manaRequest.cgi`,
@@ -819,8 +821,8 @@ base64, and each change the session's token. Panasonic phones and other makers h
 - `backup` saves the encrypted `config.bin` of a Yealink or the text configuration of a Grandstream, SIP
   passwords included, in the backups directory with owner-only permissions; `restore` loads it, and the
   phone restarts to apply it.
-- `reboot`, `firmware`, `restore` and a `dns` change refuse a phone in a call, and the first three wait
-  until the web port answers again.
+- `reboot`, `firmware`, `restore` and a `dns` change refuse a phone in a call, and an adapter whose status
+  page lists no port to tell; the first three wait until the web port answers again.
 
 They were tested on Yealink SIP-T42U (firmware 108.86.0.70, 108.86.0.90 and 108.87.0.20) and SIP-T27G
 (69.84.0.15 and 69.86.0.165) phones and on a Grandstream HT812 adapter (1.0.3.7 and 1.0.39.4); `firmware` took
