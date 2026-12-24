@@ -1220,8 +1220,8 @@ twice, `--interval` apart (10s by default, 1s to 5m), and reports:
   (`own-mac`); a change of the spanning tree during the interval; a broken STP port; a root of the
   spanning tree other than `global.lan.stp_root` (`stp-root`); and an LLDP neighbor that advertises the
   bridge or router capability turned on, on a port that `global.lan.uplinks` and `shared_ports` do not list
-  (`lldp-bridge`), but the switches it reads and the phones; it is a warning while a configured switch was
-  not read, since it may be that one;
+  (`lldp-bridge`), but the switches it reads and the phones; it names the configured switches that were
+  not read, since it may be one of them;
 - warnings: STP off on the ports that are up (a port whose link is down reads disabled anyway, and a
   member of a link aggregation on which STP runs is covered by it, as `ifStackTable` or the LAG column of
   TP-Link tells; a TP-Link SG3428 reads STP off on its members), a change of the spanning tree within

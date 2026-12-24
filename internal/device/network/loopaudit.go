@@ -546,8 +546,8 @@ func rateFindings(port *loopPort, settings *loopSettings, now time.Time) []findi
 // port global.lan.uplinks and shared_ports do not list: a switch or a router plugged into an access port,
 // which can loop the LAN or take its traffic, or a device that speaks LLDP so the port looks like an uplink.
 // The switches loop-audit read are no finding, by the chassis ID or bridge address each gives, and neither is
-// a phone, whose built-in switch serves the computer behind it. While unread holds switches of the configuration,
-// the neighbor may be one of them, so it is a warning.
+// a phone, whose built-in switch serves the computer behind it. The neighbor may also be one of unread, the
+// switches of the configuration that were not read, which the finding tells.
 func bridgeFindings(read []loopSwitch, unread []string, lan *config.LAN, now time.Time) []finding {
 	known := knownChassis(read)
 	allowed := slices.Concat(lan.Uplinks, lan.SharedPorts)
@@ -570,7 +570,6 @@ func bridgeFindings(read []loopSwitch, unread []string, lan *config.LAN, now tim
 			}
 
 			if len(unread) > 0 {
-				bridge.Severity = severityWarning
 				bridge.Detail += "; it may be " + strings.Join(unread, " or ") + ", not read"
 			}
 

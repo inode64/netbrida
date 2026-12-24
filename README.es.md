@@ -1261,8 +1261,8 @@ separadas por `--interval` (10s por defecto, de 1s a 5m), y avisa de:
   (`own-mac`); un cambio del spanning tree durante el intervalo; un puerto STP roto; una raíz del spanning
   tree que no es `global.lan.stp_root` (`stp-root`); y un vecino LLDP que anuncia activada la capacidad de
   bridge o de router en un puerto que no listan `global.lan.uplinks` ni `shared_ports` (`lldp-bridge`), salvo
-  los switches que lee y los teléfonos; es un aviso mientras no se haya leído un switch de la configuración,
-  porque puede ser ese;
+  los switches que lee y los teléfonos; nombra los switches de la configuración que no se han leído, porque
+  puede ser uno de ellos;
 - avisos: STP apagado en los puertos levantados (un puerto sin enlace se lee desactivado de todos modos,
   y a un miembro de un agregado con STP lo cubre el agregado, según `ifStackTable` o la columna LAG de
   TP-Link; un TP-Link SG3428 da el STP apagado en sus miembros), un cambio del spanning tree dentro de

@@ -490,7 +490,7 @@ func TestLoopAuditFindsAMulticastStorm(t *testing.T) {
 }
 
 // A switch of the configuration that does not answer is still an LLDP neighbor of the others.
-func TestLoopAuditOnlyWarnsOfABridgeThatMayBeASwitchNotRead(t *testing.T) {
+func TestLoopAuditTellsABridgeMayBeASwitchNotRead(t *testing.T) {
 	t.Parallel()
 
 	audit := newAudit(t, loopConfig)
@@ -501,8 +501,7 @@ func TestLoopAuditOnlyWarnsOfABridgeThatMayBeASwitchNotRead(t *testing.T) {
 	audit.between = func() { agent.Set(sysUpTime, "2000") }
 
 	output, err := audit.loops(map[string]any{paramStrict: true})
-	if err != nil || !strings.Contains(output, "it may be sw-b, not read") ||
-		!strings.Contains(output, "0 alerts, 1 warnings") {
+	if !errors.Is(err, action.ErrFindings) || !strings.Contains(output, "it may be sw-b, not read") {
 		t.Fatalf("loop-audit without sw-b = %v\n%s", err, output)
 	}
 }
