@@ -24,6 +24,19 @@ const (
 	maxDrift     = 5 * time.Second
 )
 
+// errUndone ends a run over several devices that some of them did not finish, after printing which: a scheduled
+// run would otherwise pass for a complete one.
+var errUndone = errors.New("not done on every device")
+
+// undone is that error when failed of the count devices asked for failed.
+func undone(function string, failed, count int) error {
+	if failed == 0 {
+		return nil
+	}
+
+	return fmt.Errorf("%s: %w: %d of %d failed", function, errUndone, failed, count)
+}
+
 // outcome is what the run of a function on one device wrote, and how it ended.
 type outcome struct {
 	err    error
@@ -60,7 +73,7 @@ func eachParams(what string) []action.Param {
 func (f *functions) backupSpec() *action.Spec {
 	backup := spec("backup", "Take the backup of every device asked for, as the backup function of each "+
 		"does, into the backups directory, and list the devices whose backup failed or whose family has "+
-		"none.", f.backup, eachParams("backed up")...)
+		"none. The run fails, after the others are saved, when a backup failed.", f.backup, eachParams("backed up")...)
 	backup.Level = config.LevelBackup
 
 	return backup
@@ -111,7 +124,7 @@ func (*functions) backup(ctx context.Context, req *action.Request) error {
 		req.Printf("  no backup function: %s", strings.Join(without, ", "))
 	}
 
-	return nil
+	return undone("backup", len(failed), len(members))
 }
 
 func (f *functions) clockSpec() *action.Spec {
@@ -135,7 +148,8 @@ func (f *functions) timeSyncSpec() *action.Spec {
 		"their time function: switches take the time by SNTP from the address they reach this host by, in "+
 		"Central European time, and save the startup configuration; Dahua and Reolink cameras take it by NTP "+
 		"the same way and get their clock set at once. Devices whose family has no time function are listed. "+
-		"A switch may take a few minutes to correct its clock: read it again with clock.",
+		"A switch may take a few minutes to correct its clock: read it again with clock. The run fails, after "+
+		"the others are corrected, when a clock was not read or a time function failed.",
 		f.timeSync, append(eachParams("asked"), driftParam())...)
 	sync.Level = config.LevelWrite
 
@@ -180,8 +194,14 @@ func (*functions) timeSync(ctx context.Context, req *action.Request) error {
 
 	var wrong []member
 
+	failed := 0
+
 	for _, item := range readings {
-		if item.err == nil && (item.drift.Abs() > limit || item.rule == ruleWrong) {
+		switch {
+		case errors.Is(item.err, action.ErrUnsupported):
+		case item.err != nil:
+			failed++
+		case item.drift.Abs() > limit || item.rule == ruleWrong:
 			wrong = append(wrong, item.item)
 		}
 	}
@@ -189,7 +209,7 @@ func (*functions) timeSync(ctx context.Context, req *action.Request) error {
 	if len(wrong) == 0 {
 		req.Printf("no device beyond %s or with a wrong time zone or summer time: nothing to correct", limit)
 
-		return nil
+		return undone("time-sync", failed, len(readings))
 	}
 
 	workers, _ := eachParallel().workers(req) //nolint:errcheck // readClocks checked it.
@@ -199,6 +219,8 @@ func (*functions) timeSync(ctx context.Context, req *action.Request) error {
 		case errors.Is(result.err, action.ErrUnsupported):
 			req.Printf("%s: no time function for its family; set its time by hand", wrong[index].name)
 		case result.err != nil:
+			failed++
+
 			req.Printf("%s: time failed: %v", wrong[index].name, result.err)
 		default:
 			_, err = req.Write([]byte(result.output))
@@ -212,7 +234,7 @@ func (*functions) timeSync(ctx context.Context, req *action.Request) error {
 		return fmt.Errorf("time-sync: %w", ctx.Err())
 	}
 
-	return nil
+	return undone("time-sync", failed, len(readings))
 }
 
 // readClocks reads the drift of every device asked for, sorted by how far it is, failures last.

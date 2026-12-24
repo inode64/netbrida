@@ -888,20 +888,21 @@ SNMP, ni por SIP si es un teléfono, también es un fallo. Cada equipo cuesta un
 tabla, y `--strict`, que termina con estado 3 cuando el resumen encuentra un problema (un equipo que no
 responde, un puerto caído, una alarma de SAI, un login fallido), para la monitorización.
 
-`clock` lee el reloj de cada equipo con su propia función `clock` y los ordena por su deriva respecto a
-este servidor, primero los que pasan de `--max-drift` (5s por defecto); su columna RULE dice si su zona
-horaria y su horario de verano son los de Europa central (`ok`, `wrong`, o `-` donde la familia no los
-lee). `time-sync` hace lo mismo y después ejecuta `time` en los que pasan del límite o tienen la regla
-mal, lo que necesita write: los switches toman la hora
-por SNTP de este servidor y guardan, y las cámaras Dahua y Reolink la toman por NTP y se les pone ya el
-reloj. Los equipos cuya familia no tiene `time` se listan para ponerles la
-hora a mano. `backup` hace la copia de cada equipo pedido, con acceso backup, y lista los fallos y las
-familias sin copia. `inventory` lista modelo, número de serie y firmware por SNMP (la información de
-sistema de TP-Link, PowerNet-MIB, ENTITY-MIB y si no `sysDescr`) y, con acceso backup, la fecha de la
-última copia; admite `--json`. Un equipo cuyo agente no responde, como una cámara o una radio airOS sin
-SNMP, toma el modelo, el número de serie y el firmware de su `uptime`, que entra en él, unos pocos equipos a
-la vez; uno cuyo agente no publica el número de serie, como un switch D-Link DGS-1210, toma el de su
-`uptime` (en el DGS-1210, de la información del equipo de su web).
+`clock` lee el reloj de cada equipo con su propia función `clock` y los ordena por su deriva respecto a este
+servidor, primero los que pasan de `--max-drift` (5s por defecto); su columna RULE dice si su zona horaria y
+su horario de verano son los de Europa central (`ok`, `wrong`, o `-` donde la familia no los lee). `time-sync`
+hace lo mismo y después ejecuta `time` en los que pasan del límite o tienen la regla mal, lo que necesita
+write: los switches toman la hora por SNTP de este servidor y guardan, y las cámaras Dahua y Reolink la toman
+por NTP y se les pone ya el reloj. Los equipos cuya familia no tiene `time` se listan para ponerles la hora a
+mano. `backup` hace la copia de cada equipo pedido, con acceso backup, y lista los fallos y las familias sin
+copia. Las dos terminan con estado 1, después de acabar con los demás, cuando falla alguno: un reloj o una
+copia que no se pudo leer, o un `time` que no se aplicó; una familia sin la función no es un fallo.
+`inventory` lista modelo, número de serie y firmware por SNMP (la información de sistema de TP-Link,
+PowerNet-MIB, ENTITY-MIB y si no `sysDescr`) y, con acceso backup, la fecha de la última copia; admite
+`--json`. Un equipo cuyo agente no responde, como una cámara o una radio airOS sin SNMP, toma el modelo, el
+número de serie y el firmware de su `uptime`, que entra en él, unos pocos equipos a la vez; uno cuyo agente no
+publica el número de serie, como un switch D-Link DGS-1210, toma el de su `uptime` (en el DGS-1210, de la
+información del equipo de su web).
 
 `locate` responde dónde está una MAC y qué switches son vecinos, por SNMP y sin entrar en ninguno. Lee
 la tabla de reenvío de cada switch configurado (Q-BRIDGE-MIB con la VLAN, si no BRIDGE-MIB) y sus vecinos

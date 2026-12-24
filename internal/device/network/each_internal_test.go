@@ -120,9 +120,10 @@ func TestClockListsTheFarthestFirst(t *testing.T) {
 func TestTimeSyncCorrectsTheDevicesBeyondTheLimitOrWithAnotherRule(t *testing.T) {
 	t.Parallel()
 
+	// Only the BMC, whose clock was not read, is a failure: a family without a time function is not.
 	output, err := runEachFunction(t, "time-sync", config.LevelWrite, nil)
-	if err != nil {
-		t.Fatal(err)
+	if !errors.Is(err, errUndone) || !strings.Contains(err.Error(), "1 of 4") {
+		t.Fatalf("time-sync with a clock not read error = %v; want errUndone with 1 of 4", err)
 	}
 
 	lines := strings.SplitAfter(output, "summer time\n")
@@ -155,8 +156,8 @@ func TestBackupTakesEveryBackupAndListsTheFailures(t *testing.T) {
 	t.Parallel()
 
 	output, err := runEachFunction(t, "backup", config.LevelBackup, nil)
-	if err != nil {
-		t.Fatal(err)
+	if !errors.Is(err, errUndone) || !strings.Contains(err.Error(), "3 of 4") {
+		t.Fatalf("backup with failures error = %v; want errUndone with 3 of 4", err)
 	}
 
 	matchLines(t, output, []string{
@@ -166,4 +167,9 @@ func TestBackupTakesEveryBackupAndListsTheFailures(t *testing.T) {
 		`^  ups-a: fixture error$`,
 		`^  ups-b: fixture error$`,
 	})
+
+	_, err = runEachFunction(t, "backup", config.LevelBackup, map[string]any{paramType: string(config.KindSwitch)})
+	if err != nil {
+		t.Fatalf("backup of the switch alone error = %v; want none", err)
+	}
 }

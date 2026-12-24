@@ -862,20 +862,21 @@ default, at most 16. `fleet` and `check` take `--json`, which prints one JSON ob
 `--strict`, which ends with status 3 when the summary finds a problem (a device that does not answer, a port
 down, a UPS alarm, a failed login), for monitoring.
 
-`clock` reads the clock of every device with its own `clock` function and lists them by their drift
-from this host's, those beyond `--max-drift` (5s by default) first; its RULE column tells whether their
-time zone and summer time are Central European time's (`ok`, `wrong`, or `-` where the family does not read
-them). `time-sync` does the same and then runs `time` on the devices beyond the limit or with a wrong rule,
-which needs write access: switches take the time by SNTP
-from this host and save, and Dahua and Reolink cameras take it by NTP and get their clock set at once.
-Devices whose family has no `time` are listed to set by hand. `backup` takes the backup of every device
-asked for, with backup access, and lists the failures and the families without one. `inventory` lists
-model, serial and firmware by SNMP (the TP-Link system information, PowerNet-MIB, ENTITY-MIB, else
-`sysDescr`) and, with backup access, the date of the latest backup; it takes `--json`.
-A device whose agent does not answer, such as a camera or an airOS radio without SNMP, gets the model,
-serial and firmware of its `uptime`, which logs in to it, a few devices at a time; one whose agent
-publishes no serial, such as a D-Link DGS-1210 switch, gets the serial of its `uptime` (on the DGS-1210,
-from the device information of its web).
+`clock` reads the clock of every device with its own `clock` function and lists them by their drift from this
+host's, those beyond `--max-drift` (5s by default) first; its RULE column tells whether their time zone and
+summer time are Central European time's (`ok`, `wrong`, or `-` where the family does not read them).
+`time-sync` does the same and then runs `time` on the devices beyond the limit or with a wrong rule, which
+needs write access: switches take the time by SNTP from this host and save, and Dahua and Reolink cameras take
+it by NTP and get their clock set at once. Devices whose family has no `time` are listed to set by hand.
+`backup` takes the backup of every device asked for, with backup access, and lists the failures and the
+families without one. Both end with status 1, once the other devices are done, when one failed: a clock or a
+backup that could not be read, or a `time` that was not applied; a family without the function is not a
+failure. `inventory` lists model, serial and firmware by SNMP (the TP-Link system information, PowerNet-MIB,
+ENTITY-MIB, else `sysDescr`) and, with backup access, the date of the latest backup; it takes `--json`. A
+device whose agent does not answer, such as a camera or an airOS radio without SNMP, gets the model, serial
+and firmware of its `uptime`, which logs in to it, a few devices at a time; one whose agent publishes no
+serial, such as a D-Link DGS-1210 switch, gets the serial of its `uptime` (on the DGS-1210, from the device
+information of its web).
 
 `locate` answers where a MAC address is and which switches are neighbors, by SNMP and without logging
 in. It reads the forwarding table of each configured switch (Q-BRIDGE-MIB with the VLAN, else
