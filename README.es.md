@@ -388,6 +388,14 @@ Algunas funciones solo leen salvo que sus argumentos pidan un cambio, como `bmc 
 con `on`. Se ofrecen con el nivel de lectura, y una llamada que pide el cambio necesita el nivel
 superior; sus anotaciones y su descripción siguen el nivel superior.
 
+Para los programas, cada herramienta da en su `_meta` el nivel más alto que puede necesitar, `read`,
+`backup`, `write` o `admin`, que las anotaciones no distinguen. Solo informa al cliente: el servidor
+comprueba el nivel de cada llamada.
+
+```json
+{"name": "bmc_power", "_meta": {"io.github.inode64/access": "admin"}}
+```
+
 Dentro de un mismo proceso `netbrida mcp`, una llamada a un equipo reutiliza la sesión que dejó en él la
 anterior en vez de volver a entrar. Vale para la web de todas las familias de switch, la consola
 TP-Link, la web de Supermicro que usa `backup` y la conexión SSH de airOS. Una sesión espera dos minutos

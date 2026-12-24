@@ -381,6 +381,14 @@ Some functions only read unless their arguments ask for a change, such as `bmc p
 with `on`. They are offered at the reading level, and a call that asks for the change needs the
 higher level; their annotations and description follow the higher level.
 
+For programs, each tool gives in its `_meta` the highest level it may need, `read`, `backup`, `write` or
+`admin`, which the annotations do not tell apart. It only informs the client: the server checks the level
+of every call.
+
+```json
+{"name": "bmc_power", "_meta": {"io.github.inode64/access": "admin"}}
+```
+
 Within one `netbrida mcp` process, a call on a device reuses the session the previous call left on it
 instead of logging in again. This covers the web of every switch family, the TP-Link console, the
 Supermicro web that `backup` uses and the airOS SSH connection. A session waits two minutes for the next

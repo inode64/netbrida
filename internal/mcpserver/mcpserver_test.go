@@ -220,6 +220,16 @@ func TestToolsAnnotateTheLevelOfAChange(t *testing.T) {
 	// A tool that reads unless asked to change the device is annotated as one that changes it.
 	for _, tool := range tools.Tools {
 		readOnly := tool.Name != ledTool
+
+		level := config.LevelRead
+		if !readOnly {
+			level = config.LevelWrite
+		}
+
+		if got := tool.Meta["io.github.inode64/access"]; got != level.String() {
+			t.Errorf("tool %s has the access level %v in its metadata; want %s", tool.Name, got, level)
+		}
+
 		if tool.Annotations.ReadOnlyHint != readOnly {
 			t.Errorf("tool %s ReadOnlyHint = %t; want %t", tool.Name, tool.Annotations.ReadOnlyHint, readOnly)
 		}

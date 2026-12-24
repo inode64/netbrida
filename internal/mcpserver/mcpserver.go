@@ -40,6 +40,9 @@ const (
 	deviceParam = "device"
 	schemaType  = "type"
 	typeString  = "string"
+	// accessMeta is where the _meta of a tool gives the access level it may need. The annotations cannot tell
+	// backup, whose result may hold secrets, from write.
+	accessMeta = "io.github.inode64/access"
 )
 
 const instructions = "netbrida manages network devices (switches, UPS network cards, server BMCs, radios, cameras, " +
@@ -387,8 +390,8 @@ func (t *toolset) allowedNetwork(cfg *config.Config) []string {
 	return names
 }
 
-// tool describes a function that needs level, or top when its arguments ask for a change; the annotations
-// follow top, the most the tool can do.
+// tool describes a function that needs level, or top when its arguments ask for a change; the annotations and
+// the metadata follow top, the most the tool can do.
 func tool(name, description string, level, top config.Level, inputSchema map[string]any) *mcp.Tool {
 	annotations := new(mcp.ToolAnnotations)
 	annotations.ReadOnlyHint = top <= config.LevelRead
@@ -407,6 +410,7 @@ func tool(name, description string, level, top config.Level, inputSchema map[str
 	definition.Description = description + needs
 	definition.InputSchema = inputSchema
 	definition.Annotations = annotations
+	definition.Meta = mcp.Meta{accessMeta: top.String()}
 
 	return definition
 }
