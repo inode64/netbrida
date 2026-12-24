@@ -88,14 +88,14 @@ func ControlPort(ctx context.Context, req *action.Request, read func(context.Con
 
 	name := req.Args.String(ParamPort)
 	if state == uniform.StateShow {
-		req.Printf("%s: %s: admin=%s", req.Name, name, adminText(before))
+		req.Printf("%s: %s: admin=%s", req.Name, name, EnabledText(before))
 
 		return nil
 	}
 
 	want := state == uniform.StateEnable
 	if before == want {
-		req.Printf("%s: %s: admin=%s (already set; unchanged)", req.Name, name, adminText(before))
+		req.Printf("%s: %s: admin=%s (already set; unchanged)", req.Name, name, EnabledText(before))
 
 		return nil
 	}
@@ -116,15 +116,16 @@ func ControlPort(ctx context.Context, req *action.Request, read func(context.Con
 
 	if after != want {
 		return fmt.Errorf("%w: port %s is still %s after requesting %s", ErrUnexpected, name,
-			adminText(after), adminText(want))
+			EnabledText(after), EnabledText(want))
 	}
 
-	req.Printf("%s: %s: admin=%s (verified; not saved)", req.Name, name, adminText(after))
+	req.Printf("%s: %s: admin=%s (verified; not saved)", req.Name, name, EnabledText(after))
 
 	return nil
 }
 
-func adminText(enabled bool) string {
+// EnabledText is how the output tells a setting that is on or off.
+func EnabledText(enabled bool) string {
 	if enabled {
 		return "enabled"
 	}

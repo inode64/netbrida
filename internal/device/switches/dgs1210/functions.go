@@ -442,20 +442,8 @@ func unprintable(char rune) bool { return char < ' ' || char > '~' }
 // reboot posts the reboot form without saving, waits for the switch to leave and come back and shows its
 // images.
 func reboot(ctx context.Context, req *action.Request) error {
-	conn, err := switches.Open(ctx, req, Family())
+	err := switches.Ending(ctx, req, Family(), func(session *Session) error { return session.reboot(ctx, req) })
 	if err != nil {
-		return err
-	}
-
-	session, isDGS := conn.Session.(*Session)
-	if !isDGS {
-		return fmt.Errorf("%w: not a DGS-1210 session", switches.ErrUnexpected)
-	}
-
-	err = session.reboot(ctx, req)
-	if err != nil {
-		_ = conn.Close(ctx) //nolint:errcheck // The reboot error is the one to report.
-
 		return err
 	}
 
@@ -571,27 +559,22 @@ func firmware(ctx context.Context, req *action.Request) error {
 
 	image := req.Args.String(switches.ParamImage)
 
-	conn, err := switches.Open(ctx, req, Family())
-	if err != nil {
-		return err
-	}
+	rebooted := false
 
-	session, isDGS := conn.Session.(*Session)
-	if !isDGS {
-		return fmt.Errorf("%w: not a DGS-1210 session", switches.ErrUnexpected)
-	}
-
-	rebooted, err := session.firmware(ctx, req, image, version)
-	if !rebooted {
-		logoutErr := conn.Close(ctx)
-		if err == nil && logoutErr != nil {
-			err = fmt.Errorf("logout: %w", logoutErr)
+	err = switches.Ending(ctx, req, Family(), func(session *Session) error {
+		rebooted, err = session.firmware(ctx, req, image, version)
+		if err != nil || rebooted {
+			return err
 		}
 
-		return err
-	}
+		err = session.Logout(ctx)
+		if err != nil {
+			return fmt.Errorf("logout: %w", err)
+		}
 
-	if err != nil {
+		return nil
+	})
+	if err != nil || !rebooted {
 		return err
 	}
 

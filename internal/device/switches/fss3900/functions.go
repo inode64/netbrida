@@ -428,30 +428,27 @@ func restore(ctx context.Context, req *action.Request) error {
 // reboot submits Reboot (restart.asp), which does not save, and waits for the web to leave and come back.
 // The session dies with the switch, so there is no logout.
 func reboot(ctx context.Context, req *action.Request) error {
-	conn, err := switches.Open(ctx, req, Family())
-	if err != nil {
-		return err
-	}
+	err := switches.Ending(ctx, req, Family(), func(session *Session) error {
+		response, err := session.web.Post(ctx, "/goform/RebootDevice", web.Values("Kerry", "GC"),
+			web.Referer(session.web.URL("/restart.asp")), web.Timeout(rebootTimeout))
+		if err != nil {
+			// The switch may close the connection as it goes down; waiting tells.
+			req.Printf("%s: reboot (%s): %v", req.Name, time.Now().Format(time.TimeOnly), err)
 
-	session, isFS := conn.Session.(*Session)
-	if !isFS {
-		return fmt.Errorf("%w: not an FS S3900 session", switches.ErrUnexpected)
-	}
+			return nil
+		}
 
-	response, err := session.web.Post(ctx, "/goform/RebootDevice", web.Values("Kerry", "GC"),
-		web.Referer(session.web.URL("/restart.asp")), web.Timeout(rebootTimeout))
-	if err != nil {
-		// The switch may close the connection as it goes down; waiting tells.
-		req.Printf("%s: reboot (%s): %v", req.Name, time.Now().Format(time.TimeOnly), err)
-	} else {
 		err = outcome(response)
 		if err != nil {
-			_ = conn.Close(ctx) //nolint:errcheck // The refusal is the error to report.
-
 			return err
 		}
 
 		req.Printf("%s: reboot (%s): HTTP %d", req.Name, time.Now().Format(time.TimeOnly), response.Status)
+
+		return nil
+	})
+	if err != nil {
+		return err
 	}
 
 	return switches.WaitBack(ctx, req, webPort)

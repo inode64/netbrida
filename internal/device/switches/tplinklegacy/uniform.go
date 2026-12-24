@@ -581,32 +581,26 @@ func restoreWaiting(ctx context.Context, req *action.Request, down time.Duration
 			"nothing sent", action.ErrArguments, name, configMark)
 	}
 
-	conn, err := switches.Open(ctx, req, Family())
-	if err != nil {
-		return err
-	}
+	return switches.Ending(ctx, req, Family(), func(session *Session) error {
+		err := session.restore(ctx, req, name, data)
+		if err != nil {
+			return err
+		}
 
-	session, isLegacy := conn.Session.(*Session)
-	if !isLegacy {
-		_ = conn.Close(ctx) //nolint:errcheck // The session type is the error to report.
+		return session.applied(ctx, req, down)
+	})
+}
 
-		return fmt.Errorf("%w: not a TP-Link legacy session", switches.ErrUnexpected)
-	}
-
-	err = session.restore(ctx, req, name, data)
-	if err != nil {
-		_ = conn.Close(ctx) //nolint:errcheck // The restore error is the one to report.
-
-		return err
-	}
-
+// applied waits up to down for the switch to reboot with the restored file and then to come back; one that keeps
+// answering applied it without, and the session ends here.
+func (s *Session) applied(ctx context.Context, req *action.Request, down time.Duration) error {
 	host, port := tplinknew.Endpoint(req.Address(), webPort)
 
 	gone, err := reach.Down(ctx, host, port, down)
 	if errors.Is(err, reach.ErrTimeout) {
 		req.Printf("%s: still answering after %s: the switch applied the file without rebooting", req.Name, down)
 
-		return conn.Close(ctx)
+		return s.Logout(ctx)
 	}
 
 	if err != nil {

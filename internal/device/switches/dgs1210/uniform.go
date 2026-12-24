@@ -219,18 +219,10 @@ func snmp(ctx context.Context, req *action.Request) error {
 			enabled = want
 		}
 
-		req.Printf("%s: SNMP %s", req.Name, enabledText(enabled))
+		req.Printf("%s: SNMP %s", req.Name, switches.EnabledText(enabled))
 
 		return nil
 	})
-}
-
-func enabledText(enabled bool) string {
-	if enabled {
-		return "enabled"
-	}
-
-	return "disabled"
 }
 
 func (s *Session) snmpEnabled(ctx context.Context) (bool, error) {
@@ -259,7 +251,7 @@ func (s *Session) setSNMP(ctx context.Context, req *action.Request, enable bool)
 		return err
 	}
 
-	req.Printf("%s: SNMP %s -> HTTP %d", req.Name, enabledText(enable), response.Status)
+	req.Printf("%s: SNMP %s -> HTTP %d", req.Name, switches.EnabledText(enable), response.Status)
 
 	enabled, err := s.snmpEnabled(ctx)
 	if err != nil {
@@ -267,7 +259,7 @@ func (s *Session) setSNMP(ctx context.Context, req *action.Request, enable bool)
 	}
 
 	if enabled != enable {
-		return fmt.Errorf("%w: SNMP is still %s", switches.ErrUnexpected, enabledText(enabled))
+		return fmt.Errorf("%w: SNMP is still %s", switches.ErrUnexpected, switches.EnabledText(enabled))
 	}
 
 	return s.save(ctx, req)
@@ -342,20 +334,8 @@ func restore(ctx context.Context, req *action.Request) error {
 			req.Args.String(uniform.ParamFile))
 	}
 
-	conn, err := switches.Open(ctx, req, Family())
+	err = switches.Ending(ctx, req, Family(), func(session *Session) error { return session.restore(ctx, req, data) })
 	if err != nil {
-		return err
-	}
-
-	session, isDGS := conn.Session.(*Session)
-	if !isDGS {
-		return fmt.Errorf("%w: not a DGS-1210 session", switches.ErrUnexpected)
-	}
-
-	err = session.restore(ctx, req, data)
-	if err != nil {
-		_ = conn.Close(ctx) //nolint:errcheck // The restore error is the one to report.
-
 		return err
 	}
 

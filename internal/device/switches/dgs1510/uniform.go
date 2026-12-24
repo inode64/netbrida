@@ -371,28 +371,25 @@ func restore(ctx context.Context, req *action.Request) error {
 // reboot restarts without saving, as Reboot System with No does, and waits until the web answers again. The
 // session is not closed: it ends with the reboot.
 func reboot(ctx context.Context, req *action.Request) error {
-	conn, err := switches.Open(ctx, req, Family())
+	var answer string
+
+	err := switches.Ending(ctx, req, Family(), func(session *Session) error {
+		var err error
+
+		answer, err = session.Reboot(ctx)
+		if errors.Is(err, switches.ErrUnexpected) {
+			return err
+		}
+
+		if err != nil {
+			// The switch may close the connection as it goes down; waiting tells.
+			answer = err.Error()
+		}
+
+		return nil
+	})
 	if err != nil {
 		return err
-	}
-
-	session, isDGS := conn.Session.(*Session)
-	if !isDGS {
-		_ = conn.Close(ctx) //nolint:errcheck // The mismatch is the error to report.
-
-		return fmt.Errorf("%w: not a DGS-1510 session", switches.ErrUnexpected)
-	}
-
-	answer, err := session.Reboot(ctx)
-	if errors.Is(err, switches.ErrUnexpected) {
-		_ = conn.Close(ctx) //nolint:errcheck // The reboot error is the one to report.
-
-		return err
-	}
-
-	if err != nil {
-		// The switch may close the connection as it goes down; waiting tells.
-		answer = err.Error()
 	}
 
 	req.Printf("%s: reboot without saving (%s): %s", req.Name, time.Now().Format(time.TimeOnly), answer)

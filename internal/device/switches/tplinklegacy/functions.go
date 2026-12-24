@@ -521,32 +521,33 @@ func firmware(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	conn, err := switches.Open(ctx, req, Family())
-	if err != nil {
-		return err
+	var (
+		before    string
+		uploadErr error
+	)
+
+	err = switches.Ending(ctx, req, Family(), func(session *Session) error {
+		before, err = session.info(ctx)
+		if err != nil {
+			return err
+		}
+
+		if !strings.HasPrefix(before, hardware+"|") {
+			return fmt.Errorf("%w: the hardware is %q, not %q; not upgrading", switches.ErrUnexpected,
+				strings.Split(before, "|")[0], hardware)
+		}
+
+		req.Printf("%s: before: %s", req.Name, before)
+
+		// Its error does not log out: the switch may be writing the image, and the session ends with the reboot.
+		uploadErr = session.upload(ctx, req, req.Args.String(switches.ParamImage))
+
+		return nil
+	})
+	if err == nil {
+		err = uploadErr
 	}
 
-	session, isLegacy := conn.Session.(*Session)
-	if !isLegacy {
-		return fmt.Errorf("%w: not a TP-Link legacy session", switches.ErrUnexpected)
-	}
-
-	before, err := session.info(ctx)
-	if err == nil && !strings.HasPrefix(before, hardware+"|") {
-		err = fmt.Errorf("%w: the hardware is %q, not %q; not upgrading", switches.ErrUnexpected,
-			strings.Split(before, "|")[0], hardware)
-	}
-
-	if err != nil {
-		_ = conn.Close(ctx) //nolint:errcheck // The check error is the one to report.
-
-		return err
-	}
-
-	req.Printf("%s: before: %s", req.Name, before)
-
-	// The session is left open: the switch is writing the image, and it ends with the reboot.
-	err = session.upload(ctx, req, req.Args.String(switches.ParamImage))
 	if err != nil {
 		return err
 	}

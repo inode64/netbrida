@@ -87,27 +87,18 @@ func restore(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	conn, err := switches.Open(ctx, req, Family())
+	port := ""
+
+	err = switches.Ending(ctx, req, Family(), func(session *Session) error {
+		port = session.webPort()
+
+		return session.upload(ctx, req, name, data)
+	})
 	if err != nil {
 		return err
 	}
 
-	session, isNew := conn.Session.(*Session)
-	if !isNew {
-		_ = conn.Close(ctx) //nolint:errcheck // The session type is the error to report.
-
-		return fmt.Errorf("%w: not a TP-Link session", switches.ErrUnexpected)
-	}
-
-	err = session.upload(ctx, req, name, data)
-	if err != nil {
-		_ = conn.Close(ctx) //nolint:errcheck // The upload error is the one to report.
-
-		return err
-	}
-
-	// The session ends with the reboot.
-	return switches.WaitBack(ctx, req, session.webPort())
+	return switches.WaitBack(ctx, req, port)
 }
 
 func (s *Session) upload(ctx context.Context, req *action.Request, name string, data []byte) error {
@@ -135,26 +126,18 @@ func (s *Session) upload(ctx context.Context, req *action.Request, name string, 
 // reboot submits the reboot form as the web does after loading it, with "Save the current configuration
 // before reboot" unticked, and waits for the switch to come back.
 func reboot(ctx context.Context, req *action.Request) error {
-	conn, err := switches.Open(ctx, req, Family())
+	port := ""
+
+	err := switches.Ending(ctx, req, Family(), func(session *Session) error {
+		port = session.webPort()
+
+		return session.reboot(ctx, req)
+	})
 	if err != nil {
 		return err
 	}
 
-	session, isNew := conn.Session.(*Session)
-	if !isNew {
-		_ = conn.Close(ctx) //nolint:errcheck // The session type is the error to report.
-
-		return fmt.Errorf("%w: not a TP-Link session", switches.ErrUnexpected)
-	}
-
-	err = session.reboot(ctx, req)
-	if err != nil {
-		_ = conn.Close(ctx) //nolint:errcheck // The reboot error is the one to report.
-
-		return err
-	}
-
-	return switches.WaitBack(ctx, req, session.webPort())
+	return switches.WaitBack(ctx, req, port)
 }
 
 func (s *Session) reboot(ctx context.Context, req *action.Request) error {

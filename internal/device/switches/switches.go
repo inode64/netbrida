@@ -156,6 +156,28 @@ func WithSession[S Session](ctx context.Context, req *action.Request, family *Fa
 	})
 }
 
+// Ending runs work logged in with a new session that ends with it, as a reboot or a restore ends the sessions of
+// a switch: only when work fails does it log out.
+func Ending[S Session](ctx context.Context, req *action.Request, family *Family, work func(S) error) error {
+	conn, err := Open(ctx, req, family)
+	if err != nil {
+		return err
+	}
+
+	session, matches := conn.Session.(S)
+	if matches {
+		err = work(session)
+	} else {
+		err = fmt.Errorf("%w: not a %s session", ErrUnexpected, family.Name)
+	}
+
+	if err != nil {
+		_ = conn.Close(ctx) //nolint:errcheck // The error of work is the one to report.
+	}
+
+	return err
+}
+
 // Detect recognizes the family of a switch from its web root, switching the session to HTTPS when the
 // switch only answers properly there.
 func Detect(ctx context.Context, session *web.Session) (string, error) {
