@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/inode64/netbrida/internal/device/uniform"
@@ -363,6 +364,12 @@ func TestSNMPShowsAndChangesTheAgentWithoutCommunities(t *testing.T) {
 
 func TestRebootWaitsForTheCardToComeBack(t *testing.T) {
 	t.Parallel()
+	// With simulated time the limit of a card that does not restart ends after the same retries on any machine.
+	synctest.Test(t, rebootWaitsForTheCardToComeBack)
+}
+
+func rebootWaitsForTheCardToComeBack(t *testing.T) {
+	t.Helper()
 
 	fake := newFakeNMC()
 	nmc, req, out := testCard(t, fake, nil)
