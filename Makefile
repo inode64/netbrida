@@ -11,6 +11,7 @@ export GOAMD64
 PREFIX ?= /usr
 DESTDIR ?=
 BINDIR ?= $(PREFIX)/bin
+DATADIR ?= $(PREFIX)/share
 INSTALL ?= install
 # Embedded release identifier; override with make build VERSION=v1.2.3. Without
 # Git it stays empty and the binary falls back to Go module/VCS build metadata.
@@ -204,3 +205,6 @@ test-inspector: build
 install: build
 	$(INSTALL) -d "$(DESTDIR)$(BINDIR)"
 	$(INSTALL) -m 0755 "$(BUILD_DIR)/netbrida" "$(DESTDIR)$(BINDIR)/netbrida"
+	$(INSTALL) -d "$(DESTDIR)$(DATADIR)/mcp-programs"
+	$(INSTALL) -m 0644 share/mcp-programs/netbrida.yml "$(DESTDIR)$(DATADIR)/mcp-programs/netbrida.yml"
+	sed -i 's|^program: .*|program: $(BINDIR)/netbrida|' "$(DESTDIR)$(DATADIR)/mcp-programs/netbrida.yml"

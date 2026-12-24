@@ -1,0 +1,10 @@
+# How another tool, such as a dashboard or a collector, runs netbrida without sharing code with it. make install
+# puts it in /usr/share/mcp-programs with the path of the program it installs. It holds no device, address,
+# client or permission: those stay in the configuration of netbrida.
+contract: 1
+name: netbrida
+title: Network devices
+icon: network  # A Lucide icon.
+program: /usr/bin/netbrida
+actions: [mcp, --client, "{client}"]  # Serve MCP on standard input and output, for a client of the configuration.
+metrics: [metrics]  # Write Prometheus text and end.

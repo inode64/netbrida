@@ -215,6 +215,35 @@ func TestREADMECommandsAreAccepted(t *testing.T) {
 	}
 }
 
+// Other tools run the commands the description of the program gives them.
+func TestProgramDescriptionCommandsAreAccepted(t *testing.T) {
+	t.Parallel()
+
+	data, err := os.ReadFile(filepath.Join(repository, "share", "mcp-programs", "netbrida.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	functions, err := catalog.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	commands := regexp.MustCompile(`(?m)^(actions|metrics): \[(.*)\]`).FindAllStringSubmatch(string(data), -1)
+	if len(commands) != 2 {
+		t.Fatalf("commands = %q; want actions and metrics", commands)
+	}
+
+	for _, command := range commands {
+		words := strings.Split(strings.ReplaceAll(command[2], `"`, ""), ", ")
+
+		err = acceptCommand(functions, words)
+		if err != nil {
+			t.Errorf("%s: %q: %v", command[1], words, err)
+		}
+	}
+}
+
 // netbridaCommands returns the arguments of each netbrida command line of a shell example.
 func netbridaCommands(script string) [][]string {
 	token := regexp.MustCompile(`'[^']*'|"[^"]*"|#.*|[|;()\n]|[^\s|;()'"]+`)

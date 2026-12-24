@@ -53,6 +53,10 @@ sudo make install
 El binario se genera en `bin/netbrida` y se instala en `/usr/bin/netbrida`. El destino se
 ajusta con `PREFIX` y `BINDIR`; `DESTDIR` sirve para empaquetar.
 
+`make install` pone además [`netbrida.yml`](share/mcp-programs/netbrida.yml) en `/usr/share/mcp-programs`
+(`DATADIR`): dice a otras herramientas, como un cuadro de mando o un recolector, cómo arrancar el
+[servidor MCP](#servidor-mcp) para un cliente y cómo leer las [métricas](#métricas).
+
 Make usa `GOAMD64=v1` por defecto para mantener la compatibilidad con CPU x86-64 antiguas.
 Una compilación se identifica con `make build VERSION=v1.2.3` y se comprueba con
 `netbrida --version`.
