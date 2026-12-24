@@ -27,9 +27,11 @@ const (
 	// communityLength is the longest community the web takes.
 	communityLength = 16
 	// webReadOnly is how the community page names read-only access.
-	webReadOnly   = "1"
-	restorePage   = "/userRpm/ConfFileDownloadRpm.htm"
-	restoreAction = "/userRpm/ConfFileDownLoadAdRpm"
+	webReadOnly = "1"
+	restorePage = "/userRpm/ConfFileDownloadRpm.htm"
+	// unitBackupPage is the backup page of the T2600G, which lists its units.
+	unitBackupPage = "/userRpm/ConfFileBckRpm.htm"
+	restoreAction  = "/userRpm/ConfFileDownLoadAdRpm"
 	// restoreNext is the page that applies an uploaded configuration, loaded in the same session.
 	restoreNext = "ConfFileTempRpm.htm"
 	webPort     = "80"

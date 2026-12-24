@@ -140,15 +140,36 @@ func (f *fakeSwitch) uniformPage(writer http.ResponseWriter, request *http.Reque
 		f.recordUpload(request)
 
 		return `<script>var nextLocation = new Array("ConfFileTempRpm.htm", 0,0);</script>`
-	case configPage:
-		writer.WriteHeader(f.configStatus)
+	case configPage, unitBackupPage, unitConfig:
+		f.answerBackup(writer, request)
 
-		return f.config
+		return ""
 	case "/userRpm/" + restoreNext:
 		return "<script>\r\nvar result = 0;\r\nlocation.href = \"SystemInfoRpm.htm\";\r\n</script>"
 	default:
 		return ""
 	}
+}
+
+// unitConfig is the file of the unit that the backup page of the T2600G lists.
+const unitConfig = "/userRpm/Config_2.cfg"
+
+// answerBackup answers the pages of the backup; those of the units are of the T2600G alone.
+func (f *fakeSwitch) answerBackup(writer http.ResponseWriter, request *http.Request) {
+	query, page := request.URL.Query(), errorPage
+
+	switch {
+	case request.URL.Path == configPage:
+		writer.WriteHeader(f.configStatus)
+
+		page = f.config
+	case f.rows && request.URL.Path == unitBackupPage:
+		page = "<script language=JavaScript><!--\nvar tip=-1;\nvar unit = [\n2];\n--></script>"
+	case f.rows && query.Get("unit") == "2" && query.Get(tidField) == testTID:
+		page = testConfig
+	}
+
+	_, _ = writer.Write([]byte(page)) //nolint:errcheck // Test server.
 }
 
 // portPage lists the descriptions in rows of 6: the third port is disabled and the fourth in a LAG.

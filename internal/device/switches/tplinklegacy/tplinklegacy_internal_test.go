@@ -238,6 +238,31 @@ func TestBackupWritesAnOwnerOnlyFile(t *testing.T) {
 	}
 }
 
+// The T2600G has no Config.cfg: its backup page names a file per unit.
+func TestBackupOfAT2600GAsksForItsUnit(t *testing.T) {
+	t.Parallel()
+
+	fake, address := newFakeSwitch(t, flatUsers)
+	fake.rows, fake.config, fake.configStatus = true, errorPage, http.StatusNotImplemented
+
+	req, out := switchtest.Request(t, switches.TPLinkLegacy, address, t.TempDir(), action.NewArgs())
+
+	err := switchtest.Run(t, Specs(), req, "backup")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	files, err := filepath.Glob(filepath.Join(req.Backups(), "sw1-*.cfg"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("backups = %v, %v; output %s", files, err, out)
+	}
+
+	saved, err := os.ReadFile(files[0])
+	if err != nil || string(saved) != testConfig {
+		t.Fatalf("backup = %q, %v; want the configuration of the unit", saved, err)
+	}
+}
+
 // A switch without the page of the backup answered its error page, which was saved as the configuration.
 func TestBackupRefusesAnAnswerThatIsNoConfiguration(t *testing.T) {
 	t.Parallel()
