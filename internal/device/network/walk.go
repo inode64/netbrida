@@ -171,7 +171,7 @@ func save(req *action.Request, text string, count int, host string) error {
 
 	name := req.Args.String(paramFile)
 	if name == "" {
-		name = "snmp-" + host + "-" + time.Now().Format("20060102-150405") + ".snmprec"
+		name = "snmp-" + host + "-" + time.Now().Format(backups.StampLayout) + ".snmprec"
 	}
 
 	path, err := files.Create(name, []byte(text))

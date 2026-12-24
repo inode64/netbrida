@@ -241,13 +241,10 @@ func (r *Request) SNMPCommunity() (string, error) {
 }
 
 // Backups is the directory for backup files.
-func (r *Request) Backups() string {
-	if r.Config.Global.Backups != "" {
-		return r.Config.Global.Backups
-	}
+func (r *Request) Backups() string { return BackupsDir(r.Config) }
 
-	return DefaultBackups
-}
+// BackupsDir is the backups directory of a configuration: the one it names, else DefaultBackups.
+func BackupsDir(cfg *config.Config) string { return cmp.Or(cfg.Global.Backups, DefaultBackups) }
 
 // State is the directory where LAN audits and address lookups keep their observations.
 func (r *Request) State() string { return StateDir(r.Config) }

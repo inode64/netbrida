@@ -210,26 +210,16 @@ func record(ctx context.Context, req *action.Request, session Session, file, out
 
 // newPassword reads the shared new password, generating it into file the first time.
 func newPassword(req *action.Request, file string) (string, error) {
-	data, err := os.ReadFile(file) //nolint:gosec // The operator names the file.
-
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-		data, err = generate(req, file)
-		if err != nil {
-			return "", err
+	next, err := config.SecretFile(file)
+	if errors.Is(err, os.ErrNotExist) {
+		err = generate(req, file)
+		if err == nil {
+			next, err = config.SecretFile(file)
 		}
-	case err != nil:
-		return "", fmt.Errorf("read %s: %w", file, err)
 	}
 
-	info, err := os.Stat(file)
-	if err != nil || info.Mode().Perm()&0o077 != 0 {
-		return "", fmt.Errorf("%w: %s must exist with mode 0600 or 0400", config.ErrInvalid, file)
-	}
-
-	next := strings.TrimRight(string(data), "\r\n")
-	if next == "" {
-		return "", fmt.Errorf("%w: %s is empty", config.ErrInvalid, file)
+	if err != nil {
+		return "", fmt.Errorf("new password: %w", err)
 	}
 
 	req.Masker.Add(next, "<NEW-PASSWORD>")
@@ -237,18 +227,18 @@ func newPassword(req *action.Request, file string) (string, error) {
 	return next, nil
 }
 
-// generate writes a new password into file and returns the content of file. Another run on a device that
-// shares it may create it at the same time: the password is written whole into a file of its own and linked
-// as file only if file is still not there, else the other run's is taken, so every device gets the same.
-func generate(req *action.Request, file string) ([]byte, error) {
+// generate writes a new password into file. Another run on a device that shares it may create it at the same
+// time: the password is written whole into a file of its own and linked as file only if file is still not
+// there, else the other run's stays, so every device gets the same.
+func generate(req *action.Request, file string) error {
 	generated, err := Generate()
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	temp, err := os.CreateTemp(filepath.Dir(file), "."+filepath.Base(file)+".*")
 	if err != nil {
-		return nil, fmt.Errorf("create a file next to %s: %w", file, err)
+		return fmt.Errorf("create a file next to %s: %w", file, err)
 	}
 
 	_, err = temp.WriteString(generated + "\n")
@@ -264,21 +254,17 @@ func generate(req *action.Request, file string) ([]byte, error) {
 
 	_ = os.Remove(temp.Name()) //nolint:errcheck // Only its link as file, if any, is needed.
 
-	switch {
-	case errors.Is(err, os.ErrExist):
-		data, readErr := os.ReadFile(file) //nolint:gosec // The operator names the file.
-		if readErr != nil {
-			return nil, fmt.Errorf("read %s: %w", file, readErr)
-		}
+	if errors.Is(err, os.ErrExist) {
+		return nil
+	}
 
-		return data, nil
-	case err != nil:
-		return nil, fmt.Errorf("write %s: %w", file, err)
+	if err != nil {
+		return fmt.Errorf("write %s: %w", file, err)
 	}
 
 	req.Printf("new password generated in %s", file)
 
-	return []byte(generated), nil
+	return nil
 }
 
 // pending notes (add) or clears (!add) a change in progress for the device in <file>.pending, so an

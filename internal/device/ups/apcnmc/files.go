@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/backups"
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/device/uniform"
 	"github.com/inode64/netbrida/internal/transport/ftpclient"
@@ -229,7 +230,7 @@ func createBackup(req *action.Request, name string) (string, *os.File, error) {
 		return "", nil, fmt.Errorf("backups directory: %w", err)
 	}
 
-	target := filepath.Join(dir, req.Name+"-"+time.Now().Format("20060102-150405")+"-"+filepath.Base(name))
+	target := filepath.Join(dir, req.Name+"-"+time.Now().Format(backups.StampLayout)+"-"+filepath.Base(name))
 
 	file, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // Built above.
 	if err != nil {

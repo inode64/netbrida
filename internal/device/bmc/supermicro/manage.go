@@ -504,14 +504,7 @@ func (r *redfish) oemSNMP(ctx context.Context) (string, error) {
 		return "", err
 	}
 
-	var link map[string]string
-
-	raw, found := manager.Oem.Supermicro["SNMP"]
-	if !found || decode(raw, &link) != nil || !strings.HasPrefix(link[odataID], redfishPrefix) {
-		return "", nil //nolint:nilerr // A resource the firmware lacks, not a failure.
-	}
-
-	return link[odataID], nil
+	return link(manager.Oem.Supermicro["SNMP"]), nil
 }
 
 // setSNMP patches NetworkProtocol, keeping the port, and falls back to the Supermicro resource when the

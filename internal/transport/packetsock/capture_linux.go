@@ -28,22 +28,12 @@ func Listen(name string, etherType uint16, size int, program []Instruction) (*Li
 		return nil, fmt.Errorf("find the interface: %w", err)
 	}
 
-	fd, err := Open(syscall.SOCK_RAW, iface.Index, etherType)
+	fd, err := bound(syscall.SOCK_RAW, iface.Index, etherType, program)
 	if err != nil {
 		return nil, err
 	}
 
-	if len(program) > 0 {
-		err = attach(fd, program)
-		if err != nil {
-			_ = syscall.Close(fd) //nolint:errcheck // The filter error tells more.
-
-			return nil, err
-		}
-
-		// Frames that came in before the filter was attached are of any kind: drain them.
-		drain(fd, size)
-	}
+	_ = syscall.SetsockoptInt(fd, syscall.SOL_PACKET, packetIgnoreOutgoing, 1) //nolint:errcheck // Optional.
 
 	return &Listener{buffer: make([]byte, size), fd: fd}, nil
 }
@@ -63,18 +53,6 @@ func attach(fd int, program []Instruction) error {
 	}
 
 	return nil
-}
-
-// drain reads what waits on the socket without waiting.
-func drain(fd, size int) {
-	buffer := make([]byte, size)
-
-	for {
-		_, _, err := syscall.Recvfrom(fd, buffer, syscall.MSG_DONTWAIT)
-		if err != nil {
-			return
-		}
-	}
 }
 
 // Read returns the next frame that came in, with when it came, or ErrTimeout when none came within

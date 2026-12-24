@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf16"
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/device/printer"
@@ -31,7 +30,7 @@ func contactFields(ctx context.Context, req *action.Request) error {
 			return err
 		}
 
-		return output(req, fields)
+		return printer.WriteAddressBook(req, fields)
 	})
 }
 
@@ -233,13 +232,9 @@ func checkFields(fields printer.ContactFields, args action.Args, password string
 			value = password
 		}
 
-		if len(utf16.Encode([]rune(value))) > field.MaxLength {
-			return fmt.Errorf(
-				"%w: %s exceeds this printer's limit of %d",
-				action.ErrArguments,
-				param.Name,
-				field.MaxLength,
-			)
+		err := field.CheckLength(value)
+		if err != nil {
+			return err
 		}
 	}
 

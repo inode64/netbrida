@@ -9,10 +9,11 @@ import (
 	"time"
 )
 
-// stampLayout is the time backup functions put after the device name: name-20260102-150405.cfg.
-const stampLayout = "20060102-150405"
+// StampLayout is the time backup functions put after the device name, where Latest reads it:
+// name-20260102-150405.cfg.
+const StampLayout = "20060102-150405"
 
-// backupStamp matches stampLayout at the start of what follows the device name.
+// backupStamp matches StampLayout at the start of what follows the device name.
 var backupStamp = regexp.MustCompile(`^\d{8}-\d{6}`)
 
 // Latest names the files of the newest backup of the device in dir, those named after it with the newest
@@ -49,7 +50,7 @@ func Latest(dir, name string) ([]string, time.Time, error) {
 	slices.Sort(files)
 
 	// The backup functions write the stamp from time.Now in this host's zone.
-	stamp, err := time.ParseInLocation(stampLayout, newest, time.Local) //nolint:gosmopolitan // See above.
+	stamp, err := time.ParseInLocation(StampLayout, newest, time.Local) //nolint:gosmopolitan // See above.
 	if err != nil {
 		stamp = time.Time{}
 	}

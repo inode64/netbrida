@@ -305,10 +305,7 @@ func userPassword(req *action.Request) (string, error) {
 		return "", fmt.Errorf("%w: the user needs password or password_file", action.ErrArguments)
 	}
 
-	holder := new(config.Device)
-	holder.Credentials.PasswordFile = path
-
-	password, err := req.Config.Password(holder)
+	password, err := config.SecretFile(path)
 	if err != nil {
 		return "", fmt.Errorf("user password: %w", err)
 	}

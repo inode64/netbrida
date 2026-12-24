@@ -519,6 +519,11 @@ func secretValue(inline, file string) (string, error) {
 		return inline, nil
 	}
 
+	return SecretFile(file)
+}
+
+// SecretFile reads the secret an owner-only file holds, without its line end.
+func SecretFile(file string) (string, error) {
 	data, err := readPrivate(file, maxSize)
 	if err != nil {
 		return "", err

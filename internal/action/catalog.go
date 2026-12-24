@@ -185,7 +185,7 @@ func (c *Catalog) run(ctx context.Context, inv *Invocation, masker *secret.Maske
 	request.call = func(ctx context.Context, name, function string, args Args, out io.Writer) error {
 		return c.Run(ctx, &Invocation{
 			Config: inv.Config, Out: out, Progress: nil, Access: inv.Access, Args: args, Device: name,
-			Function: function, Limit: limitOn(inv, name),
+			Function: function, Limit: inv.Limit,
 		})
 	}
 
@@ -245,16 +245,6 @@ func hideSecrets(masker *secret.Masker, spec *Spec, args Args) {
 			masker.Add(args.String(param.Name), "<SECRET>")
 		}
 	}
-}
-
-// limitOn is the access a run nested in inv has on the named device: the caller's on it, within inv's limit.
-func limitOn(inv *Invocation, name string) config.Level {
-	device, err := inv.Config.Device(name)
-	if err != nil || inv.Access == nil {
-		return inv.Limit
-	}
-
-	return min(inv.Limit, inv.Access(device))
 }
 
 func resolveTarget(inv *Invocation) (config.Kind, *config.Device, error) {

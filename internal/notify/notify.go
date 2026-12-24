@@ -7,7 +7,6 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -276,20 +275,11 @@ func (e *Email) compose(from *mail.Address, recipients []string, message *Messag
 		"To: " + strings.Join(recipients, ", "),
 		"Subject: " + mime.QEncoding.Encode("utf-8", message.Subject),
 		"Date: " + e.now().Format(time.RFC1123Z),
-		"Message-ID: <" + messageID() + "@" + domain + ">",
+		"Message-ID: <" + rand.Text() + "@" + domain + ">",
 		"MIME-Version: 1.0",
 		"Content-Type: text/plain; charset=utf-8",
 		"Content-Transfer-Encoding: quoted-printable",
 	}
 
 	return append([]byte(strings.Join(headers, "\r\n")+"\r\n\r\n"), body.Bytes()...)
-}
-
-func messageID() string {
-	const idBytes = 16
-
-	random := make([]byte, idBytes)
-	_, _ = rand.Read(random) //nolint:errcheck // crypto/rand does not fail.
-
-	return hex.EncodeToString(random)
 }

@@ -3,14 +3,11 @@ package sharp
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"fmt"
-	"net/mail"
 	"regexp"
 	"slices"
 	"strings"
 	"unicode"
-	"unicode/utf16"
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/device/printer"
@@ -54,19 +51,9 @@ var (
 	doneMessage = regexp.MustCompile(`(?is)<p\b[^>]*\bclass="ok"[^>]*>([^<]*\S[^<]*)</p>`)
 )
 
-// contact is an entry of the address book, written as JSON as for every family: ID is the one of its form,
-// Number the search number the panel shows. A Sharp is read and written here with email only, so Host, Path and
-// User stay empty.
-type contact struct {
-	ID     string `json:"id"`
-	Number string `json:"number"`
-	Kind   string `json:"kind"`
-	Name   string `json:"name"`
-	Email  string `json:"email"`
-	Host   string `json:"host"`
-	Path   string `json:"path"`
-	User   string `json:"user"`
-}
+// contact is an entry of the address book: ID is the one of its form, Number the search number the panel shows.
+// A Sharp is read and written here with email only, so Host, Path and User stay empty.
+type contact = printer.Contact
 
 // contactList is the list of the address book.
 func contactList() listing {
@@ -89,7 +76,7 @@ func contactFields(ctx context.Context, req *action.Request) error {
 			return err
 		}
 
-		return output(req, fields)
+		return printer.WriteAddressBook(req, fields)
 	})
 }
 
@@ -177,17 +164,8 @@ func listContacts(ctx context.Context, req *action.Request) error {
 			return cmp.Compare(number(a.Number), number(b.Number))
 		})
 
-		return output(req, contacts)
+		return printer.WriteAddressBook(req, contacts)
 	})
-}
-
-func output(req *action.Request, value any) error {
-	err := json.NewEncoder(req).Encode(value)
-	if err != nil {
-		return fmt.Errorf("write address book: %w", err)
-	}
-
-	return nil
 }
 
 func addContact(ctx context.Context, req *action.Request) error {
@@ -233,7 +211,7 @@ func addContact(ctx context.Context, req *action.Request) error {
 			}
 		}
 
-		return output(req, added)
+		return printer.WriteAddressBook(req, added)
 	})
 }
 
@@ -275,12 +253,7 @@ func checkContact(args action.Args, entry contact) error {
 		return fmt.Errorf("%w: a Sharp contact needs a name and an email", action.ErrArguments)
 	}
 
-	address, err := mail.ParseAddress(entry.Email)
-	if err != nil || address.Address != entry.Email {
-		return fmt.Errorf("%w: email must be a single bare email address", action.ErrArguments)
-	}
-
-	return nil
+	return printer.CheckEmail(entry.Email)
 }
 
 // prepareContact refuses a name already in the address book or longer than its field, and frequent use on a
@@ -304,9 +277,10 @@ func (s *session) prepareContact(ctx context.Context, entry contact, frequent bo
 
 	for _, field := range fields.Fields {
 		value := map[string]string{printer.ContactName: entry.Name, printer.ContactEmail: entry.Email}[field.Name]
-		if field.MaxLength > 0 && len(utf16.Encode([]rune(value))) > field.MaxLength {
-			return nil, fmt.Errorf("%w: %s exceeds this printer's limit of %d", action.ErrArguments, field.Name,
-				field.MaxLength)
+
+		err = field.CheckLength(value)
+		if err != nil {
+			return nil, err
 		}
 	}
 

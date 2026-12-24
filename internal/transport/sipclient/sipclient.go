@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -41,8 +40,6 @@ const (
 	mostResend  = 4 * time.Second
 	// readLimit is the largest UDP datagram.
 	readLimit = 65535
-	// randomBytes is the size of the random part of the branch, the tag and the Call-ID.
-	randomBytes = 8
 	// finalStatus is the lowest status of a final response; lower ones only say the request arrived.
 	finalStatus = 200
 	// statusDigits is the length of a status code.
@@ -116,19 +113,7 @@ func Options(ctx context.Context, host, port string) (*Answer, error) {
 
 // build writes the OPTIONS request to host from local, and returns its Call-ID with it.
 func build(host, local string) (string, []byte, error) {
-	// The branch, the tag and the Call-ID.
-	var random [3]string
-
-	for index := range random {
-		value, err := randomHex()
-		if err != nil {
-			return "", nil, err
-		}
-
-		random[index] = value
-	}
-
-	branch, tag, callID := random[0], random[1], random[2]
+	branch, tag, callID := rand.Text(), rand.Text(), rand.Text()
 
 	localHost, _, err := net.SplitHostPort(local)
 	if err != nil {
@@ -152,17 +137,6 @@ func build(host, local string) (string, []byte, error) {
 	}, "\r\n")
 
 	return callID, []byte(request), nil
-}
-
-func randomHex() (string, error) {
-	value := make([]byte, randomBytes)
-
-	_, err := rand.Read(value)
-	if err != nil {
-		return "", fmt.Errorf("random SIP identifier: %w", err)
-	}
-
-	return hex.EncodeToString(value), nil
 }
 
 // uriHost writes host as a SIP URI takes it, with an IPv6 address in brackets.

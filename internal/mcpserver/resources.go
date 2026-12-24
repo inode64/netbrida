@@ -141,7 +141,7 @@ func (t *toolset) readDevice(_ context.Context, req *mcp.ReadResourceRequest) (*
 		return contents(text, uri), nil
 	}
 
-	files, _, err := backups.Latest(backupsDir(cfg), name)
+	files, _, err := backups.Latest(action.BackupsDir(cfg), name)
 
 	switch {
 	case err != nil:
@@ -163,7 +163,7 @@ func (t *toolset) readBackup(_ context.Context, req *mcp.ReadResourceRequest) (*
 		return nil, err
 	}
 
-	dir := backupsDir(cfg)
+	dir := action.BackupsDir(cfg)
 
 	files, _, err := backups.Latest(dir, name)
 	if err != nil {
@@ -214,12 +214,4 @@ func contents(text, uri string) *mcp.ReadResourceResult {
 	result.Contents = []*mcp.ResourceContents{item}
 
 	return result
-}
-
-func backupsDir(cfg *config.Config) string {
-	if cfg.Global.Backups != "" {
-		return cfg.Global.Backups
-	}
-
-	return action.DefaultBackups
 }

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/inode64/netbrida/internal/device/printer"
 	"github.com/inode64/netbrida/internal/transport/web"
 )
 
@@ -22,16 +23,7 @@ const (
 	resultError  = "/basic/Contact_BasicErr.htm"
 )
 
-type contact struct {
-	ID     string `json:"id"`
-	Number string `json:"number"`
-	Kind   string `json:"kind"`
-	Name   string `json:"name"`
-	Email  string `json:"email"`
-	Host   string `json:"host"`
-	Path   string `json:"path"`
-	User   string `json:"user"`
-}
+type contact = printer.Contact
 
 func listPath(page int) string {
 	return modelPrefix + listModel + "?arg1=" + strconv.Itoa(

@@ -2,6 +2,9 @@ package printer
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"net/mail"
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
@@ -20,6 +23,28 @@ const (
 	ContactPasswordFile = "password_file"
 	ContactFrequent     = "frequent"
 )
+
+// Contact is an entry of the address book of a printer, the same JSON for every family.
+type Contact struct {
+	ID     string `json:"id"`
+	Number string `json:"number"`
+	Kind   string `json:"kind"`
+	Name   string `json:"name"`
+	Email  string `json:"email"`
+	Host   string `json:"host"`
+	Path   string `json:"path"`
+	User   string `json:"user"`
+}
+
+// CheckEmail refuses anything but one bare email address, such as one with a display name.
+func CheckEmail(email string) error {
+	address, err := mail.ParseAddress(email)
+	if err != nil || address.Address != email {
+		return fmt.Errorf("%w: email must be a single bare email address", action.ErrArguments)
+	}
+
+	return nil
+}
 
 // AddressBook is how a family reads and changes the address book of a printer.
 type AddressBook struct {
@@ -102,4 +127,14 @@ func AddressBookAddParams() []action.Param {
 				"only on a printer whose address-book-fields lists it.",
 		},
 	}
+}
+
+// WriteAddressBook prints entries or fields of an address book as one line of JSON.
+func WriteAddressBook(req *action.Request, value any) error {
+	err := json.NewEncoder(req).Encode(value)
+	if err != nil {
+		return fmt.Errorf("write address book: %w", err)
+	}
+
+	return nil
 }

@@ -60,8 +60,13 @@ func Bounce(ctx context.Context, req *action.Request, port string, downLimit, up
 
 // Probe reports whether host accepts a TCP connection on port.
 func Probe(ctx context.Context, host, port string) bool {
+	return ProbeWithin(ctx, host, port, probeTimeout)
+}
+
+// ProbeWithin is Probe for a device that may take up to limit to accept the connection.
+func ProbeWithin(ctx context.Context, host, port string, limit time.Duration) bool {
 	dialer := new(net.Dialer)
-	dialer.Timeout = probeTimeout
+	dialer.Timeout = limit
 
 	conn, err := hostlookup.Dial(ctx, dialer, "tcp", net.JoinHostPort(host, port))
 	if err != nil {

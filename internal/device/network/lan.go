@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"path/filepath"
@@ -486,14 +487,7 @@ func (s *lanScope) local(addr netip.Addr) bool {
 
 // names lists the interfaces the audit covers.
 func (s *lanScope) names() string {
-	names := make([]string, 0, len(s.interfaces))
-	for name := range s.interfaces {
-		names = append(names, name)
-	}
-
-	slices.Sort(names)
-
-	return strings.Join(names, ", ")
+	return strings.Join(slices.Sorted(maps.Keys(s.interfaces)), ", ")
 }
 
 func lanParams() []action.Param {

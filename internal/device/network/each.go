@@ -309,10 +309,10 @@ func printClocks(req *action.Request, readings []reading, limit time.Duration) e
 			state = "failed: " + item.err.Error()
 			failed++
 		case item.drift.Abs() > limit:
-			drift, state = signedDrift(item.drift), "BEYOND "+limit.String()
+			drift, state = uniform.Signed(item.drift), "BEYOND "+limit.String()
 			beyond++
 		default:
-			drift = signedDrift(item.drift)
+			drift = uniform.Signed(item.drift)
 		}
 
 		if item.rule == ruleWrong {
@@ -331,13 +331,4 @@ func printClocks(req *action.Request, readings []reading, limit time.Duration) e
 		len(readings), beyond, limit, failed, wrongRule)
 
 	return nil
-}
-
-// signedDrift shows a drift with its sign: + when the device is ahead of this host.
-func signedDrift(drift time.Duration) string {
-	if drift < 0 {
-		return "-" + (-drift).String()
-	}
-
-	return "+" + drift.String()
 }

@@ -5,15 +5,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/device/reach"
 	"github.com/inode64/netbrida/internal/device/uniform"
-	"github.com/inode64/netbrida/internal/hostlookup"
 	"github.com/inode64/netbrida/internal/transport/sshclient"
 	"github.com/inode64/netbrida/internal/transport/telnet"
 )
@@ -89,7 +88,7 @@ func (c *card) realConsole(ctx context.Context, password string, commands []stri
 	ctx, cancel := context.WithTimeout(ctx, consoleTimeout)
 	defer cancel()
 
-	if reachable(ctx, c.req.Address(), sshPort) {
+	if reach.ProbeWithin(ctx, c.req.Address(), sshPort, probeTimeout) {
 		return c.sshConsole(ctx, password, commands)
 	}
 
@@ -118,7 +117,7 @@ func (c *card) sshConsole(ctx context.Context, password string, commands []strin
 // realFiles uses FTP when the card offers it, else SCP, as NMC3 cards often only do.
 func (c *card) realFiles(ctx context.Context) (transfer, error) { //nolint:ireturn // The tests replace it.
 	via := viaSCP
-	if reachable(ctx, c.req.Address(), ftpPort) {
+	if reach.ProbeWithin(ctx, c.req.Address(), ftpPort, probeTimeout) {
 		via = viaFTP
 	}
 
@@ -189,21 +188,6 @@ func promptSession(ctx context.Context, conn line, user, password string, comman
 
 func clean(text string) string {
 	return uniform.WithoutTerminalControl(strings.ReplaceAll(text, "\r", ""))
-}
-
-// reachable reports whether the card accepts a TCP connection on port.
-func reachable(ctx context.Context, host, port string) bool {
-	dialer := new(net.Dialer)
-	dialer.Timeout = probeTimeout
-
-	conn, err := hostlookup.Dial(ctx, dialer, "tcp", net.JoinHostPort(host, port))
-	if err != nil {
-		return false
-	}
-
-	_ = conn.Close() //nolint:errcheck // The connection was the probe.
-
-	return true
 }
 
 // result returns the answer code the card printed after command, and an error unless it is a success: E000

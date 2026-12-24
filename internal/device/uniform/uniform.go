@@ -200,7 +200,7 @@ func SaveBackup(req *action.Request, suffix string, data []byte) (string, error)
 		return "", err
 	}
 
-	path, err := files.Create(req.Name+"-"+time.Now().Format("20060102-150405")+suffix, data)
+	path, err := files.Create(req.Name+"-"+time.Now().Format(backups.StampLayout)+suffix, data)
 
 	closeErr := files.Close()
 	if err == nil {

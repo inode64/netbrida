@@ -2,9 +2,7 @@ package kyocera
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"net/mail"
 	"strings"
 	"unicode"
 
@@ -44,17 +42,8 @@ func listContacts(ctx context.Context, req *action.Request) error {
 			}
 		}
 
-		return output(req, entries)
+		return printer.WriteAddressBook(req, entries)
 	})
-}
-
-func output(req *action.Request, value any) error {
-	err := json.NewEncoder(req).Encode(value)
-	if err != nil {
-		return fmt.Errorf("write address book: %w", err)
-	}
-
-	return nil
 }
 
 func addContact(ctx context.Context, req *action.Request) error {
@@ -87,7 +76,7 @@ func addContact(ctx context.Context, req *action.Request) error {
 			return addErr
 		}
 
-		return output(req, added)
+		return printer.WriteAddressBook(req, added)
 	})
 }
 
@@ -97,10 +86,7 @@ func destinationPassword(req *action.Request) (string, error) {
 		return "", nil
 	}
 
-	destination := new(config.Device)
-	destination.Credentials.PasswordFile = path
-
-	password, err := req.Config.Password(destination)
+	password, err := config.SecretFile(path)
 	if err != nil {
 		return "", fmt.Errorf("SMB password: %w", err)
 	}
@@ -130,9 +116,9 @@ func validateContact(entry contact, passwordFile string) error {
 	}
 
 	if entry.Email != "" {
-		address, err := mail.ParseAddress(entry.Email)
-		if err != nil || address.Address != entry.Email {
-			return fmt.Errorf("%w: email must be a single bare email address", action.ErrArguments)
+		err := printer.CheckEmail(entry.Email)
+		if err != nil {
+			return err
 		}
 	}
 

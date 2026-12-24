@@ -130,13 +130,11 @@ func compareArc(left, right string) int {
 // such as LLDP time marks on some switches. Repeated OIDs and excessive walks still fail.
 func ReadUnorderedTable(ctx context.Context, walker Walker, entry string) (Table, error) {
 	if client, ok := walker.(*Client); ok {
-		return ReadTable(ctx, unorderedWalker{client: client}, entry)
+		return ReadTable(ctx, unorderedAgent{Client: client}, entry)
 	}
 
 	return ReadTable(ctx, walker, entry)
 }
-
-type unorderedWalker struct{ client *Client }
 
 // Unordered is agent with walks that take indexes out of lexicographic order, as ReadUnorderedTable does, for
 // agents such as a TP-Link SG3428 that walks its forwarding table out of order now and then.
@@ -154,10 +152,6 @@ type unorderedAgent struct{ *Client }
 
 func (u unorderedAgent) Walk(ctx context.Context, root string, _ bool, each func(Variable) error) error {
 	return u.walkUnordered(ctx, root, each)
-}
-
-func (w unorderedWalker) Walk(ctx context.Context, root string, _ bool, each func(Variable) error) error {
-	return w.client.walkUnordered(ctx, root, each)
 }
 
 // Refreshed is agent with walks that first ask for one object of the subtree. Some agents fill a table, such as

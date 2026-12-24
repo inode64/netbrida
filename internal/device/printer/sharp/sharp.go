@@ -36,7 +36,6 @@ const (
 	// Types of the fields of the login form.
 	fieldText     = "text"
 	fieldPassword = "password"
-	fieldHidden   = "hidden"
 )
 
 var (
@@ -45,12 +44,9 @@ var (
 	// errUnexpected reports a page this package does not understand.
 	errUnexpected = errors.New("unexpected answer from the printer")
 
-	loginForm  = regexp.MustCompile(`(?is)<form[^>]*name="login"[^>]*>(.*?)</form>`)
-	formField  = regexp.MustCompile(`(?is)<select\b([^>]*)>(.*?)</select>|<input\b([^>]*)>`)
-	attribute  = regexp.MustCompile(`(?is)\b(name|type|value|maxlength)\s*=\s*"([^"]*)"`)
-	firstValue = regexp.MustCompile(`(?is)<option[^>]*value="([^"]*)"`)
-	mainArea   = regexp.MustCompile(`(?is)<div id="main"[^>]*>(.*)`)
-	block      = regexp.MustCompile(`(?is)<h2[^>]*>(.*?)</h2>|<table([^>]*)>(.*?)</table>`)
+	attribute = regexp.MustCompile(`(?is)\b(name|type|value|maxlength)\s*=\s*"([^"]*)"`)
+	mainArea  = regexp.MustCompile(`(?is)<div id="main"[^>]*>(.*)`)
+	block     = regexp.MustCompile(`(?is)<h2[^>]*>(.*?)</h2>|<table([^>]*)>(.*?)</table>`)
 	// dataTable is the class of the tables that hold readings; others lay out forms or the page.
 	dataTable = regexp.MustCompile(`class="[^"]*\b(matrix|mimicTable)\b`)
 	row       = regexp.MustCompile(`(?is)<tr[^>]*>(.*?)</tr>`)
@@ -154,34 +150,27 @@ func (s *session) login(ctx context.Context) error {
 	return nil
 }
 
-// fillLogin builds the login form from its fields in page order: the text field takes the user, the password
-// field the password, a list its first choice, action the login button, and hidden fields keep their value.
+// fillLogin fills the login form as a browser does: the text field takes the user, the password field the
+// password, a list its first choice, action the login button, and hidden fields keep their value.
 func fillLogin(page, user, password string) (web.Form, error) {
-	match := loginForm.FindStringSubmatch(page)
-	if match == nil {
-		return nil, fmt.Errorf("%w: no login form", errUnexpected)
+	controls, err := formControls(page, "login")
+	if err != nil {
+		return nil, err
 	}
-
-	form := web.Form{}
 
 	kinds := map[string]int{}
 
-	for _, field := range formField.FindAllStringSubmatch(match[1], -1) {
-		attributes := map[string]string{}
-		for _, pair := range attribute.FindAllStringSubmatch(field[1]+field[3], -1) {
-			attributes[strings.ToLower(pair[1])] = html.UnescapeString(pair[2])
-		}
+	for index := range controls {
+		current := &controls[index]
+		kinds[current.kind]++
 
-		kind := attributes["type"]
-		if field[1] != "" {
-			kind = "select"
-		}
-
-		value, sent := fieldValue(kind, attributes["name"], attributes["value"], field[2], user, password)
-		if sent {
-			form.Add(attributes["name"], value)
-
-			kinds[kind]++
+		switch {
+		case current.kind == fieldText:
+			current.value = user
+		case current.kind == fieldPassword:
+			current.value = password
+		case current.kind == kindSelect && len(current.options) > 0:
+			current.value = current.options[0][0]
 		}
 	}
 
@@ -190,41 +179,11 @@ func fillLogin(page, user, password string) (web.Form, error) {
 			kinds[fieldText], kinds[fieldPassword])
 	}
 
-	return form, nil
-}
+	setValue(controls, actionField, loginButton)
+	// The page sends how far it was scrolled.
+	setValue(controls, "ordinate", "0")
 
-// fieldValue is what the login form sends for one field, and whether it sends it: buttons and fields
-// without a name are left out.
-func fieldValue(kind, name, value, options, user, password string) (string, bool) {
-	if name == "" {
-		return "", false
-	}
-
-	switch kind {
-	case "select":
-		choice := firstValue.FindStringSubmatch(options)
-		if choice == nil {
-			return "", false
-		}
-
-		return choice[1], true
-	case fieldText:
-		return user, true
-	case fieldPassword:
-		return password, true
-	case fieldHidden:
-		switch name {
-		case "action":
-			return loginButton, true
-		case "ordinate":
-			// The page sends how far it was scrolled.
-			return "0", true
-		default:
-			return value, true
-		}
-	default:
-		return "", false
-	}
+	return submission(controls), nil
 }
 
 // page asks for path and returns its text, refusing anything but a page.

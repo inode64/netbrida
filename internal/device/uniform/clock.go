@@ -194,7 +194,7 @@ func PrintClock(req *action.Request, reading *Reading) {
 	if deviceOffset != hostOffset {
 		wall := drift + time.Duration(deviceOffset-hostOffset)*time.Second
 		req.Printf("zone:   the device is on UTC%s and this host on UTC%s: its local times differ from this "+
-			"host's by %s", answer.Time.Format("-07:00"), host.In(HostZone()).Format("-07:00"), signed(wall))
+			"host's by %s", answer.Time.Format("-07:00"), host.In(HostZone()).Format("-07:00"), Signed(wall))
 	}
 }
 
@@ -259,7 +259,8 @@ func Drift(output string) (time.Duration, error) {
 	return drift, nil
 }
 
-func signed(value time.Duration) string {
+// Signed shows a drift with its sign: + when the device is ahead of this host.
+func Signed(value time.Duration) string {
 	if value < 0 {
 		return "-" + (-value).String()
 	}
