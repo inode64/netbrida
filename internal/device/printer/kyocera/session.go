@@ -2,7 +2,6 @@ package kyocera
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -53,12 +52,7 @@ func withSession(ctx context.Context, req *action.Request, work func(*session) e
 		err = work(login)
 	}
 
-	logoutCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), logoutTimeout)
-	defer cancel()
-
-	logoutErr := login.logout(logoutCtx)
-
-	return errors.Join(err, logoutErr)
+	return action.Logout(ctx, err, login.logout)
 }
 
 func (s *session) login(ctx context.Context, req *action.Request) error {

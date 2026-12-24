@@ -145,19 +145,26 @@ func Keep[S Session](
 // logout ends a session that is not kept, reporting the work error first. It logs out also when ctx has
 // ended, as in a cancelled run, for the device to free the slot sooner than at its timeout.
 func logout(ctx context.Context, session Session, reused bool, err error) error {
+	closed := Logout(ctx, err, session.Close)
+	if err != nil && reused {
+		return fmt.Errorf("%w (with the session an earlier call left open; the next call logs in again)", err)
+	}
+
+	return closed
+}
+
+// Logout ends a session with end after work that returned err, also when ctx ended, since a device may take few
+// sessions. It returns err, or ErrLogout when only the logout failed.
+func Logout(ctx context.Context, err error, end func(context.Context) error) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
 	defer cancel()
 
-	closeErr := session.Close(ctx)
-
-	switch {
-	case err != nil && reused:
-		return fmt.Errorf("%w (with the session an earlier call left open; the next call logs in again)", err)
-	case err == nil && closeErr != nil:
-		return fmt.Errorf("%w: %w", ErrLogout, closeErr)
-	default:
-		return err
+	endErr := end(ctx)
+	if err == nil && endErr != nil {
+		return fmt.Errorf("%w: %w", ErrLogout, endErr)
 	}
+
+	return err
 }
 
 // take returns the session the last run left on the device, if it serves a run of kind; a session that does

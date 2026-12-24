@@ -2,6 +2,7 @@ package supermicro
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -15,10 +16,12 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/device/bmc"
+	"github.com/inode64/netbrida/internal/device/reach"
 	"github.com/inode64/netbrida/internal/device/uniform"
 	"github.com/inode64/netbrida/internal/secret"
 )
@@ -475,11 +478,24 @@ func write(writer http.ResponseWriter, text string) {
 func newFake(t *testing.T) (*fakeBMC, string, string) {
 	t.Helper()
 
+	return newFakeBehind(t, func(http.ResponseWriter, *http.Request) bool { return false })
+}
+
+// newFakeBehind is newFake with some requests answered by first, which tells whether it did.
+func newFakeBehind(
+	t *testing.T, first func(http.ResponseWriter, *http.Request) bool,
+) (*fakeBMC, string, string) {
+	t.Helper()
+
 	fake := new(fakeBMC)
 	fake.password = testPassword
 	fake.powerState = "On"
 	fake.dateTime = bmcTime
-	server := httptest.NewTLSServer(fake)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if !first(writer, request) {
+			fake.ServeHTTP(writer, request)
+		}
+	}))
 	t.Cleanup(server.Close)
 
 	fake.address = strings.TrimPrefix(server.URL, "https://")
@@ -729,5 +745,103 @@ func TestCheckAsksRedfishWithTheCredentials(t *testing.T) {
 	err = check(t.Context(), console)
 	if !errors.Is(err, action.ErrUnsupported) {
 		t.Fatalf("check of the console error = %v", err)
+	}
+}
+
+// The address of the fake carries a port, which the wait must probe: it answers all the time.
+func TestARestartTheBMCIgnoresIsAnError(t *testing.T) {
+	t.Parallel()
+
+	_, address, caFile := newFake(t)
+	req, out := request(t, address, caFile, nil)
+
+	err := waitReboot(t.Context(), req, time.Millisecond, time.Second)
+	if !errors.Is(err, reach.ErrNotDown) {
+		t.Fatalf("a BMC that never left the network = %v, output %q; want ErrNotDown", err, out.String())
+	}
+}
+
+// An expired session gets a page with HTTP 200 for the Upgrade, which flashes nothing: the session file stays for
+// another try.
+func TestAFlashThatNeverStartsKeepsTheSession(t *testing.T) {
+	t.Parallel()
+
+	_, address, caFile := newFakeBehind(t, func(writer http.ResponseWriter, request *http.Request) bool {
+		if request.URL.Path != "/cgi/op.cgi" {
+			return false
+		}
+
+		write(writer, "<html><script>SessionTimeout()</script></html>")
+
+		return true
+	})
+
+	req, out := request(t, address, caFile, map[string]any{phase: phasePrepare})
+	finish(t, req, out, firmware(t.Context(), req))
+
+	flash, flashOut := request(t, address, caFile, map[string]any{phase: phaseFlash})
+	flash.Config.Global.Backups = req.Backups()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+
+	err := firmware(ctx, flash)
+
+	_, statErr := os.Stat(filepath.Join(stateDir(flash), "session.json"))
+	if err == nil || statErr != nil {
+		t.Fatalf("flash = %v, session file %v, output %q", err, statErr, flashOut.String())
+	}
+}
+
+func TestChangesTheBMCIgnoresAreErrors(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		run  func(context.Context, *action.Request) error
+		args map[string]any
+	}{
+		"boot": {run: boot, args: map[string]any{paramTarget: "pxe"}},
+		"uid":  {run: uid, args: map[string]any{uniform.ParamState: stateBlink}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			fake, address, caFile := newFakeBehind(t, func(writer http.ResponseWriter, request *http.Request) bool {
+				if request.Method != http.MethodPatch {
+					return false
+				}
+
+				writer.WriteHeader(http.StatusOK)
+
+				return true
+			})
+			fake.bootTarget, fake.bootEnabled, fake.led = bootNone, bootDisabled, powerOff
+
+			req, out := request(t, address, caFile, test.args)
+
+			err := test.run(t.Context(), req)
+			if !errors.Is(err, errUnexpected) {
+				t.Fatalf("a change the BMC ignored = %v, output %q", err, out.String())
+			}
+		})
+	}
+}
+
+func TestLoginLogsOutWhenTheMenuFails(t *testing.T) {
+	t.Parallel()
+
+	fake, address, caFile := newFakeBehind(t, func(_ http.ResponseWriter, request *http.Request) bool {
+		if request.URL.Query().Get("url_name") != "topmenu" {
+			return false
+		}
+
+		panic(http.ErrAbortHandler)
+	})
+
+	req, _ := request(t, address, caFile, nil)
+
+	err := withCGI(t.Context(), req, func(*cgi) error { return nil })
+	if err == nil || fake.logouts != 1 {
+		t.Fatalf("login with a lost menu = %v after %d logouts", err, fake.logouts)
 	}
 }

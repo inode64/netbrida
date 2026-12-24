@@ -262,7 +262,7 @@ func diagnoseVLAN(ctx context.Context, req *action.Request, client snmpclient.Ag
 		return err
 	}
 
-	name := selected.name
+	name, _, _ := strings.Cut(selected.name, mediumMark)
 	// TP-Link's VLAN MIB omits the interface type prefix used by IF-MIB.
 	for _, candidate := range vlans.ports {
 		if strings.HasSuffix(name, " "+candidate) {

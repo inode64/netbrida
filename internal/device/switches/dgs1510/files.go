@@ -28,7 +28,6 @@ var (
 	masterID      = regexp.MustCompile(`master_id\s*=\s*\[\s*['"]?(\d+)`)
 	rebootStatus  = regexp.MustCompile(`current_status\s*=\s*\[\s*['"]?(-?\d+)`)
 	rebootMessage = regexp.MustCompile(`errMsg\s*=\s*\[\s*['"]([^'"]*)`)
-	webPage       = regexp.MustCompile(`(?i)<html|<!doctype`)
 )
 
 // Backup is Configuration Backup to HTTP of the startup configuration: the hidden form of 369_copyfile.html
@@ -48,8 +47,7 @@ func (s *Session) Backup(ctx context.Context) ([]byte, error) {
 		return nil, err
 	}
 
-	if response.Status != http.StatusOK || len(response.Body) == 0 ||
-		webPage.Match(response.Body[:min(len(response.Body), briefLength)]) {
+	if response.Status != http.StatusOK || len(response.Body) == 0 || switches.WebPage(response.Body) {
 		return nil, fmt.Errorf("%w: the backup answers HTTP %d %s", switches.ErrUnexpected, response.Status,
 			switches.Brief(response.Text(), briefLength))
 	}

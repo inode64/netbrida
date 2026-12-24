@@ -350,7 +350,7 @@ func backup(ctx context.Context, req *action.Request) error {
 // restore loads a backup into the startup configuration, as Configuration Restore from HTTP does; the switch
 // runs it from its next start.
 func restore(ctx context.Context, req *action.Request) error {
-	data, err := uniform.ReadRestore(req)
+	data, err := switches.ReadRestore(req)
 	if err != nil {
 		return err
 	}

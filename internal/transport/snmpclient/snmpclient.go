@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"time"
 	"unicode"
@@ -110,8 +111,14 @@ type Client struct {
 	options Options
 }
 
-// New prepares a client for host; nothing is sent until the first request.
+// New prepares a client for host, without the port of its web if it carries one; nothing is sent until the first
+// request.
 func New(host string, options *Options) *Client {
+	name, _, err := net.SplitHostPort(host)
+	if err == nil {
+		host = name
+	}
+
 	return &Client{host: host, options: *options}
 }
 

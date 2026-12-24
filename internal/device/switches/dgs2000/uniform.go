@@ -363,11 +363,7 @@ func PortCommands(lines []string) ([]string, error) {
 func change(ctx context.Context, req *action.Request, commands []string) error {
 	output, err := console(ctx, req, commands)
 
-	for line := range strings.Lines(output) {
-		if shownLines.MatchString(line) || rejected.MatchString(line) {
-			req.Printf("%s", strings.TrimRight(line, "\r\n"))
-		}
-	}
+	printAnswers(req, output)
 
 	// Every command but the logout answers Success.
 	return accepted(output, len(commands)-1, err)
@@ -411,7 +407,7 @@ func backup(ctx context.Context, req *action.Request) error {
 // restore loads a backup into the configuration the switch boots next, as Restore by HTTP does; the switch
 // runs it from its next start.
 func restore(ctx context.Context, req *action.Request) error {
-	data, err := uniform.ReadRestore(req)
+	data, err := switches.ReadRestore(req)
 	if err != nil {
 		return err
 	}

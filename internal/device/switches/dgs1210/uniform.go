@@ -1,7 +1,6 @@
 package dgs1210
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"html"
@@ -75,17 +74,7 @@ func portList(settings, descriptions string) ([]uniform.Port, error) {
 		return nil, fmt.Errorf("%w: no Port_Setting in PortSetting.js", switches.ErrUnexpected)
 	}
 
-	texts := map[int]string{}
-
-	if list := descriptionList.FindStringSubmatch(descriptions); list != nil {
-		for _, row := range descriptionRow.FindAllStringSubmatch(list[1], -1) {
-			number, err := strconv.Atoi(row[1])
-			if err == nil {
-				texts[number] = html.UnescapeString(strings.ReplaceAll(row[2], "&nbsp;", " "))
-			}
-		}
-	}
-
+	texts := portDescriptions(descriptions)
 	rows := portRow.FindAllStringSubmatch(block[1], -1)
 	list := make([]uniform.Port, 0, len(rows))
 
@@ -113,6 +102,25 @@ func portList(settings, descriptions string) ([]uniform.Port, error) {
 	}
 
 	return list, nil
+}
+
+// portDescriptions reads the description of each port, by its number, from PortDescSetting.js.
+func portDescriptions(script string) map[int]string {
+	texts := map[int]string{}
+
+	list := descriptionList.FindStringSubmatch(script)
+	if list == nil {
+		return texts
+	}
+
+	for _, row := range descriptionRow.FindAllStringSubmatch(list[1], -1) {
+		number, err := strconv.Atoi(row[1])
+		if err == nil {
+			texts[number] = html.UnescapeString(strings.ReplaceAll(row[2], "&nbsp;", " "))
+		}
+	}
+
+	return texts
 }
 
 // linkSpeed is getLinkStatusText of Port_Status_table.htm for a port with link; empty otherwise.
@@ -324,14 +332,9 @@ func quotedValues(pattern *regexp.Regexp, text string) []string {
 // from. The switch then reboots by itself to apply it (its manual: "Switch will reboot after restore"), so
 // there is no logout and the function waits for it to come back.
 func restore(ctx context.Context, req *action.Request) error {
-	data, err := uniform.ReadRestore(req)
+	data, err := switches.ReadRestore(req)
 	if err != nil {
 		return err
-	}
-
-	if bytes.HasPrefix(bytes.TrimSpace(data), []byte("<")) {
-		return fmt.Errorf("%w: %s is a web page, not a configuration", action.ErrArguments,
-			req.Args.String(uniform.ParamFile))
 	}
 
 	err = switches.Ending(ctx, req, Family(), func(session *Session) error { return session.restore(ctx, req, data) })

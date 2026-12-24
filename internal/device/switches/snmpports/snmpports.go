@@ -282,12 +282,15 @@ func named(list []port, group, number int) string {
 	return onlyEnding(list, strconv.Itoa(number))
 }
 
-// onlyEnding is the name of the only port whose name ends in suffix after a non-digit.
+// onlyEnding is the name of the only port whose name, without the medium some agents add as in "gigabitEthernet
+// 1/0/1 : copper", ends in suffix after a non-digit.
 func onlyEnding(list []port, suffix string) string {
 	var found []string
 
 	for _, item := range list {
-		before, ok := strings.CutSuffix(item.name, suffix)
+		name, _, _ := strings.Cut(item.name, mediumMark)
+
+		before, ok := strings.CutSuffix(name, suffix)
 		if ok && (before == "" || !unicode.IsDigit(rune(before[len(before)-1]))) {
 			found = append(found, item.name)
 		}

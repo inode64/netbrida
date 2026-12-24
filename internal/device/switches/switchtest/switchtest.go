@@ -5,10 +5,12 @@ package switchtest
 import (
 	"bytes"
 	"fmt"
+	"path/filepath"
 	"testing"
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/device/uniform"
 	"github.com/inode64/netbrida/internal/secret"
 )
 
@@ -58,4 +60,18 @@ func Run(t *testing.T, specs []*action.Spec, req *action.Request, name string) e
 	t.Fatalf("no function %s", name)
 
 	return nil
+}
+
+// RestoreAWebPage runs the restore of specs with a backup that is the login page of a switch.
+func RestoreAWebPage(t *testing.T, specs []*action.Spec, req *action.Request) error {
+	t.Helper()
+
+	path, err := uniform.SaveBackup(req, ".cfg", []byte("<html><body>login</body></html>"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req.Args.Set(uniform.ParamFile, filepath.Base(path))
+
+	return Run(t, specs, req, uniform.Restore)
 }

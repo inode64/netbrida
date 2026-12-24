@@ -65,3 +65,24 @@ func TestConfigureRefusesUnsafeNames(t *testing.T) {
 		}
 	}
 }
+
+func TestConfigureEnablesRemoteSyslogWithoutItsLine(t *testing.T) {
+	t.Parallel()
+
+	fake := newFakeRadio(t)
+
+	script, err := configScript("", "192.0.2.5")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	output, err := fake.shell(t.Context(), script)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if saved := fake.read("flash.cfg"); !strings.Contains(saved, "syslog.remote.ip=192.0.2.5\n") ||
+		!strings.Contains(saved, "syslog.remote.status=enabled\n") {
+		t.Fatalf("saved without remote syslog enabled:\n%s\noutput:\n%s", saved, output)
+	}
+}

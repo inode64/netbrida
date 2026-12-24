@@ -139,32 +139,21 @@ func download(ctx context.Context, req *action.Request) error {
 		return fmt.Errorf("%w: via must be ftp or scp, not %q", action.ErrArguments, via)
 	}
 
-	target, file, err := createBackup(req, path.Base(remote))
+	data, err := (&fileTransfer{req: req, via: via}).Get(ctx, remote)
 	if err != nil {
 		return err
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, copyTimeout)
-	defer cancel()
-
-	size, err := fetch(ctx, req, via, remote, file)
-
-	closeErr := file.Close()
-	if err == nil {
-		err = closeErr
+	if len(data) == 0 {
+		return fmt.Errorf("%w: %s is empty", errUnexpected, remote)
 	}
 
-	if err == nil && size == 0 {
-		err = fmt.Errorf("%w: %s is empty", errUnexpected, remote)
-	}
-
+	target, err := saveDownload(req, path.Base(remote), data)
 	if err != nil {
-		_ = os.Remove(target) //nolint:errcheck // The copy failed; the error says why.
-
 		return err
 	}
 
-	req.Printf("%s: %s -> %s (%d bytes)", req.Name, remote, target, size)
+	req.Printf("%s: %s -> %s (%d bytes)", req.Name, remote, target, len(data))
 
 	return nil
 }
@@ -221,23 +210,17 @@ func dialSSH(ctx context.Context, req *action.Request) (*sshclient.Client, error
 	return client, nil
 }
 
-// createBackup creates an owner-only file for a copy of name in the backups directory.
-func createBackup(req *action.Request, name string) (string, *os.File, error) {
-	dir := req.Backups()
-
-	err := os.MkdirAll(dir, 0o700)
+// saveDownload stores a copy of the file name of the card in the backups directory, under a name that
+// backups.Latest does not take for a backup of its configuration.
+func saveDownload(req *action.Request, name string, data []byte) (string, error) {
+	files, err := backups.Open(req)
 	if err != nil {
-		return "", nil, fmt.Errorf("backups directory: %w", err)
+		return "", err
 	}
 
-	target := filepath.Join(dir, req.Name+"-"+time.Now().Format(backups.StampLayout)+"-"+filepath.Base(name))
+	defer files.Close() //nolint:errcheck // The file is closed.
 
-	file, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // Built above.
-	if err != nil {
-		return "", nil, fmt.Errorf("create backup: %w", err)
-	}
-
-	return target, file, nil
+	return files.Create(req.Name+"-download-"+time.Now().Format(backups.StampLayout)+"-"+name, data)
 }
 
 func upload(ctx context.Context, req *action.Request) error {

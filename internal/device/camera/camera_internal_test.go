@@ -2,6 +2,7 @@ package camera
 
 import (
 	"bytes"
+	"context"
 	"crypto/md5" //nolint:gosec // The fake cameras check HTTP Digest, which is MD5.
 	"encoding/hex"
 	"encoding/json"
@@ -741,5 +742,27 @@ func TestReolinkTimeTakesNTPAndSummerTimeAndSetsTheClock(t *testing.T) {
 	if camera.count() != 2 || camera.tokenLogins != 0 {
 		t.Errorf("time logged out %d times, %d logins with a token; want 2 and 0", camera.count(),
 			camera.tokenLogins)
+	}
+}
+
+func TestReolinkCancelledWorkStillLogsOut(t *testing.T) {
+	t.Parallel()
+
+	fake := &fakeReolink{sets: map[string]string{}, detail: "", logouts: 0, tokenLogins: 0, lock: sync.Mutex{}}
+	endpoint := serve(t, fake, true)
+	req, _ := request(t, serverAddress(endpoint), Reolink, rightPassword, nil)
+	trustServer(t, req, endpoint)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	client := new(reolink)
+	client.req = req
+
+	err := client.with(ctx, func() error {
+		cancel()
+
+		return ctx.Err()
+	})
+	if !errors.Is(err, context.Canceled) || fake.count() != 1 {
+		t.Fatalf("cancelled run: %d logouts, error %v", fake.count(), err)
 	}
 }

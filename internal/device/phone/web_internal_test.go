@@ -1499,3 +1499,25 @@ func TestGrandstreamRefusedLogin(t *testing.T) {
 		t.Errorf("check with a refused password: %v; want %v", err, errLogin)
 	}
 }
+
+// A status page with no port the pattern knows tells nothing about calls, which a reboot would cut.
+func TestGrandstreamRefusesARebootWithoutACallState(t *testing.T) {
+	t.Parallel()
+
+	adapter := newGrandstreamAdapter(false)
+	tested := newRig(t, Grandstream, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == gsStatus {
+			write(writer, "<tr><td align=right><b>Product Model: </b></td><td>HT813</td></tr>"+
+				"<tr><td>FXO</td><td><b>Off Hook</b></td><td><b>103</b></td><td><b>Registered</b></td></tr>")
+
+			return
+		}
+
+		adapter.ServeHTTP(writer, request)
+	}), false)
+
+	output, err := tested.run("reboot", nil)
+	if err == nil || adapter.reboots != 0 {
+		t.Fatalf("reboot without a call state = %v after %d reboots, output %q", err, adapter.reboots, output)
+	}
+}

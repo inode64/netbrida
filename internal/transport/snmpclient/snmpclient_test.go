@@ -457,3 +457,17 @@ func TestRefreshedWalksAfterAskingOnce(t *testing.T) {
 			agent.walks)
 	}
 }
+
+// The address of a device may carry the port of its web, which is not that of its agent.
+func TestAnAddressWithAPortIsAskedAtThatOfTheAgent(t *testing.T) {
+	t.Parallel()
+
+	client := snmpclient.New("127.0.0.1:8443", &snmpclient.Options{
+		Community: community, Timeout: 500 * time.Millisecond, Retries: 0, Port: agent(t),
+	})
+
+	variables, err := client.Get(t.Context(), ".1.3.6.1.2.1.1.5.0")
+	if err != nil || len(variables) != 1 {
+		t.Fatalf("Get = %v, %v", variables, err)
+	}
+}

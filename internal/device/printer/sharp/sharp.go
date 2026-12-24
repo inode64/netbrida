@@ -105,10 +105,11 @@ func withSession(ctx context.Context, req *action.Request, work func(login *sess
 		return err
 	}
 
-	err = work(login)
-	_, logout := login.web.Get(ctx, logoutPage)
+	return action.Logout(ctx, work(login), func(ctx context.Context) error {
+		_, err := login.web.Get(ctx, logoutPage)
 
-	return errors.Join(err, logout)
+		return err
+	})
 }
 
 // login sends the login form as the page does, over HTTPS only since it carries the password: the names of

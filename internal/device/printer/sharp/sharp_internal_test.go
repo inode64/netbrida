@@ -312,3 +312,22 @@ func TestFillLoginNeedsOneUserAndOnePasswordField(t *testing.T) {
 		t.Fatalf("page without a login form: %v; want errUnexpected", err)
 	}
 }
+
+// The printer takes few administrators at once: a cancelled run must not leave its session open.
+func TestCancellationStillLogsOut(t *testing.T) {
+	t.Parallel()
+
+	fake, req, _ := userRequest(t, nil)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	err := withSession(ctx, req, func(*session) error {
+		cancel()
+
+		return ctx.Err()
+	})
+	if !errors.Is(err, context.Canceled) || fake.count("GET "+logoutPage) != 1 || fake.session != "" {
+		t.Fatalf("withSession = %v, administrator session %q left open; requests %v", err, fake.session, fake.requests)
+	}
+}

@@ -13,6 +13,9 @@ var (
 	portMedium   = regexp.MustCompile(`(?i)(?:^|[ :])(copper|fiber)$`)
 )
 
+// mediumMark comes before the medium in the names of some agents, as in "gigabitEthernet 1/0/1 : copper".
+const mediumMark = " : "
+
 // interfaceKey normalizes documented name variants, never treating a panel number as an ifIndex.
 func interfaceKey(name string) string {
 	name = strings.ToLower(strings.TrimSpace(name))
@@ -24,7 +27,7 @@ func interfaceKey(name string) string {
 		return match[1]
 	}
 
-	name, _, _ = strings.Cut(name, " : ")
+	name, _, _ = strings.Cut(name, mediumMark)
 
 	name = strings.ReplaceAll(name, " ", "")
 	for _, prefix := range [][2]string{

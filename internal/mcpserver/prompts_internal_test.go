@@ -2,7 +2,6 @@ package mcpserver
 
 import (
 	"regexp"
-	"strings"
 	"testing"
 
 	"github.com/inode64/netbrida/internal/catalog"
@@ -43,26 +42,5 @@ func TestPromptsNameOnlyToolsThatExist(t *testing.T) {
 
 	if mentions == 0 {
 		t.Fatal("no tool named in any prompt")
-	}
-}
-
-func TestHideSecretsKnowsTheTypesOfAConsoleAndThePValues(t *testing.T) {
-	t.Parallel()
-
-	const value = "0123456789abcdef"
-
-	for _, line := range []string{
-		"username admin privilege 15 password encrypted " + value,
-		"username admin password 7 " + value,
-		"enable password level 15 7 " + value,
-		`enable password level 15 "` + value + `"`,
-		"snmp-server community " + value + " rw",
-		"P34=" + value,
-		`{"password":"a\"` + value + `"}`,
-		"password=5 " + value,
-	} {
-		if got := hideSecrets(line); strings.Contains(got, value) {
-			t.Errorf("hideSecrets(%s) = %s", line, got)
-		}
 	}
 }

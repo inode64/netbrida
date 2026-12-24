@@ -100,7 +100,7 @@ func (s *Session) backup(ctx context.Context, req *action.Request, configID stri
 		return err
 	}
 
-	if !config.Success() || strings.HasPrefix(strings.TrimSpace(config.Text()), "<") {
+	if !config.Success() || switches.WebPage(config.Body) {
 		return fmt.Errorf("%w: config_id %s answers HTTP %d %s", switches.ErrUnexpected, configID,
 			config.Status, switches.Brief(config.Text(), glimpse))
 	}
@@ -371,8 +371,6 @@ func (s *Session) showTime(ctx context.Context, req *action.Request, when string
 	return nil
 }
 
-var portDescriptions = regexp.MustCompile(`Port_Description = .*`)
-
 // descriptionLimit is the maxlength of the description field of Port_Description.htm.
 const descriptionLimit = 32
 
@@ -387,13 +385,13 @@ func ports(ctx context.Context, req *action.Request) error {
 	return with(ctx, req, func(session *Session) error {
 		for _, item := range list {
 			response, err := session.post(ctx, "Port_Description.htm", "PortDescSetting.js", web.Values(
-				"port_f", item.port, "port_t", item.port, "port_description", item.text,
+				"port_f", strconv.Itoa(item.port), "port_t", strconv.Itoa(item.port), "port_description", item.text,
 			))
 			if err != nil {
 				return err
 			}
 
-			req.Printf("%s: port %s -> HTTP %d", req.Name, item.port, response.Status)
+			req.Printf("%s: port %d -> HTTP %d", req.Name, item.port, response.Status)
 		}
 
 		text, err := session.data(ctx, "PortDescSetting.js")
@@ -401,14 +399,42 @@ func ports(ctx context.Context, req *action.Request) error {
 			return err
 		}
 
-		req.Printf("%s", strings.ReplaceAll(portDescriptions.FindString(text), "&nbsp;", " "))
+		err = session.save(ctx, req)
+		if err != nil {
+			return err
+		}
 
-		return session.save(ctx, req)
+		return applied(req, list, portDescriptions(text))
 	})
 }
 
+// applied shows the description the switch now has for each port of list, and fails when one is not the wanted:
+// the form answers the same whether it took it or not.
+func applied(req *action.Request, list []portText, now map[int]string) error {
+	var failed []string
+
+	for _, item := range list {
+		text, listed := now[item.port]
+		req.Printf("%s: port %d: %q", req.Name, item.port, text)
+
+		if !listed || text != item.text {
+			failed = append(failed, strconv.Itoa(item.port))
+		}
+	}
+
+	if len(failed) != 0 {
+		return fmt.Errorf("%w: the switch does not show the description given to port %s", switches.ErrUnexpected,
+			strings.Join(failed, ", "))
+	}
+
+	return nil
+}
+
 // portText is the description to give one port.
-type portText struct{ port, text string }
+type portText struct {
+	text string
+	port int
+}
 
 // portTexts reads PORT|text lines; the web takes the port as a number, which interfaces prints without the
 // leading zero of its own lists.
@@ -431,7 +457,7 @@ func portTexts(lines []string) ([]portText, error) {
 				action.ErrArguments, number, descriptionLimit)
 		}
 
-		list = append(list, portText{port: strconv.Itoa(number), text: text})
+		list = append(list, portText{port: number, text: text})
 	}
 
 	return list, nil
@@ -595,6 +621,11 @@ func (s *Session) firmware(ctx context.Context, req *action.Request, image, vers
 
 	req.Printf("%s: before:", req.Name)
 	printImages(req, before)
+
+	if before.BootImage == "" || !strings.Contains(before.Flags[0]+before.Flags[1], "c") {
+		return false, fmt.Errorf("%w: the image table does not tell which image is in use; not writing any",
+			switches.ErrUnexpected)
+	}
 
 	target := "1"
 	if strings.Contains(before.Flags[0], "c") {
@@ -863,12 +894,20 @@ func (s *Session) communities(ctx context.Context, req *action.Request, ours str
 
 	req.Printf("%s: SNMP after: %v", req.Name, list)
 
+	if !slices.Equal(list, []community{wanted}) {
+		return fmt.Errorf("%w: the switch still has communities other than the read-only one", switches.ErrUnexpected)
+	}
+
 	return nil
 }
 
 var (
 	ddpStatus   = regexp.MustCompile(`DDP_Status_Enable *= *[^;]*`)
 	stormStatus = regexp.MustCompile(`(Broadcast_Storm_Control|selectsetting) *= *\[[^]]*\]`)
+	// ddpOn and stormOff are how DGS-1210 of firmware 6 show DDP on and no storm control. What they show after the
+	// change is not known, so only these tell that they ignored it.
+	ddpOn    = regexp.MustCompile(`DDP_Status_Enable *= *'?1`)
+	stormOff = regexp.MustCompile(`Broadcast_Storm_Control *= *\[ *'0' *, *'0'`)
 )
 
 // discovery turns DDP off; its form carries the Gambit in the action URL.
@@ -884,6 +923,10 @@ func (s *Session) discovery(ctx context.Context, req *action.Request) error {
 	}
 
 	req.Printf("%s: DDP off -> HTTP %d: %s", req.Name, response.Status, ddpStatus.FindString(text))
+
+	if ddpOn.MatchString(text) {
+		return fmt.Errorf("%w: DDP is still on", switches.ErrUnexpected)
+	}
 
 	return nil
 }
@@ -903,6 +946,10 @@ func (s *Session) storms(ctx context.Context, req *action.Request) error {
 	}
 
 	req.Printf("%s: storm control -> HTTP %d: %v", req.Name, response.Status, stormStatus.FindAllString(text, -1))
+
+	if stormOff.MatchString(text) {
+		return fmt.Errorf("%w: storm control is still off", switches.ErrUnexpected)
+	}
 
 	return nil
 }

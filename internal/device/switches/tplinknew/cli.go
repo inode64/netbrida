@@ -57,6 +57,7 @@ const (
 // line, after a whole log line if there is one.
 const (
 	logStart     = `#\d{4}-\d\d-\d\d `
+	logText      = logStart + `\d\d:\d\d:\d\d,\[[^\]\n]*\]/\d+/[^\r\n]*`
 	promptEnd    = `[ \t\r]*(?:$|` + logStart + `)`
 	afterCommand = `[ \t\r]*(?:` + logStart + `[^\n]*)?$`
 )
@@ -70,8 +71,9 @@ var (
 	// afterLogin is the first prompt, name> or name#, or the user prompt again after a refused password.
 	// Lines may start with a carriage return: some firmware (T2600G-28TS 2.0) ends them with LF CR.
 	afterLogin = regexp.MustCompile(`(?m)^\r*([A-Za-z0-9._-]+)[>#]` + promptEnd + `|(?i:user(?:name)?:)` + promptEnd)
-	// logLine is a log line of the console, which run leaves out of the output it returns.
-	logLine = regexp.MustCompile(logStart + `\d\d:\d\d:\d\d,\[[^\]\n]*\]/\d+/[^\r\n]*`)
+	// logLine is a log line of the console, which run leaves out of the output it returns: with its line break when
+	// nothing comes before it, since a blank line ends a table.
+	logLine = regexp.MustCompile(`(?m)^` + logText + `\n|` + logText)
 	// lockedOut is the answer while the console refuses logins after several failures; connections that
 	// leave without logging in count as failures too.
 	lockedOut = regexp.MustCompile(`(?i)too many login failures`)
@@ -190,6 +192,10 @@ func (c *CLI) SNMP(ctx context.Context) error {
 
 	c.req.Printf("%s: SNMP agent %s", c.req.Name, match[1])
 
+	if state != uniform.StateShow && match[1] != switches.EnabledText(state == uniform.StateEnable) {
+		return fmt.Errorf("%w: SNMP is %s after %s", switches.ErrUnexpected, match[1], state)
+	}
+
 	return nil
 }
 
@@ -262,7 +268,7 @@ func consoleCommunity(output, community string) string {
 func (c *CLI) Ports(ctx context.Context) error {
 	change := []string{commandConfigure}
 
-	var names []string
+	var wanted [][2]string
 
 	for _, entry := range c.req.Args.Lines(switches.ParamDescriptions) {
 		name, text, err := PortDescription(entry)
@@ -281,10 +287,10 @@ func (c *CLI) Ports(ctx context.Context) error {
 		}
 
 		change = append(change, "interface "+interfaceType(match[1])+" "+match[2], command, commandExit)
-		names = append(names, name)
+		wanted = append(wanted, [2]string{name, text})
 	}
 
-	if len(names) == 0 {
+	if len(wanted) == 0 {
 		return fmt.Errorf("%w: no PORT|text lines", action.ErrArguments)
 	}
 
@@ -298,8 +304,20 @@ func (c *CLI) Ports(ctx context.Context) error {
 		shown[row[columnPort]] = row[columnDesc]
 	}
 
-	for _, name := range names {
-		c.req.Printf("%s: %s: %q", c.req.Name, name, shown[name])
+	var failed []string
+
+	for _, port := range wanted {
+		text, listed := shown[port[0]]
+		c.req.Printf("%s: %s: %q", c.req.Name, port[0], text)
+
+		if !listed || text != port[1] {
+			failed = append(failed, port[0])
+		}
+	}
+
+	if len(failed) != 0 {
+		return fmt.Errorf("%w: the switch does not show the description given to %s", switches.ErrUnexpected,
+			strings.Join(failed, ", "))
 	}
 
 	return nil

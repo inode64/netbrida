@@ -240,7 +240,7 @@ func configScript(name, server string) (string, error) {
 	}
 
 	return fileLine + copyLine + nameLine +
-		"sed -i 's/^syslog.remote.status=.*/syslog.remote.status=enabled/' $f\n" +
+		setLine("syslog.remote.status", "enabled") +
 		setLine("syslog.remote.ip", address.String()) +
 		"diff $f.antes $f\n" + saveLine + applyLine, nil
 }

@@ -268,3 +268,44 @@ func TestWebLoginRefusedOnce(t *testing.T) {
 		t.Fatalf("%d logins, output %q; want one attempt and the password hidden", logins, out.String())
 	}
 }
+
+// What was read is shown although the connection drops at the logout.
+func TestStatusSurvivesALostLogout(t *testing.T) {
+	t.Parallel()
+
+	fake := newQTS(t)
+	fake.server.Close()
+	fake.server = httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == authLogout {
+			panic(http.ErrAbortHandler)
+		}
+
+		fake.serve(writer, request)
+	}))
+	t.Cleanup(fake.server.Close)
+
+	req, out := fake.request(t, "    password: "+testPassword+"\n")
+
+	err := status(t.Context(), req, snmpfake.With(nil))
+	if err != nil || !strings.Contains(out.String(), "alarms:") || !strings.Contains(out.String(), "logout failed") {
+		t.Fatalf("status = %v, output %q", err, out.String())
+	}
+}
+
+func TestCancelledWorkStillLogsOut(t *testing.T) {
+	t.Parallel()
+
+	fake := newQTS(t)
+	req, _ := fake.request(t, "    password: "+testPassword+"\n")
+	ctx, cancel := context.WithCancel(t.Context())
+
+	err := withAPI(ctx, req, func(*api) error {
+		cancel()
+
+		return ctx.Err()
+	})
+
+	if logins, logouts := fake.logins(); !errors.Is(err, context.Canceled) || logins != 1 || logouts != 1 {
+		t.Fatalf("cancelled run: %d logins and %d logouts, error %v", logins, logouts, err)
+	}
+}

@@ -24,10 +24,7 @@ const (
 	operationFailed = "2"
 )
 
-var (
-	configStatus = regexp.MustCompile(`ConfigOperStatus['"]?\s*[:=]\s*['"]?(\d+)`)
-	webPage      = regexp.MustCompile(`(?i)<html|<!doctype`)
-)
+var configStatus = regexp.MustCompile(`ConfigOperStatus['"]?\s*[:=]\s*['"]?(\d+)`)
 
 // Backup is Backup by HTTP of the configuration the switch boots next: it selects that configuration with
 // cfgInfoConfig, when it is not the selected one, and downloads its file with the gambit in the query, as the
@@ -63,8 +60,7 @@ func (s *Session) Backup(ctx context.Context) (string, []byte, error) {
 		return "", nil, err
 	}
 
-	if response.Status != http.StatusOK || len(response.Body) == 0 ||
-		webPage.Match(response.Body[:min(len(response.Body), briefLength)]) {
+	if response.Status != http.StatusOK || len(response.Body) == 0 || switches.WebPage(response.Body) {
 		return "", nil, fmt.Errorf("%w: the backup answers HTTP %d %s", switches.ErrUnexpected, response.Status,
 			switches.Brief(response.Text(), briefLength))
 	}

@@ -57,9 +57,9 @@ func backup(ctx context.Context, req *action.Request) error {
 		}
 
 		text := strings.TrimSpace(response.Text())
-		if text == "" || strings.HasPrefix(text, "{") || strings.Contains(strings.ToLower(text), "<html") {
-			return fmt.Errorf("%w: the download is not a configuration: %s", switches.ErrUnexpected,
-				switches.Brief(text, briefLength))
+		if !response.Success() || text == "" || strings.HasPrefix(text, "{") || switches.WebPage(response.Body) {
+			return fmt.Errorf("%w: the download is not a configuration: HTTP %d %s", switches.ErrUnexpected,
+				response.Status, switches.Brief(text, briefLength))
 		}
 
 		path, err := uniform.SaveBackup(req, configSuffix, response.Body)
@@ -82,7 +82,7 @@ func restore(ctx context.Context, req *action.Request) error {
 		return fmt.Errorf("%w: the switch takes only .cfg files, as backup saves them", action.ErrArguments)
 	}
 
-	data, err := uniform.ReadRestore(req)
+	data, err := switches.ReadRestore(req)
 	if err != nil {
 		return err
 	}

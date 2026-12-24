@@ -580,6 +580,8 @@ func uid(ctx context.Context, req *action.Request) error {
 	}
 
 	if state != "" && state != uniform.StateShow {
+		before := light.value
+
 		err = client.setIndicator(ctx, req, light, state)
 		if err != nil {
 			return err
@@ -588,6 +590,10 @@ func uid(ctx context.Context, req *action.Request) error {
 		light, err = client.indicator(ctx)
 		if err != nil {
 			return err
+		}
+
+		if light.value == before && (light.value == powerOff) != (state == stateOff) {
+			return fmt.Errorf("%w: the BMC took the change but kept the UID %s", errUnexpected, light.value)
 		}
 	}
 

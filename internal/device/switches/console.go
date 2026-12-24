@@ -12,6 +12,7 @@ import (
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/device/uniform"
+	"github.com/inode64/netbrida/internal/secret"
 	"github.com/inode64/netbrida/internal/transport/telnet"
 )
 
@@ -22,14 +23,9 @@ const (
 	dialogMaxSize  = 64 << 10
 )
 
-var (
-	// hiddenArgument hides what follows password, secret or passwd in a console transcript, such as the
-	// passwords of a configuration listing.
-	hiddenArgument = regexp.MustCompile(`(?i)((?:password|secret|passwd)\s+(?:\d\s+)?)\S+`)
-	// echo is a transcript line that repeats a command: after the prompt, such as "switch(config-if)#description
-	// x", or after "Command: ", as a DGS-2000 repeats each one.
-	echo = regexp.MustCompile(`^\s*(?:[^\s#]*#|Command: )`)
-)
+// echo is a transcript line that repeats a command: after the prompt, such as "switch(config-if)#description x", or
+// after "Command: ", as a DGS-2000 repeats each one.
+var echo = regexp.MustCompile(`^\s*(?:[^\s#]*#|Command: )`)
 
 // Answers returns the lines of a transcript that do not repeat a command, so that looking for Success, Done or a
 // failure in the answers of the console is not fooled by the text of a command, such as a port description.
@@ -68,7 +64,7 @@ func console(ctx context.Context, req *action.Request) error {
 		uniform.Seconds(req.Args.Int(uniform.ParamTimeout), consoleTimeout),
 	)
 
-	_, writeErr := req.Write([]byte(hiddenArgument.ReplaceAllString(transcript, "$1<HIDDEN>")))
+	_, writeErr := req.Write([]byte(secret.HideValues(transcript)))
 
 	if err != nil {
 		return err

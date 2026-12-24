@@ -348,3 +348,15 @@ func TestRebootAsksWithoutSaving(t *testing.T) {
 		t.Fatalf("save_flag = %q; want 0 each time", device.saveFlags)
 	}
 }
+
+func TestRestoreRefusesAWebPage(t *testing.T) {
+	t.Parallel()
+
+	device := newFake()
+	req, out := switchtest.Request(t, switches.DGS1510, device.start(t), t.TempDir(), action.NewArgs())
+
+	err := switchtest.RestoreAWebPage(t, dgs1510.Specs(), req)
+	if !errors.Is(err, action.ErrArguments) || len(device.upload.data) != 0 {
+		t.Fatalf("restore of a web page = %v, sent %q; output %s", err, device.upload.data, out)
+	}
+}

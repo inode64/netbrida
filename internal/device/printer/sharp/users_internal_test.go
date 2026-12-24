@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/device/printer"
 )
 
 const (
@@ -661,4 +662,32 @@ func keyFile(t *testing.T, key string) string {
 	}
 
 	return path
+}
+
+// The lists of the printer show a run of spaces as one: the name is added and looked for that way.
+func TestANameWithTwoSpacesIsFoundAfterAddingIt(t *testing.T) {
+	t.Parallel()
+
+	const name = "Neus  Romero"
+
+	users, req, _ := userRequest(t, map[string]string{
+		nameParam: name, passwordParam: keyFile(t, testUserKey+"\n"),
+	})
+
+	err := addUser(t.Context(), req)
+	if err != nil {
+		t.Fatalf("users added %d, but user-add fails: %v", users.users.adds, err)
+	}
+
+	contacts, req, _ := contactRequest(t, map[string]string{
+		printer.ContactName: name, printer.ContactEmail: newEmail,
+	})
+	before := len(contacts.contacts.contacts)
+
+	first := addContact(t.Context(), req)
+	second := addContact(t.Context(), req)
+
+	if added := len(contacts.contacts.contacts) - before; first != nil || second == nil || added != 1 {
+		t.Fatalf("first %v; second %v; contacts added %d, want 1", first, second, added)
+	}
 }

@@ -84,7 +84,7 @@ func (c *cgi) login(ctx context.Context, req *action.Request) error {
 
 	menu, err := c.get(ctx, topMenu)
 	if err != nil {
-		return err
+		return action.Logout(ctx, err, c.logout)
 	}
 
 	if match := csrfInsert.FindStringSubmatch(menu.Text()); match != nil {
@@ -193,14 +193,7 @@ func webGet(ctx context.Context, req *action.Request) error {
 
 	req.Printf("csrf: %t", session.token != "")
 
-	err = session.show(ctx, req, paths, width)
-
-	logoutErr := session.logout(ctx)
-	if err == nil && logoutErr != nil {
-		err = fmt.Errorf("logout: %w", logoutErr)
-	}
-
-	return err
+	return action.Logout(ctx, session.show(ctx, req, paths, width), session.logout)
 }
 
 func (c *cgi) show(ctx context.Context, req *action.Request, paths []string, width int) error {

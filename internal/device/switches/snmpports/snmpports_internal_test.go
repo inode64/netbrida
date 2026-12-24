@@ -244,3 +244,30 @@ func TestNamedMatchesTheIndexOrTheOnlyPortNumber(t *testing.T) {
 		}
 	}
 }
+
+// The names are those of TestInterfacesJoinCountersByNameAndKeepNativeDetails: Vlan-interface1 ends in 1 too.
+func TestPortNamesWithTheirMediumAreFound(t *testing.T) {
+	t.Parallel()
+
+	lines := []string{
+		ifType + ".49153 6", ifType + ".49154 6", ifType + ".1 6",
+		ifName + `.49153 "gigabitEthernet 1/0/1 : copper"`, ifName + `.49154 "gigabitEthernet 1/0/2 : copper"`,
+		ifName + `.1 "Vlan-interface1"`, ifOperStatus + ".49153 1", ifAdminStatus + ".49153 1",
+		pethAdmin + ".1.1 1", pethAdmin + ".1.2 1", pethDetection + ".1.1 3", pethDetection + ".1.2 2",
+		tplinkPortStatus + ".1 1", tplinkPortStatus + ".2 0", tplinkPortPower + ".1 65", tplinkPortPower + ".2 0",
+	}
+
+	output, err := run(t, snmpfake.Lines(lines...), testCommunity, "poe")
+	if err != nil || strings.Contains(output, "Vlan-interface1") || strings.Count(output, "gigabitEthernet") != 2 {
+		t.Errorf("poe = %v\n%s", err, output)
+	}
+
+	args := action.NewArgs()
+	args.Set("port", "gigabitEthernet 1/0/1 : copper")
+
+	output, err = runWith(t, snmpfake.Lines(lines...), testCommunity, diagnoseName, args,
+		func(context.Context, time.Duration) error { return nil })
+	if err != nil || !strings.Contains(output, "watts=6.5") {
+		t.Errorf("diagnose-port = %v\n%s", err, output)
+	}
+}

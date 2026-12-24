@@ -410,6 +410,8 @@ func boot(ctx context.Context, req *action.Request) error {
 				joinOrDash(current.allowed), target)
 		}
 
+		before := current
+
 		err = client.setBoot(ctx, req, current, value)
 		if err != nil {
 			return err
@@ -418,6 +420,11 @@ func boot(ctx context.Context, req *action.Request) error {
 		current, err = client.bootState(ctx)
 		if err != nil {
 			return err
+		}
+
+		if current.target == before.target && current.enabled == before.enabled && current.target != value {
+			return fmt.Errorf("%w: the BMC took the change but kept the boot override %s", errUnexpected,
+				cmp.Or(current.target, missing))
 		}
 	}
 

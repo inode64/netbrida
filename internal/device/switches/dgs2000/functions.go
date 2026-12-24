@@ -29,7 +29,6 @@ const (
 var (
 	consoleWord = regexp.MustCompile(`^[\x21-\x7e]+$`)
 	shownLines  = regexp.MustCompile(`(?:^Command:)|Success|Fail|rror`)
-	failedLines = regexp.MustCompile(`Fail|rror`)
 )
 
 // Specs returns the DGS-2000 functions.
@@ -83,28 +82,35 @@ func setTime(ctx context.Context, req *action.Request) error {
 
 	output, consoleErr := console(ctx, req, Commands(server, name))
 
-	for line := range strings.Lines(output) {
-		if shownLines.MatchString(line) {
-			req.Printf("%s", strings.TrimRight(line, "\n"))
-		}
-	}
-
-	if consoleErr == nil && failedLines.MatchString(switches.Answers(output)) {
-		consoleErr = errConsole
-	}
+	printAnswers(req, output)
 
 	err = with(ctx, req, func(session *Session) error {
 		return session.summerTime(ctx, req)
 	})
-	if err != nil {
-		return err
+
+	return errors.Join(refused(output, consoleErr), err)
+}
+
+// refused is the failure of a console session that answered output and ended with err; nil when there was none.
+func refused(output string, err error) error {
+	if err == nil && rejected.MatchString(switches.Answers(output)) {
+		err = errConsole
 	}
 
-	if consoleErr != nil {
-		return fmt.Errorf("%w: %w", switches.ErrUnexpected, consoleErr)
+	if err != nil {
+		return fmt.Errorf("%w: %w", switches.ErrUnexpected, err)
 	}
 
 	return nil
+}
+
+// printAnswers shows the commands of a console transcript with what each one answered.
+func printAnswers(req *action.Request, output string) {
+	for line := range strings.Lines(output) {
+		if shownLines.MatchString(line) || rejected.MatchString(line) {
+			req.Printf("%s", strings.TrimRight(line, "\r\n"))
+		}
+	}
 }
 
 func (s *Session) summerTime(ctx context.Context, req *action.Request) error {
@@ -132,6 +138,10 @@ func (s *Session) summerTime(ctx context.Context, req *action.Request) error {
 	}
 
 	req.Printf("%s: configuration saved", req.Name)
+
+	if !rpcCode.MatchString(answer) {
+		return fmt.Errorf("%w: summer time: %s", switches.ErrUnexpected, outcome(answer))
+	}
 
 	return nil
 }
@@ -169,7 +179,7 @@ func rpcGet(ctx context.Context, req *action.Request) error {
 				return err
 			}
 
-			req.Printf("== %s: %s", template, cut(answer, answerLength))
+			req.Printf("== %s: %s", template, switches.OneLine(answer))
 		}
 
 		return nil

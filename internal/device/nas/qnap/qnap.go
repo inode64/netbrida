@@ -134,7 +134,17 @@ func readDisks(state *nas.State, disks snmpclient.Table) {
 		if status == hdInvalid || status == hdReadWriteError {
 			state.Alarms = append(state.Alarms, name+" "+diskState(status))
 		}
+
+		if smart := disks.Text(index, colHdSmart); badHealth(smart) {
+			state.Alarms = append(state.Alarms, name+" SMART "+smart)
+		}
 	}
+}
+
+// badHealth tells the SMART states QTS words for a disk that fails or is about to: only these raise an alarm,
+// since the MIB lists none.
+func badHealth(smart string) bool {
+	return strings.EqualFold(smart, "abnormal") || strings.EqualFold(smart, "warning")
 }
 
 // diskState names the hdStatus of NAS-MIB.

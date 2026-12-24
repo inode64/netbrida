@@ -637,6 +637,11 @@ func (s *Session) restore(ctx context.Context, req *action.Request, name string,
 		return err
 	}
 
+	if !response.Success() {
+		return fmt.Errorf("%w: the restore answers HTTP %d %s", switches.ErrUnexpected, response.Status,
+			switches.Brief(response.Text(), briefLength))
+	}
+
 	answered := switches.OneLine(response.Text())
 	req.Printf("%s: answer: %s", req.Name, strings.Join(answer.FindAllString(answered, answerParts), " "))
 
@@ -653,6 +658,11 @@ func (s *Session) restore(ctx context.Context, req *action.Request, name string,
 		req.Printf("%s: %s: %v", req.Name, next, err)
 
 		return nil
+	}
+
+	if !response.Success() {
+		return fmt.Errorf("%w: %s, which applies the file, answers HTTP %d %s", switches.ErrUnexpected, next,
+			response.Status, switches.Brief(response.Text(), briefLength))
 	}
 
 	printLines(req, response.Text())

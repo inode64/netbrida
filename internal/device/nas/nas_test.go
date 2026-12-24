@@ -115,7 +115,7 @@ func TestQNAPStatus(t *testing.T) {
 		"  disks:\n" +
 		"    HDD1  WDC WD40EFRX-68N32N0 3.64 TB, ready, SMART GOOD, 36 C/96 F\n" +
 		"    HDD2  ST4000VN008 3.64 TB, read or write error, SMART Abnormal, 40 C/104 F\n" +
-		"  alarms:   [RAID 1] DataVol1 Degraded; HDD2 read or write error\n"
+		"  alarms:   [RAID 1] DataVol1 Degraded; HDD2 read or write error; HDD2 SMART Abnormal\n"
 	if output != want {
 		t.Fatalf("status\n%s\nwant\n%s", output, want)
 	}

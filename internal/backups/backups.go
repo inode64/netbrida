@@ -96,18 +96,25 @@ func (s *Store) Create(value string, data []byte) (string, error) {
 		return "", fmt.Errorf("create %s: %w", value, err)
 	}
 
-	_, err = file.Write(data)
-
-	closeErr := file.Close()
-	if err == nil {
-		err = closeErr
-	}
-
+	err = s.fill(name, file, data)
 	if err != nil {
 		return "", fmt.Errorf("write %s: %w", value, err)
 	}
 
 	return filepath.Join(s.dir, name), nil
+}
+
+// fill writes data to file, the new file name, and closes it. A disk without room for it leaves no file: half a
+// configuration would pass for the latest backup.
+func (s *Store) fill(name string, file io.WriteCloser, data []byte) error {
+	_, err := file.Write(data)
+
+	err = errors.Join(err, file.Close())
+	if err != nil {
+		return errors.Join(err, s.root.Remove(name))
+	}
+
+	return nil
 }
 
 // name turns a file parameter, a name relative to the directory or an absolute path inside it, into a name

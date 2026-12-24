@@ -145,7 +145,8 @@ func webOnly(req *action.Request) error {
 	return nil
 }
 
-// withAPI logs in, runs work and logs out, also when work fails.
+// withAPI logs in, runs work and logs out, also when work fails. A logout that fails is told and no more: what
+// work read is what matters, and QTS ends the session by itself.
 func withAPI(ctx context.Context, req *action.Request, work func(api *api) error) error {
 	err := webOnly(req)
 	if err != nil {
@@ -159,9 +160,14 @@ func withAPI(ctx context.Context, req *action.Request, work func(api *api) error
 		return err
 	}
 
-	err = work(api)
+	err = action.Logout(ctx, work(api), api.logout)
+	if errors.Is(err, action.ErrLogout) {
+		req.Printf("%s: %v", req.Name, err)
 
-	return errors.Join(err, api.logout(ctx))
+		return nil
+	}
+
+	return err
 }
 
 // login opens a session over HTTPS only: QTS takes the password in base64, which is no protection.

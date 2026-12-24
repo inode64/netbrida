@@ -176,7 +176,7 @@ func prepare(ctx context.Context, req *action.Request) error {
 	}
 
 	if session.token == "" {
-		return fmt.Errorf("%w: no CSRF token in the top menu", errUnexpected)
+		return action.Logout(ctx, fmt.Errorf("%w: no CSRF token in the top menu", errUnexpected), session.logout)
 	}
 
 	err = session.save(req)
@@ -301,39 +301,27 @@ func (c *cgi) flash(ctx context.Context, req *action.Request) error {
 		return fmt.Errorf("%w: Upgrade answered HTTP %d", errUnexpected, response.Status)
 	}
 
-	// The session dies with the reboot.
-	err = os.Remove(filepath.Join(stateDir(req), "session.json"))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("firmware state: %w", err)
+	err = waitReboot(ctx, req, downLimit, backLimit)
+	if errors.Is(err, reach.ErrNotDown) {
+		return err
 	}
 
-	return waitReboot(ctx, req, downLimit, backLimit)
+	// The session died with the reboot.
+	removeErr := os.Remove(filepath.Join(stateDir(req), "session.json"))
+	if removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+		err = errors.Join(err, fmt.Errorf("firmware state: %w", removeErr))
+	}
+
+	return err
 }
 
-// waitReboot waits up to down for the BMC to leave the network and then for its web to answer again,
-// within back of the start, and reports its firmware.
+// waitReboot waits up to down for the BMC to leave the network and then up to back for its web to answer again,
+// and reports its firmware.
 func waitReboot(ctx context.Context, req *action.Request, down, back time.Duration) error {
-	start := time.Now()
-
-	_, err := reach.Down(ctx, req.Address(), webPort, down)
-
-	switch {
-	case errors.Is(err, reach.ErrTimeout):
-		req.Printf("%s %s: still on the network after %s", time.Now().Format(time.TimeOnly), req.Name, down)
-	case err != nil:
-		return err
-	default:
-		req.Printf("%s %s: off the network after %s", time.Now().Format(time.TimeOnly), req.Name,
-			time.Since(start).Round(time.Second))
-	}
-
-	_, err = reach.Up(ctx, req.Address(), webPort, max(back-time.Since(start), 0))
+	err := reach.Bounce(ctx, req, webPort, down, back)
 	if err != nil {
-		return fmt.Errorf("%s did not come back in %s: %w", req.Name, back, err)
+		return err
 	}
-
-	req.Printf("%s %s: answers after %s", time.Now().Format(time.TimeOnly), req.Name,
-		time.Since(start).Round(time.Second))
 
 	return report(ctx, req)
 }

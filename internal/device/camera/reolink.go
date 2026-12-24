@@ -122,16 +122,22 @@ func (r *reolink) clock(ctx context.Context) (uniform.Answer, error) {
 	return uniform.Answer{Time: value, Shown: "GetTime " + shown, Note: "", Zoned: false}, nil
 }
 
-// with logs in, runs work and logs out, also when work fails.
+// with logs in, runs work and logs out, also when work fails. A logout that fails is told and no more: what work
+// read is what matters, and the token expires.
 func (r *reolink) with(ctx context.Context, work func() error) error {
 	err := r.login(ctx)
 	if err != nil {
 		return err
 	}
 
-	err = work()
+	err = action.Logout(ctx, work(), r.logout)
+	if errors.Is(err, action.ErrLogout) {
+		r.req.Printf("%s: %v", r.req.Name, err)
 
-	return errors.Join(err, r.logout(ctx))
+		return nil
+	}
+
+	return err
 }
 
 // login opens the session over HTTPS only: Login carries the password in its body.

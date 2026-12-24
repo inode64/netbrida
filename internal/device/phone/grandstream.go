@@ -267,6 +267,11 @@ func (g *grandstream) status(ctx context.Context) (*state, error) {
 		})
 	}
 
+	// Without a port nothing tells whether a call is in progress, which a reboot would cut.
+	if len(current.lines) == 0 {
+		return nil, fmt.Errorf("%w: %s lists no FXS port", errAnswer, gsStatus)
+	}
+
 	return current, nil
 }
 

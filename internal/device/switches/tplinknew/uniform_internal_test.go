@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/backups"
 	"github.com/inode64/netbrida/internal/device/switches"
 	"github.com/inode64/netbrida/internal/device/switches/switchtest"
 	"github.com/inode64/netbrida/internal/device/uniform"
@@ -27,6 +28,8 @@ import (
 
 const (
 	snmpEnabled = "\r\nSNMP agent is enabled.\r\n12 SNMP packets input\r\n"
+
+	configDownload = "/data/sysConfigBackup.cfg"
 
 	showStatus        = "show interface status"
 	showConfiguration = "show interface configuration"
@@ -455,17 +458,25 @@ func TestConsoleSNMPChangesSavesAndShows(t *testing.T) {
 	t.Parallel()
 
 	for _, test := range []struct {
-		state string
-		want  []string
+		state  string
+		output string
+		want   []string
 	}{
-		{state: "", want: []string{showSNMP}},
-		{state: uniform.StateDisable, want: []string{commandConfigure, "no snmp-server", commandEnd, commandSave, showSNMP}},
-		{state: uniform.StateEnable, want: []string{commandConfigure, "snmp-server", commandEnd, commandSave, showSNMP}},
+		{state: "", output: "enabled", want: []string{showSNMP}},
+		{
+			state: uniform.StateDisable, output: "disabled",
+			want: []string{commandConfigure, "no snmp-server", commandEnd, commandSave, showSNMP},
+		},
+		{
+			state: uniform.StateEnable, output: "enabled",
+			want: []string{commandConfigure, "snmp-server", commandEnd, commandSave, showSNMP},
+		},
 	} {
 		args := action.NewArgs()
 		args.Set(uniform.ParamState, test.state)
 
 		console := newFakeConsole(map[string]string{showSNMP: snmpEnabled})
+		console.changes["no snmp-server"] = [2]string{showSNMP, "\r\nSNMP agent is disabled.\r\n"}
 		cli, out, _ := consoleRequest(t, args, console)
 
 		err := cli.SNMP(t.Context())
@@ -478,7 +489,7 @@ func TestConsoleSNMPChangesSavesAndShows(t *testing.T) {
 			t.Fatalf("snmp %q commands = %q; want %q", test.state, console.commands(), want)
 		}
 
-		if text := flushed(t, cli, out); !strings.Contains(text, "sw1: SNMP agent enabled\n") {
+		if text := flushed(t, cli, out); !strings.Contains(text, "sw1: SNMP agent "+test.output+"\n") {
 			t.Fatalf("snmp %q output = %q", test.state, text)
 		}
 	}
@@ -499,7 +510,14 @@ func TestConsolePortsSetAndClearDescriptions(t *testing.T) {
 	args := action.NewArgs()
 	args.Set("descriptions", []string{"Gi1/0/2|Printer", "Gi1/0/3|", "Te1/0/25|Uplink 2"})
 
-	console := newFakeConsole(map[string]string{showConfiguration: fixture(t, "omada-configuration.txt")})
+	configuration := fixture(t, "omada-configuration.txt")
+	console := newFakeConsole(map[string]string{showConfiguration: configuration})
+	console.changes[`description "Uplink 2"`] = [2]string{
+		showConfiguration,
+		strings.TrimSpace(
+			configuration,
+		) + "\r\n Te1/0/25  Enable      10G       Auto      Disable     Uplink 2\r\n\r\n",
+	}
 	cli, out, _ := consoleRequest(t, args, console)
 
 	err := cli.Ports(t.Context())
@@ -739,7 +757,7 @@ const configExists = "/data/sysConfigIsExists.json"
 func maintenanceSwitch(fake *fakeSwitch) http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		path := request.URL.Path
-		if path != configExists && path != "/data/sysConfigBackup.cfg" &&
+		if path != configExists && path != configDownload &&
 			path != "/data/sysReboot.json" {
 			fake.ServeHTTP(writer, request)
 
@@ -764,7 +782,7 @@ func maintenanceSwitch(fake *fakeSwitch) http.Handler {
 		var answer string
 
 		switch {
-		case path == "/data/sysConfigBackup.cfg":
+		case path == configDownload:
 			answer = "!SG3210\n#\nhostname \"SW1\"\n"
 		case path == configExists && read:
 			answer = `{"success":true,"data":{"exist":1}}`
@@ -896,5 +914,87 @@ func TestRestoreUploadsTheFileAndWaitsForTheReboot(t *testing.T) {
 	err = switchtest.Run(t, Specs(), req, uniform.Restore)
 	if !errors.Is(err, action.ErrArguments) {
 		t.Fatalf("restore of a .txt error = %v; want ErrArguments", err)
+	}
+}
+
+func TestConsoleChangesTheSwitchIgnoresAreErrors(t *testing.T) {
+	t.Parallel()
+
+	outputs := map[string]string{showSNMP: snmpEnabled, showConfiguration: fixture(t, "omada-configuration.txt")}
+
+	args := action.NewArgs()
+	args.Set(uniform.ParamState, uniform.StateDisable)
+	cli, out, _ := consoleRequest(t, args, newFakeConsole(outputs))
+
+	err := cli.SNMP(t.Context())
+	if !errors.Is(err, switches.ErrUnexpected) {
+		t.Errorf("snmp disable = %v; output %q", err, flushed(t, cli, out))
+	}
+
+	args = action.NewArgs()
+	args.Set(switches.ParamDescriptions, []string{"Gi1/0/1|Uplink A", "Gi1/0/2|New text", "Gi1/0/99|"})
+	cli, out, _ = consoleRequest(t, args, newFakeConsole(outputs))
+
+	err = cli.Ports(t.Context())
+	if err == nil || !errors.Is(err, switches.ErrUnexpected) ||
+		!strings.HasSuffix(err.Error(), "to Gi1/0/2, Gi1/0/99") {
+		t.Errorf("ports = %v; output %q", err, flushed(t, cli, out))
+	}
+}
+
+// The console prints its log lines at any moment, also between two rows of a table.
+func TestALogLineInsideATableHidesNoPort(t *testing.T) {
+	t.Parallel()
+
+	const logLine = "#2026-12-06 07:50:00,[User]/5/Logout the CLI.\r\n"
+
+	status := strings.Replace(fixture(t, "omada-status.txt"), " Gi1/0/3 ", logLine+" Gi1/0/3 ", 1)
+	configuration := strings.Replace(fixture(t, "omada-configuration.txt"), " Gi1/0/2 ", logLine+" Gi1/0/2 ", 1)
+	cli, out, _ := consoleRequest(t, action.NewArgs(), newFakeConsole(map[string]string{
+		showStatus: status, showConfiguration: configuration,
+	}))
+
+	err := cli.Interfaces(t.Context())
+	if text := flushed(t, cli, out); err != nil || !strings.Contains(text, "Gi1/0/9") ||
+		!strings.Contains(text, "disabled") || !strings.Contains(text, "Printer") {
+		t.Fatalf("interfaces = %v; output:\n%s", err, text)
+	}
+}
+
+func TestBackupStoresNoErrorPage(t *testing.T) {
+	t.Parallel()
+
+	fake := &fakeSwitch{bodies: map[string][]string{}, mu: sync.Mutex{}}
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == configDownload {
+			http.Error(writer, "503 Service Unavailable", http.StatusServiceUnavailable)
+
+			return
+		}
+
+		maintenanceSwitch(fake).ServeHTTP(writer, request)
+	}))
+	t.Cleanup(server.Close)
+
+	req, out := switchtest.Request(t, switches.TPLinkNew, strings.TrimPrefix(server.URL, "http://"), t.TempDir(),
+		action.NewArgs())
+
+	err := switchtest.Run(t, Specs(), req, uniform.Backup)
+
+	files, _, latestErr := backups.Latest(req.Backups(), req.Name)
+	if !errors.Is(err, switches.ErrUnexpected) || latestErr != nil || len(files) != 0 {
+		t.Fatalf("backup of an HTTP 503 = %v, files %v, %v; output %s", err, files, latestErr, out)
+	}
+}
+
+func TestRestoreRefusesAWebPage(t *testing.T) {
+	t.Parallel()
+
+	fake, address := newFakeSwitch(t)
+	req, _ := switchtest.Request(t, switches.TPLinkNew, address, t.TempDir(), action.NewArgs())
+
+	err := switchtest.RestoreAWebPage(t, Specs(), req)
+	if sent := fake.received("/data/sysConfigRestore.json"); !errors.Is(err, action.ErrArguments) || len(sent) != 0 {
+		t.Fatalf("restore of a web page = %v, sent %q", err, sent)
 	}
 }

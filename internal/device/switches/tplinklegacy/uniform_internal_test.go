@@ -6,6 +6,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -494,5 +495,38 @@ func TestRestorePartsSendTheUnitOfTheT2600G(t *testing.T) {
 
 	if got := strings.Join(shown, " "); got != "unit=1 filename=sw1.cfgconfig _tid_="+testTID {
 		t.Fatalf("T2600G restore parts = %q", got)
+	}
+}
+
+func TestRestoreTellsTheSwitchRefusedTheFile(t *testing.T) {
+	t.Parallel()
+
+	for _, refused := range []string{restoreAction, "/userRpm/" + restoreNext} {
+		fake, _ := newFakeSwitch(t, flatUsers)
+		server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			if request.URL.Path == refused {
+				http.Error(writer, errorPage, http.StatusInternalServerError)
+
+				return
+			}
+
+			fake.ServeHTTP(writer, request)
+		}))
+		t.Cleanup(server.Close)
+
+		req, out := switchtest.Request(t, switches.TPLinkLegacy, strings.TrimPrefix(server.URL, "http://"),
+			t.TempDir(), action.NewArgs())
+
+		path, err := uniform.SaveBackup(req, ".cfg", []byte(testConfig))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		req.Args.Set(uniform.ParamFile, filepath.Base(path))
+
+		err = restoreWaiting(t.Context(), req, time.Second)
+		if !errors.Is(err, switches.ErrUnexpected) {
+			t.Errorf("restore with %s answering HTTP 500 = %v; output:\n%s", refused, err, out)
+		}
 	}
 }

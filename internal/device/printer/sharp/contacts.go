@@ -181,6 +181,8 @@ func addContact(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
+	entry.Name = listed(entry.Name)
+
 	return withSession(ctx, req, func(login *session) error {
 		controls, err := login.prepareContact(ctx, entry, frequent)
 		if err != nil {

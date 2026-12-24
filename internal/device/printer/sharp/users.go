@@ -250,8 +250,12 @@ func orDash(value string) string {
 	return value
 }
 
+// listed is a name as the lists of the printer show it, with its runs of spaces as one: sent otherwise, a new
+// entry would not be found by its name.
+func listed(name string) string { return strings.Join(strings.Fields(name), " ") }
+
 func addUser(ctx context.Context, req *action.Request) error {
-	user := account{id: "", name: strings.TrimSpace(req.Args.String(nameParam)), email: "", authority: ""}
+	user := account{id: "", name: listed(req.Args.String(nameParam)), email: "", authority: ""}
 	user.email = strings.TrimSpace(req.Args.String(emailParam))
 	loginName := cmp.Or(strings.TrimSpace(req.Args.String(loginParam)), user.name)
 	like := strings.TrimSpace(req.Args.String(likeParam))

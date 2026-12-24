@@ -370,7 +370,7 @@ func backup(ctx context.Context, req *action.Request) error {
 			return err
 		}
 
-		if !response.Success() || len(bytes.TrimSpace(response.Body)) == 0 || webPage(response.Body) {
+		if !response.Success() || len(bytes.TrimSpace(response.Body)) == 0 || switches.WebPage(response.Body) {
 			return fmt.Errorf("%w: the export answers HTTP %d %s", switches.ErrUnexpected, response.Status,
 				switches.Brief(response.Text(), briefLength))
 		}
@@ -386,19 +386,12 @@ func backup(ctx context.Context, req *action.Request) error {
 	})
 }
 
-func webPage(data []byte) bool { return bytes.HasPrefix(bytes.TrimSpace(data), []byte("<")) }
-
 // restore imports the file as startup-config, as Import of config.asp does. The switch reads it only when
 // it starts: reboot applies it, and saving before that would write the running configuration over it.
 func restore(ctx context.Context, req *action.Request) error {
-	data, err := uniform.ReadRestore(req)
+	data, err := switches.ReadRestore(req)
 	if err != nil {
 		return err
-	}
-
-	if webPage(data) {
-		return fmt.Errorf("%w: %s is a web page, not a configuration", action.ErrArguments,
-			req.Args.String(uniform.ParamFile))
 	}
 
 	parts := []web.Part{

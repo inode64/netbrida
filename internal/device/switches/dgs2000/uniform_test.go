@@ -1,8 +1,14 @@
 package dgs2000_test
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -378,5 +384,90 @@ func TestRebootSendsTheRestartForm(t *testing.T) {
 
 	if len(device.posts) != 1 || device.posts[0]["FuncName"] != "restart" || device.posts[0]["sysRestart"] != "2" {
 		t.Fatalf("reboot posts = %v; want the restart form with sysRestart 2 as text", device.posts)
+	}
+}
+
+func TestRestoreRefusesAWebPage(t *testing.T) {
+	t.Parallel()
+
+	device := newFake(t)
+	req, out := switchtest.Request(t, switches.DGS2000, device.start(t), t.TempDir(), action.NewArgs())
+
+	err := switchtest.RestoreAWebPage(t, dgs2000.Specs(), req)
+	if !errors.Is(err, action.ErrArguments) || len(device.upload.data) != 0 {
+		t.Fatalf("restore of a web page = %v, sent %q; output %s", err, device.upload.data, out)
+	}
+}
+
+func TestRPCGetShowsTheWholeAnswer(t *testing.T) {
+	t.Parallel()
+
+	device := newFake(t)
+	device.templates["portCtrlEntry"] = portControls()
+	args := action.NewArgs()
+	args.Set("templates", []string{"portCtrlEntry"})
+	req, out := switchtest.Request(t, switches.DGS2000, device.start(t), t.TempDir(), args)
+
+	err := errors.Join(switchtest.Run(t, dgs2000.Specs(), req, "rpc-get"), req.Masker.Flush())
+	if err != nil || !strings.Contains(out.String(), `"portCtrlIndex":"25"`) {
+		t.Fatalf("rpc-get = %v; it shows %d of %d bytes:\n%s", err, out.Len(), len(portControls()), out)
+	}
+}
+
+// The switch saves what the console took, and the refusal is still told.
+func TestSummerTimeTheSwitchRefusesIsAnError(t *testing.T) {
+	t.Parallel()
+
+	target, err := url.Parse("http://" + newFake(t).start(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	proxy := new(httputil.ReverseProxy)
+	proxy.Rewrite = func(request *httputil.ProxyRequest) { request.SetURL(target) }
+
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		body, readErr := io.ReadAll(request.Body)
+		if readErr != nil {
+			t.Error(readErr)
+		}
+
+		request.Body = io.NopCloser(bytes.NewReader(body))
+
+		if bytes.Contains(body, []byte("Sntp_cfg")) {
+			_, _ = io.WriteString(writer, //nolint:errcheck // Test server.
+				`{"id":0,"error":{"code":-1,"message":"SNMP Error Wrong Value"}}`)
+
+			return
+		}
+
+		proxy.ServeHTTP(writer, request)
+	}))
+	t.Cleanup(server.Close)
+
+	req, out := switchtest.Request(t, switches.DGS2000, strings.TrimPrefix(server.URL, "http://"), t.TempDir(),
+		action.NewArgs())
+
+	err = dgs2000.SummerTime(t.Context(), req)
+	if err == nil || !errors.Is(err, switches.ErrUnexpected) || !strings.Contains(err.Error(), "Wrong Value") {
+		t.Fatalf("a refused summer time = %v; output:\n%s", err, out)
+	}
+}
+
+func TestTimeTellsTheCommandsTheConsoleRefused(t *testing.T) {
+	t.Parallel()
+
+	const transcript = "DGS-2000-28:5#enable sntp\nCommand: enable sntp\n\nSuccess.\n"
+
+	for output, want := range map[string]error{
+		transcript: nil,
+		transcript + "DGS-2000-28:5#config sntp\nAvailable commands:\n":          switches.ErrUnexpected,
+		transcript + "DGS-2000-28:5#config sntp\nNext possible completions:\n":   switches.ErrUnexpected,
+		transcript + "DGS-2000-28:5#config snmp system_name Error-3\nSuccess.\n": nil,
+	} {
+		err := dgs2000.Refused(output, nil)
+		if !errors.Is(err, want) {
+			t.Errorf("console error %v; want %v for\n%s", err, want, output)
+		}
 	}
 }

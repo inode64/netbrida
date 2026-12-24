@@ -3,6 +3,7 @@ package dgs1210_test
 import (
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -249,5 +250,55 @@ func TestBackupNeedsTheBootConfiguration(t *testing.T) {
 	output, err := run(t, cfg, catalog, "backup", action.NewArgs())
 	if !errors.Is(err, switches.ErrUnexpected) || !strings.Contains(err.Error(), "Boot_Up_Config") {
 		t.Fatalf("backup without Boot_Up_Config error = %v; want ErrUnexpected\n%s", err, output)
+	}
+}
+
+// The form answers HTTP 200 whether the switch takes the description or not.
+func TestPortsTellsTheDescriptionsNotTaken(t *testing.T) {
+	t.Parallel()
+
+	_, server := newFakeSwitch(t, "Current1")
+	cfg, catalog := setup(t, hostOf(server))
+
+	args := action.NewArgs()
+	args.Set("descriptions", []string{"1|Uplink", "2|New text", "99|"})
+
+	output, err := run(t, cfg, catalog, "ports", args)
+	if err == nil || !errors.Is(err, switches.ErrUnexpected) || !strings.HasSuffix(err.Error(), "to port 2, 99") {
+		t.Fatalf("ports = %v; output:\n%s", err, output)
+	}
+}
+
+// Without the image table nothing tells the free image from the one in use, which must not be written.
+func TestFirmwareNeedsTheImageTable(t *testing.T) {
+	t.Parallel()
+
+	fake := newFake(t, "Current1")
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/iss/specific/Multi_Image.js" {
+			writer.WriteHeader(http.StatusServiceUnavailable)
+
+			return
+		}
+
+		fake.serve(writer, request)
+	}))
+	t.Cleanup(server.Close)
+
+	cfg, catalog := setup(t, hostOf(server))
+	image := filepath.Join(t.TempDir(), "image.hex")
+
+	err := os.WriteFile(image, []byte("firmware"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	args := action.NewArgs()
+	args.Set(switches.ParamImage, image)
+	args.Set(switches.ParamVersion, "6.34.001")
+
+	output, err := run(t, cfg, catalog, "firmware", args)
+	if forms := fake.posted("/iss/Firmware_Upgrade.htm"); !errors.Is(err, switches.ErrUnexpected) || len(forms) != 0 {
+		t.Fatalf("firmware = %v after %d uploads; output:\n%s", err, len(forms), output)
 	}
 }

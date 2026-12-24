@@ -248,6 +248,31 @@ func Port(line string) (string, string, error) {
 	return name, strings.TrimSpace(description), nil
 }
 
+// webPage finds the start of a web page, which may follow a line of text.
+var webPage = regexp.MustCompile(`(?i)^\s*<|<html|<!doctype`)
+
+// WebPage tells whether data, taken for the configuration of a switch, is a web page such as its login or an error.
+func WebPage(data []byte) bool {
+	const start = 200
+
+	return webPage.Match(data[:min(len(data), start)])
+}
+
+// ReadRestore is uniform.ReadRestore without the web pages that switches answer in place of a backup.
+func ReadRestore(req *action.Request) ([]byte, error) {
+	data, err := uniform.ReadRestore(req)
+	if err != nil {
+		return nil, err
+	}
+
+	if WebPage(data) {
+		return nil, fmt.Errorf("%w: %s is a web page, not a configuration", action.ErrArguments,
+			req.Args.String(uniform.ParamFile))
+	}
+
+	return data, nil
+}
+
 // FirmwareSpec upgrades the firmware.
 func FirmwareSpec(family string, run Run) *action.Spec {
 	return shared("firmware", "Upgrade the firmware through the web. D-Link DGS-1210: writes the image not in "+

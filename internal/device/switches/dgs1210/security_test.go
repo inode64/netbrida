@@ -23,6 +23,7 @@ const (
 	// Handlers security posts its forms to.
 	communityHandler = "/iss/specific/SNMP_Community.js"
 	ddpHandler       = "/iss/specific/Ddp.js"
+	stormHandler     = "/iss/specific/BroadcastStorm.js"
 	trustHandler     = "/iss/specific/TrustHost.js"
 	// Fields and values of the forms security posts.
 	fieldFormName  = "FormName"
@@ -30,6 +31,7 @@ const (
 	fieldView      = "SECURITY_NAME"
 	fieldAction    = "ACTION"
 	readOnly       = "ReadOnly"
+	readWrite      = "ReadWrite"
 	deleteAction   = "Delete"
 )
 
@@ -47,8 +49,8 @@ type securityState struct {
 // newSecurityState is a switch as it leaves the factory: two communities, DDP on and Trusted Host off.
 func newSecurityState() securityState {
 	return securityState{
-		ddp: "1", storm: "'0','0','0'", ignore: "",
-		communities: [][2]string{{"public", readOnly}, {"private", "ReadWrite"}},
+		ddp: "1", storm: "'0','0','Multicast & Broadcast','Broadcast Only'", ignore: "",
+		communities: [][2]string{{"public", readOnly}, {"private", readWrite}},
 		trusted:     nil, trustOn: false,
 	}
 }
@@ -103,7 +105,7 @@ func (s *securityState) post(request *http.Request) {
 		}
 	case ddpHandler:
 		s.ddp = form.Get("ddp_setting")
-	case "/iss/specific/BroadcastStorm.js":
+	case stormHandler:
 		s.storm = "'" + form.Get("B1") + "','" + form.Get("BcastEnabled") + "','" + form.Get("S1") + "'"
 	case trustHandler:
 		if form.Get(fieldFormName) == "TrustedHostEnable" {
@@ -181,7 +183,7 @@ func TestSecurityKeepsOnlyOurCommunityAndTrustsTheManagers(t *testing.T) {
 		fieldCommunity: "public", fieldView: readOnly, fieldAction: deleteAction,
 	})
 	fields(t, posted[2], map[string]string{
-		fieldCommunity: "private", fieldView: "ReadWrite", fieldAction: deleteAction,
+		fieldCommunity: "private", fieldView: readWrite, fieldAction: deleteAction,
 	})
 
 	logouts, saves, _ := fake.state()
@@ -311,5 +313,60 @@ func TestConfigureNamesTheSwitchAndSendsSyslogHere(t *testing.T) {
 	_, saves, _ := fake.state()
 	if saves != 1 {
 		t.Fatalf("saves %d; want one", saves)
+	}
+}
+
+func TestSecurityTellsWhatTheSwitchKept(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		prepare func(*fakeSwitch)
+		want    string
+	}{
+		"our community read-write": {
+			prepare: func(fake *fakeSwitch) { fake.security.communities = [][2]string{{ourCommunity, readWrite}} },
+			want:    "communities other than",
+		},
+		"discovery on":      {prepare: func(fake *fakeSwitch) { fake.ignoring(ddpHandler) }, want: "DDP is still on"},
+		"storm control off": {prepare: func(fake *fakeSwitch) { fake.ignoring(stormHandler) }, want: "still off"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			fake, server := newFakeSwitch(t, "Current1")
+			test.prepare(fake)
+
+			cfg, catalog := setupSecurity(t, hostOf(server), thisHost, managerHost)
+			output, err := run(t, cfg, catalog, "security", action.NewArgs())
+
+			_, saves, _ := fake.state()
+			if err == nil || !errors.Is(err, switches.ErrUnexpected) || !strings.Contains(err.Error(), test.want) ||
+				saves != 0 {
+				t.Fatalf("security = %v after %d saves; output:\n%s", err, saves, output)
+			}
+		})
+	}
+}
+
+func TestSecurityTellsACommunityItCouldNotDelete(t *testing.T) {
+	t.Parallel()
+
+	fake := newFake(t, "Current1")
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == communityHandler && request.PostFormValue(fieldAction) == deleteAction {
+			writer.WriteHeader(http.StatusInternalServerError)
+
+			return
+		}
+
+		fake.serve(writer, request)
+	}))
+	t.Cleanup(server.Close)
+
+	cfg, catalog := setupSecurity(t, hostOf(server), thisHost, managerHost)
+
+	output, err := run(t, cfg, catalog, "security", action.NewArgs())
+	if !errors.Is(err, switches.ErrUnexpected) {
+		t.Fatalf("security = %v and leaves %v; output:\n%s", err, fake.securityNow().communities, output)
 	}
 }

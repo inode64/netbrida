@@ -16,6 +16,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/inode64/netbrida/internal/backups"
 	"github.com/inode64/netbrida/internal/device/uniform"
 
 	"github.com/inode64/netbrida/internal/action"
@@ -701,5 +702,22 @@ func TestCheckLogsInToTheConsoleOnly(t *testing.T) {
 	err = web.check(t.Context())
 	if !errors.Is(err, action.ErrUnsupported) {
 		t.Fatalf("check of the web error = %v", err)
+	}
+}
+
+// A file of the card fetched with download is no backup: it must not pass for the latest one.
+func TestADownloadIsNotTheLatestBackup(t *testing.T) {
+	t.Parallel()
+
+	req := request(t, nil)
+
+	_, err := saveDownload(req, "event.txt", []byte("Date\tTime\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	files, stamp, err := backups.Latest(req.Backups(), req.Name)
+	if err != nil || len(files) != 0 {
+		t.Fatalf("a card never backed up has the latest backup %v of %s, %v", files, stamp, err)
 	}
 }
