@@ -159,8 +159,8 @@ func (f *functions) locate(ctx context.Context, req *action.Request) error {
 	var finished atomic.Int64
 
 	forEach(ctx, len(switches), workers, func(index int) {
-		host, _ := splitAddress(switches[index].device.Address)
-		bridges[index] = readBridge(ctx, f.connect(host, options), addr)
+		reader := f.openSwitch(req, switches[index], options)
+		bridges[index] = readBridge(ctx, &reader, addr)
 
 		req.Statusf("locate: %d of %d switches", finished.Add(1), len(switches))
 	})
@@ -264,7 +264,8 @@ func switchMembers(req *action.Request) ([]member, error) {
 	return switches, nil
 }
 
-func readBridge(ctx context.Context, client snmpclient.Agent, addr netip.Addr) bridge {
+func readBridge(ctx context.Context, reader *switchReader, addr netip.Addr) bridge {
+	client := reader.agent
 	result := bridge{
 		err: nil, ports: map[int]string{}, interfaces: map[int]int{}, arp: "", aggregate: "", macs: nil, neighbors: nil,
 		lldpErr: nil,
@@ -286,7 +287,7 @@ func readBridge(ctx context.Context, client snmpclient.Agent, addr netip.Addr) b
 		result.ports[port] = cmp.Or(names[strconv.Itoa(ifIndex)], "port "+strconv.Itoa(port))
 	}
 
-	result.macs, result.err = forwarding(ctx, client, result.interfaces)
+	result.macs, result.err = forwarding(ctx, reader, result.interfaces)
 	if result.err == nil {
 		result.aggregate = unnamedAggregate(ctx, client, &result)
 		if result.aggregate != "" {
@@ -334,11 +335,18 @@ func bridgeInterfaces(bases, names map[string]string) map[int]int {
 // forwarding reads the forwarding table of Q-BRIDGE-MIB, with the VLAN (the filtering database) of each
 // address, else that of BRIDGE-MIB, which switches without VLAN learning keep. Some agents give it out of
 // order now and then, so the walk takes that.
-func forwarding(ctx context.Context, client snmpclient.Agent, interfaces map[int]int) ([]sighting, error) {
+func forwarding(ctx context.Context, reader *switchReader, interfaces map[int]int) ([]sighting, error) {
+	release, err := reader.turn(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	defer release()
+
 	var macs []sighting
 
 	for _, root := range []string{dot1qTpFdbPort, dot1dTpFdbPort} {
-		ports, err := column(ctx, snmpclient.Refreshed(snmpclient.Unordered(client)), root)
+		ports, err := column(ctx, snmpclient.Refreshed(snmpclient.Unordered(reader.agent)), root)
 		if err != nil {
 			return nil, err
 		}

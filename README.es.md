@@ -917,6 +917,13 @@ puerto. `--ip` busca la MAC de una dirección IP en la tabla ARP de este servido
 switches, y sigue como `--mac`. Siempre termina con los vecinos de cada switch y los switches que no
 respondieron. El agente SNMP del switch debe estar activo.
 
+Algunos switches, como varios modelos TP-Link, reparten las filas de su tabla de reenvío entre quienes la
+recorren a la vez, sin dar ningún error. Las funciones que la leen (`locate`, `arp-learn`, `arp-audit`,
+`loop-audit` y `contain`) se turnan en cada switch, también entre procesos, con un fichero de bloqueo por
+switch en `locks`, dentro del directorio `state`; la que no puede escribir ahí lee sin esperar. Otro
+programa que recorra la misma tabla en ese momento, como un sondeo de monitorización, sí puede quitarle
+filas.
+
 Todas las conexiones siguen la misma resolución: primero el nombre de un equipo configurado, después
 las asignaciones DHCP locales actuales y finalmente DNS. Se aplica a las direcciones configuradas,
 `locate --ip`, `wake --ip`, `resolve --ip`, `snmp-walk --host` y los equipos individuales de

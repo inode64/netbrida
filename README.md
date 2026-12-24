@@ -891,6 +891,12 @@ port. `--ip` finds the MAC address of an IP address in the ARP table of this hos
 switches, and goes on as `--mac`. It always ends with the neighbors of each switch and the switches that
 did not answer. The switch's SNMP agent must be enabled.
 
+Some switches, such as several TP-Link models, share out the rows of their forwarding table among those who
+walk it at once, without an error. The functions that read it (`locate`, `arp-learn`, `arp-audit`,
+`loop-audit` and `contain`) take turns on each switch, also between processes, with a lock file per switch
+in `locks` inside the `state` directory; one that cannot write there reads without waiting. Another program
+that walks the same table at that moment, such as a monitoring poller, can still take rows from it.
+
 All connections use the same name resolution policy: a configured device name first, then current local
 DHCP assignments, then DNS. This applies to configured device addresses, `locate --ip`, `wake --ip`,
 `resolve --ip`, `snmp-walk --host` and individual hosts in `snmp-sweep --networks`. A device command or

@@ -295,12 +295,11 @@ func (f *functions) readSwitches(
 	tables := make([]map[netip.Addr]string, len(switches))
 
 	forEach(ctx, len(switches), workers, func(index int) {
-		host, _ := splitAddress(switches[index].device.Address)
-		client := f.connect(host, options)
+		reader := f.openSwitch(req, switches[index], options)
 
-		bridges[index] = readBridge(ctx, client, netip.Addr{})
+		bridges[index] = readBridge(ctx, &reader, netip.Addr{})
 		if bridges[index].err == nil {
-			tables[index] = arpEntries(ctx, client)
+			tables[index] = arpEntries(ctx, reader.agent)
 		}
 	})
 

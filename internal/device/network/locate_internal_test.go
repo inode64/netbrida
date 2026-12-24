@@ -334,10 +334,10 @@ func TestLocateCountsAddressesNotEntries(t *testing.T) {
 func TestForwardingTakesThePortsOfAnSG3428(t *testing.T) {
 	t.Parallel()
 
-	agent := snmpfake.With(map[string]string{
+	reader := &switchReader{state: t.TempDir(), host: testSwitchAddress, agent: snmpfake.With(map[string]string{
 		dot1qTpFdbPort + ".1.0.0.94.0.83.1": "3", dot1qTpFdbPort + ".1.0.0.94.0.83.2": "32769",
 		dot1qTpFdbPort + ".1.0.0.94.0.83.3": "7",
-	})
+	})}
 
 	for _, test := range []struct {
 		interfaces map[int]int
@@ -346,7 +346,7 @@ func TestForwardingTakesThePortsOfAnSG3428(t *testing.T) {
 		{interfaces: map[int]int{49155: 49155, 32769: 32769, 3: 3}, want: 3},
 		{interfaces: map[int]int{49155: 49155, 32769: 32769}, want: 49155},
 	} {
-		macs, err := forwarding(t.Context(), agent, test.interfaces)
+		macs, err := forwarding(t.Context(), reader, test.interfaces)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -294,13 +294,12 @@ func (f *functions) readLoops(ctx context.Context, req *action.Request, interval
 	}
 
 	options := &snmpclient.Options{Community: secret, Timeout: fleetTimeout, Retries: 1, Port: 0}
-	clients := make([]snmpclient.Agent, len(switches))
+	readers := make([]switchReader, len(switches))
 	read := make([]loopSwitch, len(switches))
 
 	forEach(ctx, len(switches), workers, func(index int) {
-		host, _ := splitAddress(switches[index].device.Address)
-		clients[index] = f.connect(host, options)
-		read[index] = f.firstReading(ctx, clients[index], switches[index].name)
+		readers[index] = f.openSwitch(req, switches[index], options)
+		read[index] = f.firstReading(ctx, &readers[index], switches[index].name)
 	})
 
 	err = f.wait(ctx, interval)
@@ -310,13 +309,13 @@ func (f *functions) readLoops(ctx context.Context, req *action.Request, interval
 
 	forEach(ctx, len(switches), workers, func(index int) {
 		if read[index].found.err == nil {
-			read[index].second = f.sample(ctx, clients[index], read[index].found.interfaces)
+			read[index].second = f.sample(ctx, readers[index].agent, read[index].found.interfaces)
 		}
 
 		// A table the first reading did not take, missing or wrong, would only bring wrong ports.
 		if read[index].found.err == nil && len(read[index].found.macs) > 0 {
 			//nolint:errcheck // A note tells it is missing.
-			read[index].later, _ = forwarding(ctx, clients[index], read[index].found.interfaces)
+			read[index].later, _ = forwarding(ctx, &readers[index], read[index].found.interfaces)
 		}
 	})
 
@@ -332,10 +331,12 @@ func (f *functions) readLoops(ctx context.Context, req *action.Request, interval
 }
 
 // firstReading reads the bridge, the spanning tree, the state of the interfaces and the counters.
-func (f *functions) firstReading(ctx context.Context, client snmpclient.Agent, name string) loopSwitch {
+func (f *functions) firstReading(ctx context.Context, reader *switchReader, name string) loopSwitch {
+	client := reader.agent
+
 	item := loopSwitch{
 		first: loopSample{at: time.Time{}, values: nil}, second: loopSample{at: time.Time{}, values: nil},
-		found: readBridge(ctx, client, netip.Addr{}), stp: map[int][2]string{}, up: map[int]bool{}, members: nil,
+		found: readBridge(ctx, reader, netip.Addr{}), stp: map[int][2]string{}, up: map[int]bool{}, members: nil,
 		later: nil, name: name, instances: nil, mstp: false,
 	}
 	if item.found.err != nil {
