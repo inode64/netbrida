@@ -1,8 +1,10 @@
 package network
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"encoding/hex"
 	"fmt"
 	"regexp"
 	"slices"
@@ -213,6 +215,10 @@ func identify(ctx context.Context, client snmpclient.Agent) identity {
 	values := map[string]string{}
 	for _, variable := range variables {
 		values["."+variable.OID] = strings.TrimSpace(variable.Text())
+
+		if "."+variable.OID == sysDescr {
+			values[sysDescr] = firstLine(variable)
+		}
 	}
 
 	if values[printerSerial] == "" {
@@ -281,9 +287,16 @@ func entityChassis(ctx context.Context, client snmpclient.Agent) map[string]stri
 	return found
 }
 
+// firstLine is the first line of a text, which Text joins with the next ones.
+func firstLine(variable snmpclient.Variable) string {
+	line, _, _ := bytes.Cut(bytes.TrimSpace(variable.Bytes()), []byte("\n"))
+	variable.Type, variable.Value = snmpclient.TagHexString, hex.EncodeToString(line)
+
+	return variable.Text()
+}
+
 // describedModel reads a sysDescr as a model, and a firmware version when it ends in one.
 func describedModel(description string) (string, string) {
-	description, _, _ = strings.Cut(strings.TrimSpace(description), "\n")
 	model, version := description, ""
 
 	if match := trailingVersion.FindStringSubmatch(description); match != nil {

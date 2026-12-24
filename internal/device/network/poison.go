@@ -115,7 +115,11 @@ func (f *functions) nameSources(scope *lanScope) ([]nameSource, error) {
 
 		sources = append(sources, source)
 
-		if link := slices.IndexFunc(local.addrs, netip.Addr.IsLinkLocalUnicast); link >= 0 && local.addrs[link].Is6() {
+		// An interface may have an IPv4 link-local address too.
+		link := slices.IndexFunc(local.addrs, func(addr netip.Addr) bool {
+			return addr.Is6() && addr.IsLinkLocalUnicast()
+		})
+		if link >= 0 {
 			sources = append(sources, nameSource{
 				iface: local.name, addr: local.addrs[link].WithZone(local.name), broadcast: netip.Addr{},
 			})

@@ -2,10 +2,10 @@ package network
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/inode64/netbrida/internal/action"
@@ -180,9 +180,21 @@ func TestInventoryReadsTheBestSourceOfEachDevice(t *testing.T) {
 	if err != nil || len(report.Devices) != 1 || report.Devices[0].Serial != "SN-APC-1" {
 		t.Fatalf("inventory JSON = %v\n%s", err, output)
 	}
+}
 
-	if model, version := describedModel("Linux bmc 4.14\nmore"); model != "Linux bmc" || version != "4.14" ||
-		strings.Contains(model, "\n") {
-		t.Fatalf("describedModel = %q, %q", model, version)
+// The client gives a text of several lines in hexadecimal, and only the first line names the model.
+func TestInventoryTakesTheFirstLineOfTheDescription(t *testing.T) {
+	t.Parallel()
+
+	for description, want := range map[string][2]string{
+		"ExampleSwitch 24G\r\nSoftware Version 5.2.1": {"ExampleSwitch 24G", ""},
+		"Linux bmc 4.14\nmore":                        {"Linux bmc", "4.14"},
+	} {
+		found := identify(t.Context(), snmpfake.With(map[string]string{
+			sysDescr: "0x" + hex.EncodeToString([]byte(description)),
+		}))
+		if found.Model != want[0] || found.Firmware != want[1] {
+			t.Errorf("%q = model %q, firmware %q; want %q", description, found.Model, found.Firmware, want)
+		}
 	}
 }

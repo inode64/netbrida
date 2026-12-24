@@ -427,3 +427,25 @@ func answerWpad(conn net.PacketConn) {
 		_, _ = conn.WriteTo(answer, from) //nolint:errcheck // Test server.
 	}
 }
+
+// An IPv4 link-local address comes before the IPv6 one, which is the address to ask over IPv6 from.
+func TestPoisonAuditAsksOverIPv6WithAnIPv4LinkLocalAddress(t *testing.T) {
+	t.Parallel()
+
+	audit := newAudit(t, "global:\n  user: admin\n")
+	audit.extra = []ownInterface{{
+		name: "eth3", mac: "00:00:5e:00:53:fd", addrs: addrList("169.254.7.7", "fe80::fd"),
+		nets: []netip.Prefix{netip.MustParsePrefix("169.254.0.0/16")},
+	}}
+
+	output, err := audit.poison(map[string]any{})
+	if err != nil {
+		t.Fatalf("poison-audit = %v\n%s", err, output)
+	}
+
+	if !slices.ContainsFunc(audit.sources, func(source nameSource) bool {
+		return source.iface == "eth3" && source.addr.Is6()
+	}) {
+		t.Fatalf("sources = %+v; want fe80::fd of eth3", audit.sources)
+	}
+}

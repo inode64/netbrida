@@ -488,3 +488,21 @@ func TestLoopAuditFindsAMulticastStorm(t *testing.T) {
 		}
 	}
 }
+
+// A switch of the configuration that does not answer is still an LLDP neighbor of the others.
+func TestLoopAuditOnlyWarnsOfABridgeThatMayBeASwitchNotRead(t *testing.T) {
+	t.Parallel()
+
+	audit := newAudit(t, loopConfig)
+	values := loopValuesA()
+	values[lldpRemChassisID+".0.24.1"], values[lldpRemEntry+".12.0.24.1"] = "0x00005e0053b0", "0x28"
+	agent := snmpfake.With(values)
+	audit.agents = map[string]*snmpfake.Agent{testSwitchAddress: agent}
+	audit.between = func() { agent.Set(sysUpTime, "2000") }
+
+	output, err := audit.loops(map[string]any{paramStrict: true})
+	if err != nil || !strings.Contains(output, "it may be sw-b, not read") ||
+		!strings.Contains(output, "0 alerts, 1 warnings") {
+		t.Fatalf("loop-audit without sw-b = %v\n%s", err, output)
+	}
+}

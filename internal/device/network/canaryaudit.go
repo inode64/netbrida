@@ -71,11 +71,6 @@ func (f *functions) canaryAudit(ctx context.Context, req *action.Request) error 
 		return fmt.Errorf("canary-audit: %w", err)
 	}
 
-	sources, err := f.canarySources(req)
-	if err != nil {
-		return err
-	}
-
 	notes := &noter{req: req, notes: []string{}}
 
 	switch {
@@ -94,6 +89,12 @@ func (f *functions) canaryAudit(ctx context.Context, req *action.Request) error 
 	}
 
 	hits := slices.DeleteFunc(slices.Clone(state.Hits), func(hit canary.Hit) bool { return now.Sub(hit.Last) > recent })
+
+	sources, err := f.canarySources(req, hits)
+	if err != nil {
+		return err
+	}
+
 	found := canaryFindings(hits, sources, &scanners, notes)
 	report := &canaryReport{Listening: state.Listening, Hits: hits, lanReport: f.settle("canary-audit", found, nil)}
 
@@ -105,9 +106,9 @@ type canarySource struct {
 	mac, where string
 }
 
-// canarySources tells the MAC address of each address, from the ARP table of this host and else the newest
-// one arp-audit recorded, and where arp-audit last learned that MAC address.
-func (f *functions) canarySources(req *action.Request) (map[string]canarySource, error) {
+// canarySources tells the MAC address of the source of each hit, from the ARP table of this host and else the
+// newest one arp-audit recorded, and where arp-audit last learned that MAC address.
+func (f *functions) canarySources(req *action.Request, hits []canary.Hit) (map[string]canarySource, error) {
 	lan, err := loadState(req.State())
 	if err != nil {
 		return nil, err
@@ -118,22 +119,33 @@ func (f *functions) canarySources(req *action.Request) (map[string]canarySource,
 		return nil, err
 	}
 
-	sources := map[string]canarySource{}
+	macs := map[string]string{}
 	seen := map[string]time.Time{}
-	where := map[string]canarySource{}
 
 	for _, known := range lan.Pairs {
 		if !known.LastSeen.Before(seen[known.IP]) {
-			seen[known.IP], sources[known.IP] = known.LastSeen, canarySource{mac: known.MAC, where: known.Where}
-		}
-
-		if known.Where != "" {
-			where[known.MAC] = canarySource{mac: known.MAC, where: known.Where}
+			seen[known.IP], macs[known.IP] = known.LastSeen, known.MAC
 		}
 	}
 
 	for _, entry := range entries {
-		sources[entry.ip.String()] = canarySource{mac: entry.mac, where: where[entry.mac].where}
+		macs[entry.ip.String()] = entry.mac
+	}
+
+	sources := map[string]canarySource{}
+
+	for _, hit := range hits {
+		address := hit.Source
+
+		// A link-local source comes with its interface, which the addresses arp-audit records lack.
+		addr, parseErr := netip.ParseAddr(address)
+		if parseErr == nil {
+			address = addr.WithZone("").String()
+		}
+
+		if mac := macs[address]; mac != "" {
+			sources[hit.Source] = canarySource{mac: mac, where: lan.placeOf(mac)}
+		}
 	}
 
 	return sources, nil
@@ -161,12 +173,7 @@ func canaryFindings(
 	for _, source := range order {
 		known := sources[source]
 
-		// A link-local source comes with its interface, which the addresses arp-audit records lack.
 		addr, err := netip.ParseAddr(source)
-		if err == nil {
-			known = sources[addr.WithZone("").String()]
-		}
-
 		if err == nil && scanners.Allows(addr, known.mac) {
 			allowed = append(allowed, source)
 

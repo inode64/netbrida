@@ -79,6 +79,29 @@ func (s *Store) Read(value string) ([]byte, error) {
 	return data, nil
 }
 
+// Free fails when Create could not take value as the name of a new file, for work that is long to repeat.
+func (s *Store) Free(value string) error {
+	name, err := s.name(value)
+	if err != nil {
+		return err
+	}
+
+	_, err = s.root.Lstat(name)
+	if err == nil {
+		return taken(value)
+	}
+
+	if !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("create %s: %w", value, err)
+	}
+
+	return nil
+}
+
+func taken(value string) error {
+	return fmt.Errorf("%w: %s already exists; choose another name", action.ErrArguments, value)
+}
+
 // Create writes a new owner-only file and returns its path; an existing file is never replaced, since the
 // directory also holds device backups.
 func (s *Store) Create(value string, data []byte) (string, error) {
@@ -89,7 +112,7 @@ func (s *Store) Create(value string, data []byte) (string, error) {
 
 	file, err := s.root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if errors.Is(err, fs.ErrExist) {
-		return "", fmt.Errorf("%w: %s already exists; choose another name", action.ErrArguments, value)
+		return "", taken(value)
 	}
 
 	if err != nil {

@@ -96,12 +96,41 @@ func TestArpAuditReportsAHostOnAnotherSwitchPort(t *testing.T) {
 
 	output, err = audit.run(asked)
 	if err != nil || !slices.Contains(decodeReport(t, output).problems(), "host-port|192.0.2.51|00:00:5e:00:53:02") ||
-		!strings.Contains(output, "Camera (192.0.2.51) hangs from sw-b port gi1, not from sw-b gi2") {
+		!strings.Contains(output, "Camera (192.0.2.51) is on sw-b gi2, not on sw-b port gi1") {
 		t.Fatalf("host on another port = %v\n%s", err, output)
 	}
 
 	output, err = audit.run(map[string]any{paramJSON: true})
 	if err != nil || strings.Contains(output, kindHostPort) {
 		t.Fatalf("host while sw-c does not answer = %v\n%s", err, output)
+	}
+}
+
+// sw-b answers without a forwarding table and sw-a has no LLDP neighbor toward it, so the MAC addresses behind sw-b
+// are on the port of sw-a that leads to it.
+func TestArpAuditTakesNoPortFromASwitchWithoutAForwardingTable(t *testing.T) {
+	t.Parallel()
+
+	audit := newAudit(t, "global:\n  user: a\n  snmp: {community: "+testCommunity+"}\n"+containSwitches)
+	without := func(address, root string) {
+		agent := audit.agents[address]
+		agent.Variables = slices.DeleteFunc(agent.Variables, func(variable snmpclient.Variable) bool {
+			return strings.HasPrefix("."+variable.OID, root)
+		})
+	}
+	without(testSwitchAddress, lldpRemEntry)
+	without("192.0.2.25", dot1dTpFdbPort)
+	audit.table(resolveIP + " " + resolveMAC + " eth0")
+
+	for name, want := range map[string]bool{resolveSwitchB: false, testSwitchA: true} {
+		audit.cfg.Global.LAN.Hosts = []config.Host{{
+			Description: "Camera", IP: resolveIP, MAC: resolveMAC, Switch: name, Port: "gi2",
+			Watch: []string{config.WatchPort}, OfflineAfter: 0,
+		}}
+
+		output, err := audit.run(nil)
+		if err != nil || strings.Contains(output, kindHostPort) != want {
+			t.Errorf("host of %s = %v; want an alert: %v\n%s", name, err, want, output)
+		}
 	}
 }

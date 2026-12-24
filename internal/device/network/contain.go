@@ -16,6 +16,7 @@ import (
 	"github.com/inode64/netbrida/internal/device/switches"
 	"github.com/inode64/netbrida/internal/device/switches/snmpports"
 	"github.com/inode64/netbrida/internal/device/uniform"
+	"github.com/inode64/netbrida/internal/hostlookup"
 )
 
 const paramConfirm = "confirm"
@@ -56,8 +57,10 @@ func (f *functions) containSpec() *action.Spec {
 
 // contained is the device contain looks for and the port it found it on.
 type contained struct {
-	// addrs are the addresses the ARP table of this host gives the MAC address, and the one asked for.
-	addrs []netip.Addr
+	// addrs are the addresses the ARP tables of this host and of the switches give the MAC address, and the one
+	// asked for, and tables who gives each.
+	addrs  []netip.Addr
+	tables map[netip.Addr][]string
 	// others are the other MAC addresses that hang from the port.
 	others []string
 	mac    string
@@ -86,7 +89,7 @@ func (f *functions) contain(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	err = f.protected(req, target)
+	err = f.protected(ctx, req, target)
 	if err != nil {
 		return err
 	}
@@ -101,7 +104,7 @@ func (f *functions) contain(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	target.describe(req)
+	target.describe(req, view)
 
 	if !req.Args.Has(paramConfirm) {
 		target.propose(req)
@@ -138,8 +141,8 @@ func containQuery(ctx context.Context, req *action.Request) (string, netip.Addr,
 	return hardware.String(), netip.Addr{}, nil
 }
 
-// containTarget is the device of MAC address mac, or the one that holds addr, with the addresses this host
-// knows it by.
+// containTarget is the device of MAC address mac, or the one that holds addr, with the addresses this host and
+// the switches know it by.
 func (f *functions) containTarget(
 	req *action.Request, view *switchView, mac string, addr netip.Addr,
 ) (*contained, error) {
@@ -149,7 +152,7 @@ func (f *functions) containTarget(
 	}
 
 	target := &contained{
-		addrs: nil, others: nil, mac: mac, native: "", status: "",
+		addrs: nil, tables: map[netip.Addr][]string{}, others: nil, mac: mac, native: "", status: "",
 		at: edge{place: "", device: "", port: "", number: 0, count: 0, named: false},
 	}
 
@@ -158,15 +161,23 @@ func (f *functions) containTarget(
 		if err != nil {
 			return nil, err
 		}
-
-		target.addrs = append(target.addrs, addr)
 	}
 
 	for _, entry := range entries {
-		if entry.mac == target.mac && !slices.Contains(target.addrs, entry.ip) {
-			target.addrs = append(target.addrs, entry.ip)
+		if entry.mac == target.mac {
+			target.tables[entry.ip] = append(target.tables[entry.ip], thisHost)
 		}
 	}
+
+	for held, sightings := range view.arp {
+		for _, seen := range sightings {
+			if seen.mac == target.mac {
+				target.tables[held] = append(target.tables[held], seen.device)
+			}
+		}
+	}
+
+	target.addrs = slices.SortedFunc(maps.Keys(target.tables), netip.Addr.Compare)
 
 	return target, nil
 }
@@ -207,8 +218,9 @@ func holder(req *action.Request, view *switchView, entries []neighbour, addr net
 }
 
 // protected refuses the devices the network needs: this host, those of the configuration and the servers and
-// routers the lists of global.lan allow.
-func (f *functions) protected(req *action.Request, target *contained) error {
+// routers the lists of global.lan allow. A host that answers for one of them holds its address too, so the
+// refusal tells the address and the table.
+func (f *functions) protected(ctx context.Context, req *action.Request, target *contained) error {
 	owned, err := f.own()
 	if err != nil {
 		return err
@@ -220,18 +232,9 @@ func (f *functions) protected(req *action.Request, target *contained) error {
 		}
 	}
 
-	for _, name := range req.Config.Names() {
-		device, deviceErr := req.Config.Device(name)
-		if deviceErr != nil {
-			continue
-		}
-
-		host, _ := splitAddress(device.Address)
-
-		addr, parseErr := netip.ParseAddr(host)
-		if parseErr == nil && slices.Contains(target.addrs, addr.Unmap()) {
-			return refuse("%s is %s, a device of the configuration", target.mac, name)
-		}
+	err = configuredDevice(ctx, req, target)
+	if err != nil {
+		return err
 	}
 
 	lists, err := req.Config.Global.LAN.Servers()
@@ -250,11 +253,53 @@ func (f *functions) protected(req *action.Request, target *contained) error {
 		{&lists.DHCPv6, "dhcpv6_servers"},
 	} {
 		// Without an address the MAC address alone is looked up.
-		if slices.ContainsFunc(append([]netip.Addr{{}}, target.addrs...), func(addr netip.Addr) bool {
-			return list.allowed.Allows(addr, target.mac)
-		}) {
+		if list.allowed.Allows(netip.Addr{}, target.mac) {
 			return refuse("global.lan.%s allows %s: it is a server or a router of this network", list.name,
 				target.mac)
+		}
+
+		for _, addr := range target.addrs {
+			if list.allowed.Allows(addr, target.mac) {
+				return refuse(
+					"global.lan.%s allows %s, which the ARP table of %s gives %s: it is a server or a router "+
+						"of this network, or a host that answers for it",
+					list.name,
+					addr,
+					listed(target.tables[addr]),
+					target.mac,
+				)
+			}
+		}
+	}
+
+	return nil
+}
+
+// configuredDevice refuses a device of the configuration, known by its address.
+func configuredDevice(ctx context.Context, req *action.Request, target *contained) error {
+	for _, name := range req.Config.Names() {
+		device, deviceErr := req.Config.Device(name)
+		if deviceErr != nil {
+			continue
+		}
+
+		host, _ := splitAddress(device.Address)
+
+		held, lookupErr := hostlookup.Lookup(ctx, req.Config, host)
+		if lookupErr != nil {
+			req.Printf(
+				"the address of %s is not known, so make sure that %s is not it: %v",
+				name,
+				target.mac,
+				lookupErr,
+			)
+
+			continue
+		}
+
+		if tables := target.tables[held.IP]; len(tables) > 0 {
+			return refuse("%s is %s, a device of the configuration, by its address %s in the ARP table of %s",
+				target.mac, name, held.IP, listed(tables))
 		}
 	}
 
@@ -342,7 +387,7 @@ func (c *contained) name(ctx context.Context, req *action.Request, view *switchV
 }
 
 // describe tells where the device is and what else hangs there.
-func (c *contained) describe(req *action.Request) {
+func (c *contained) describe(req *action.Request, view *switchView) {
 	device := c.mac
 
 	if len(c.addrs) > 0 {
@@ -352,6 +397,14 @@ func (c *contained) describe(req *action.Request) {
 		}
 
 		device += " (" + listed(addrs) + ")"
+	}
+
+	for _, name := range view.blind {
+		req.Printf(
+			"%s tells no port of any MAC address: if it hangs from the port below, so may the device, and turning "+
+				"the port off cuts all of it",
+			name,
+		)
 	}
 
 	company := "alone on the port"

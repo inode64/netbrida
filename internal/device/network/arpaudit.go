@@ -231,9 +231,12 @@ type switchView struct {
 	arp   map[netip.Addr][]arpSighting
 	// names are the interfaces SNMP names on the bridge ports of each switch.
 	names map[string][]string
-	// asked are the switches this run asked, and unanswered those that did not answer.
+	// asked are the switches this run asked, unanswered those that did not answer all, and blind those that
+	// answered without a forwarding table to trust: the MAC addresses behind them are not told, or only on the
+	// port of another switch toward them.
 	asked      map[string]bool
 	unanswered []string
+	blind      []string
 }
 
 // edge is a switch port without an LLDP neighbor where a MAC address was learned, with how many addresses
@@ -256,7 +259,7 @@ func (f *functions) readSwitches(
 ) (*switchView, error) {
 	view := &switchView{
 		where: map[string]edge{}, arp: map[netip.Addr][]arpSighting{}, names: map[string][]string{},
-		asked: map[string]bool{}, unanswered: nil,
+		asked: map[string]bool{}, unanswered: nil, blind: nil,
 	}
 
 	// Switches are optional unless some were asked for.
@@ -332,8 +335,17 @@ func (v *switchView) add(name string, found *bridge, table map[netip.Addr]string
 		return
 	case found.aggregate != "":
 		notes.notef("%s", aggregateNote(name, found))
+
+		v.blind = append(v.blind, name)
 	case len(found.macs) == 0:
 		notes.notef("%s: no forwarding table by SNMP", name)
+
+		v.blind = append(v.blind, name)
+	case found.lldpErr != nil:
+		notes.notef("%s", lldpNote(name, found, "its ports are not told, as one may lead to another switch"))
+
+		v.unanswered = append(v.unanswered, name)
+		found.macs = nil
 	}
 
 	_, counts := learned(found.macs)

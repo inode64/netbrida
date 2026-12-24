@@ -427,7 +427,7 @@ func ports(ctx context.Context, client snmpclient.Agent) (string, int) {
 
 	text := fmt.Sprintf("ports %d/%d up", running, ethernet)
 
-	labelled := described(ctx, client, down)
+	labelled, unread := described(ctx, client, down)
 	if len(labelled) > 0 {
 		text += "; down: " + strings.Join(labelled[:min(len(labelled), downShown)], ", ")
 		if len(labelled) > downShown {
@@ -435,7 +435,11 @@ func ports(ctx context.Context, client snmpclient.Agent) (string, int) {
 		}
 	}
 
-	return text, len(labelled)
+	if unread > 0 {
+		text += fmt.Sprintf("; the descriptions of %d more ports down were not read", unread)
+	}
+
+	return text, len(labelled) + unread
 }
 
 // column walks one column of a table into values by index.
@@ -454,11 +458,15 @@ func column(ctx context.Context, client snmpclient.Agent, root string) (map[stri
 	return values, nil
 }
 
-// described returns the down ports that have a description, as "name (description)", in index order.
-func described(ctx context.Context, client snmpclient.Agent, numbers []int) []string {
+// described returns the down ports that have a description, as "name (description)", in index order, and how many
+// ports the agent did not tell of.
+func described(ctx context.Context, client snmpclient.Agent, numbers []int) ([]string, int) {
 	slices.Sort(numbers)
 
-	var labelled []string
+	var (
+		labelled []string
+		unread   int
+	)
 
 	for chunk := range slices.Chunk(numbers, getChunk/2) { //nolint:mnd // Two OIDs per port.
 		oids := make([]string, 0, getChunk)
@@ -468,6 +476,8 @@ func described(ctx context.Context, client snmpclient.Agent, numbers []int) []st
 
 		variables, err := client.Get(ctx, oids...)
 		if err != nil {
+			unread += len(chunk)
+
 			continue
 		}
 
@@ -494,7 +504,7 @@ func described(ctx context.Context, client snmpclient.Agent, numbers []int) []st
 		}
 	}
 
-	return labelled
+	return labelled, unread
 }
 
 // upsAlarm reads the alarms of a UPS card: PowerNet-MIB on APC cards, UPS-MIB on the rest and on APC cards

@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/inode64/netbrida/internal/backups"
+	"github.com/inode64/netbrida/internal/transport/snmpclient"
 
 	"github.com/inode64/netbrida/internal/action"
 )
@@ -24,7 +25,8 @@ const hexPrefix = "hex:"
 
 // rules turn a private walk into a public fixture.
 type rules struct {
-	// Set fixes values by OID, such as sysName, sysContact or serial numbers.
+	// Set fixes values by OID, such as sysName, sysContact or serial numbers: text, or hex:aabbcc for the bytes of
+	// a hexadecimal value.
 	Set map[string]string `json:"set"`
 	// Keep lists the OID prefixes kept; empty keeps everything.
 	Keep []string `json:"keep"`
@@ -85,14 +87,17 @@ func under(oid string, prefixes []string) bool {
 }
 
 func (r *rules) replace(text string, isHex bool) string {
+	// Walks write hexadecimal in lower case, but not every tool does.
+	if isHex {
+		text = strings.ToLower(text)
+	}
+
 	for _, pair := range r.Replace {
 		previous, next := pair[0], pair[1]
 
 		switch {
-		case isHex && strings.HasPrefix(previous, hexPrefix):
-			previous, next = strings.TrimPrefix(previous, hexPrefix), strings.TrimPrefix(next, hexPrefix)
 		case isHex:
-			previous, next = hex.EncodeToString([]byte(previous)), hex.EncodeToString([]byte(next))
+			previous, next = hexDigits(previous), hexDigits(next)
 		case strings.HasPrefix(previous, hexPrefix):
 			continue
 		}
@@ -101,6 +106,16 @@ func (r *rules) replace(text string, isHex bool) string {
 	}
 
 	return text
+}
+
+// hexDigits are the digits of a value of the rules for a hexadecimal value of the walk: those after hex:, else those
+// of its text.
+func hexDigits(value string) string {
+	if digits, raw := strings.CutPrefix(value, hexPrefix); raw {
+		return strings.ToLower(digits)
+	}
+
+	return hex.EncodeToString([]byte(value))
 }
 
 // sanitize applies the rules to the snmprec lines and refuses a result that still matches a forbidden
@@ -132,15 +147,19 @@ func sanitize(lines []string, rules *rules) (string, int, error) {
 		oid = rules.replace(oid, false)
 
 		fixed, isSet := rules.Set[oid]
-		if !isSet {
-			fixed = rules.replace(value, tag == "4x")
+
+		switch {
+		case !isSet:
+			fixed = rules.replace(value, tag == snmpclient.TagHexString)
+		case tag == snmpclient.TagHexString:
+			fixed = hexDigits(fixed)
 		}
 
 		output[oid] = oid + "|" + tag + "|" + fixed
 		delete(decoded, oid)
 
 		raw, err := hex.DecodeString(fixed)
-		if tag == "4x" && err == nil {
+		if tag == snmpclient.TagHexString && err == nil {
 			decoded[oid] = string(raw)
 		}
 	}

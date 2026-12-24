@@ -3,6 +3,8 @@ package network
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +14,7 @@ import (
 	"github.com/inode64/netbrida/internal/device/switches"
 	"github.com/inode64/netbrida/internal/device/uniform"
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
+	"github.com/inode64/netbrida/internal/transport/snmpclient/snmpfake"
 )
 
 // The switches of locateAgents that answer: the printer hangs alone from port gi1 of sw-a, and two hosts from
@@ -355,5 +358,62 @@ func TestContainTakesOneWholeMACAddressOrAnAddressOneHolds(t *testing.T) {
 		if !errors.Is(err, action.ErrArguments) {
 			t.Errorf("%v = %v; want ErrArguments", args, err)
 		}
+	}
+}
+
+// The configuration may give a device by a name, which its DHCP lease resolves here.
+func TestContainRefusesADeviceConfiguredByName(t *testing.T) {
+	t.Parallel()
+
+	leases := filepath.Join(t.TempDir(), "dhcpd.leases")
+
+	err := os.WriteFile(leases, []byte("lease "+testPrinter+" {\n  starts 1 2026/01/05 09:00:00;\n  ends never;\n"+
+		"  cltt 1 2026/01/05 09:00:00;\n  binding state active;\n  hardware ethernet "+testPrinterMAC+";\n"+
+		"  client-hostname \"rack-bmc\";\n}\n"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	names := "  dhcp: {type: isc-dhcpd, db: " + leases + "}\n  dns: {disabled: true}\n"
+	test := newContainmentOf(t, names, "  bmc-a: {address: rack-bmc, type: bmc}\n")
+	test.table(testPrinter + " " + testPrinterMAC + " " + testInterface)
+
+	_, err = test.contain(config.LevelRead, map[string]any{paramMAC: testPrinterMAC})
+	test.wantRefused(err, "is bmc-a, a device of the configuration, by its address "+testPrinter)
+
+	// One whose name does not resolve may be any host, so the proposal tells it.
+	test = newContainmentOf(t, names, "  bmc-b: {address: no-lease, type: bmc}\n")
+
+	output, err := test.contain(config.LevelRead, map[string]any{paramMAC: testPrinterMAC})
+	if err != nil || !strings.Contains(output, "the address of bmc-b is not known, so make sure that "+testPrinterMAC) {
+		t.Fatalf("contain = %v\n%s", err, output)
+	}
+}
+
+// The ARP table of a switch tells the gateway as well as that of this host, and the refusal says who told it: a host
+// that answers for the gateway holds its address too.
+func TestContainRefusesTheGatewayASwitchTells(t *testing.T) {
+	t.Parallel()
+
+	test := newContainment(t, "  lan:\n    gateways: ["+resolveIP+"]\n")
+
+	for _, args := range []map[string]any{{paramIP: resolveIP}, {paramMAC: resolveMAC}} {
+		_, err := test.contain(config.LevelRead, args)
+		test.wantRefused(err, "global.lan.gateways allows "+resolveIP+", which the ARP table of sw-b gives "+resolveMAC)
+	}
+}
+
+// A switch without a forwarding table may hang from the port found, so the proposal tells it.
+func TestContainTellsOfASwitchWithoutAForwardingTable(t *testing.T) {
+	t.Parallel()
+
+	test := newContainmentOf(t, "", "  sw-c: {address: 192.0.2.26, type: switch}\n")
+	test.agents["192.0.2.26"] = snmpfake.With(
+		map[string]string{dot1dBasePortIfIndex + ".1": "1", ifName + ".1": `"gi5"`},
+	)
+
+	output, err := test.contain(config.LevelRead, map[string]any{paramMAC: testPrinterMAC})
+	if err != nil || !strings.Contains(output, "sw-c tells no port of any MAC address") {
+		t.Fatalf("contain = %v\n%s", err, output)
 	}
 }

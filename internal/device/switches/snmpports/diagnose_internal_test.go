@@ -304,3 +304,28 @@ func TestDiagnoseDoesNotUseAnLLDPPortMappedToAnotherInterface(t *testing.T) {
 		t.Fatalf("neighbor belongs to another interface: %s", output)
 	}
 }
+
+// A TP-Link SG3428 numbers its bridge ports by their ifIndex, and its Q-BRIDGE table by the port alone.
+func TestDiagnosePortFindsTheMACAddressesOfAnSG3428(t *testing.T) {
+	t.Parallel()
+
+	agent := snmpfake.With(map[string]string{
+		dot1dBasePortIfIndex + ".49155": "49155", dot1dBasePortIfIndex + ".49156": "49156",
+		dot1qFdbPort + ".1.0.0.94.0.83.1": "3", dot1qFdbPort + ".1.0.0.94.0.83.2": "4",
+	})
+
+	var (
+		out      bytes.Buffer
+		selected port
+	)
+
+	selected.index, selected.name = 49155, "1/0/3"
+
+	req := action.NewRequest(new(config.Config), "", nil, action.NewArgs(), secret.NewMasker(&out))
+	err := errors.Join(diagnoseMACs(t.Context(), req, agent, selected), req.Masker.Flush())
+
+	if err != nil || !strings.Contains(out.String(), "00:00:5e:00:53:01") ||
+		!strings.Contains(out.String(), "MAC: 1 learned entries") {
+		t.Fatalf("diagnoseMACs() = %v\n%s", err, out.String())
+	}
+}

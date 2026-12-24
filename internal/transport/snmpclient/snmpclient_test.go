@@ -85,6 +85,13 @@ func agent(t *testing.T) uint16 {
 func agentWith(t *testing.T, respond func(*gosnmp.SnmpPacket) []gosnmp.SnmpPDU) uint16 {
 	t.Helper()
 
+	return agentFilling(t, func(request, response *gosnmp.SnmpPacket) { response.Variables = respond(request) })
+}
+
+// agentFilling lets fill write the whole response, its error too.
+func agentFilling(t *testing.T, fill func(request, response *gosnmp.SnmpPacket)) uint16 {
+	t.Helper()
+
 	var config net.ListenConfig
 
 	conn, err := config.ListenPacket(t.Context(), "udp4", "127.0.0.1:0")
@@ -113,7 +120,7 @@ func agentWith(t *testing.T, respond func(*gosnmp.SnmpPacket) []gosnmp.SnmpPDU) 
 			response := new(gosnmp.SnmpPacket)
 			response.Version, response.Community = gosnmp.Version2c, request.Community
 			response.PDUType, response.RequestID = gosnmp.GetResponse, request.RequestID
-			response.Variables = respond(request)
+			fill(request, response)
 
 			data, marshalErr := response.MarshalMsg()
 			if marshalErr == nil {
@@ -158,7 +165,7 @@ func TestGetConvertsValuesAndSkipsMissingObjects(t *testing.T) {
 	}
 
 	want := []string{
-		"1.3.6.1.2.1.1.2.0|6|1.3.6.1.4.1.99999.1", "1.3.6.1.2.1.1.5.0|4|sw-test",
+		"1.3.6.1.2.1.1.2.0|6|1.3.6.1.4.1.99999.1", nameLine,
 		"1.3.6.1.2.1.1.1.0|4x|5377697463680a7265762032",
 	}
 	if !slices.Equal(lines, want) {
@@ -170,32 +177,110 @@ func TestGetConvertsValuesAndSkipsMissingObjects(t *testing.T) {
 	}
 }
 
+// nameLine is the sysName of mib as a snmprec line.
+const nameLine = "1.3.6.1.2.1.1.5.0|4|sw-test"
+
+// walked is what a walk of root gives, as snmprec lines.
+func walked(t *testing.T, port uint16, root string, bulk bool) ([]string, error) {
+	t.Helper()
+
+	var lines []string
+
+	err := dial(port, community).Walk(t.Context(), root, bulk, func(variable snmpclient.Variable) error {
+		lines = append(lines, variable.Snmprec())
+
+		return nil
+	})
+
+	return lines, err
+}
+
 func TestWalkWithGetNextAndGetBulk(t *testing.T) {
 	t.Parallel()
 
 	port := agent(t)
 
 	for _, bulk := range []bool{false, true} {
-		var lines []string
-
-		client := dial(port, community)
-
-		err := client.Walk(t.Context(), ".1.3.6.1.2.1", bulk, func(variable snmpclient.Variable) error {
-			lines = append(lines, variable.Snmprec())
-
-			return nil
-		})
+		lines, err := walked(t, port, ".1.3.6.1.2.1", bulk)
 		if err != nil {
 			t.Fatalf("Walk(bulk %v) error = %v", bulk, err)
 		}
 
 		want := []string{
 			"1.3.6.1.2.1.1.1.0|4x|5377697463680a7265762032", "1.3.6.1.2.1.1.2.0|6|1.3.6.1.4.1.99999.1",
-			"1.3.6.1.2.1.1.3.0|67|4200", "1.3.6.1.2.1.1.5.0|4|sw-test", "1.3.6.1.2.1.2.2.1.6.1|4x|001a2b3c4d5e",
+			"1.3.6.1.2.1.1.3.0|67|4200", nameLine, "1.3.6.1.2.1.2.2.1.6.1|4x|001a2b3c4d5e",
 			"1.3.6.1.2.1.4.20.1.1.192.0.2.10|64|192.0.2.10", "1.3.6.1.2.1.31.1.1.1.6.1|70|1099511627776",
 		}
 		if !slices.Equal(lines, want) {
 			t.Fatalf("Walk(bulk %v) = %q; want %q", bulk, lines, want)
+		}
+	}
+}
+
+// failingAfter answers with rows instances of column, one for each request, and then with an error.
+func failingAfter(t *testing.T, column string, rows int) uint16 {
+	t.Helper()
+
+	return agentFilling(t, func(request, response *gosnmp.SnmpPacket) {
+		asked := request.Variables[0].Name
+		for row := 1; row <= rows; row++ {
+			if instance := column + "." + strconv.Itoa(row); snmpclient.CompareOIDs(instance, asked) > 0 {
+				response.Variables = []gosnmp.SnmpPDU{{Name: instance, Type: gosnmp.Integer, Value: 1}}
+
+				return
+			}
+		}
+
+		response.Error, response.ErrorIndex = gosnmp.GenErr, 1
+		response.Variables = []gosnmp.SnmpPDU{{Name: asked, Type: gosnmp.Null, Value: nil}}
+	})
+}
+
+// An agent whose table fails halfway answers with an error instead of the next instance: what came before is not
+// the whole table. One that fails at once does not have the table, as some answer instead of going on to the next.
+func TestWalkTellsTheErrorOfTheAgent(t *testing.T) {
+	t.Parallel()
+
+	const column = ".1.3.6.1.2.1.2.2.1.8"
+
+	for name, rows := range map[string]int{"after two rows": 2, "before any": 0} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			port := failingAfter(t, column, rows)
+
+			for _, bulk := range []bool{false, true} {
+				lines, err := walked(t, port, column, bulk)
+				if len(lines) != rows || errors.Is(err, snmpclient.ErrAgent) != (rows > 0) {
+					t.Fatalf(
+						"Walk(bulk %v) = %q, %v; want %d rows and an error only after a row",
+						bulk,
+						lines,
+						err,
+						rows,
+					)
+				}
+			}
+		})
+	}
+}
+
+// The walk of an instance gives the instance, as that of net-snmp does.
+func TestWalkOfAnInstance(t *testing.T) {
+	t.Parallel()
+
+	port := agent(t)
+
+	for _, bulk := range []bool{false, true} {
+		for oid, want := range map[string][]string{
+			"1.3.6.1.2.1.1.5.0":     {nameLine},
+			".1.3.6.1.2.1.1.9":      nil,
+			".1.3.6.1.2.1.31.1.1.2": nil,
+		} {
+			lines, err := walked(t, port, oid, bulk)
+			if err != nil || !slices.Equal(lines, want) {
+				t.Errorf("Walk(%s, bulk %v) = %q, %v; want %q", oid, bulk, lines, err, want)
+			}
 		}
 	}
 }

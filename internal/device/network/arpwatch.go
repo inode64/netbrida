@@ -191,12 +191,13 @@ func (f *functions) arpWatch(ctx context.Context, req *action.Request) error {
 
 // configuredWatcher is a watcher with the thresholds of the request and the lists of global.lan.
 func configuredWatcher(req *action.Request, scope *lanScope) (*watcher, error) {
-	scan, err := bounded(req, paramScan, defaultScan, mostRate)
+	// More than the captures count would never be reached.
+	scan, err := bounded(req, paramScan, defaultScan, mostTallied-1)
 	if err != nil {
 		return nil, err
 	}
 
-	starvation, err := bounded(req, paramStarvation, defaultStarvation, mostRate)
+	starvation, err := bounded(req, paramStarvation, defaultStarvation, mostWatched-1)
 	if err != nil {
 		return nil, err
 	}
@@ -246,6 +247,8 @@ func (f *functions) watchReport(req *action.Request, scope *lanScope, watch *wat
 			notes.notef("first run: baseline of %d stations recorded; later runs report the changes", len(batch))
 		}
 
+		found = append(found, state.slowScans(watch.tallies, scope, watch.scan, fastScans(found), now)...)
+
 		// Capture findings use saved ports before merge expires the old observations.
 		if len(found) > 0 {
 			state.expireAddresses(now)
@@ -255,9 +258,7 @@ func (f *functions) watchReport(req *action.Request, scope *lanScope, watch *wat
 		state.Events = append(state.Events, slices.DeleteFunc(slices.Clone(found), func(item finding) bool {
 			return item.Severity == severityInfo
 		})...)
-		slow := state.slowScans(watch.tallies, scope, watch.scan, fastScans(found), now)
-		state.Events = append(state.Events, slow...)
-		seen = slices.Concat(found, slow, state.merge(batch, scope, now))
+		seen = slices.Concat(found, state.merge(batch, scope, now))
 		stations = f.stations(state, batch)
 
 		// arp-audit reports the new stations from the inventory, so they are not kept as events.

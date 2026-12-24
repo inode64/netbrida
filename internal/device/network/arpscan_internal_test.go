@@ -207,3 +207,41 @@ func TestArpWatchAddsUpASlowScanAcrossRuns(t *testing.T) {
 		t.Fatalf("after recent = %q", got)
 	}
 }
+
+// A slow scan has the switch port of the scanner too, and a threshold no capture reaches is refused.
+func TestArpWatchLocatesASlowScan(t *testing.T) {
+	t.Parallel()
+
+	audit := newAudit(t, scanConfig)
+
+	err := updateState(audit.cfg.Global.State, func(state *lanState) {
+		state.Updated = audit.clock.Add(-time.Minute)
+		state.Pairs = []pair{
+			{
+				FirstSeen: audit.clock,
+				LastSeen:  audit.clock,
+				IP:        testScanner,
+				MAC:       testIntruderMAC,
+				Interface: testInterface,
+				Where:     "sw-a gi7",
+			},
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	audit.played[testInterface] = audit.sweepFrames(testIntruderMAC, testScanner, 149, time.Second)
+
+	scan := findingOf(audit.auditFindings("arp-watch"), kindARPScan, testScanner)
+	if scan == nil || scan.Where != "sw-a gi7" {
+		t.Fatalf("slow scan = %+v; want it on sw-a gi7", scan)
+	}
+
+	for name, most := range map[string]int{paramScan: mostTallied, paramStarvation: mostWatched} {
+		output, err := audit.watch(map[string]any{name: most})
+		if !errors.Is(err, action.ErrArguments) {
+			t.Errorf("--%s %d = %v\n%s", name, most, err, output)
+		}
+	}
+}

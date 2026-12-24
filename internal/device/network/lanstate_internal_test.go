@@ -2,6 +2,7 @@ package network
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/netip"
 	"os"
@@ -153,5 +154,55 @@ func TestPruneKeepsTheNewestWithinTheCaps(t *testing.T) {
 	if len(state.Pairs) != mostPairs || state.Pairs[0].IP != "10.0.0.2" {
 		t.Fatalf("after the cap = %d pairs from %s; want %d from 10.0.0.2", len(state.Pairs), state.Pairs[0].IP,
 			mostPairs)
+	}
+}
+
+// A long flood of made-up addresses fills every list, and the state still has to be read back.
+func TestAFullStateIsReadBack(t *testing.T) {
+	t.Parallel()
+
+	const where, iface = "core-switch gigabitEthernet 1/0/24", "enp65s0f0np0"
+
+	dir := t.TempDir()
+	now := time.Date(2026, 1, 5, 10, 0, 0, 123456789, time.FixedZone("CET", 3600))
+	mac := func(index int) string { return fmt.Sprintf("02:00:5e:00:%02x:%02x", index>>8, index&0xff) }
+	addr := func(index int) string {
+		return fmt.Sprintf("2001:db8:1:2:3:4:%x:%x", index>>8+0x1000, index&0xff+0x1000)
+	}
+
+	err := updateState(dir, func(state *lanState) {
+		for index := range mostPairs {
+			state.Pairs = append(state.Pairs, pair{
+				FirstSeen: now, LastSeen: now, IP: addr(index), MAC: mac(index), Interface: iface, Where: where,
+			})
+			state.Tables = append(state.Tables, tablePair{
+				FirstSeen: now, LastSeen: now, IP: addr(index), MAC: mac(index), Switch: "core-switch",
+			})
+			state.Devices = append(
+				state.Devices,
+				learnedMAC{FirstSeen: now, LastSeen: now, MAC: mac(index), Where: where},
+			)
+			state.Known = append(state.Known, knownStation{
+				FirstSeen: now, LastSeen: now, MAC: mac(index), IP: addr(index), Interface: iface, Where: where,
+				Learned: false,
+			})
+		}
+
+		for index := range mostEvents {
+			state.Events = append(state.Events, finding{
+				At: now, Severity: severityAlert, Kind: kindChanged, IP: addr(index), MAC: mac(index),
+				Previous: mac(index + 1), Interface: iface, Where: where, Detail: mac(index+1) + " was on " + where,
+			})
+		}
+
+		state.KnownSince, state.Updated = now, now
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	state, err := loadState(dir)
+	if err != nil || len(state.Known) != mostPairs || len(state.Events) != mostEvents {
+		t.Fatalf("the full state is not read back: %v", err)
 	}
 }

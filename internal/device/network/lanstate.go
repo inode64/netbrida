@@ -14,11 +14,12 @@ import (
 )
 
 // The state of the LAN audits is one file in the state directory. Its size, the time it keeps addresses and
-// events and their count are bounded, so a flood of random addresses cannot grow it without end.
+// events and their count are bounded, so a flood of random addresses cannot grow it without end. Full of all of
+// them it takes some 20 MB, which stateLimit has to let in.
 const (
 	stateFile      = "lan.json"
 	stateVersion   = 1
-	stateLimit     = 16 << 20
+	stateLimit     = 32 << 20
 	pairRetention  = 30 * 24 * time.Hour
 	eventRetention = 7 * 24 * time.Hour
 	mostPairs      = 16384

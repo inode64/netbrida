@@ -11,12 +11,13 @@ import (
 	"github.com/inode64/netbrida/internal/action"
 )
 
-// netsnmpTypes maps the types net-snmp prints to snmprec tags; Unsigned32 is a Gauge32 for snmpsim.
+// netsnmpTypes maps the types net-snmp prints to snmprec tags; Unsigned32 is a Gauge32 for snmpsim. Opaque is left
+// out, as in the walks of netbrida: net-snmp prints the number inside, not the bytes a snmprec needs.
 func netsnmpTypes() map[string]string {
 	return map[string]string{
 		"STRING": "4", "INTEGER": "2", "Gauge32": "66", "Counter32": "65", "Counter64": "70",
 		"Timeticks": "67", "OID": "6", "IpAddress": "64", "Hex-STRING": "4x", "Unsigned32": "66",
-		"Opaque": "68", "BITS": "4x",
+		"BITS": "4x",
 	}
 }
 
@@ -98,7 +99,7 @@ func normalize(kind, value string) (string, string) {
 	switch kind {
 	case typeString:
 		if len(value) >= 2 && strings.HasPrefix(value, `"`) && strings.HasSuffix(value, `"`) {
-			value = value[1 : len(value)-1]
+			value = strings.NewReplacer(`\"`, `"`, `\\`, `\`).Replace(value[1 : len(value)-1])
 		}
 
 		if strings.ContainsAny(value, "\n|") {

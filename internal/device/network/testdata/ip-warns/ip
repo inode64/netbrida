@@ -1,0 +1,3 @@
+#!/bin/sh
+echo 'Dump was interrupted and may be inconsistent.' >&2
+echo '[]'

@@ -292,6 +292,7 @@ func TestLocateCountsAddressesNotEntries(t *testing.T) {
 
 	found := &bridge{
 		err:        nil,
+		lldpErr:    nil,
 		ports:      map[int]string{3: "gi3"},
 		interfaces: map[int]int{3: 3},
 		arp:        "",

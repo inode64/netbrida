@@ -247,7 +247,7 @@ func (f *functions) loopAudit(ctx context.Context, req *action.Request) error {
 	var unanswered []string
 
 	for index := range read {
-		if read[index].found.err != nil || read[index].lost() {
+		if read[index].found.err != nil || read[index].lost() || read[index].found.lldpErr != nil {
 			unanswered = append(unanswered, read[index].name)
 		}
 
@@ -258,7 +258,7 @@ func (f *functions) loopAudit(ctx context.Context, req *action.Request) error {
 
 	all = append(all, rootFindings(read, &req.Config.Global.LAN, notes, now)...)
 	all = append(all, instanceRootFindings(read, &req.Config.Global.LAN, notes, now)...)
-	all = append(all, bridgeFindings(read, &req.Config.Global.LAN, now)...)
+	all = append(all, bridgeFindings(read, unreadSwitches(req, read), &req.Config.Global.LAN, now)...)
 
 	err = updateState(req.State(), func(state *lanState) {
 		all = append(all, ownPortFindings(state, read, scope, req.Config.Global.LAN.Uplinks, now)...)
@@ -413,6 +413,10 @@ func (s *loopSwitch) check(settings *loopSettings, notes *noter, now time.Time) 
 			"are not read", s.name)
 	}
 
+	if s.found.lldpErr != nil {
+		notes.notef("%s", lldpNote(s.name, &s.found, "reflections and the ports of this host are not checked"))
+	}
+
 	elapsed, restarted := s.elapsed()
 	if restarted {
 		notes.notef("%s: the agent restarted during the interval: rates not measured", s.name)
@@ -460,7 +464,7 @@ func (s *loopSwitch) port(number int, elapsed time.Duration, restarted bool) loo
 		Port:         portName(s.found.ports, number),
 		State:        map[bool]string{true: "up", false: "down"}[s.up[ifIndex]],
 		STP:          stpName(stp[1]),
-		Neighbor:     strings.Join(peersOn(s.found.neighbors, number, ""), ", "),
+		Neighbor:     s.neighbor(number),
 		BroadcastIn:  0,
 		BroadcastOut: 0,
 		MulticastIn:  0,
@@ -491,6 +495,15 @@ func (s *loopSwitch) port(number int, elapsed time.Duration, restarted bool) loo
 	result.Rates = true
 
 	return result
+}
+
+// neighbor names the LLDP neighbors of a port, which counts as a link between switches while they are not read.
+func (s *loopSwitch) neighbor(number int) string {
+	if s.found.lldpErr != nil {
+		return "not read"
+	}
+
+	return strings.Join(peersOn(s.found.neighbors, number, ""), ", ")
 }
 
 // rateFindings tells a storm and a multicast storm on a port, and a reflection on a port without an LLDP
@@ -533,8 +546,9 @@ func rateFindings(port *loopPort, settings *loopSettings, now time.Time) []findi
 // port global.lan.uplinks and shared_ports do not list: a switch or a router plugged into an access port,
 // which can loop the LAN or take its traffic, or a device that speaks LLDP so the port looks like an uplink.
 // The switches loop-audit read are no finding, by the chassis ID or bridge address each gives, and neither is
-// a phone, whose built-in switch serves the computer behind it.
-func bridgeFindings(read []loopSwitch, lan *config.LAN, now time.Time) []finding {
+// a phone, whose built-in switch serves the computer behind it. While unread holds switches of the configuration,
+// the neighbor may be one of them, so it is a warning.
+func bridgeFindings(read []loopSwitch, unread []string, lan *config.LAN, now time.Time) []finding {
 	known := knownChassis(read)
 	allowed := slices.Concat(lan.Uplinks, lan.SharedPorts)
 	found := []finding{}
@@ -548,16 +562,33 @@ func bridgeFindings(read []loopSwitch, lan *config.LAN, now time.Time) []finding
 				continue
 			}
 
-			found = append(found, finding{
+			bridge := finding{
 				At: now, Severity: severityAlert, Kind: kindLLDPBridge, IP: "", MAC: peer.chassis, Previous: "",
 				Interface: "", Where: item.name + " " + name,
 				Detail: fmt.Sprintf("%s %s advertises itself by LLDP as %s, on a port global.lan.uplinks and "+
 					"shared_ports do not list", peer.system, peer.port, listed(peer.capabilities)),
-			})
+			}
+
+			if len(unread) > 0 {
+				bridge.Severity = severityWarning
+				bridge.Detail += "; it may be " + strings.Join(unread, " or ") + ", not read"
+			}
+
+			found = append(found, bridge)
 		}
 	}
 
 	return found
+}
+
+// unreadSwitches are the switches of the configuration the caller may read whose identity this run does not have.
+func unreadSwitches(req *action.Request, read []loopSwitch) []string {
+	return slices.DeleteFunc(req.Config.Names(), func(name string) bool {
+		device, err := req.Config.Device(name)
+
+		return err != nil || device.Type != config.KindSwitch || !req.Reads(device) ||
+			slices.ContainsFunc(read, func(item loopSwitch) bool { return item.name == name && item.found.err == nil })
+	})
 }
 
 // knownChassis are the chassis IDs and bridge addresses the switches read give of themselves.
@@ -831,7 +862,7 @@ func (s *lanState) ownPort(name, mac string, ports []string, now time.Time) []fi
 func (s *loopSwitch) ownPorts(scope *lanScope, uplinks []config.Uplink) map[string][]string {
 	ports := map[string][]string{}
 
-	if s.found.err != nil {
+	if s.found.err != nil || s.found.lldpErr != nil {
 		return ports
 	}
 

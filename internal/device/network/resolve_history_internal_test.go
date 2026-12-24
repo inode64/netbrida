@@ -287,3 +287,25 @@ func TestResolveLatestGroupsByQueryDirectionAndPreservesTies(t *testing.T) {
 		t.Fatalf("IP lookup lost a simultaneous conflicting MAC: %+v", entries)
 	}
 }
+
+// ip warns of an interrupted dump by its error output and ends well, and tells there what failed.
+func TestRunIPReadsWarningsApartFromTheJSON(t *testing.T) {
+	fakes, err := filepath.Abs("testdata")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("PATH", filepath.Join(fakes, "ip-warns"))
+
+	data, err := runIP(t.Context(), linuxNeighCommand, "show")
+	if err != nil || string(data) != "[]\n" {
+		t.Errorf("runIP() = %q, %v; want the JSON alone", data, err)
+	}
+
+	t.Setenv("PATH", filepath.Join(fakes, "ip-fails"))
+
+	_, err = runIP(t.Context(), linuxNeighCommand, "show")
+	if err == nil || !strings.Contains(err.Error(), `Object "neigh" is unknown.`) {
+		t.Errorf("runIP() = %v; want what ip said", err)
+	}
+}

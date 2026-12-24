@@ -200,3 +200,37 @@ func TestCanaryAuditFindsALinkLocalSourceAndTellsOfAFlood(t *testing.T) {
 		t.Fatalf("notes = %q", report.Notes)
 	}
 }
+
+// The switch port is the last one the MAC address was learned on, not that of the highest address it had.
+func TestCanaryAuditGivesTheLatestSwitchPort(t *testing.T) {
+	t.Parallel()
+
+	audit := intruded(t)
+
+	err := updateState(audit.cfg.Global.State, func(state *lanState) {
+		state.Pairs = []pair{
+			{
+				FirstSeen: audit.clock.Add(-48 * time.Hour), LastSeen: audit.clock, IP: canaryIntruder, MAC: canaryMAC,
+				Interface: testInterface, Where: testPrinterAt,
+			},
+			{
+				FirstSeen: audit.clock.Add(
+					-480 * time.Hour,
+				),
+				LastSeen:  audit.clock.Add(-400 * time.Hour),
+				IP:        "192.0.2.77",
+				MAC:       canaryMAC,
+				Interface: testInterface,
+				Where:     "sw-b gi2",
+			},
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	report := audit.canaryReport(map[string]any{})
+	if len(report.Findings) != 1 || report.Findings[0].Where != testPrinterAt {
+		t.Fatalf("findings = %+v; want the port of today", report.Findings)
+	}
+}

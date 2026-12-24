@@ -117,6 +117,9 @@ type neighbor struct {
 // bridge is what locate read from one switch.
 type bridge struct {
 	err error
+	// lldpErr tells why neighbors is empty when the switch did not tell them all: a port may lead to another
+	// switch then.
+	lldpErr error
 	// ports names the bridge ports by the ifName of their interface, and interfaces gives that ifIndex.
 	ports      map[int]string
 	interfaces map[int]int
@@ -264,6 +267,7 @@ func switchMembers(req *action.Request) ([]member, error) {
 func readBridge(ctx context.Context, client snmpclient.Agent, addr netip.Addr) bridge {
 	result := bridge{
 		err: nil, ports: map[int]string{}, interfaces: map[int]int{}, arp: "", aggregate: "", macs: nil, neighbors: nil,
+		lldpErr: nil,
 	}
 
 	bases, err := column(ctx, client, dot1dBasePortIfIndex)
@@ -289,13 +293,11 @@ func readBridge(ctx context.Context, client snmpclient.Agent, addr netip.Addr) b
 			result.macs = nil
 		}
 
-		result.neighbors = neighbors(ctx, client)
+		result.neighbors, result.lldpErr = neighbors(ctx, client)
 	}
 
-	// The ARP table is a hint: some agents, such as a TP-Link SG2210MP, walk it out of order, and the
-	// forwarding table still tells where the address is.
 	if result.err == nil && addr.IsValid() {
-		result.arp, _ = arpMAC(ctx, client, addr) //nolint:errcheck // See above.
+		result.arp = arpMAC(ctx, client, addr)
 	}
 
 	return result
@@ -409,12 +411,13 @@ func bridgePort(interfaces map[int]int, port int) int {
 }
 
 // neighbors reads the LLDP remote table, indexed by time mark, local port and remote index. The local
-// port is the bridge port on bridges, as LLDP-MIB asks; lldpLocPortId names the ports a bridge does not.
-func neighbors(ctx context.Context, client snmpclient.Agent) []neighbor {
+// port is the bridge port on bridges, as LLDP-MIB asks; lldpLocPortId names the ports a bridge does not. An agent
+// without LLDP-MIB gives none; an error is one that has it and did not tell all.
+func neighbors(ctx context.Context, client snmpclient.Agent) ([]neighbor, error) {
 	// Some agents, such as a TP-Link SG2210MP 4.20, give the rows out of order, where an ordered walk stops.
 	remote, err := snmpclient.ReadUnorderedTable(ctx, client, lldpRemEntry)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("LLDP neighbors: %w", err)
 	}
 
 	found := make([]neighbor, 0, len(remote))
@@ -450,7 +453,12 @@ func neighbors(ctx context.Context, client snmpclient.Agent) []neighbor {
 		})
 	}
 
-	return found
+	return found, nil
+}
+
+// lldpNote tells that the neighbors of a switch were not read, and what that leaves out.
+func lldpNote(name string, found *bridge, missing string) string {
+	return fmt.Sprintf("%s: %v: %s", name, found.lldpErr, missing)
 }
 
 // capabilitiesOf names the bits a value of LldpSystemCapabilitiesMap sets.
@@ -695,6 +703,12 @@ func printNeighbors(req *action.Request, counted bool, switches []member, bridge
 		if counted {
 			total, _ := learned(found.macs)
 			heading += fmt.Sprintf(" (%d addresses)", total)
+		}
+
+		if found.lldpErr != nil {
+			req.Printf("  %s: not read, so a port above may lead to another switch: %v", heading, found.lldpErr)
+
+			continue
 		}
 
 		if len(found.neighbors) == 0 {

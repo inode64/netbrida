@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/inode64/netbrida/internal/transport/packetsock"
 )
 
 // The protocols poison-audit asks names by.
@@ -157,6 +159,11 @@ func listenMDNS(name, network string) (net.PacketConn, error) {
 	conn, err := net.ListenMulticastUDP(network, iface, net.UDPAddrFromAddrPort(group))
 	if err != nil {
 		return nil, fmt.Errorf("listen to mDNS: %w", err)
+	}
+
+	err = packetsock.OwnGroupsOnly(conn, network == udp6)
+	if err != nil {
+		return nil, fmt.Errorf("listen to mDNS: %w", errors.Join(err, conn.Close()))
 	}
 
 	return conn, nil

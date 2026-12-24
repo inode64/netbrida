@@ -135,8 +135,9 @@ func neighborIndex(index string, physical bool) (netip.Addr, string) {
 	return addr, strconv.FormatUint(iface, 10)
 }
 
-// arpMAC finds addr in the ARP tables of an agent; empty when they do not hold it.
-func arpMAC(ctx context.Context, client snmpclient.Agent, addr netip.Addr) (string, error) {
+// arpMAC finds addr in the ARP tables of an agent; empty when they do not hold it. Some agents, such as a TP-Link
+// SG2210MP, walk a table out of order, where the walk stops: what it gave before counts, and else the other table.
+func arpMAC(ctx context.Context, client snmpclient.Agent, addr netip.Addr) string {
 	addr = addr.WithZone("")
 	for _, root := range []string{ipNetToPhysicalPhysAddress, ipNetToMediaPhysAddress} {
 		if root == ipNetToMediaPhysAddress && !addr.Is4() {
@@ -145,7 +146,8 @@ func arpMAC(ctx context.Context, client snmpclient.Agent, addr netip.Addr) (stri
 
 		var found string
 
-		err := walkNeighborTable(ctx, client, root, func(index, mac string) {
+		//nolint:errcheck // See above.
+		_ = walkNeighborTable(ctx, client, root, func(index, mac string) {
 			if found != "" {
 				return
 			}
@@ -155,16 +157,13 @@ func arpMAC(ctx context.Context, client snmpclient.Agent, addr netip.Addr) (stri
 				found = mac
 			}
 		})
-		if err != nil {
-			return "", fmt.Errorf("walk %s: %w", root, err)
-		}
 
 		if found != "" {
-			return found, nil
+			return found
 		}
 	}
 
-	return "", nil
+	return ""
 }
 
 // macValue reads a MAC address from an octet string, which the agent gives as text when its bytes happen to

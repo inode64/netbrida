@@ -99,19 +99,57 @@ func (f *functions) walk(ctx context.Context, req *action.Request) error {
 		Community: secret, Timeout: walkRequestTimeout, Retries: walkRetries, Port: port,
 	})
 
-	lines, err := walkRoots(ctx, req, client, roots, req.Args.Bool(paramBulk))
+	read := func() (map[string]string, error) {
+		return walkRoots(ctx, req, client, roots, req.Args.Bool(paramBulk))
+	}
+
+	if !req.Args.Bool(paramPrint) {
+		return walkInto(req, read)
+	}
+
+	lines, err := read()
 	if err != nil {
 		return err
 	}
 
-	text := sortedLines(lines)
-	if req.Args.Bool(paramPrint) {
-		_, err = req.Write([]byte(text))
+	_, err = req.Write([]byte(sortedLines(lines)))
 
+	return err
+}
+
+// walkInto saves what read walks. A walk may take many minutes, so a file that could not be written stops it first.
+func walkInto(req *action.Request, read func() (map[string]string, error)) error {
+	files, err := backups.Open(req)
+	if err != nil {
 		return err
 	}
 
-	return save(req, text, len(lines), strings.ReplaceAll(req.Args.String(paramHost), ":", "_"))
+	defer files.Close() //nolint:errcheck // The file itself is closed by create.
+
+	name := req.Args.String(paramFile)
+	if name == "" {
+		name = "snmp-" + strings.ReplaceAll(req.Args.String(paramHost), ":", "_") + "-" +
+			time.Now().Format(backups.StampLayout) + ".snmprec"
+	}
+
+	err = files.Free(name)
+	if err != nil {
+		return err
+	}
+
+	lines, err := read()
+	if err != nil {
+		return err
+	}
+
+	path, err := files.Create(name, []byte(sortedLines(lines)))
+	if err != nil {
+		return err
+	}
+
+	req.Printf("%d OIDs -> %s", len(lines), path)
+
+	return nil
 }
 
 // walkRoots walks each subtree in turn. A subtree that fails is reported and the walk goes on, as a part
@@ -159,27 +197,4 @@ func walkRoots(ctx context.Context, req *action.Request, client snmpclient.Agent
 	}
 
 	return lines, nil
-}
-
-func save(req *action.Request, text string, count int, host string) error {
-	files, err := backups.Open(req)
-	if err != nil {
-		return err
-	}
-
-	defer files.Close() //nolint:errcheck // The file itself is closed by create.
-
-	name := req.Args.String(paramFile)
-	if name == "" {
-		name = "snmp-" + host + "-" + time.Now().Format(backups.StampLayout) + ".snmprec"
-	}
-
-	path, err := files.Create(name, []byte(text))
-	if err != nil {
-		return err
-	}
-
-	req.Printf("%d OIDs -> %s", count, path)
-
-	return nil
 }

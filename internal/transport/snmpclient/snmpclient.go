@@ -216,7 +216,6 @@ func (c *Client) walk(ctx context.Context, root string, bulk, unordered bool, ea
 	var seen map[string]bool
 
 	if unordered {
-		snmp.AppOpts = map[string]any{"c": true}
 		seen = map[string]bool{}
 	}
 
@@ -253,12 +252,11 @@ func (c *Client) walk(ctx context.Context, root string, bulk, unordered bool, ea
 		return each(variable)
 	}
 
-	if bulk {
-		err = snmp.BulkWalk(root, visit)
-	} else {
-		err = snmp.Walk(root, visit)
+	table := &subtree{
+		snmp: &snmp, visit: visit, root: "." + strings.TrimPrefix(root, "."), bulk: bulk, ordered: !unordered,
 	}
 
+	err = table.walk()
 	if err != nil {
 		return fmt.Errorf("snmp walk %s %s: %w", c.host, root, err)
 	}

@@ -305,7 +305,7 @@ func (w *hostWatch) offline(
 		return nil
 	}
 
-	if w.blind || !w.scope.local(host.Addr()) && (len(view.where) == 0 || len(view.unanswered) > 0) {
+	if w.blind || !w.scope.local(host.Addr()) && (len(view.where) == 0 || !view.tells(host)) {
 		return nil
 	}
 
@@ -334,13 +334,13 @@ func (w *hostWatch) offline(
 
 // hostPort reports the MAC address of host learned on another access port than the one lan.hosts gives it: a
 // device that takes the MAC address of another hangs elsewhere, and the switches learn it where it sent last.
-// A switch that did not answer leaves the MAC addresses behind it on the port toward it, so then nothing is
-// reported.
+// A switch that did not answer, or that has no forwarding table, leaves the MAC addresses behind it on the port
+// toward it, so then nothing is reported.
 func hostPort(host *config.Host, view *switchView, now time.Time) []finding {
 	mac := host.HardwareAddr()
 	place, learned := view.where[mac]
 
-	if host.Switch == "" || !host.Watches(config.WatchPort) || !learned || len(view.unanswered) > 0 ||
+	if host.Switch == "" || !host.Watches(config.WatchPort) || !learned || !view.tells(host) ||
 		listedPort([]config.Uplink{{Switch: host.Switch, Port: host.Port}}, place.device, place.port, place.number) {
 		return nil
 	}
@@ -348,6 +348,14 @@ func hostPort(host *config.Host, view *switchView, now time.Time) []finding {
 	return []finding{{
 		At: now, Severity: severityAlert, Kind: kindHostPort, IP: host.Addr().String(), MAC: mac,
 		Previous: host.Switch + " " + host.Port, Interface: "", Where: place.place,
-		Detail: host.Name() + " hangs from " + host.Switch + " port " + host.Port + ", not from " + place.place,
+		Detail: host.Name() + " is on " + place.place + ", not on " + host.Switch + " port " + host.Port,
 	}}
+}
+
+// tells whether every switch that may know the port of host told it: all answered, and the one lan.hosts gives
+// host has a forwarding table, or, when it gives none, each of them has.
+func (v *switchView) tells(host *config.Host) bool {
+	return len(v.unanswered) == 0 && !slices.ContainsFunc(v.blind, func(name string) bool {
+		return host.Switch == "" || host.Switch == name
+	})
 }

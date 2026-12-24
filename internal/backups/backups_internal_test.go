@@ -1,6 +1,7 @@
 package backups
 
 import (
+	"errors"
 	"io"
 	"syscall"
 	"testing"
@@ -47,5 +48,38 @@ func TestAFileTheDiskHadNoRoomForIsNoBackup(t *testing.T) {
 	files, _, err := Latest(cfg.Global.Backups, "sw1")
 	if err != nil || len(files) != 0 {
 		t.Fatalf("the latest backup is %v, %v; want none", files, err)
+	}
+}
+
+func TestFreeTellsWhatCreateWouldRefuse(t *testing.T) {
+	t.Parallel()
+
+	cfg := new(config.Config)
+	cfg.Global.Backups = t.TempDir()
+
+	store, err := Open(action.NewRequest(cfg, "", nil, action.NewArgs(), secret.NewMasker(io.Discard)))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer store.Close() //nolint:errcheck // Test cleanup.
+
+	const name = "sw1.snmprec"
+
+	err = store.Free(name)
+	if err != nil {
+		t.Fatalf("Free(%s) = %v", name, err)
+	}
+
+	_, err = store.Create(name, []byte("x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, taken := range []string{name, "../" + name} {
+		err = store.Free(taken)
+		if !errors.Is(err, action.ErrArguments) {
+			t.Errorf("Free(%s) = %v; want ErrArguments", taken, err)
+		}
 	}
 }

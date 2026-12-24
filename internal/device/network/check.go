@@ -9,7 +9,9 @@ import (
 	"sync/atomic"
 
 	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/device/uniform"
+	"github.com/inode64/netbrida/internal/transport/sipclient"
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
 )
 
@@ -32,6 +34,12 @@ func (f *functions) checkSpec() *action.Spec {
 		}, reportParams())...,
 	)
 }
+
+// What check tells of each way to a device.
+const (
+	stateOK  = "ok"
+	noAnswer = "no answer"
+)
 
 // verdict is what check found on one device.
 type verdict struct {
@@ -83,11 +91,11 @@ func (f *functions) verify(ctx context.Context, req *action.Request, item member
 	host, port := splitAddress(item.device.Address)
 
 	if options.Community != "" {
-		result.snmp = "ok"
+		result.snmp = stateOK
 
 		_, err := f.connect(host, options).Get(ctx, sysName)
 		if err != nil {
-			result.snmp = "no answer"
+			result.snmp = noAnswer
 		}
 	}
 
@@ -105,7 +113,7 @@ func (f *functions) verify(ctx context.Context, req *action.Request, item member
 	}
 
 	for _, via := range []string{uniform.ViaWeb, uniform.ViaConsole} {
-		state := "ok"
+		state := stateOK
 
 		err = login(ctx, req, item.name, via)
 
@@ -127,7 +135,27 @@ func (f *functions) verify(ctx context.Context, req *action.Request, item member
 		}
 	}
 
+	// Without a login to check nothing has failed yet.
+	if result.web == noAnswer && result.console != stateOK && result.snmp != stateOK && len(result.failures) == 0 {
+		result.failures = f.silent(ctx, host, item.device)
+	}
+
 	return result
+}
+
+// silent is the failure of a device that answered neither by web nor by SNMP, but a phone that does by SIP, as
+// many have no web.
+func (f *functions) silent(ctx context.Context, host string, device *config.Device) []string {
+	if device.Type != config.KindPhone {
+		return []string{"no answer by web or SNMP"}
+	}
+
+	_, err := f.sip(ctx, host, sipclient.PortOr(device.SIP.Port))
+	if err != nil {
+		return []string{"no answer by web, SNMP or SIP"}
+	}
+
+	return nil
 }
 
 // webState tells whether the web port of a device without a web login check accepts connections.
@@ -136,7 +164,7 @@ func (f *functions) webState(ctx context.Context, host, port string) string {
 		return "tcp/" + open + " open"
 	}
 
-	return "no answer"
+	return noAnswer
 }
 
 // login runs the check function of the device through via; its output says nothing the verdict does not.

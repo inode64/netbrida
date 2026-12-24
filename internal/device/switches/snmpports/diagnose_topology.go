@@ -29,8 +29,18 @@ func diagnoseBridgePorts(ctx context.Context, client snmpclient.Agent, selected 
 	var found []string
 
 	for index, variable := range bases[0] {
-		if variable.Value == strconv.Itoa(selected.index) {
-			found = append(found, index)
+		if variable.Value != strconv.Itoa(selected.index) {
+			continue
+		}
+
+		found = append(found, index)
+
+		// A TP-Link SG3428 numbers its bridge ports by their ifIndex, and its Q-BRIDGE table by the port alone.
+		number, convErr := strconv.Atoi(index)
+		shifted := strconv.Itoa(number - jetstreamBridgeIfIndex)
+
+		if _, known := bases[0][shifted]; convErr == nil && number > jetstreamBridgeIfIndex && !known {
+			found = append(found, shifted)
 		}
 	}
 
@@ -52,7 +62,8 @@ func diagnoseMACs(ctx context.Context, req *action.Request, client snmpclient.Ag
 	}
 
 	for _, root := range []string{dot1qFdbPort, dot1dFdbPort} {
-		entries, walkErr := walk(ctx, snmpclient.Refreshed(client), root)
+		// Some agents give the table out of order now and then.
+		entries, walkErr := walk(ctx, snmpclient.Refreshed(snmpclient.Unordered(client)), root)
 		if walkErr != nil {
 			return walkErr
 		}

@@ -67,18 +67,19 @@ func runIP(ctx context.Context, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, resolveCommandTimeout)
 	defer cancel()
 
-	var output addressOutput
+	// A warning of ip, such as that of an interrupted dump, is no part of its JSON.
+	var output, problems addressOutput
 
 	// Arguments are fixed read commands and validated IP literals; no shell is involved.
 	command := exec.CommandContext(ctx, "ip", append([]string{"-j"}, args...)...) //nolint:gosec // See above.
 	command.Stdout = &output
-	command.Stderr = &output
+	command.Stderr = &problems
 
 	command.WaitDelay = resolveCommandTimeout
 
 	err := command.Run()
 	if err != nil {
-		return nil, fmt.Errorf("read Linux %s: %w", strings.Join(args, " "), err)
+		return nil, fmt.Errorf("read Linux %s: %w %s", strings.Join(args, " "), err, bytes.TrimSpace(problems.Bytes()))
 	}
 
 	return output.Bytes(), nil

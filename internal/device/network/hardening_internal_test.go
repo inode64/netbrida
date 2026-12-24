@@ -284,3 +284,23 @@ func TestHardeningAuditReadsOnlyWithBackupAccess(t *testing.T) {
 		t.Fatalf("report = %+v", report)
 	}
 }
+
+// The last address of a range may be 255.255.255.255, which is no mask there.
+func TestHardeningReadsARangeUpToTheLastAddress(t *testing.T) {
+	t.Parallel()
+
+	for line, want := range map[string]string{
+		"access management 1 1 192.0.2.250 to 255.255.255.255 all": "192.0.2.250-255.255.255.255",
+		"access management 1 1 0.0.0.0 to 255.255.255.255 all":     "0.0.0.0-255.255.255.255",
+		"access management 1 1 192.0.2.250 to 192.0.2.250 all":     "192.0.2.250",
+	} {
+		found, known := readPosture("interface GigabitEthernet 1/1\n!\naccess management\n" + line + "\n")
+		if !known || found == nil {
+			t.Fatalf("%s is not read", line)
+		}
+
+		if !slices.Equal(found.allowed, []string{want}) {
+			t.Errorf("%s allows %q; want %s", line, found.allowed, want)
+		}
+	}
+}

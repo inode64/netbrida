@@ -23,7 +23,7 @@ const (
 	baseBridgeAddress = ".1.3.6.1.2.1.17.1.1.0"
 	// mstpDesignatedRoot is ieee8021MstpDesignatedRoot (IEEE8021-MSTP-MIB), the root of each MSTP instance,
 	// indexed by the bridge component and the instance; instance 0 is the common spanning tree.
-	mstpDesignatedRoot = ".1.3.111.2.802.1.1.4.1.2.1.7"
+	mstpDesignatedRoot = ".1.3.111.2.802.1.1.6.1.2.1.7"
 	bridgeIDLength     = 8
 	priorityLength     = 2
 	// kindSTPRoot is a spanning tree whose root is not global.lan.stp_root.

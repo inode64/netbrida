@@ -100,6 +100,9 @@ func TestLoopAuditTellsWhenTheRootIsNotChecked(t *testing.T) {
 	}
 }
 
+// IEEE8021-MSTP-MIB hangs from arc 6 of ieee802dot1mibs, and ieee8021MstpDesignatedRoot is column 7 of its MstpTable.
+const mstpRootColumn = ".1.3.111.2.802.1.1.6.1.2.1.7"
+
 // sw-a gives the roots of its MSTP instances: instance 1 is sw-a, as stp_root says, and a host with priority 0
 // took instance 2 over, unless stp_instance_roots names it.
 func TestLoopAuditChecksTheRootOfEachMSTPInstance(t *testing.T) {
@@ -110,8 +113,8 @@ func TestLoopAuditChecksTheRootOfEachMSTPInstance(t *testing.T) {
 			"    community: fixture-ro\n  lan:\n"+lan, 1))
 		values := loopValuesA()
 		values[stpDesignatedRoot], values[baseBridgeAddress] = rootID, "0x00005e0053a0"
-		values[mstpDesignatedRoot+".1.0"], values[mstpDesignatedRoot+".1.1"] = rootID, rootID
-		values[mstpDesignatedRoot+".1.2"] = rogueRoot
+		values[mstpRootColumn+".1.0"], values[mstpRootColumn+".1.1"] = rootID, rootID
+		values[mstpRootColumn+".1.2"] = rogueRoot
 		audit.agents = map[string]*snmpfake.Agent{testSwitchAddress: snmpfake.With(values)}
 
 		return audit

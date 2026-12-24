@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -337,6 +338,9 @@ const (
 // testCommunity is the community the fake agents answer to.
 const testCommunity = "fixture-ro"
 
+// walkedHost is an agent of fake.
+const walkedHost = "192.0.2.12"
+
 func fake() *functions {
 	agents := map[string]*snmpfake.Agent{
 		"192.0.2.10": {Variables: []snmpclient.Variable{
@@ -344,7 +348,7 @@ func fake() *functions {
 			{OID: "1.3.6.1.2.1.1.2.0", Type: snmpclient.TagOID, Value: "1.3.6.1.4.1.99999.1"},
 			{OID: "1.3.6.1.2.1.1.5.0", Type: snmpclient.TagString, Value: testSwitchA},
 		}},
-		"192.0.2.12": {Variables: []snmpclient.Variable{
+		walkedHost: {Variables: []snmpclient.Variable{
 			{OID: "1.3.6.1.2.1.1.5.0", Type: snmpclient.TagString, Value: "sw-b"},
 			{OID: "1.3.6.1.2.1.2.2.1.10.1", Type: "65", Value: "5"},
 			{OID: "1.3.6.1.2.1.2.2.1.2.1", Type: snmpclient.TagString, Value: "port 1"},
@@ -459,7 +463,7 @@ func TestWalkSavesSnmprecOnce(t *testing.T) {
 	t.Parallel()
 
 	req, out := request(t, map[string]any{
-		"host": "192.0.2.12", "oids": []string{".1.3.6.1.2.1.2", "1.3.6.1.2.1.1"}, "file": "sw-b.snmprec",
+		"host": walkedHost, "oids": []string{".1.3.6.1.2.1.2", "1.3.6.1.2.1.1"}, "file": "sw-b.snmprec",
 	})
 
 	output, err := run(t, req, out, fake().walk)
@@ -529,4 +533,99 @@ func TestWalkTargetValidation(t *testing.T) {
 
 func sadpUUID() *regexp.Regexp {
 	return regexp.MustCompile(`<Uuid>[0-9A-F]{8}-[0-9A-F]{4}-4[0-9A-F]{3}-[89AB][0-9A-F]{3}-[0-9A-F]{12}</Uuid>`)
+}
+
+// Walks write hexadecimal in lower case; rules and other tools may not.
+func TestSanitizeTakesHexadecimalInAnyCase(t *testing.T) {
+	t.Parallel()
+
+	parsed, err := parseRules([]byte(`{"replace": [["hex:00005E005301", "hex:00005E005399"]]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, value := range []string{"00005e005301", "00005E005301"} {
+		text, _, err := sanitize([]string{"1.3.6.1.2.1.2.2.1.6.1|4x|" + value}, parsed)
+		if err != nil || text != "1.3.6.1.2.1.2.2.1.6.1|4x|00005e005399\n" {
+			t.Errorf("sanitize(%s) = %q, %v", value, text, err)
+		}
+	}
+}
+
+// A walk keeps a text with an accent in hexadecimal, and what set gives for it must stay so.
+func TestSanitizeSetsHexadecimalValues(t *testing.T) {
+	t.Parallel()
+
+	parsed, err := parseRules(
+		[]byte(`{"set": {".1.3.6.1.2.1.1.6.0": "Public site", "1.3.6.1.2.1.2.2.1.6.1": "hex:00005E005399"}}`),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	text, _, err := sanitize([]string{
+		"1.3.6.1.2.1.1.6.0|4x|" + hex.EncodeToString([]byte("Málaga")), "1.3.6.1.2.1.2.2.1.6.1|4x|00005e005301",
+	}, parsed)
+
+	want := "1.3.6.1.2.1.1.6.0|4x|" + hex.EncodeToString([]byte("Public site")) +
+		"\n1.3.6.1.2.1.2.2.1.6.1|4x|00005e005399\n"
+	if err != nil || text != want {
+		t.Fatalf("sanitize() = %q, %v; want %q", text, err, want)
+	}
+}
+
+// net-snmp escapes the quotes and backslashes of a text, and prints the number inside an Opaque instead of its bytes.
+func TestFromNetSNMPUnescapesTextsAndLeavesOpaqueOut(t *testing.T) {
+	t.Parallel()
+
+	got := fromNetSNMP([]string{
+		`.1.3.6.1.2.1.1.1.0 = STRING: "Model \"X\" C:\\ Label"`, `.1.3.6.1.4.1.2021.10.1.6.1 = Opaque: Float: 0.220000`,
+	})
+	if want := `1.3.6.1.2.1.1.1.0|4|Model "X" C:\ Label` + "\n"; got != want {
+		t.Fatalf("fromNetSNMP() = %q; want %q", got, want)
+	}
+}
+
+// A walk may take many minutes, so a file that cannot be written stops it before it starts.
+func TestWalkChecksItsFileFirst(t *testing.T) {
+	t.Parallel()
+
+	for _, file := range []string{"sw-b.snmprec", "../sw-b.snmprec"} {
+		req, out := request(t, map[string]any{
+			paramHost: walkedHost, paramOIDs: []string{".1.3.6.1.2.1.2"}, paramFile: file,
+		})
+
+		err := os.WriteFile(filepath.Join(req.Backups(), "sw-b.snmprec"), []byte("x"), 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		output, err := run(t, req, out, fake().walk)
+		if !errors.Is(err, action.ErrArguments) || strings.Contains(output, "OIDs in") {
+			t.Errorf("walk into %s = %v\n%s", file, err, output)
+		}
+	}
+}
+
+func TestSADPAsksFromEveryAddressGiven(t *testing.T) {
+	t.Parallel()
+
+	const first, second = "192.0.2.10", "198.51.100.10"
+
+	own := addrList(first, second)
+
+	for _, test := range []struct {
+		wanted   []string
+		want     []netip.Addr
+		loopback bool
+	}{
+		{wanted: nil, loopback: false, want: own[:1]},
+		{wanted: nil, loopback: true, want: nil},
+		{wanted: []string{second}, loopback: false, want: own[1:]},
+		{wanted: []string{second, first}, loopback: true, want: own},
+	} {
+		if got := pick(own, test.wanted, test.loopback); !slices.Equal(got, test.want) {
+			t.Errorf("pick(%q, loopback %v) = %v; want %v", test.wanted, test.loopback, got, test.want)
+		}
+	}
 }

@@ -257,9 +257,9 @@ func allowedBy(language *configLanguage, line string) []string {
 		return []string{addr.String()}
 	}
 
-	// A mask is ones then zeros, which no last address of a range is.
+	// 255.255.255.255 is also the last address of a range, so only the line tells them apart.
 	ones, bits := net.IPMask(net.ParseIP(second).To4()).Size()
-	if bits != 0 {
+	if bits != 0 && !strings.Contains(match[0], " to ") {
 		return []string{prefixText(netip.PrefixFrom(addr, ones))}
 	}
 

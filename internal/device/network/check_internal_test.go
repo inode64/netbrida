@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -128,5 +129,51 @@ func TestCheckReportsJSONAndFailsWhenStrict(t *testing.T) {
 	// Lists without items are empty, so that a reader can range over them.
 	if !strings.Contains(output, `"notes": []`) || !strings.Contains(output, `"failures": []`) {
 		t.Fatalf("check JSON without empty lists:\n%s", output)
+	}
+}
+
+// A device without a login to check, or whose family has none by the web, still has to answer something; a phone
+// may only do by SIP.
+func TestCheckFailsWhenNothingAnswers(t *testing.T) {
+	t.Parallel()
+
+	const phones = "devices:\n  t42: {address: 192.0.2.70, type: phone, family: x}\n" +
+		"  off: {address: 192.0.2.79, type: phone, family: x}\n  imp: {address: 192.0.2.78, type: printer, family: x}\n"
+
+	cfg, err := config.Parse([]byte(phones))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tested := phoneFunctions(t)
+
+	output, err := invoke(t, nil, tested.specs(), &action.Invocation{
+		Config:   cfg,
+		Out:      nil,
+		Progress: nil,
+		Access:   nil,
+		Args:     testArgs(map[string]any{paramJSON: true, paramStrict: true}),
+		Device:   "",
+		Function: "check",
+		Limit:    config.LevelRead,
+	})
+	if !errors.Is(err, action.ErrFindings) {
+		t.Fatalf("strict check of devices that are off = %v\n%s", err, output)
+	}
+
+	var report checkReport
+
+	decode(t, output, &report)
+
+	failures := map[string][]string{}
+	for _, device := range report.Devices {
+		failures[device.Name] = device.Failures
+	}
+
+	want := map[string][]string{
+		"t42": {}, "off": {"no answer by web, SNMP or SIP"}, "imp": {"no answer by web or SNMP"},
+	}
+	if !maps.EqualFunc(failures, want, slices.Equal) {
+		t.Fatalf("failures = %q; want %q", failures, want)
 	}
 }
