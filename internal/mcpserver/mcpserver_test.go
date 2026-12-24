@@ -4,9 +4,8 @@ import (
 	"context"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
-	"time"
+	"testing/synctest"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -292,52 +291,41 @@ func TestCallsCheckTheLevelOfAChange(t *testing.T) {
 func TestCallsWithAProgressTokenReportEachLine(t *testing.T) {
 	t.Parallel()
 
-	var (
-		lock     sync.Mutex
-		messages []string
-		tokens   []any
-	)
+	synctest.Test(t, func(t *testing.T) {
+		var (
+			messages []string
+			tokens   []any
+		)
 
-	options := new(mcp.ClientOptions)
-	options.ProgressNotificationHandler = func(_ context.Context, req *mcp.ProgressNotificationClientRequest) {
-		lock.Lock()
-		defer lock.Unlock()
-
-		messages = append(messages, req.Params.Message)
-		tokens = append(tokens, req.Params.ProgressToken)
-	}
-
-	session := connectWith(t, options)
-
-	params := new(mcp.CallToolParams)
-	params.Name = showTool
-	params.Arguments = map[string]any{deviceKey: readDevice, textParam: "Secret123"}
-	params.SetProgressToken("call-1")
-
-	_, err := session.CallTool(t.Context(), params)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// Without a token the client gets no notifications.
-	call(t, session, showTool, map[string]any{deviceKey: readDevice, textParam: "plain"})
-
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
-		lock.Lock()
-		got := slices.Clone(messages)
-		lock.Unlock()
-
-		if len(got) > 0 || time.Now().After(deadline) {
-			break
+		options := new(mcp.ClientOptions)
+		options.ProgressNotificationHandler = func(_ context.Context, req *mcp.ProgressNotificationClientRequest) {
+			messages = append(messages, req.Params.Message)
+			tokens = append(tokens, req.Params.ProgressToken)
 		}
-	}
 
-	lock.Lock()
-	defer lock.Unlock()
+		session := connectWith(t, options)
 
-	if len(messages) != 1 || len(tokens) != 1 || messages[0] != readDevice+" Secret123 []" || tokens[0] != "call-1" {
-		t.Fatalf("progress messages %q, tokens %v", messages, tokens)
-	}
+		params := new(mcp.CallToolParams)
+		params.Name = showTool
+		params.Arguments = map[string]any{deviceKey: readDevice, textParam: "Secret123"}
+		params.SetProgressToken("call-1")
+
+		_, err := session.CallTool(t.Context(), params)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Without a token the client gets no notifications.
+		call(t, session, showTool, map[string]any{deviceKey: readDevice, textParam: "plain"})
+
+		// Every notification has arrived once nothing else can run.
+		synctest.Wait()
+
+		if len(messages) != 1 || len(tokens) != 1 || messages[0] != readDevice+" Secret123 []" ||
+			tokens[0] != "call-1" {
+			t.Fatalf("progress messages %q, tokens %v", messages, tokens)
+		}
+	})
 }
 
 func TestDeviceAddressAliasesRetainPermissions(t *testing.T) {
