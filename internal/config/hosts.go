@@ -57,7 +57,7 @@ func (h *Host) HardwareAddr() string {
 	return mac
 }
 
-// Watches reports whether arp-audit reports what, one of WatchIP, WatchMAC and WatchOffline.
+// Watches reports whether arp-audit reports what, one of WatchIP, WatchMAC, WatchOffline and WatchPort.
 func (h *Host) Watches(what string) bool {
 	return len(h.Watch) == 0 || slices.Contains(h.Watch, what)
 }

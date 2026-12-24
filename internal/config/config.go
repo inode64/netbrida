@@ -558,7 +558,7 @@ func (c *Config) validate() error {
 			return fmt.Errorf("device %s: %w", name, err)
 		}
 
-		// Printers and NAS are read only by SNMP and phones by SIP: they log in nowhere.
+		// These answer over SNMP, or phones over SIP, without a user: only their own web or console needs one.
 		if c.User(device) == "" && !slices.Contains([]Kind{KindRadio, KindPrinter, KindNAS, KindPhone}, device.Type) {
 			return fmt.Errorf("device %s: %w: no user for the device or in global", name, ErrInvalid)
 		}

@@ -797,9 +797,9 @@ The web of Yealink phones and Grandstream adapters is managed with the user and 
 Yealink locks its web after a few refused logins. Yealink T2xG phones have a servlet web, over HTTP up to
 firmware 69.84 and over HTTPS only from 69.86 on, which netbrida recognizes from its login form, and T4xU
 and later phones a JSON API over HTTPS; both certificates are usually self-signed (`tls.skip_verify`), and
-both webs encrypt the password as their login page does. Grandstream HT81x adapters are managed over HTTP;
-from firmware 1.0.39 on, their login also takes the user and the password in base64, and each change the
-session's token. Panasonic phones and other makers have no web functions.
+both webs encrypt the password as their login page does. Grandstream HT81x adapters are managed over HTTP, or
+over HTTPS when they refuse it; from firmware 1.0.39 on, their login also takes the user and the password in
+base64, and each change the session's token. Panasonic phones and other makers have no web functions.
 
 - `check` logs in and out. `status` shows the model, firmware, MAC address, uptime, IPv4 address, mask,
   gateway and DNS servers in use, whether a call is in progress, and each SIP account of a Yealink or
@@ -1164,7 +1164,7 @@ Each finding appears once, with how many times it happened. At the end what it s
 with the switch port earlier runs of `arp-audit` saw each MAC address on, so `arp-audit --strict` reports them
 for `--recent`, with the port the switches tell then when the capture knew none. Monitoring can run
 `arp-watch` without `--strict` to
-feed the state and leave the alerting to `arp-audit`. The kernel's dropped frames are not counted.
+feed the state and leave the alerting to `arp-audit`.
 Addresses that two routers share by VRRP, IPv4 or IPv6, go in `global.lan.expected` with the MAC addresses
 of both:
 
@@ -1540,9 +1540,9 @@ answer without credentials (the Digest challenge) comes from a real one.
 ## Security
 
 - Passwords, session tokens and SNMP communities are replaced by `<PASSWORD>`, `<TOKEN>` and
-  `<COMMUNITY>` in all output and error messages, also in their URL-encoded forms.
-- Passwords never appear on a command line: netbrida reads them from the configuration or from
-  owner-only files.
+  `<COMMUNITY>` in all output and error messages, also in the forms a URL, JSON or a web page gives them.
+- netbrida reads passwords from the configuration or from owner-only files, not from the command line. The one
+  exception is `--password` of the Sharp `user-add`, which `--password-file` avoids.
 - The canary of `netbrida monitor` opens the ports `global.monitor.canary` lists and serves nothing on them:
   it closes each connection without reading or writing a byte, and keeps a bounded count of who connected.
 - `arp-learn` decides which stations are known, so learning or forgetting needs `write` access: with `read`

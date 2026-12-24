@@ -821,7 +821,8 @@ La web de los teléfonos Yealink y de los adaptadores Grandstream se gestiona co
 tienen una web de servlets, por HTTP hasta el firmware 69.84 y solo por HTTPS desde el 69.86, que netbrida
 reconoce por su formulario de login, y los T4xU y posteriores una API JSON por HTTPS; los dos certificados
 suelen ser autofirmados (`tls.skip_verify`), y en las dos webs la contraseña va cifrada como la cifra su
-página de login. Los adaptadores Grandstream HT81x se gestionan por HTTP; desde el firmware 1.0.39 su login
+página de login. Los adaptadores Grandstream HT81x se gestionan por HTTP, o por HTTPS
+cuando lo rechazan; desde el firmware 1.0.39 su login
 pide también el usuario y la contraseña en base64, y cada cambio el token de la sesión. Los teléfonos
 Panasonic y los de otros fabricantes no tienen funciones web.
 
@@ -1200,8 +1201,8 @@ Cada hallazgo sale una vez, con cuántas veces ocurrió. Al terminar, lo que vio
 quedan como eventos, con el puerto de switch en el que las pasadas anteriores de `arp-audit` vieron cada MAC,
 así que `arp-audit --strict` los muestra durante `--recent`, con el puerto que digan entonces los switches si
 la captura no sabía ninguno. Una vigilancia puede
-lanzar `arp-watch` sin `--strict` para alimentar el estado y dejar los avisos a `arp-audit`. No cuenta las
-tramas que descarta el núcleo. Las direcciones que dos routers comparten por VRRP, IPv4 o IPv6, van en
+lanzar `arp-watch` sin `--strict` para alimentar el estado y dejar los avisos a `arp-audit`.
+Las direcciones que dos routers comparten por VRRP, IPv4 o IPv6, van en
 `global.lan.expected` con las MAC de ambos:
 
 ```yaml
@@ -1589,9 +1590,10 @@ probado con cámaras simuladas; su respuesta sin credenciales (el desafío Diges
 ## Seguridad
 
 - Contraseñas, tokens de sesión y comunidades SNMP se sustituyen por `<PASSWORD>`, `<TOKEN>` y
-  `<COMMUNITY>` en toda la salida y en los mensajes de error, también codificados para URL.
-- Las contraseñas nunca van en la línea de órdenes: netbrida las lee de la configuración o de
-  ficheros accesibles solo por su dueño.
+  `<COMMUNITY>` en toda la salida y en los mensajes de error, también con la forma que les da una URL, JSON o
+  una página web.
+- netbrida lee las contraseñas de la configuración o de ficheros accesibles solo por su dueño, no de la línea
+  de órdenes. La única excepción es `--password` del `user-add` de Sharp, que `--password-file` evita.
 - El [historial](#historial) guarda las direcciones y las MAC de la LAN durante su retención, solo para el
   propietario, con los secretos de la configuración enmascarados antes de escribirlos.
 - El canario de `netbrida monitor` abre los puertos que lista `global.monitor.canary` y no sirve nada en
