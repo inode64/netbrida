@@ -115,7 +115,8 @@ each have one package that may import them: go through it.
   in a page or a password the device sends back needs `req.Masker.Add` before the first output. Mask before
   truncating, and write JSON in one piece with `uniform.PrintJSON`.
 - **Showing devices the client may not see.** A network function filters with `req.Reads(device)`, or
-  `req.Allows(device, config.LevelBackup)` when it reads backups. No test noticed when `loop-audit` lost that filter.
+  `req.Allows(device, config.LevelBackup)` when it reads backups. That includes the names in a note or a finding, and
+  needs its test, as `TestLoopAuditDoesNotNameASwitchTheCallerMayNotRead`.
 - **Connecting before checking.** Refuse a wrong argument before the login, with `action.ErrArguments` and the values
   it takes. An argument that `Change.Asked` does not know counts as a change.
 - **Writing from a function that reads.** `LevelRead` changes nothing on the device. The state of the audits on this
