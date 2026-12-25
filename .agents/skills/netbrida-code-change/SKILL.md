@@ -56,9 +56,10 @@ Use these instead of writing them again:
 *Caught* is what a test or a linter reports when it is missing. Nothing reports what is *silent*, not even
 `make check`: go through it by hand.
 
-- **Function.** Caught: a name that a README does not tell, and a level or parameters that differ between the
-  families of one type. Silent: a **level** lower than what the function does (`reboot` marked `LevelRead` passes
-  every test), and the row of the family in the table of README.md when it gains a function others already have.
+- **Function.** Caught: a name that a README does not tell, a level or parameters that differ between the families of
+  one type, and a level other than the one `functionLevels` lists in `internal/catalog/catalog_test.go`. Decide that
+  one by what the function does to the device: a write listed as `read` in both places passes every test. Silent: the
+  row of the family in the table of README.md when it gains a function others already have.
 - **Parameter.** All silent: README.md, one that the function never reads, and a secret declared `action.String`
   instead of `action.Secret`, which then shows in the MCP call log. Names use `snake_case`; the command line
   turns `_` into `-`. `values` in `internal/cli/complete.go` completes some by name.
