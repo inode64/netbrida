@@ -22,6 +22,14 @@ export PATH := $(CURDIR)/bin:$(TOOLS_VENV)/bin:$(CURDIR)/bin/node/node_modules/.
 
 include tools/versions.mk
 
+# The name of the stamp holds the pins and the Go that built the tools, so check installs them again after a change of
+# either instead of checking with old ones.
+TOOLS_STAMP := bin/.tools-$(shell { cat tools/versions.mk; $(GO) env GOVERSION; } | sha256sum | cut -c1-16)
+
+# The gate runs this many steps at once, and one by one with GATE_JOBS=1. The output of a step comes whole.
+GATE_JOBS ?= 4
+run_steps = @$(MAKE) --no-print-directory --jobs=$(GATE_JOBS) --output-sync=target
+
 # Propagate package-loading failures; only a genuinely empty module is skipped.
 define with_packages
 	@set -eu; packages=$$($(GO) list ./...); \
@@ -39,13 +47,20 @@ endef
 .PHONY: privacy-check
 .PHONY: tools-lab test-lab test-snmpsim test-inspector test-toxiproxy test-netem test-mitmproxy fuzz-smoke
 
-check: check-static check-security build test
+# The tests go first because they take the longest.
+check: $(TOOLS_STAMP)
+	$(run_steps) test check-static check-security build
 
 check-static: lint-config modules fmt-check lint nilaway deadcode lint-production lint-shell lint-workflows yaml markdown
 
 check-security: publication-check privacy-check vuln retracted vuln-binaries secrets secrets-staged secrets-history
 
 tools: tools-go tools-python tools-node
+	@rm -f bin/.tools-*
+	@touch $(TOOLS_STAMP)
+
+$(TOOLS_STAMP):
+	@$(MAKE) --no-print-directory tools
 
 tools-go:
 	GOBIN=$(CURDIR)/bin $(GO) install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_VERSION)
@@ -149,7 +164,9 @@ privacy-check:
 build:
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags '$(LDFLAGS)' -o "$(BUILD_DIR)/netbrida" ./cmd/netbrida
 
-test: test-lab
+# test-lab is not a prerequisite because make would leave the tests behind the other steps of the gate.
+test:
+	@$(MAKE) --no-print-directory test-lab
 	$(call with_packages,mkdir -p bin && $(GO) test -race -shuffle=on -count=1 -timeout=5m -covermode=atomic -coverpkg=./... -coverprofile=bin/coverage.out ./... && $(GO) tool cover -func=bin/coverage.out)
 
 test-lab:

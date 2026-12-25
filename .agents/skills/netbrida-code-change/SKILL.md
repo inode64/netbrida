@@ -173,11 +173,11 @@ When the change is complete, the tests that compare the documents, the catalog a
 
 ```sh
 go test ./internal/catalog/ ./internal/cli/ ./internal/mcpserver/ ./internal/config/ ./internal/monitor/
-make -k -j4 -O check > /tmp/netbrida-check.log 2>&1; echo "exit $?"
+make -k check > /tmp/netbrida-check.log 2>&1; echo "exit $?"
 grep -nE '^(--- FAIL|FAIL|make.*Error)|\.go:[0-9]+:[0-9]+: ' /tmp/netbrida-check.log
 ```
 
-- `make tools` installs the pinned tools into `bin/` when they are missing or `tools/versions.mk` changed.
+- `make check` runs `make tools` when the pinned tools are missing from `bin/` or `tools/versions.mk` changed.
 - `make lint-production` and `make deadcode` report what only tests use: remove it, or move it to the tests.
 - `make markdown` does not look into hidden directories. After changing this file, run
   `bin/node/node_modules/.bin/markdownlint --config .markdownlint.yml .agents/skills/*/SKILL.md`.

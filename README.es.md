@@ -1708,6 +1708,9 @@ probado con cámaras simuladas; su respuesta sin credenciales (el desafío Diges
 | `make test` | Ejecuta las pruebas con el detector de carreras y deja la cobertura en `bin/coverage.out`. |
 | `make fuzz FUZZ_PACKAGE=./internal/x FUZZ_TARGET=FuzzX` | Fuzzing de un objetivo. |
 
+`make check` ejecuta cuatro pasos a la vez, o uno a uno con `GATE_JOBS=1`, y reinstala las herramientas
+cuando cambian sus versiones.
+
 Los objetivos nativos de [fuzzing de Go](https://go.dev/doc/security/fuzz/) cubren transcripciones de
 consola, fechas, octetos SNMP, conversión de walks, saneado y ocultamiento de secretos entre escrituras.
 Las semillas se ejecutan con `make test`; `make fuzz-smoke FUZZ_TIME=5s` descubre y ejecuta todos los

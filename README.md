@@ -1651,6 +1651,9 @@ answer without credentials (the Digest challenge) comes from a real one.
 | `make test` | Run the tests with the race detector and write coverage to `bin/coverage.out`. |
 | `make fuzz FUZZ_PACKAGE=./internal/x FUZZ_TARGET=FuzzX` | Fuzz one target. |
 
+`make check` runs four steps at once, or one by one with `GATE_JOBS=1`, and installs the tools again
+when their versions change.
+
 The native [Go fuzz targets](https://go.dev/doc/security/fuzz/) cover console transcripts, device
 clocks, SNMP octets/walk conversion, sanitizing and secret masking across writes. Seed cases run
 with `make test`; `make fuzz-smoke FUZZ_TIME=5s` discovers and fuzzes every target separately.
