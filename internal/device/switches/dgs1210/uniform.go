@@ -270,7 +270,7 @@ func (s *Session) setSNMP(ctx context.Context, req *action.Request, enable bool)
 		return fmt.Errorf("%w: SNMP is still %s", switches.ErrUnexpected, switches.EnabledText(enabled))
 	}
 
-	return s.save(ctx, req)
+	return switches.SaveConfiguration(ctx, req, s)
 }
 
 // snmpForm is formSNMPTrap as the browser sends it. SNMP_Trap.js, which the page loads, says which trap

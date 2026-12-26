@@ -251,12 +251,10 @@ func snmp(ctx context.Context, req *action.Request) error {
 // snmpResult saves after a change and shows the resulting state, which must be the one asked for.
 func (s *Session) snmpResult(ctx context.Context, req *action.Request, state string) error {
 	if state != uniform.StateShow {
-		err := s.Save(ctx)
+		err := switches.SaveConfiguration(ctx, req, s)
 		if err != nil {
-			return fmt.Errorf("save: %w", err)
+			return err
 		}
-
-		req.Printf("%s: configuration saved", req.Name)
 	}
 
 	answer, err := s.Read(ctx, "companySNMP")
@@ -310,14 +308,7 @@ func ports(ctx context.Context, req *action.Request) error {
 	}
 
 	return with(ctx, req, func(session *Session) error {
-		err := session.Save(ctx)
-		if err != nil {
-			return fmt.Errorf("save: %w", err)
-		}
-
-		req.Printf("%s: configuration saved", req.Name)
-
-		return nil
+		return switches.SaveConfiguration(ctx, req, session)
 	})
 }
 

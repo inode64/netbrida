@@ -152,7 +152,7 @@ func (s *Session) configure(ctx context.Context, req *action.Request, server str
 		return err
 	}
 
-	return s.save(ctx, req)
+	return switches.SaveConfiguration(ctx, req, s)
 }
 
 func (s *Session) showSystem(ctx context.Context, req *action.Request, when string) error {
@@ -225,17 +225,6 @@ func (s *Session) setSyslog(ctx context.Context, req *action.Request, server str
 	return nil
 }
 
-func (s *Session) save(ctx context.Context, req *action.Request) error {
-	err := s.Save(ctx)
-	if err != nil {
-		return fmt.Errorf("save: %w", err)
-	}
-
-	req.Printf("%s: configuration saved", req.Name)
-
-	return nil
-}
-
 var timeVariables = regexp.MustCompile(
 	`(?m)^ *var (SNTP_Time_Status|SNTP_Server|TimeZone_Setting|TimeZoneRpt_Table_Setting) *=.*$`,
 )
@@ -291,7 +280,7 @@ func setTime(ctx context.Context, req *action.Request) error {
 			return err
 		}
 
-		return session.save(ctx, req)
+		return switches.SaveConfiguration(ctx, req, session)
 	})
 }
 
@@ -399,7 +388,7 @@ func ports(ctx context.Context, req *action.Request) error {
 			return err
 		}
 
-		err = session.save(ctx, req)
+		err = switches.SaveConfiguration(ctx, req, session)
 		if err != nil {
 			return err
 		}
@@ -821,7 +810,7 @@ func security(ctx context.Context, req *action.Request) error {
 			return err
 		}
 
-		return session.save(ctx, req)
+		return switches.SaveConfiguration(ctx, req, session)
 	})
 }
 

@@ -198,7 +198,7 @@ func (s *Session) addCommunity(ctx context.Context, req *action.Request, name st
 
 	req.Printf("%s: community added, read-only", req.Name)
 
-	return s.save(ctx, req)
+	return switches.SaveConfiguration(ctx, req, s)
 }
 
 // communityAccess is the access bcListInfo of the community page gives name, "1" read-only or "2"
@@ -456,7 +456,7 @@ func (s *Session) describe(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	return s.save(ctx, req)
+	return switches.SaveConfiguration(ctx, req, s)
 }
 
 // descriptionChanges returns the rows to change, with description holding the new text.
@@ -544,7 +544,7 @@ func (s *Session) snmp(ctx context.Context, req *action.Request, state string) e
 			return fmt.Errorf("%w: the agent did not change; not saved", switches.ErrUnexpected)
 		}
 
-		err = s.save(ctx, req)
+		err = switches.SaveConfiguration(ctx, req, s)
 		if err != nil {
 			return err
 		}

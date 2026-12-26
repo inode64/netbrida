@@ -160,6 +160,18 @@ func (s *Set) check(ctx context.Context, req *action.Request) error {
 	})
 }
 
+// SaveConfiguration reports success only after the switch stores the running configuration.
+func SaveConfiguration(ctx context.Context, req *action.Request, session Session) error {
+	err := session.Save(ctx)
+	if err != nil {
+		return fmt.Errorf("save: %w", err)
+	}
+
+	req.Printf("%s: configuration saved", req.Name)
+
+	return nil
+}
+
 func (s *Set) save(ctx context.Context, req *action.Request) error {
 	family, err := s.Family(req.Family)
 	if err != nil {

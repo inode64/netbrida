@@ -132,12 +132,10 @@ func (s *Session) summerTime(ctx context.Context, req *action.Request) error {
 
 	req.Printf("%s: now: %s", req.Name, cut(now, answerLength))
 
-	err = s.Save(ctx)
+	err = switches.SaveConfiguration(ctx, req, s)
 	if err != nil {
-		return fmt.Errorf("save: %w", err)
+		return err
 	}
-
-	req.Printf("%s: configuration saved", req.Name)
 
 	if !rpcCode.MatchString(answer) {
 		return fmt.Errorf("%w: summer time: %s", switches.ErrUnexpected, outcome(answer))

@@ -164,7 +164,7 @@ func (s *Session) configure(ctx context.Context, req *action.Request, server str
 
 	req.Printf("%s: syslog: %s", req.Name, syslogInfo.FindString(syslog))
 
-	return s.save(ctx, req)
+	return switches.SaveConfiguration(ctx, req, s)
 }
 
 // setName applies the system description form with the new name and the location and contact the
@@ -197,17 +197,6 @@ func (s *Session) showName(ctx context.Context, req *action.Request) error {
 	}
 
 	req.Printf("%s: name: %s", req.Name, name)
-
-	return nil
-}
-
-func (s *Session) save(ctx context.Context, req *action.Request) error {
-	err := s.Save(ctx)
-	if err != nil {
-		return fmt.Errorf("save: %w", err)
-	}
-
-	req.Printf("%s: configuration saved", req.Name)
 
 	return nil
 }
@@ -353,7 +342,7 @@ func (s *Session) setTime(ctx context.Context, req *action.Request, server strin
 		return err
 	}
 
-	return s.save(ctx, req)
+	return switches.SaveConfiguration(ctx, req, s)
 }
 
 // showTimeAfter waits for the switch to apply the time and shows the time and summer time pages again.

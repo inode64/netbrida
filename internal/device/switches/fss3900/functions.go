@@ -273,14 +273,7 @@ func ports(ctx context.Context, req *action.Request) error {
 			return err
 		}
 
-		err = session.Save(ctx)
-		if err != nil {
-			return fmt.Errorf("save: %w", err)
-		}
-
-		req.Printf("%s: configuration saved", req.Name)
-
-		return nil
+		return switches.SaveConfiguration(ctx, req, session)
 	})
 }
 
