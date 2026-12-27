@@ -987,9 +987,10 @@ dirección original configurada.
 Los comandos operativos rechazan varios candidatos IP/MAC, incluidos los nombres DNS con varias
 direcciones; indica una dirección concreta o el nombre configurado para desambiguar. Los nombres DHCP
 ignoran mayúsculas y el punto final. La declaración actual puede estar activa o caducada para permitir
-Wake-on-LAN; las concesiones reemplazadas o libres y el historial guardado nunca eligen destinos
-automáticamente. Si la base DHCP seleccionada no se puede leer, la operación falla. Cada invocación
-conserva una lectura de DHCP y reutiliza los destinos que haya resuelto.
+Wake-on-LAN; una caducada solo cuenta si el nombre no tiene ninguna activa. Las concesiones reemplazadas o
+libres y el historial guardado nunca eligen destinos automáticamente. Si la base DHCP seleccionada no se
+puede leer, la operación falla. Cada invocación conserva una lectura de DHCP y reutiliza los destinos que
+haya resuelto.
 
 Configura hasta ocho servidores DNS mediante IPv4/IPv6 literales con puerto opcional:
 

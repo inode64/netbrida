@@ -75,6 +75,33 @@ func TestDHCPPrecedenceSnapshotAndAmbiguity(t *testing.T) {
 	}
 }
 
+func TestActiveLeaseWinsOverExpiredOnes(t *testing.T) {
+	t.Parallel()
+
+	const (
+		oldIP   = "192.0.2.45"
+		expired = "1 00:00:5e:00:53:45 " + oldIP + " " + printerName + " *\n"
+		older   = "1 00:00:5e:00:53:46 192.0.2.46 " + printerName + " *\n"
+	)
+
+	cfg := settings(t, expired+"0 "+printerMAC+" "+printerIP+" "+printerName+" *\n"+older)
+
+	target, err := hostlookup.Lookup(t.Context(), cfg, printerName)
+	if err != nil || target.IP.String() != printerIP || target.MAC != printerMAC {
+		t.Fatalf("active lease among expired ones: %+v, %v", target, err)
+	}
+
+	target, err = hostlookup.Lookup(t.Context(), settings(t, expired), printerName)
+	if err != nil || target.IP.String() != oldIP {
+		t.Fatalf("only an expired lease: %+v, %v", target, err)
+	}
+
+	_, err = hostlookup.Lookup(t.Context(), settings(t, expired+older), printerName)
+	if !errors.Is(err, hostlookup.ErrAmbiguous) {
+		t.Fatalf("two expired leases: %v", err)
+	}
+}
+
 func TestOrderedDNSForwardReverseAndAmbiguity(t *testing.T) {
 	t.Parallel()
 	empty := dnsfake.Serve(t, nil)

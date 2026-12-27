@@ -958,9 +958,10 @@ TLS certificates and SSH host keys are still checked against the original config
 
 Operational commands refuse multiple IP/MAC candidates, including DNS names with several addresses;
 use an explicit address or configured device name to disambiguate. DHCP names ignore case and a trailing
-dot. The current declaration may be active or expired, which supports offline Wake-on-LAN; superseded
-or free leases and saved history are never automatic destinations. An unreadable selected DHCP database
-fails the operation. One invocation keeps a DHCP snapshot and reuses each resolved destination.
+dot. The current declaration may be active or expired, which supports offline Wake-on-LAN; an expired one
+only counts when the name has no active lease. Superseded or free leases and saved history are never
+automatic destinations. An unreadable selected DHCP database fails the operation. One invocation keeps a
+DHCP snapshot and reuses each resolved destination.
 
 Configure up to eight DNS servers, as literal IPv4/IPv6 addresses with an optional port:
 

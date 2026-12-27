@@ -153,8 +153,10 @@ func (r *Resolver) lookup(ctx context.Context, host string) (Target, error) {
 	return candidates[0], nil
 }
 
+// fromDHCP returns the destinations of the active leases of host, or of its expired ones when none is active: a
+// host that changed its address leaves the old lease behind.
 func (r *Resolver) fromDHCP(host string) []Target {
-	var candidates []Target
+	var active, expired []Target
 
 	for _, entry := range r.assignments {
 		if entry.Status != leases.Active && entry.Status != leases.Expired {
@@ -166,12 +168,22 @@ func (r *Resolver) fromDHCP(host string) []Target {
 		}
 
 		addr, err := netip.ParseAddr(entry.IP)
-		if err == nil {
-			candidates = append(candidates, Target{IP: addr, MAC: entry.MAC})
+		if err != nil {
+			continue
+		}
+
+		if entry.Status == leases.Active {
+			active = append(active, Target{IP: addr, MAC: entry.MAC})
+		} else {
+			expired = append(expired, Target{IP: addr, MAC: entry.MAC})
 		}
 	}
 
-	return candidates
+	if len(active) == 0 {
+		return expired
+	}
+
+	return active
 }
 
 func validHost(host string) (string, error) {
