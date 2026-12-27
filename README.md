@@ -642,14 +642,16 @@ The other functions depend on the family:
 
 On Supermicro BMCs, `events` lists the system event log (SEL) through Redfish, oldest first. `power` shows
 the server's power state with read access; `on`, `off` and `cycle` need admin access. `off` asks the
-operating system to shut down and waits up to five minutes, and `--force` cuts the power instead. `uid`
-shows the identify light with read access, and `blink`, `on` and `off` need write access. `reboot` restarts
-only the BMC; the server stays on. `sensors` shows the temperatures and their thresholds, the fans, the
-power supplies with their redundancy and the power the server draws (Redfish Thermal and Power) and the
-chassis intrusion sensor, and lists again at the end any reading whose health is not OK and an intrusion.
-`boot` shows the boot override with read access; `--target pxe`, `bios`, `cd`, `hdd`, `usb` or `none` sets
-it for the next boot (every boot with `--persistent`) and needs admin access. Nothing restarts: the server
-takes it at its next boot. `uid` and `boot` read the value back and fail when the BMC kept the old one.
+operating system to shut down and waits up to five minutes, and `--force` cuts the power instead. Where the
+firmware has no PowerCycle, `cycle` cuts the power and turns it back on, also when the run is cancelled or
+an answer is lost in between. `uid` shows the identify light with read access, and `blink`, `on` and `off`
+need write access. `reboot` restarts only the BMC; the server stays on. `sensors` shows the temperatures and
+their thresholds, the fans, the power supplies with their redundancy and the power the server draws (Redfish
+Thermal and Power) and the chassis intrusion sensor, and lists again at the end any reading whose health is
+not OK and an intrusion. `boot` shows the boot override with read access; `--target pxe`, `bios`, `cd`,
+`hdd`, `usb` or `none` sets it for the next boot (every boot with `--persistent`) and needs admin access.
+Nothing restarts: the server takes it at its next boot. `uid` and `boot` read the value back and fail when
+the BMC kept the old one.
 
 `intrusion` shows the chassis intrusion sensor of a Supermicro BMC (Redfish Chassis `PhysicalSecurity`)
 with read access: `Normal`, or `HardwareIntrusion` once the chassis was opened. The sensor stays asserted

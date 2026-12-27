@@ -1,9 +1,12 @@
 package supermicro
 
 import (
+	"context"
 	"errors"
+	"net/http"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -67,7 +70,7 @@ func TestPowerShowsAndWaitsForTheState(t *testing.T) {
 	}
 
 	// Without PowerCycle, cycle cuts the power and turns it on again.
-	req, out = request(t, address, caFile, map[string]any{uniform.ParamState: "cycle"})
+	req, out = request(t, address, caFile, map[string]any{uniform.ParamState: stateCycle})
 
 	output = finish(t, req, out, powerWith(t.Context(), req, quickWait()))
 	if strings.Join(fake.systemResets, " ") != "ForceOff On" || !strings.Contains(output, "power On (") {
@@ -89,11 +92,57 @@ func TestPowerShowsAndWaitsForTheState(t *testing.T) {
 		t.Fatalf("forced off sent %v, output %q", fake.systemResets, output)
 	}
 
-	req, _ = request(t, address, caFile, map[string]any{uniform.ParamState: "cycle"})
+	req, _ = request(t, address, caFile, map[string]any{uniform.ParamState: stateCycle})
 
 	err = powerWith(t.Context(), req, quickWait())
 	if !errors.Is(err, errPowerState) {
 		t.Fatalf("cycle of a server that is off error = %v; want errPowerState", err)
+	}
+}
+
+// Once the power is cut, neither a lost answer nor a cancelled run may leave the server off.
+func TestCycleTurnsTheServerOnAgainWhenCutShort(t *testing.T) {
+	t.Parallel()
+
+	for name, cut := range map[string]func(http.ResponseWriter, context.CancelFunc) bool{
+		"lost answer": func(writer http.ResponseWriter, _ context.CancelFunc) bool {
+			writer.WriteHeader(http.StatusInternalServerError)
+
+			return true
+		},
+		"cancelled run": func(_ http.ResponseWriter, cancel context.CancelFunc) bool {
+			cancel()
+
+			return false
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			// cut takes the first read after the request that cuts the power.
+			var requested, done atomic.Bool
+
+			fake, address, caFile := newFakeBehind(t, func(writer http.ResponseWriter, request *http.Request) bool {
+				if request.Method == http.MethodPost {
+					requested.Store(true)
+
+					return false
+				}
+
+				return requested.Load() && !done.Swap(true) && cut(writer, cancel)
+			})
+			fake.systemTypes = `["On", "ForceOff"]`
+
+			req, _ := request(t, address, caFile, map[string]any{uniform.ParamState: stateCycle})
+			err := powerWith(ctx, req, quickWait())
+
+			if got := strings.Join(fake.systemResets, " "); got != "ForceOff On" {
+				t.Fatalf("cycle sent %q and ended with %v; want ForceOff On", got, err)
+			}
+		})
 	}
 }
 

@@ -657,7 +657,9 @@ Las demás funciones dependen de la familia:
 En los BMC Supermicro, `events` muestra el registro de eventos del sistema (SEL) por Redfish, del más
 antiguo al más reciente. `power` muestra el estado de alimentación del servidor con acceso read; `on`,
 `off` y `cycle` necesitan admin. `off` pide al sistema operativo que se apague y espera hasta cinco
-minutos, y `--force` corta la alimentación. `uid` muestra la luz de identificación con acceso read, y
+minutos, y `--force` corta la alimentación. Si el firmware no tiene PowerCycle, `cycle` corta la
+alimentación y la vuelve a dar, también si la ejecución se cancela o se pierde una respuesta entre medias.
+`uid` muestra la luz de identificación con acceso read, y
 `blink`, `on` y `off` necesitan write. `reboot` reinicia solo el BMC; el servidor sigue encendido.
 `sensors` muestra las temperaturas y sus umbrales, los ventiladores, las fuentes con su redundancia y la
 potencia que consume el servidor (Thermal y Power de Redfish) y el sensor de intrusión del chasis, y repite

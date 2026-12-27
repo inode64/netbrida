@@ -484,10 +484,8 @@ func (r *redfish) powerCycle(ctx context.Context, req *action.Request, current *
 	// The server is on before and after a PowerCycle, and the time off may fall between two reads: the
 	// state after it proves nothing, so it is shown, not waited for.
 	if current.allowed == nil || slices.Contains(current.allowed, "PowerCycle") {
-		err := r.send(ctx, http.MethodPost, current.target, map[string]string{resetTypeField: "PowerCycle"}, "")
+		_, err := r.request(ctx, req, current, "PowerCycle")
 		if err == nil {
-			req.Printf("%s %s: PowerCycle requested", time.Now().Format(time.TimeOnly), req.Name)
-
 			err = sleep.For(ctx, wait.gap)
 		}
 
@@ -505,39 +503,73 @@ func (r *redfish) powerCycle(ctx context.Context, req *action.Request, current *
 		return nil
 	}
 
-	err := r.reset(ctx, req, current, powerOff, wait.force, wait.poll, "ForceOff")
-	if err == nil {
-		err = sleep.For(ctx, wait.gap)
-	}
+	return r.offAndOn(ctx, req, current, wait)
+}
 
+// offAndOn cuts the power and turns it on again. Once the power is cut nothing else would turn it on, so a
+// cancelled run or a lost answer does not stop the rest.
+func (r *redfish) offAndOn(ctx context.Context, req *action.Request, current *system, wait powerWait) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), wait.force+wait.gap+wait.on)
+	defer cancel()
+
+	kind, err := r.request(ctx, req, current, "ForceOff")
 	if err != nil {
 		return err
 	}
 
-	return r.reset(ctx, req, current, powerOn, wait.on, wait.poll, powerOn, "ForceOn")
+	offErr := r.await(ctx, req, kind, powerOff, wait.force, wait.poll)
+
+	err = sleep.For(ctx, wait.gap)
+	if err == nil {
+		err = r.reset(ctx, req, current, powerOn, wait.on, wait.poll, powerOn, "ForceOn")
+	}
+
+	if err != nil {
+		return fmt.Errorf("the server may be left off: %w", err)
+	}
+
+	return offErr
 }
 
 // reset sends the first allowed of kinds and waits up to limit for the server to reach want.
 func (r *redfish) reset(ctx context.Context, req *action.Request, current *system, want string,
 	limit, poll time.Duration, kinds ...string,
 ) error {
-	kind, err := current.pick(kinds...)
+	kind, err := r.request(ctx, req, current, kinds...)
 	if err != nil {
 		return err
+	}
+
+	return r.await(ctx, req, kind, want, limit, poll)
+}
+
+// request sends the first allowed of kinds, which it returns.
+func (r *redfish) request(ctx context.Context, req *action.Request, current *system, kinds ...string,
+) (string, error) {
+	kind, err := current.pick(kinds...)
+	if err != nil {
+		return "", err
 	}
 
 	err = r.send(ctx, http.MethodPost, current.target, map[string]string{resetTypeField: kind}, "")
 	if err != nil {
-		return err
+		return "", err
 	}
 
+	req.Printf("%s %s: %s requested", time.Now().Format(time.TimeOnly), req.Name, kind)
+
+	return kind, nil
+}
+
+// await waits up to limit for the server to reach want after a request of kind.
+func (r *redfish) await(ctx context.Context, req *action.Request, kind, want string, limit, poll time.Duration,
+) error {
 	start := time.Now()
-	req.Printf("%s %s: %s requested", start.Format(time.TimeOnly), req.Name, kind)
 
 	for {
-		after, readErr := r.system(ctx)
-		if readErr != nil {
-			return readErr
+		after, err := r.system(ctx)
+		if err != nil {
+			return err
 		}
 
 		if after.PowerState == want {
