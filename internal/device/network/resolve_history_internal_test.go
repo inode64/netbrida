@@ -70,7 +70,14 @@ func TestLinuxAddressesNeighborsAndFailureStates(t *testing.T) {
 		return rows, nil
 	}
 
-	entries := reader.linuxAddresses(t.Context(), resolveTestTime(), nil)
+	req, _ := request(t, map[string]any{paramJSON: true})
+	notes := &noter{req: req, notes: nil}
+
+	entries := reader.linuxAddresses(t.Context(), resolveTestTime(), notes)
+	if len(notes.notes) != 0 {
+		t.Fatalf("unexpected Linux address warnings: %v", notes.notes)
+	}
+
 	if len(entries) != 4 || entries[0].MAC != resolveMAC || entries[1].IP != resolveIPv6 ||
 		entries[3].IP != "2001:db8::2" ||
 		entries[3].Source != linuxAddress ||
@@ -349,5 +356,75 @@ func TestResolveLatestGroupsByQueryDirectionAndPreservesTies(t *testing.T) {
 
 	if !entries[0].Latest || !entries[1].Latest || !entries[2].Latest {
 		t.Fatalf("IP lookup lost a simultaneous conflicting MAC: %+v", entries)
+	}
+}
+
+func TestLinuxAddressesKeepEvidenceAcrossLinkChanges(t *testing.T) {
+	t.Parallel()
+
+	reader := fixtureReader()
+	reader.neighbors = func(int, int) ([]netlink.Neigh, error) {
+		rows := make([]netlink.Neigh, 3)
+		for i, state := range []int{netlink.NUD_DELAY, netlink.NUD_PROBE, netlink.NUD_REACHABLE} {
+			rows[i].IP = net.ParseIP(resolveIP)
+			rows[i].HardwareAddr = net.HardwareAddr{0, 0, 94, 0, 83, 2}
+			rows[i].State = state
+			rows[i].LinkIndex = 1
+		}
+
+		rows[2].LinkIndex = 3
+
+		return rows, nil
+	}
+	reader.addresses = func(netlink.Link, int) ([]netlink.Addr, error) {
+		var local netlink.Addr
+
+		local.LinkIndex = 1
+		local.IPNet = &net.IPNet{IP: net.ParseIP(testOwnAddress), Mask: nil}
+		local.Peer = &net.IPNet{IP: net.ParseIP(testSecondAddress), Mask: nil}
+
+		return []netlink.Addr{local}, nil
+	}
+	req, _ := request(t, map[string]any{paramJSON: true})
+	notes := &noter{req: req, notes: nil}
+
+	entries := reader.linuxAddresses(t.Context(), resolveTestTime(), notes)
+	if len(entries) != 3 || entries[0].Status != stateDelay || entries[1].Status != stateProbe ||
+		entries[2].IP != testOwnAddress || len(notes.notes) != 1 || notes.notes[0] != "Linux interface 3 disappeared" {
+		t.Fatalf("addresses after a link vanished: %+v, %v", entries, notes.notes)
+	}
+}
+
+func TestLinuxRouteResultsRequireKnownLinks(t *testing.T) {
+	t.Parallel()
+
+	reader := fixtureReader()
+	reader.route = func(net.IP) ([]netlink.Route, error) {
+		rows := make([]netlink.Route, 2)
+		rows[0].LinkIndex = 1
+		rows[1].LinkIndex = 2
+		rows[1].Gw = net.ParseIP(testOwnAddress)
+
+		return rows, nil
+	}
+
+	rows, err := reader.routeTo(t.Context(), resolveIP)
+	if err != nil || len(rows) != 2 || rows[0].Interface != testInterface || rows[0].Gateway != "" ||
+		rows[1].Gateway != testOwnAddress {
+		t.Fatalf("multiple routes: %+v, %v", rows, err)
+	}
+
+	delete(reader.links, 2)
+
+	rows, err = reader.routeTo(t.Context(), resolveIP)
+	if rows != nil || !errors.Is(err, errState) {
+		t.Fatalf("used a partial set of routes: %+v, %v", rows, err)
+	}
+
+	reader.route = func(net.IP) ([]netlink.Route, error) { return nil, nil }
+
+	rows, err = reader.routeTo(t.Context(), resolveIP)
+	if len(rows) != 0 || err != nil {
+		t.Fatalf("absent route: %+v, %v", rows, err)
 	}
 }

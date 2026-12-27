@@ -29,6 +29,8 @@ const (
 	testMovedAddress = "192.0.2.77"
 	testCamera       = "192.0.2.60"
 	stateStale       = "STALE"
+	stateDelay       = "DELAY"
+	stateProbe       = "PROBE"
 	stateReachable   = "REACHABLE"
 	stateFailed      = "FAILED"
 	stateIncomplete  = "INCOMPLETE"
@@ -157,7 +159,7 @@ func neighborRows(states ...[2]string) []netlink.Neigh {
 		rows[index].IP = net.ParseIP(pair[0])
 		rows[index].State = map[string]int{
 			stateIncomplete: netlink.NUD_INCOMPLETE,
-			"DELAY":         netlink.NUD_DELAY, "PROBE": netlink.NUD_PROBE,
+			stateDelay:      netlink.NUD_DELAY, stateProbe: netlink.NUD_PROBE,
 			stateStale: netlink.NUD_STALE, stateReachable: netlink.NUD_REACHABLE,
 			stateFailed: netlink.NUD_FAILED,
 		}[pair[1]]
@@ -172,8 +174,8 @@ func TestKnockWaitsUntilTheKernelHasTheAnswers(t *testing.T) {
 	clock := time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC)
 	sent := []netip.Addr{}
 	replies := [][]netlink.Neigh{
-		neighborRows([2]string{testPrinter, "DELAY"}, [2]string{testOwnAddress, stateIncomplete}),
-		neighborRows([2]string{testPrinter, "PROBE"}, [2]string{testOwnAddress, stateStale}),
+		neighborRows([2]string{testPrinter, stateDelay}, [2]string{testOwnAddress, stateIncomplete}),
+		neighborRows([2]string{testPrinter, stateProbe}, [2]string{testOwnAddress, stateStale}),
 		neighborRows([2]string{testPrinter, stateReachable}, [2]string{testCamera, stateFailed},
 			[2]string{testOwnAddress, stateIncomplete}),
 	}
