@@ -1,7 +1,9 @@
 package dgs1210_test
 
 import (
+	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -224,6 +226,38 @@ func TestSecurityStopsWhenThisHostIsNotTrusted(t *testing.T) {
 	_, saves, _ := fake.state()
 	if saves != 0 {
 		t.Fatalf("saves %d after a failed security; want none", saves)
+	}
+}
+
+// Trusted Host with an empty list keeps this host out as well, so a run cancelled once it is on still adds it.
+func TestSecurityTrustsThisHostWhenCancelled(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	fake := newFake(t, "Current1")
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		fake.serve(writer, request)
+
+		if fake.securityNow().trustOn {
+			cancel()
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	cfg, catalog := setupSecurity(t, hostOf(server), thisHost, managerHost)
+
+	err := catalog.Run(ctx, &action.Invocation{
+		Progress: nil, Access: nil, Config: cfg, Out: io.Discard, Args: action.NewArgs(), Device: "sw1",
+		Function: "security", Limit: config.LevelAdmin,
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled security error = %v; want context.Canceled", err)
+	}
+
+	if state := fake.securityNow(); !state.trustOn || !slices.Contains(state.trusted, thisHost) {
+		t.Fatalf("after a cancelled security Trusted Host is on: %v, with %v", state.trustOn, state.trusted)
 	}
 }
 

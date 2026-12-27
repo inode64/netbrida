@@ -988,6 +988,9 @@ func (s *Session) trustedHosts(ctx context.Context, req *action.Request, manager
 
 	req.Printf("%s: Trusted Host before: %s", req.Name, state)
 
+	// Once on, it cuts off every address it lacks: a cancelled run must not end before this host is added.
+	ctx = context.WithoutCancel(ctx)
+
 	response, err := s.post(ctx, "Trust_Host.htm", "TrustHost.js", web.Values(
 		"FormName", "TrustedHostEnable", "trusthosttype", "1", "over", "",
 	))
