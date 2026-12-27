@@ -2,6 +2,7 @@ package supermicro
 
 import (
 	"errors"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -26,6 +27,40 @@ func TestSensorsListThePresentReadingsAndTheAlarms(t *testing.T) {
 		"power System Power Control: 285 W (average 296 W, peak 327 W) of 800 W\n" +
 		"redundancy PowerSupply Redundancy Group 1: Failover, Warning, 1 needed\n" +
 		"bmc1: 2 not OK: Power Supply Bay 2 Critical; redundancy PowerSupply Redundancy Group 1: Warning\n"
+	if output != want {
+		t.Fatalf("sensors output\n%s\nwant\n%s", output, want)
+	}
+}
+
+// A failed fan or sensor may have no reading at all, which must not pass for every sensor being OK.
+func TestSensorsListWhatFailsWithoutAReading(t *testing.T) {
+	t.Parallel()
+
+	_, address, caFile := newFakeBehind(t, func(writer http.ResponseWriter, request *http.Request) bool {
+		switch request.URL.Path {
+		case thermalPath:
+			write(writer, `{"Temperatures": [{"Name": "CPU Temp", "ReadingCelsius": null, `+
+				`"Status": {"State": "Enabled", "Health": "Warning"}}, `+
+				`{"Name": "GPU Temp", "ReadingCelsius": null, "Status": {"State": "Enabled", "Health": "OK"}}], `+
+				`"Fans": [{"Name": "FAN1", "Reading": null, "ReadingUnits": "RPM", `+
+				`"Status": {"State": "Enabled", "Health": "Critical"}}]}`)
+		case powerPath:
+			write(writer, `{"Voltages": [{"Name": "12V", "Status": {"State": "Enabled", "Health": "Critical"}}]}`)
+		default:
+			return false
+		}
+
+		return true
+	})
+	req, out := request(t, address, caFile, nil)
+
+	output := finish(t, req, out, sensors(t.Context(), req))
+
+	want := "SENSOR    READING  THRESHOLDS  HEALTH\n" +
+		"CPU Temp  -        -           Warning\n" +
+		"FAN1      -        -           Critical\n" +
+		"12V       -        -           Critical\n" +
+		"bmc1: 3 not OK: CPU Temp Warning; FAN1 Critical; 12V Critical\n"
 	if output != want {
 		t.Fatalf("sensors output\n%s\nwant\n%s", output, want)
 	}

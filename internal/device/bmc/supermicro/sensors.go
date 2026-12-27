@@ -217,9 +217,14 @@ func printTrailer(req *action.Request, power *powerReadings, sensor *physicalSec
 	return alarms
 }
 
+// unread tells whether to leave a sensor out: it is absent, or has no reading and nothing wrong.
+func unread(value *float64, current status) bool {
+	return current.State == stateAbsent || value == nil && (current.Health == "" || current.Health == healthOK)
+}
+
 func temperatureRows(rows [][]string, alarms []string, readings []reading) ([][]string, []string) {
 	for _, item := range readings {
-		if item.Status.State == stateAbsent || item.ReadingCelsius == nil {
+		if unread(item.ReadingCelsius, item.Status) {
 			continue
 		}
 
@@ -233,7 +238,7 @@ func temperatureRows(rows [][]string, alarms []string, readings []reading) ([][]
 		}
 
 		rows = append(rows, []string{
-			item.Name, number(item.ReadingCelsius) + " °C", joinOrDash(limits), healthOf(item.Status),
+			item.Name, measure(item.ReadingCelsius, "°C"), joinOrDash(limits), healthOf(item.Status),
 		})
 		alarms = alarm(alarms, item.Name, item.Status)
 	}
@@ -244,7 +249,7 @@ func temperatureRows(rows [][]string, alarms []string, readings []reading) ([][]
 func fanRows(rows [][]string, alarms []string, readings []reading) ([][]string, []string) {
 	for _, item := range readings {
 		value := cmp.Or(item.Reading, item.ReadingRPM)
-		if item.Status.State == stateAbsent || value == nil {
+		if unread(value, item.Status) {
 			continue
 		}
 
@@ -256,7 +261,7 @@ func fanRows(rows [][]string, alarms []string, readings []reading) ([][]string, 
 			limits = "critical below " + number(item.LowerThresholdCritical) + " " + unit
 		}
 
-		rows = append(rows, []string{name, number(value) + " " + unit, limits, healthOf(item.Status)})
+		rows = append(rows, []string{name, measure(value, unit), limits, healthOf(item.Status)})
 		alarms = alarm(alarms, name, item.Status)
 	}
 
@@ -296,11 +301,11 @@ func supplyRows(rows [][]string, alarms []string, supplies []supply) ([][]string
 
 func voltageRows(rows [][]string, alarms []string, readings []reading) ([][]string, []string) {
 	for _, item := range readings {
-		if item.Status.State == stateAbsent || item.ReadingVolts == nil {
+		if unread(item.ReadingVolts, item.Status) {
 			continue
 		}
 
-		rows = append(rows, []string{item.Name, number(item.ReadingVolts) + " V", missing, healthOf(item.Status)})
+		rows = append(rows, []string{item.Name, measure(item.ReadingVolts, "V"), missing, healthOf(item.Status)})
 		alarms = alarm(alarms, item.Name, item.Status)
 	}
 
@@ -343,6 +348,14 @@ func healthOf(current status) string {
 
 func number(value *float64) string {
 	return strconv.FormatFloat(*value, 'f', -1, 64)
+}
+
+func measure(value *float64, unit string) string {
+	if value == nil {
+		return missing
+	}
+
+	return number(value) + " " + unit
 }
 
 func joinOrDash(parts []string) string {
