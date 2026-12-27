@@ -42,6 +42,9 @@ func uriPath(path string) string {
 
 // schema creates the tables. Times are Unix nanoseconds, UTC. A finding lasts from first_seen to last_seen, the
 // times it tells or, without one, of the runs that reported it, the last of them at reported.
+//
+// Every writer runs it, since it also drops the indexes that earlier releases made and no query needs. Neither
+// change raises schemaVersion: those releases work with these indexes, and would refuse a newer version.
 const schema = `
 CREATE TABLE IF NOT EXISTS findings (
 	id INTEGER PRIMARY KEY,
@@ -60,10 +63,11 @@ CREATE TABLE IF NOT EXISTS findings (
 	reported INTEGER NOT NULL,
 	reports INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS findings_same ON findings (problem, severity, ip, mac, previous, reported);
+DROP INDEX IF EXISTS findings_same;
+DROP INDEX IF EXISTS findings_ip;
+DROP INDEX IF EXISTS findings_mac;
+CREATE INDEX IF NOT EXISTS findings_recent ON findings (ip, mac, reported);
 CREATE INDEX IF NOT EXISTS findings_reported ON findings (reported);
-CREATE INDEX IF NOT EXISTS findings_ip ON findings (ip);
-CREATE INDEX IF NOT EXISTS findings_mac ON findings (mac);
 CREATE TABLE IF NOT EXISTS events (
 	id INTEGER PRIMARY KEY,
 	at INTEGER NOT NULL,
@@ -85,6 +89,11 @@ CREATE TABLE IF NOT EXISTS events (
 );
 CREATE INDEX IF NOT EXISTS events_at ON events (at);
 `
+
+// sameEntry finds the entry that a finding reported again updates. findings_recent serves it with the addresses
+// and the day alone: few problems of one address are that recent, and the longer texts would double the index.
+const sameEntry = `SELECT id FROM findings WHERE audit = ? AND problem = ? AND severity = ?
+	AND ip = ? AND mac = ? AND previous = ? AND reported BETWEEN ? AND ? ORDER BY reported DESC LIMIT 1`
 
 // Finding is a finding of a LAN audit, as its JSON object gives it.
 type Finding struct {
@@ -214,10 +223,8 @@ func record(ctx context.Context, batch *sql.Tx, audit string, item *Finding, now
 	var entry int64
 
 	// Concurrent runs may acquire the write lock in the opposite order to their reports.
-	err := batch.QueryRowContext(ctx, `SELECT id FROM findings WHERE audit = ? AND problem = ? AND severity = ?
-		AND ip = ? AND mac = ? AND previous = ? AND reported BETWEEN ? AND ? ORDER BY reported DESC LIMIT 1`,
-		audit, item.Problem, item.Severity, item.IP, item.MAC, item.Previous,
-		now.Add(-sameWithin).UnixNano(), now.Add(sameWithin).UnixNano()).Scan(&entry)
+	err := batch.QueryRowContext(ctx, sameEntry, audit, item.Problem, item.Severity, item.IP, item.MAC,
+		item.Previous, now.Add(-sameWithin).UnixNano(), now.Add(sameWithin).UnixNano()).Scan(&entry)
 	if errors.Is(err, sql.ErrNoRows) {
 		_, err = batch.ExecContext(ctx, `INSERT INTO findings (audit, problem, severity, kind, ip, mac, previous,
 			interface, place, detail, first_seen, last_seen, reported, reports)
@@ -262,7 +269,7 @@ func (s *Store) RecordEvents(ctx context.Context, events []Event, now time.Time,
 	})
 }
 
-// prepare checks the version. Only a writer may initialize the schema, under the write lock.
+// prepare checks the version. Only a writer may bring the schema up to date, under the write lock.
 func (s *Store) prepare(ctx context.Context, path string, readOnly bool) error {
 	batch, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -283,22 +290,28 @@ func (s *Store) prepare(ctx context.Context, path string, readOnly bool) error {
 			errSchema, path, version, schemaVersion)
 	}
 
-	if version == schemaVersion {
-		return nil
-	}
-
-	if readOnly {
+	if readOnly && version != schemaVersion {
 		return fmt.Errorf("%w: %s has version %d, expected %d", errSchema, path, version, schemaVersion)
 	}
 
-	_, err = batch.ExecContext(ctx, schema+fmt.Sprintf("PRAGMA user_version = %d;", schemaVersion))
+	if readOnly {
+		return nil
+	}
+
+	statements := schema
+	if version != schemaVersion {
+		// Setting the version writes to the file even when it is the same.
+		statements += fmt.Sprintf("PRAGMA user_version = %d;", schemaVersion)
+	}
+
+	_, err = batch.ExecContext(ctx, statements)
 	if err != nil {
-		return fmt.Errorf("create the history %s: %w", path, err)
+		return fmt.Errorf("prepare the history %s: %w", path, err)
 	}
 
 	err = batch.Commit()
 	if err != nil {
-		return fmt.Errorf("create the history %s: %w", path, err)
+		return fmt.Errorf("prepare the history %s: %w", path, err)
 	}
 
 	return nil

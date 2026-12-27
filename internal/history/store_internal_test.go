@@ -1,8 +1,10 @@
 package history
 
 import (
+	"bytes"
 	"database/sql"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -51,7 +53,13 @@ func asking(ask func(asked *Filter)) *Filter {
 func openTest(t *testing.T) *Store {
 	t.Helper()
 
-	store, err := Open(t.Context(), filepath.Join(t.TempDir(), "sub", fileName))
+	return openPath(t, filepath.Join(t.TempDir(), "sub", fileName))
+}
+
+func openPath(t *testing.T, path string) *Store {
+	t.Helper()
+
+	store, err := Open(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,6 +308,107 @@ func TestOpenCreatesTheDatabaseForItsOwnerAndRefusesNewerOnes(t *testing.T) {
 	_, err = Open(t.Context(), path)
 	if !errors.Is(err, errSchema) {
 		t.Errorf("Open of version 2 = %v", err)
+	}
+}
+
+// earlierIndexes turns the indexes of a history into those of the releases before findings_recent.
+const earlierIndexes = `DROP INDEX findings_recent;
+CREATE INDEX findings_same ON findings (problem, severity, ip, mac, previous, reported);
+CREATE INDEX findings_ip ON findings (ip);
+CREATE INDEX findings_mac ON findings (mac);`
+
+func TestOpenReplacesTheIndexesOfEarlierReleases(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), fileName)
+
+	store, err := Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	store.record(t, testStart(), changed(testStart(), config.SeverityAlert))
+
+	_, err = store.db.ExecContext(t.Context(), earlierIndexes)
+
+	err = errors.Join(err, store.Close())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Reading comes first in a history that no audit has written to since the update.
+	err = read(t.Context(), path, func(store *Store) error {
+		if entries := store.all(t); len(entries) != 1 {
+			t.Errorf("read before the update = %+v", entries)
+		}
+
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	store = openPath(t, path)
+	store.record(t, testStart().Add(time.Hour), changed(testStart().Add(time.Hour), config.SeverityAlert))
+
+	if entries := store.all(t); len(entries) != 1 || entries[0].Reports != 2 {
+		t.Errorf("entries after the update = %+v", entries)
+	}
+
+	var indexes string
+
+	err = store.db.QueryRowContext(t.Context(),
+		"SELECT group_concat(name, ' ' ORDER BY name) FROM sqlite_schema WHERE type = 'index'").Scan(&indexes)
+	if err != nil || indexes != "events_at findings_recent findings_reported" {
+		t.Errorf("indexes after the update = %q, %v", indexes, err)
+	}
+}
+
+func TestOpenLeavesAnUpToDateHistoryUnwritten(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+
+	var contents [2][]byte
+
+	for index := range contents {
+		store, err := Open(t.Context(), filepath.Join(dir, fileName))
+		if err == nil {
+			err = store.Close()
+		}
+
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		contents[index], err = fs.ReadFile(os.DirFS(dir), fileName)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if !bytes.Equal(contents[0], contents[1]) {
+		t.Error("opening an up-to-date history wrote to it")
+	}
+}
+
+func TestRecordFindsTheEarlierEntryByItsAddressesAndDay(t *testing.T) {
+	t.Parallel()
+
+	var (
+		id, parent, unused int
+		plan               string
+	)
+
+	err := openTest(t).db.QueryRowContext(t.Context(), "EXPLAIN QUERY PLAN "+sameEntry, "", "", "", "", "", "", 0, 0).
+		Scan(&id, &parent, &unused, &plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := "SEARCH findings USING INDEX findings_recent (ip=? AND mac=? AND reported>? AND reported<?)"
+	if plan != want {
+		t.Errorf("plan = %q, want %q", plan, want)
 	}
 }
 
