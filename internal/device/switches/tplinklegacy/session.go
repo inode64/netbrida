@@ -16,6 +16,7 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/device/switches"
+	"github.com/inode64/netbrida/internal/secret"
 	"github.com/inode64/netbrida/internal/transport/web"
 )
 
@@ -112,7 +113,7 @@ func withToken(path, token string) string { return path + "?" + tidField + "=" +
 // and state of the user. Some firmware also need userstatus, without which they refuse the change, and
 // pwdmode (1, Cipher, the web default). The answer, in var tip, does not tell success apart: logging in
 // again does.
-func (s *Session) ChangePassword(ctx context.Context, user, current, next string) error {
+func (s *Session) ChangePassword(ctx context.Context, _ *secret.Masker, user, current, next string) error {
 	page, err := s.Get(ctx, "/userRpm/UserManageRpm.htm", nil)
 	if err != nil {
 		return err

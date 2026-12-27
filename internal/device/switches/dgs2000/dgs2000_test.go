@@ -1,6 +1,7 @@
 package dgs2000_test
 
 import (
+	"cmp"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/inode64/netbrida/internal/device/switches"
 	"github.com/inode64/netbrida/internal/device/switches/dgs2000"
+	"github.com/inode64/netbrida/internal/secret"
 	"github.com/inode64/netbrida/internal/transport/web"
 )
 
@@ -37,6 +39,7 @@ type fake struct {
 	upload        upload
 	queries       []string
 	restoreStatus string
+	refusal       string // Answer to every form instead of its success.
 	posts         []map[string]any
 	statuses      int
 	logouts       int
@@ -92,6 +95,7 @@ func (f *fake) rpc(writer http.ResponseWriter, request *http.Request) {
 	switch {
 	case call.Method == "BatchPost":
 		f.posts = append(f.posts, forms(call.Params)...)
+		answer = cmp.Or(f.refusal, answer)
 	case isRead && f.templates[template] != "":
 		answer = f.templates[template]
 	case strings.Contains(string(call.Params), "sysCfgGlobal"):
@@ -254,6 +258,7 @@ func newFake(t *testing.T) *fake {
 		upload:        upload{fields: nil, name: "", data: nil},
 		queries:       nil,
 		restoreStatus: "1",
+		refusal:       "",
 		posts:         nil,
 		statuses:      0,
 		logouts:       0,
@@ -276,7 +281,7 @@ func TestLoginChangeSaveLogout(t *testing.T) {
 		t.Fatalf("Token() = %q", session.Token())
 	}
 
-	err = session.ChangePassword(t.Context(), "admin", "Secret123", "N3w<pass&")
+	err = session.ChangePassword(t.Context(), secret.NewMasker(io.Discard), "admin", "Secret123", "N3w<pass&")
 	if err != nil {
 		t.Fatalf("ChangePassword() error = %v", err)
 	}
@@ -292,6 +297,32 @@ func TestLoginChangeSaveLogout(t *testing.T) {
 	}
 
 	device.check(t)
+}
+
+// The web may quote the form it refuses, and the start of the answer in the error may end in a password.
+func TestChangePasswordNeverShowsPartOfOneWhenRefused(t *testing.T) {
+	t.Parallel()
+
+	const (
+		next  = "NewSecret456"
+		shown = 100
+	)
+
+	device := newFake(t)
+	device.refusal = strings.Repeat("-", shown-len(next)/2) + next
+
+	session, err := dgs2000.Family().Login(t.Context(), web.New(device.start(t)), "admin", "Secret123")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	masker := secret.NewMasker(io.Discard)
+	masker.Add(next, "<NEW-PASSWORD>")
+
+	err = masker.Error(session.ChangePassword(t.Context(), masker, "admin", "Secret123", next))
+	if !errors.Is(err, switches.ErrUnexpected) || strings.Contains(err.Error(), next[:len(next)/2]) {
+		t.Fatalf("ChangePassword() error = %v; want ErrUnexpected without any part of the password", err)
+	}
 }
 
 // check verifies the forms a change, a save and a logout leave.

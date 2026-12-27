@@ -13,6 +13,7 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/device/switches"
+	"github.com/inode64/netbrida/internal/secret"
 	"github.com/inode64/netbrida/internal/transport/web"
 )
 
@@ -85,7 +86,7 @@ func (s *Session) Token() string { return s.gambit }
 
 // ChangePassword uses Password Access Control, which changes the password of the logged-in user. Its
 // answer does not tell success apart: logging in again does.
-func (s *Session) ChangePassword(ctx context.Context, _, current, next string) error {
+func (s *Session) ChangePassword(ctx context.Context, masker *secret.Masker, _, current, next string) error {
 	response, err := s.post(ctx, "Password_Access_Control.htm", "Password.js", web.Values(
 		"FormName", "pass_set", "old_pass", current, "new_pass", next, "renew_pass", next, "over", "",
 	))
@@ -95,7 +96,7 @@ func (s *Session) ChangePassword(ctx context.Context, _, current, next string) e
 
 	if !response.Success() {
 		return fmt.Errorf("%w: HTTP %d: %s", switches.ErrUnexpected, response.Status,
-			switches.Brief(response.Text(), briefLength))
+			switches.Brief(masker.Mask(response.Text()), briefLength))
 	}
 
 	return nil

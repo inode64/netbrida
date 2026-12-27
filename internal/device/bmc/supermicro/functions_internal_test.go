@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -215,6 +216,33 @@ func TestPasswordPatchesTheAccountAndRecordsIt(t *testing.T) {
 	entry, err := recorded.Device("bmc1")
 	if err != nil || entry.Credentials.PasswordFile != next {
 		t.Fatalf("recorded device %+v, %v", entry, err)
+	}
+}
+
+// Redfish firmware quotes a value it refuses, and the start of the answer in the error may end in the middle of it.
+func TestPasswordNeverShowsPartOfTheNewOneWhenRefused(t *testing.T) {
+	t.Parallel()
+
+	const next = "NewSecret456"
+
+	quoted := `{"error":{"code":"Base.1.4.PropertyValueFormatError","message":"The value `
+	quoted += strings.Repeat(" ", briefLength-len(quoted)-len(next)/2) + next + ` for Password is not accepted"}}`
+
+	_, address, caFile := newFakeBehind(t, func(writer http.ResponseWriter, request *http.Request) bool {
+		if request.Method != http.MethodPatch {
+			return false
+		}
+
+		writer.WriteHeader(http.StatusBadRequest)
+		write(writer, quoted)
+
+		return true
+	})
+	req, _ := passwordRequest(t, address, caFile)
+
+	err := req.Masker.Error(password(t.Context(), req))
+	if !errors.Is(err, errBadRequest) || strings.Contains(err.Error(), next[:len(next)/2]) {
+		t.Fatalf("password() error = %v; want errBadRequest without any part of the password", err)
 	}
 }
 

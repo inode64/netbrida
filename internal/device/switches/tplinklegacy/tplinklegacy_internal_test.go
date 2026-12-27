@@ -3,6 +3,7 @@ package tplinklegacy
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/device/switches"
 	"github.com/inode64/netbrida/internal/device/switches/switchtest"
+	"github.com/inode64/netbrida/internal/secret"
 	"github.com/inode64/netbrida/internal/transport/web"
 )
 
@@ -323,7 +325,7 @@ func TestChangePasswordKeepsLevelAndState(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			err = session.ChangePassword(t.Context(), "admin", testPassword, "New pass&")
+			err = session.ChangePassword(t.Context(), secret.NewMasker(io.Discard), "admin", testPassword, "New pass&")
 			if err != nil {
 				t.Fatal(err)
 			}

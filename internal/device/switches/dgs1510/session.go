@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/inode64/netbrida/internal/device/switches"
+	"github.com/inode64/netbrida/internal/secret"
 	"github.com/inode64/netbrida/internal/transport/web"
 )
 
@@ -143,7 +144,7 @@ func (s *Session) Token() string { return s.id }
 // 990_user_account.js, and the password in plain text (type 0), without asking for the old one. The answer
 // always redirects to errorpage.html, which only shows the notice of prompt_msg.js, so logging in with the
 // new password is what tells success.
-func (s *Session) ChangePassword(ctx context.Context, user, _, next string) error {
+func (s *Session) ChangePassword(ctx context.Context, _ *secret.Masker, user, _, next string) error {
 	accounts, err := s.web.Get(ctx, "/DataStore/990_user_account.js?index=0&pagesize=50")
 	if err != nil {
 		return err

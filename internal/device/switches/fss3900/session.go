@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/inode64/netbrida/internal/device/switches"
+	"github.com/inode64/netbrida/internal/secret"
 	"github.com/inode64/netbrida/internal/transport/web"
 )
 
@@ -82,7 +83,7 @@ func (s *Session) Token() string { return s.web.Cookie(cookieName) }
 
 // ChangePassword does what Modify of the user does (umconfig.asp): the new password goes twice in base64,
 // as the web sends it, which does not ask for the old one; the groups of the user are kept, from um.asp.
-func (s *Session) ChangePassword(ctx context.Context, user, _, next string) error {
+func (s *Session) ChangePassword(ctx context.Context, _ *secret.Masker, user, _, next string) error {
 	users, err := s.web.Get(ctx, "/um.asp")
 	if err != nil {
 		return err

@@ -16,6 +16,7 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/device/switches"
+	"github.com/inode64/netbrida/internal/secret"
 	"github.com/inode64/netbrida/internal/transport/web"
 )
 
@@ -112,7 +113,7 @@ func (s *Session) Post(ctx context.Context, path string, body []byte, options ..
 
 // ChangePassword reads the users with load and sends the row of user with update. The switch returns the
 // passwords as old_pwd and new_pwd and the web sends old_password and new_password, so both go.
-func (s *Session) ChangePassword(ctx context.Context, user, current, next string) error {
+func (s *Session) ChangePassword(ctx context.Context, masker *secret.Masker, user, current, next string) error {
 	response, err := s.Post(ctx, "/data/userManagement.json", []byte(`{"operation":"load"}`))
 	if err != nil {
 		return err
@@ -155,7 +156,7 @@ func (s *Session) ChangePassword(ctx context.Context, user, current, next string
 
 	if !success.Match(response.Body) {
 		return fmt.Errorf("%w: the change answers %s", switches.ErrUnexpected,
-			switches.Brief(response.Text(), briefLength))
+			switches.Brief(masker.Mask(response.Text()), briefLength))
 	}
 
 	return nil

@@ -204,7 +204,10 @@ func (r *reolink) call(ctx context.Context, command string, param, value any) er
 
 	err = decode(response.Body, &answers)
 	if err != nil || len(answers) != 1 || response.Status != http.StatusOK {
-		return fmt.Errorf("%w: %s answered %d: %.200s", errUnexpected, command, response.Status, response.Text())
+		// Masked before the cut: a camera may quote the login it does not read, and part of a password is no
+		// longer hidden.
+		return fmt.Errorf("%w: %s answered %d: %.200s", errUnexpected, command, response.Status,
+			r.req.Masker.Mask(response.Text()))
 	}
 
 	if answers[0].Code != 0 {

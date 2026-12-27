@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/secret"
 	"github.com/inode64/netbrida/internal/transport/web"
 )
 
@@ -48,8 +49,9 @@ var (
 
 // Session is a logged-in web session of one family.
 type Session interface {
-	// ChangePassword gives user the next password; some families need the current one.
-	ChangePassword(ctx context.Context, user, current, next string) error
+	// ChangePassword gives user the next password; some families need the current one. An error that quotes the
+	// start of an answer hides the passwords with masker before the cut: part of one is no longer recognized.
+	ChangePassword(ctx context.Context, masker *secret.Masker, user, current, next string) error
 	// Save stores the running configuration as the one the switch boots with.
 	Save(ctx context.Context) error
 	// Logout ends the session, freeing one of the few slots switches allow.

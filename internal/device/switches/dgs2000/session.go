@@ -15,6 +15,7 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/device/switches"
+	"github.com/inode64/netbrida/internal/secret"
 	"github.com/inode64/netbrida/internal/sleep"
 	"github.com/inode64/netbrida/internal/transport/web"
 )
@@ -91,7 +92,7 @@ func (s *Session) Token() string { return s.gambit }
 // ChangePassword is the Edit of the User Accounts row, with the old and new password; the switch does not
 // check the old one. userEncrypt 1 is "(Default)" and must be a number: as text the switch answers "SNMP
 // Error Wrong Value".
-func (s *Session) ChangePassword(ctx context.Context, user, current, next string) error {
+func (s *Session) ChangePassword(ctx context.Context, masker *secret.Masker, user, current, next string) error {
 	answer, err := s.Post(ctx, []any{map[string]any{
 		"userName": user, "userEncrypt": 1, "userPassword": next, "userOldPassword": current,
 		funcName: "webuseraccountmodify",
@@ -101,7 +102,7 @@ func (s *Session) ChangePassword(ctx context.Context, user, current, next string
 	}
 
 	if !rpcCode.MatchString(answer) {
-		return fmt.Errorf("%w: %s", switches.ErrUnexpected, outcome(answer))
+		return fmt.Errorf("%w: %s", switches.ErrUnexpected, outcome(masker.Mask(answer)))
 	}
 
 	return nil

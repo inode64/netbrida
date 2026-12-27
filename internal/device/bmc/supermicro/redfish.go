@@ -19,6 +19,7 @@ import (
 	"github.com/inode64/netbrida/internal/device/bmc"
 	"github.com/inode64/netbrida/internal/device/passwd"
 	"github.com/inode64/netbrida/internal/device/uniform"
+	"github.com/inode64/netbrida/internal/secret"
 	"github.com/inode64/netbrida/internal/sleep"
 	"github.com/inode64/netbrida/internal/transport/web"
 )
@@ -93,6 +94,7 @@ func families() []string { return []string{bmc.Supermicro} }
 // redfish is a Redfish client with HTTP basic authentication.
 type redfish struct {
 	web           *web.Session
+	masker        *secret.Masker
 	authorization string
 }
 
@@ -116,7 +118,7 @@ func newRedfishAs(req *action.Request, user, password string) (*redfish, error) 
 
 	credentials := base64.StdEncoding.EncodeToString([]byte(user + ":" + password))
 
-	return &redfish{web: session, authorization: "Basic " + credentials}, nil
+	return &redfish{web: session, masker: req.Masker, authorization: "Basic " + credentials}, nil
 }
 
 func (r *redfish) fetch(ctx context.Context, path string) (*web.Response, error) {
@@ -168,8 +170,9 @@ func (r *redfish) send(ctx context.Context, method, path string, body any, etag 
 			cause = errBadRequest
 		}
 
+		// Masked before the cut: the BMC may quote the password it refuses, and part of one is no longer hidden.
 		return fmt.Errorf("%w: %s %s answered HTTP %d %s", cause, method, path, response.Status,
-			brief(response.Text(), briefLength))
+			brief(r.masker.Mask(response.Text()), briefLength))
 	}
 
 	return nil

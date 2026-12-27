@@ -582,6 +582,28 @@ func TestReolinkTellsARefusedPasswordFromALockout(t *testing.T) {
 	}
 }
 
+// A camera may quote the login it does not read, and the start of the answer in the error may end in the password.
+func TestReolinkNeverShowsPartOfThePassword(t *testing.T) {
+	t.Parallel()
+
+	const shown = 200
+
+	half := len(rightPassword) / 2
+	endpoint := serve(t, http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		http.Error(writer, strings.Repeat("-", shown-half)+rightPassword, http.StatusBadRequest)
+	}), true)
+
+	req, out := request(t, serverAddress(endpoint), Reolink, rightPassword, nil)
+	trustServer(t, req, endpoint)
+
+	_, err := run(t, req, out, uniform.Check)
+
+	err = req.Masker.Error(err)
+	if !errors.Is(err, errUnexpected) || strings.Contains(err.Error(), rightPassword[:half]) {
+		t.Fatalf("check error = %v; want errUnexpected without any part of the password", err)
+	}
+}
+
 func TestFamilyIsNeverGuessed(t *testing.T) {
 	t.Parallel()
 

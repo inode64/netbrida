@@ -444,6 +444,41 @@ func TestPasswordChangesChecksRecordsAndSaves(t *testing.T) {
 	}
 }
 
+// A web server may quote the form it refuses, and the start of the answer in the error may end in a password.
+func TestPasswordNeverShowsPartOfOneWhenRefused(t *testing.T) {
+	t.Parallel()
+
+	const (
+		next   = "NewSecret456"
+		shown  = 160
+		refuse = "/iss/specific/Password.js"
+	)
+
+	fake := newFake(t, "Current1")
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path != refuse {
+			fake.serve(writer, request)
+
+			return
+		}
+
+		http.Error(writer, strings.Repeat("-", shown-len(next)/2)+next, http.StatusBadRequest)
+	}))
+	t.Cleanup(server.Close)
+
+	cfg, catalog := setup(t, hostOf(server))
+	file := filepath.Join(t.TempDir(), "next")
+	writePrivate(t, file, next+"\n")
+
+	args := action.NewArgs()
+	args.Set("new_password_file", file)
+
+	_, err := run(t, cfg, catalog, "password", args)
+	if !errors.Is(err, switches.ErrUnexpected) || strings.Contains(err.Error(), next[:len(next)/2]) {
+		t.Fatalf("password error = %v; want ErrUnexpected without any part of the password", err)
+	}
+}
+
 // Pages carry a Gambit of their own besides the session one; web hides both.
 func TestWebHidesPageTokens(t *testing.T) {
 	t.Parallel()

@@ -7,6 +7,7 @@ import (
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/device/passwd"
+	"github.com/inode64/netbrida/internal/secret"
 )
 
 func (s *Set) passwordSpec(families []string) *action.Spec {
@@ -36,17 +37,18 @@ func (d *device) Login(ctx context.Context, password string) (passwd.Session, er
 		return nil, err
 	}
 
-	return &session{conn: conn}, nil
+	return &session{conn: conn, masker: d.req.Masker}, nil
 }
 
 func (*device) Refused(err error) bool { return errors.Is(err, ErrLogin) }
 
 type session struct {
-	conn *Conn
+	conn   *Conn
+	masker *secret.Masker
 }
 
 func (s *session) Change(ctx context.Context, user, current, next string) error {
-	return s.conn.Session.ChangePassword(ctx, user, current, next)
+	return s.conn.Session.ChangePassword(ctx, s.masker, user, current, next)
 }
 
 func (s *session) Save(ctx context.Context) error {

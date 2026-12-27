@@ -13,6 +13,7 @@ import (
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/device/switches"
 	"github.com/inode64/netbrida/internal/device/switches/switchtest"
+	"github.com/inode64/netbrida/internal/secret"
 	"github.com/inode64/netbrida/internal/transport/telnet"
 	"github.com/inode64/netbrida/internal/transport/web"
 )
@@ -20,6 +21,7 @@ import (
 const (
 	testTID      = "a1b2c3d4e5f60718"
 	testPassword = switchtest.Password
+	usersPath    = "/data/userManagement.json"
 )
 
 // fakeSwitch answers like the JSON web of a newer TP-Link.
@@ -75,7 +77,7 @@ func answer(path, body string) string {
 		default:
 			return `{"success":false,"errorcode":1}`
 		}
-	case "/data/userManagement.json":
+	case usersPath:
 		if strings.Contains(body, `"load"`) {
 			return `{"success":true,"data":[{"user_name":"guest","user_level":0},` +
 				`{"user_name":"admin","user_level":1,"user_status":1}]}`
@@ -132,12 +134,12 @@ func TestChangePasswordUpdatesTheUserRow(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err = session.ChangePassword(t.Context(), "admin", testPassword, "N3w\"pass")
+	err = session.ChangePassword(t.Context(), secret.NewMasker(io.Discard), "admin", testPassword, "N3w\"pass")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	bodies := fake.received("/data/userManagement.json")
+	bodies := fake.received(usersPath)
 	if len(bodies) != 2 {
 		t.Fatalf("user management requests = %q", bodies)
 	}
@@ -160,6 +162,41 @@ func TestChangePasswordUpdatesTheUserRow(t *testing.T) {
 		if row[name] != want {
 			t.Fatalf("update row %s = %v; want %v (row %v)", name, row[name], want, row)
 		}
+	}
+}
+
+// The web may quote the row it refuses, and the start of the answer in the error may end in a password.
+func TestChangePasswordNeverShowsPartOfOneWhenRefused(t *testing.T) {
+	t.Parallel()
+
+	const next = "NewSecret456"
+
+	fake, _ := newFakeSwitch(t)
+	loaded := false
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		// The first request to usersPath reads the users.
+		if request.URL.Path != usersPath || !loaded {
+			loaded = request.URL.Path == usersPath
+			fake.ServeHTTP(writer, request)
+
+			return
+		}
+
+		http.Error(writer, strings.Repeat("-", briefLength-len(next)/2)+next, http.StatusBadRequest)
+	}))
+	t.Cleanup(server.Close)
+
+	session, err := login(t.Context(), web.New(strings.TrimPrefix(server.URL, "http://")), "admin", testPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	masker := secret.NewMasker(io.Discard)
+	masker.Add(next, "<NEW-PASSWORD>")
+
+	err = masker.Error(session.ChangePassword(t.Context(), masker, "admin", testPassword, next))
+	if !errors.Is(err, switches.ErrUnexpected) || strings.Contains(err.Error(), next[:len(next)/2]) {
+		t.Fatalf("ChangePassword() error = %v; want ErrUnexpected without any part of the password", err)
 	}
 }
 

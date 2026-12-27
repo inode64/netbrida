@@ -3,6 +3,7 @@ package fsies3110_test
 import (
 	"encoding/base64"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/inode64/netbrida/internal/device/switches"
 	"github.com/inode64/netbrida/internal/device/switches/fsies3110"
+	"github.com/inode64/netbrida/internal/secret"
 	"github.com/inode64/netbrida/internal/transport/web"
 )
 
@@ -153,7 +155,7 @@ func TestLoginChangeSaveLogout(t *testing.T) {
 		t.Fatalf("Token() = %q; want the deviceid value", session.Token())
 	}
 
-	err = session.ChangePassword(t.Context(), "admin", "Secret123", "N3wPass")
+	err = session.ChangePassword(t.Context(), secret.NewMasker(io.Discard), "admin", "Secret123", "N3wPass")
 	if err != nil {
 		t.Fatalf("ChangePassword() error = %v", err)
 	}

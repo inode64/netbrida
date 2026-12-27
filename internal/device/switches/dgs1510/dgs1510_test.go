@@ -14,6 +14,7 @@ import (
 
 	"github.com/inode64/netbrida/internal/device/switches"
 	"github.com/inode64/netbrida/internal/device/switches/dgs1510"
+	"github.com/inode64/netbrida/internal/secret"
 	"github.com/inode64/netbrida/internal/transport/web"
 )
 
@@ -254,7 +255,7 @@ func TestLoginChangeSaveLogout(t *testing.T) {
 		t.Fatalf("Token() = %q; want %q", session.Token(), webID)
 	}
 
-	err = session.ChangePassword(t.Context(), "admin", "Secret123", "N3w+pass")
+	err = session.ChangePassword(t.Context(), secret.NewMasker(io.Discard), "admin", "Secret123", "N3w+pass")
 	if err != nil {
 		t.Fatalf("ChangePassword() error = %v", err)
 	}

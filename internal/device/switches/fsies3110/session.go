@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/inode64/netbrida/internal/device/switches"
+	"github.com/inode64/netbrida/internal/secret"
 	"github.com/inode64/netbrida/internal/transport/web"
 )
 
@@ -84,7 +85,7 @@ func login(ctx context.Context, browser *web.Session, user, password string) (sw
 func (s *Session) Token() string { return s.deviceID }
 
 // ChangePassword edits the user with its id and privilege level from /stat/users.
-func (s *Session) ChangePassword(ctx context.Context, user, _, next string) error {
+func (s *Session) ChangePassword(ctx context.Context, _ *secret.Masker, user, _, next string) error {
 	users, err := s.web.Get(ctx, "/stat/users")
 	if err != nil {
 		return err
