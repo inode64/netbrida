@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
 )
@@ -118,7 +119,8 @@ func rootFindings(read []loopSwitch, lan *config.LAN, notes *noter, now time.Tim
 
 	expected, known := expectedRoot(read, lan.STPRoot)
 	if !known {
-		notes.notef("global.lan.stp_root %s was not read: the root of the spanning tree is not checked", lan.STPRoot)
+		notes.notef("global.lan.stp_root %s was not read: the root of the spanning tree is not checked",
+			shownRoot(notes.req, lan.STPRoot))
 
 		return nil
 	}
@@ -196,8 +198,8 @@ func rogueInstanceRoot(read []loopSwitch, lan *config.LAN, key instanceRoot, not
 
 	expected, known := expectedRoot(read, name)
 	if name != "" && !known {
-		notes.notef("global.lan.%s %s was not read: the root of MSTP instance %d is not checked", setting, name,
-			key.instance)
+		notes.notef("global.lan.%s %s was not read: the root of MSTP instance %d is not checked", setting,
+			shownRoot(notes.req, name), key.instance)
 	}
 
 	return finding{
@@ -206,6 +208,16 @@ func rogueInstanceRoot(read []loopSwitch, lan *config.LAN, key instanceRoot, not
 		Detail: fmt.Sprintf("root bridge of MSTP instance %d with priority %d, not %s (global.lan.%s)",
 			key.instance, key.root.priority, name, setting),
 	}, name != "" && known && key.root.mac != expected
+}
+
+// shownRoot is how a note names a root that was not read, which may be a switch the caller may not read.
+func shownRoot(req *action.Request, root string) string {
+	device, err := req.Config.Device(root)
+	if err == nil && !req.Reads(device) {
+		return "(a switch you may not read)"
+	}
+
+	return root
 }
 
 // expectedRoot is the MAC address of the bridge of global.lan.stp_root: the switch of that name, which must

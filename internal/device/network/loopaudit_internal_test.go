@@ -555,15 +555,17 @@ func TestLoopAuditTellsABridgeMayBeASwitchNotRead(t *testing.T) {
 }
 
 // A client learns nothing of a switch it may not read: loop-audit neither asks it nor names it as the one a
-// bridge may be.
+// bridge may be or as the root of the spanning tree.
 func TestLoopAuditDoesNotNameASwitchTheCallerMayNotRead(t *testing.T) {
 	t.Parallel()
 
-	audit := newAudit(t, strings.NewReplacer("global:\n", "global:\n  mcp: {access: read}\n",
+	audit := newAudit(t, strings.NewReplacer("global:\n", "global:\n  mcp: {access: read}\n"+
+		"  lan: {stp_root: sw-b, stp_instance_roots: {2: sw-b}}\n",
 		"address: 192.0.2.25\n", "address: 192.0.2.25\n    mcp: {access: none}\n").Replace(loopConfig))
 	values := loopValuesA()
 	values[lldpRemSysName+".0.24.1"] = `"bridge"`
 	values[lldpRemChassisID+".0.24.1"], values[lldpRemEntry+".12.0.24.1"] = "0x00005e0053b0", "0x28"
+	values[stpDesignatedRoot], values[mstpRootColumn+".1.2"] = rootID, rootID
 	agent := snmpfake.With(values)
 	audit.agents = map[string]*snmpfake.Agent{testSwitchAddress: agent}
 	audit.between = func() { agent.Set(sysUpTime, "2000") }
@@ -572,7 +574,8 @@ func TestLoopAuditDoesNotNameASwitchTheCallerMayNotRead(t *testing.T) {
 		Config: audit.cfg, Out: nil, Progress: nil, Access: audit.cfg.Access, Args: action.NewArgs(), Device: "",
 		Function: "loop-audit", Limit: config.LevelRead,
 	})
-	if err != nil || !strings.Contains(output, "bridge gi1 advertises itself") || strings.Contains(output, "sw-b") {
+	if err != nil || !strings.Contains(output, "bridge gi1 advertises itself") || strings.Contains(output, "sw-b") ||
+		!strings.Contains(output, "the root of MSTP instance 2 is not checked") {
 		t.Fatalf("loop-audit without access to sw-b = %v\n%s", err, output)
 	}
 }
