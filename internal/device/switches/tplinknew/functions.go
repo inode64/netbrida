@@ -11,6 +11,7 @@ import (
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/device/switches"
+	"github.com/inode64/netbrida/internal/device/uniform"
 )
 
 // answerWidth cuts each line of an answer, as the script did.
@@ -140,7 +141,7 @@ func sendJSON(ctx context.Context, req *action.Request) error {
 			}
 
 			for line := range strings.SplitSeq(strings.ReplaceAll(response.Text(), "\r", ""), "\n") {
-				req.Printf("%s", switches.Cut(line, answerWidth))
+				uniform.PrintCut(req, line, answerWidth)
 			}
 		}
 

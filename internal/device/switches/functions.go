@@ -218,21 +218,11 @@ func (s *Set) webGet(ctx context.Context, req *action.Request) error {
 
 			for line := range strings.SplitSeq(page, "\n") {
 				if strings.TrimSpace(line) != "" {
-					req.Printf("%s", Cut(line, width))
+					uniform.PrintCut(req, line, width)
 				}
 			}
 		}
 
 		return nil
 	})
-}
-
-// Cut returns at most the first width characters of line.
-func Cut(line string, width int) string {
-	runes := []rune(line)
-	if len(runes) <= width {
-		return line
-	}
-
-	return string(runes[:width])
 }

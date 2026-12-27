@@ -257,6 +257,13 @@ func ReadPorts(output string) []Port {
 	return ports
 }
 
+// PrintCut writes at most the first width characters of a line a device answered. It hides the secrets first: the
+// part of one a cut leaves no longer reads as that secret.
+func PrintCut(req *action.Request, line string, width int) {
+	runes := []rune(req.Masker.Mask(line))
+	req.Printf("%s", string(runes[:min(len(runes), width)]))
+}
+
 // PrintJSON writes value as one indented JSON object, in one masked write.
 func PrintJSON(req *action.Request, value any) error {
 	data, err := json.MarshalIndent(value, "", "  ")

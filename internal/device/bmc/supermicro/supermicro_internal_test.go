@@ -621,6 +621,23 @@ func TestWebListsReferencesAndLogsOut(t *testing.T) {
 	}
 }
 
+// A width that ends inside the token must not show the part before it.
+func TestWebCutsLinesAfterHidingTheToken(t *testing.T) {
+	t.Parallel()
+
+	const before = `<form action="url_redirect.cgi?url_name=sys">`
+
+	_, address, caFile := newFake(t)
+	req, out := request(t, address, caFile, map[string]any{
+		"paths": []string{"/cgi/url_redirect.cgi?url_name=sys"}, "show": true, "width": len(before) + len(testCSRF) - 1,
+	})
+
+	output := finish(t, req, out, webGet(t.Context(), req))
+	if strings.Contains(output, testCSRF[:4]) || !strings.Contains(output, before+"<CSRF>\n") {
+		t.Fatalf("web output = %q", output)
+	}
+}
+
 func TestFirmwarePhasesKeepTheSession(t *testing.T) {
 	t.Parallel()
 

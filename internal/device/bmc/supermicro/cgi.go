@@ -15,6 +15,7 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/device/uniform"
 	"github.com/inode64/netbrida/internal/transport/web"
 )
 
@@ -215,8 +216,7 @@ func (c *cgi) show(ctx context.Context, req *action.Request, paths []string, wid
 		}
 
 		for line := range strings.SplitSeq(text, "\n") {
-			runes := []rune(line)
-			req.Printf("%s", string(runes[:min(len(runes), width)]))
+			uniform.PrintCut(req, line, width)
 		}
 	}
 
