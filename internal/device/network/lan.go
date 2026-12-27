@@ -322,7 +322,7 @@ type expectation struct {
 }
 
 // lanScope is what a LAN audit covers: the interfaces of this host it audits, the addresses and MAC addresses
-// of this host, which no other device should claim, and the pairings the configuration expects.
+// of this host, which no other device should claim (owns), and the pairings the configuration expects.
 type lanScope struct {
 	interfaces map[string]bool
 	own        map[netip.Addr]bool
@@ -363,7 +363,7 @@ func (f *functions) scope(req *action.Request) (*lanScope, error) {
 		scope.ifaceMACs[local.name] = local.mac
 
 		for _, addr := range local.addrs {
-			scope.own[addr] = true
+			scope.own[onLink(addr, local.name)] = true
 		}
 
 		if len(asked) == 0 || slices.Contains(asked, local.name) {
@@ -429,6 +429,21 @@ func (s *lanScope) expect(req *action.Request) error {
 	}
 
 	return nil
+}
+
+// onLink is addr with the interface as its zone when it is an IPv6 link-local address: each link has its own, so
+// the routers of two LANs may both be fe80::1.
+func onLink(addr netip.Addr, iface string) netip.Addr {
+	if !addr.IsLinkLocalUnicast() {
+		return addr
+	}
+
+	return addr.WithZone(iface)
+}
+
+// owns reports whether addr, seen on the interface, is an address of this host.
+func (s *lanScope) owns(addr netip.Addr, iface string) bool {
+	return s.own[onLink(addr, iface)]
 }
 
 // expects reports whether the configuration expects mac to hold addr.

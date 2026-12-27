@@ -41,7 +41,7 @@ func (w *watcher) control(frame captured, packet *ipcap.Packet) {
 		w.probe(frame, packet.Target, mac)
 	case !usable(addr, mac):
 		// A router solicitation from the unspecified address claims nothing.
-	case w.scope.own[addr]:
+	case w.scope.owns(addr, frame.iface):
 		w.claimOwn(frame, addr, mac, how)
 	default:
 		w.claim(frame, addr, mac)

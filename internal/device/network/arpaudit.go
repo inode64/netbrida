@@ -198,7 +198,7 @@ func (f *functions) stations(state *lanState, batch []observation) []station {
 
 	for _, seen := range batch {
 		list = append(list, station{
-			FirstSeen: state.since(seen.ip, seen.mac), IP: seen.ip.String(), MAC: seen.mac,
+			FirstSeen: state.since(&seen), IP: seen.ip.String(), MAC: seen.mac,
 			Vendor: vendorOf(names, seen.mac), Interface: seen.iface, Where: seen.where,
 		})
 	}

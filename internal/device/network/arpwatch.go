@@ -417,10 +417,11 @@ type watcher struct {
 	scope *lanScope
 	// overflow stays outside found so reaching its cap cannot hide the truncation warning.
 	overflow *finding
-	claims   map[netip.Addr]*claim
-	rates    map[string]rate
-	found    map[string]finding
-	times    map[string]int
+	// claims are by address, and those of a link-local one by the interface too (onLink).
+	claims map[netip.Addr]*claim
+	rates  map[string]rate
+	found  map[string]finding
+	times  map[string]int
 	// tallies are the addresses each MAC address asked for in the run, and tallied how many they hold.
 	tallies map[string]*askedBy
 	// sweeps counts the addresses each MAC address asks for, asked the addresses it keeps, forgot when it
@@ -535,7 +536,7 @@ func (w *watcher) see(frame captured) {
 		w.probe(frame, packet.TargetIP, packet.SenderMAC)
 	case !usable(packet.SenderIP, packet.SenderMAC):
 		w.malformed++
-	case w.scope.own[packet.SenderIP]:
+	case w.scope.owns(packet.SenderIP, frame.iface):
 		w.claimOwn(frame, packet.SenderIP, packet.SenderMAC, arpHow(&packet))
 	default:
 		if packet.SenderIP == packet.TargetIP {
@@ -608,7 +609,7 @@ func (w *watcher) own(frame captured, addr netip.Addr, mac, ether string) {
 func (w *watcher) probe(frame captured, target netip.Addr, mac string) {
 	w.probes++
 
-	if w.scope.own[target] && !w.scope.expects(target, mac) {
+	if w.scope.owns(target, frame.iface) && !w.scope.expects(target, mac) {
 		w.note(&finding{
 			At: frame.at, Severity: severityWarning, Kind: kindProbe, IP: target.String(), MAC: mac, Previous: "",
 			Interface: frame.iface, Where: "", Detail: "probes for an address of this host: it may be about to take it",
@@ -643,13 +644,15 @@ func (w *watcher) claimOwn(frame captured, addr netip.Addr, mac, how string) {
 // claim takes the address and MAC address a frame claims, and tells another MAC address that claimed the
 // address within a minute.
 func (w *watcher) claim(frame captured, addr netip.Addr, mac string) {
-	current := w.claims[addr]
+	held := onLink(addr, frame.iface)
+
+	current := w.claims[held]
 	if current == nil {
 		if w.full(frame) {
 			return
 		}
 
-		w.claims[addr] = &claim{at: frame.at, mac: mac, iface: frame.iface, macs: []string{mac}}
+		w.claims[held] = &claim{at: frame.at, mac: mac, iface: frame.iface, macs: []string{mac}}
 
 		return
 	}
@@ -780,7 +783,7 @@ func (w *watcher) batch() []observation {
 	batch := make([]observation, 0, len(w.claims))
 
 	for addr, last := range w.claims {
-		batch = append(batch, observation{ip: addr, mac: last.mac, iface: last.iface, where: ""})
+		batch = append(batch, observation{ip: addr.WithZone(""), mac: last.mac, iface: last.iface, where: ""})
 	}
 
 	slices.SortFunc(batch, func(left, right observation) int { return left.ip.Compare(right.ip) })

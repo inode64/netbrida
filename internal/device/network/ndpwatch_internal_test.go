@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/transport/ipcap/ipcaptest"
@@ -123,5 +124,37 @@ func TestArpWatchWarnsOfRedirectsWithoutAList(t *testing.T) {
 		!strings.Contains(output, "tells that 2001:db8::50 is on the link") ||
 		!strings.Contains(output, "0 alerts, 1 warnings") {
 		t.Errorf("redirects without a list = %v\n%s", err, output)
+	}
+}
+
+// A link-local address is one of its link: the routers of two LANs may both be fe80::1, and one of them may have
+// the address this host has on the other LAN.
+func TestArpWatchKeepsLinkLocalAddressesOfEachInterfaceApart(t *testing.T) {
+	t.Parallel()
+
+	const (
+		router = "fe80::1"
+		other  = "eth1"
+	)
+
+	audit := newAudit(t, "global:\n  user: admin\n")
+	audit.extra = []ownInterface{{name: other, mac: testOtherMAC, addrs: nil, nets: nil}}
+
+	// The first run records the baseline, and the second compares with it.
+	for range 2 {
+		audit.played = map[string][]played{
+			testInterface: {audit.at(0, ipcaptest.RouterAdvertisement(testPrinterMAC, router))},
+			other: {
+				audit.at(1, ipcaptest.RouterAdvertisement(testIntruderMAC, router)),
+				audit.at(2, ipcaptest.RouterAdvertisement(testRadioMAC, testOwnLink)),
+			},
+		}
+
+		output, err := audit.watch(nil)
+		if err != nil || !strings.Contains(output, "3 stations") || !strings.Contains(output, "0 alerts, 0 warnings") {
+			t.Fatalf("routers of two LANs = %v\n%s", err, output)
+		}
+
+		audit.clock = audit.clock.Add(10 * time.Minute)
 	}
 }

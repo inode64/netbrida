@@ -198,14 +198,14 @@ func (s *lanState) merge(batch []observation, scope *lanScope, now time.Time) []
 func (s *lanState) observe(seen observation, scope *lanScope, now time.Time, baseline bool) (finding, bool) {
 	item := seen.finding(now, severityInfo, kindNew)
 
-	if scope.own[seen.ip] {
+	if scope.owns(seen.ip, seen.iface) {
 		item.Severity, item.Kind = severityAlert, kindGateway
 		item.Detail = "an address of this host answered by another MAC address"
 
 		return item, !scope.ownMACs[seen.mac]
 	}
 
-	current, same := s.lookup(seen.ip, seen.mac)
+	current, same := s.lookup(&seen)
 
 	switch {
 	case same >= 0 && same == current:
@@ -258,7 +258,7 @@ func (s *lanState) readdressed(seen observation, held []netip.Addr, scope *lanSc
 		return item, false
 	}
 
-	if _, same := s.lookup(seen.ip, seen.mac); same >= 0 {
+	if _, same := s.lookup(&seen); same >= 0 {
 		return item, false
 	}
 
@@ -339,14 +339,15 @@ func (s *lanState) refresh(index int, seen observation, now time.Time, item find
 	return item, before != "" && seen.where != "" && before != seen.where
 }
 
-// lookup finds the pairing of addr seen last, and that of addr with mac; -1 when there is none.
-func (s *lanState) lookup(addr netip.Addr, mac string) (int, int) {
+// lookup finds the pairing seen last of the address of seen, and that of the address with its MAC address; -1 when
+// there is none.
+func (s *lanState) lookup(seen *observation) (int, int) {
 	current, same := -1, -1
-	text := addr.String()
+	text, link := seen.ip.String(), onLink(seen.ip, seen.iface).Zone()
 
 	for index := range s.Pairs {
 		entry := &s.Pairs[index]
-		if entry.IP != text {
+		if entry.IP != text || link != "" && link != entry.Interface {
 			continue
 		}
 
@@ -354,7 +355,7 @@ func (s *lanState) lookup(addr netip.Addr, mac string) (int, int) {
 			current = index
 		}
 
-		if entry.MAC == mac {
+		if entry.MAC == seen.mac {
 			same = index
 		}
 	}
@@ -450,9 +451,9 @@ func (s *lanState) recentRogue(now time.Time, scope *lanScope) []finding {
 	return found
 }
 
-// since is when the pairing of addr with mac was first seen.
-func (s *lanState) since(addr netip.Addr, mac string) time.Time {
-	_, same := s.lookup(addr, mac)
+// since is when the pairing of seen was first seen.
+func (s *lanState) since(seen *observation) time.Time {
+	_, same := s.lookup(seen)
 	if same < 0 {
 		return time.Time{}
 	}
