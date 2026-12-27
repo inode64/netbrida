@@ -266,6 +266,11 @@ func TestVlansReadTheTPLinkTablesWithoutQBridge(t *testing.T) {
 		t.Fatalf("expandPorts = %q", got)
 	}
 
+	// A range no switch has must not fill the memory of this host.
+	if got := len(expandPorts("1/0/1-2000000")); got > maxPorts {
+		t.Fatalf("expandPorts of a range of two million ports gives %d", got)
+	}
+
 	_, err = run(t, snmpfake.Lines(ifType+".1 6"), testCommunity, "vlans")
 	if err == nil || !strings.Contains(err.Error(), "no VLANs") {
 		t.Fatalf("vlans without VLANs error = %v", err)

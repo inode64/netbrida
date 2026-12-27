@@ -28,7 +28,9 @@ const (
 	dot1qPvid            = ".1.3.6.1.2.1.17.7.1.4.5.1.1"
 	bitsPerOctet         = 8
 	// firstPort is the bit of the lowest port in an octet of a PortList.
-	firstPort              = 0x80
+	firstPort = 0x80
+	// maxPorts bounds the ports of one list, against an agent that names a range no switch has.
+	maxPorts               = 4096
 	jetstreamBridgeIfIndex = 49152
 )
 
@@ -375,7 +377,7 @@ func expandPorts(text string) []string {
 			continue
 		}
 
-		for number := first; number <= last; number++ {
+		for number := first; number <= last && len(ports) < maxPorts; number++ {
 			ports = append(ports, match[1]+strconv.Itoa(number))
 		}
 	}
