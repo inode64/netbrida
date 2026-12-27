@@ -1,6 +1,7 @@
 package network
 
 import (
+	"net/netip"
 	"slices"
 	"strings"
 	"testing"
@@ -21,15 +22,14 @@ const (
 	canaryPort     = "sw-a port 5"
 )
 
-// canaryAudit is an audit whose monitor listens and took the hits.
-func canaryAudit(t *testing.T, configText string, hits ...canary.Hit) *audit {
+// canaryAudit is an audit whose monitor listens.
+func canaryAudit(t *testing.T) *audit {
 	t.Helper()
 
-	audit := newAudit(t, configText)
+	audit := newAudit(t, canaryConfig)
 
 	err := canary.Update(audit.cfg.Global.State, audit.clock, func(state *canary.State) {
 		state.Listening = []string{canaryAddress + ":23", canaryAddress + ":445"}
-		state.Hits = hits
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -82,7 +82,7 @@ func (a *audit) canaryReport(args map[string]any) canaryReport {
 func intruded(t *testing.T) *audit {
 	t.Helper()
 
-	audit := canaryAudit(t, canaryConfig)
+	audit := canaryAudit(t)
 	audit.table(canaryIntruder + " " + canaryMAC + " " + testInterface)
 
 	hits := []canary.Hit{
@@ -134,7 +134,7 @@ func TestCanaryAuditReportsAConnectionForRecent(t *testing.T) {
 func TestCanaryAuditFailsWhenTheMonitorCouldNotListen(t *testing.T) {
 	t.Parallel()
 
-	audit := canaryAudit(t, canaryConfig)
+	audit := canaryAudit(t)
 	audit.table()
 
 	report := audit.canaryReport(map[string]any{})
@@ -175,7 +175,7 @@ func TestCanaryAuditFindsALinkLocalSourceAndTellsOfAFlood(t *testing.T) {
 
 	const linkLocal = "fe80::5eff:fe00:5350"
 
-	audit := canaryAudit(t, canaryConfig)
+	audit := canaryAudit(t)
 	audit.table()
 
 	audit.learned(linkLocal)
@@ -198,6 +198,41 @@ func TestCanaryAuditFindsALinkLocalSourceAndTellsOfAFlood(t *testing.T) {
 	report = audit.canaryReport(map[string]any{paramRecent: "10m"})
 	if len(report.Notes) != 1 {
 		t.Fatalf("notes = %q", report.Notes)
+	}
+}
+
+// Another host may have the same link-local address on another interface: it is not the one that connected.
+func TestCanaryAuditNamesTheLinkLocalSourceOfItsInterface(t *testing.T) {
+	t.Parallel()
+
+	const (
+		linkLocal = "fe80::1"
+		other     = "eth1"
+	)
+
+	audit := canaryAudit(t)
+	audit.table()
+
+	audit.learned(linkLocal)
+
+	err := updateState(audit.cfg.Global.State, func(state *lanState) {
+		state.add(observation{ip: netip.MustParseAddr(linkLocal), mac: testPrinterMAC, iface: other, where: ""},
+			audit.clock)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = canary.Update(audit.cfg.Global.State, audit.clock, func(state *canary.State) {
+		state.Hits = []canary.Hit{audit.hit(linkLocal+"%"+testInterface, 23, 1, time.Minute)}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	report := audit.canaryReport(map[string]any{})
+	if len(report.Findings) != 1 || report.Findings[0].MAC != canaryMAC {
+		t.Fatalf("findings = %+v; want the host on %s, %s", report.Findings, testInterface, canaryMAC)
 	}
 }
 

@@ -119,31 +119,28 @@ func (f *functions) canarySources(req *action.Request, hits []canary.Hit) (map[s
 		return nil, err
 	}
 
-	macs := map[string]string{}
-	seen := map[string]time.Time{}
+	macs := map[netip.Addr]string{}
+	seen := map[netip.Addr]time.Time{}
 
 	for _, known := range lan.Pairs {
-		if !known.LastSeen.Before(seen[known.IP]) {
-			seen[known.IP], macs[known.IP] = known.LastSeen, known.MAC
+		addr, parseErr := netip.ParseAddr(known.IP)
+		// A link-local source comes with its interface, which arp-audit records apart from the address.
+		addr = onLink(addr, known.Interface)
+
+		if parseErr == nil && !known.LastSeen.Before(seen[addr]) {
+			seen[addr], macs[addr] = known.LastSeen, known.MAC
 		}
 	}
 
 	for _, entry := range entries {
-		macs[entry.ip.String()] = entry.mac
+		macs[entry.ip] = entry.mac
 	}
 
 	sources := map[string]canarySource{}
 
 	for _, hit := range hits {
-		address := hit.Source
-
-		// A link-local source comes with its interface, which the addresses arp-audit records lack.
-		addr, parseErr := netip.ParseAddr(address)
-		if parseErr == nil {
-			address = addr.WithZone("").String()
-		}
-
-		if mac := macs[address]; mac != "" {
+		addr, parseErr := netip.ParseAddr(hit.Source)
+		if mac := macs[addr]; parseErr == nil && mac != "" {
 			sources[hit.Source] = canarySource{mac: mac, where: lan.placeOf(mac)}
 		}
 	}
