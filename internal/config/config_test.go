@@ -594,6 +594,62 @@ func TestSetDevicePasswordFileFollowsALink(t *testing.T) {
 	}
 }
 
+// Devices may take their settings from another with a YAML merge key: the password of one is still its own.
+func TestSetDevicePasswordFileKeepsWhatOthersMerge(t *testing.T) {
+	t.Parallel()
+
+	for _, password := range []string{"password: Secret123", "password_file: /root/old.pass"} {
+		for _, changed := range []string{"sw1", "sw2", "sw3"} {
+			t.Run(changed+" "+password, func(t *testing.T) {
+				t.Parallel()
+				checkMergedPassword(t, password, changed)
+			})
+		}
+	}
+}
+
+// checkMergedPassword changes the password of one of three devices, each with the settings of the one before.
+func checkMergedPassword(t *testing.T, password, changed string) {
+	t.Helper()
+
+	const next = "/root/new.pass"
+
+	path := filepath.Join(t.TempDir(), "netbrida.yaml")
+	text := "devices:\n  sw1: &first\n    address: 192.0.2.1\n    type: switch\n    user: admin\n    " + password +
+		"\n  sw2: &second\n    <<: *first\n    address: 192.0.2.2\n  sw3:\n    <<: [*second]\n    address: 192.0.2.3\n"
+
+	err := os.WriteFile(path, []byte(text), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	before, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = config.SetDevicePasswordFile(path, changed, next)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	after, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for name, device := range before.Devices {
+		want := device.Credentials
+		if name == changed {
+			want.Password, want.PasswordFile = "", next
+		}
+
+		if got := after.Devices[name].Credentials; got != want {
+			t.Errorf("%s logs in with %+v; want %+v", name, got, want)
+		}
+	}
+}
+
 // Devices may share a password with a YAML anchor: the one whose password changes stops sharing it.
 func TestSetDevicePasswordFileKeepsWhatOthersShare(t *testing.T) {
 	t.Parallel()

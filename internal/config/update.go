@@ -14,6 +14,7 @@ const (
 	yamlIndent = 2
 	stringTag  = "!!str"
 
+	passwordKey     = "password"
 	passwordFileKey = "password_file"
 )
 
@@ -51,17 +52,10 @@ func SetDevicePasswordFile(path, device, file string) error {
 		return fmt.Errorf("%w: %s must contain one YAML document", ErrInvalid, path)
 	}
 
-	entry := mappingValue(mappingValue(root.Content[0], "devices"), device)
-	if entry == nil || entry.Kind != yaml.MappingNode {
-		return fmt.Errorf("%w: %s has no device %q", ErrInvalid, path, device)
+	err = usePasswordFile(&root, device, file)
+	if err != nil {
+		return fmt.Errorf("update %s: %w", path, err)
 	}
-
-	for _, key := range []string{"password", passwordFileKey} {
-		detach(&root, mappingValue(entry, key))
-	}
-
-	removeKey(entry, "password")
-	setScalar(entry, passwordFileKey, file)
 
 	// Version 4 folds the long values of a file it rewrites unless told otherwise.
 	updated, err := yaml.Dump(&root, yaml.WithV3Defaults(), yaml.WithIndent(yamlIndent), yaml.WithLineWidth(-1))
@@ -80,6 +74,88 @@ func SetDevicePasswordFile(path, device, file string) error {
 	}
 
 	return filelock.Replace(path, updated)
+}
+
+// usePasswordFile points the device at file in the document. The devices that share its password, by an alias or
+// a merge key, keep the one they had.
+func usePasswordFile(root *yaml.Node, device, file string) error {
+	devices := mappingValue(root.Content[0], "devices")
+
+	entry := mappingValue(devices, device)
+	if entry == nil || entry.Kind != yaml.MappingNode {
+		return fmt.Errorf("%w: no device %q", ErrInvalid, device)
+	}
+
+	logins, err := readLogins(devices)
+	if err != nil {
+		return err
+	}
+
+	for _, key := range []string{passwordKey, passwordFileKey} {
+		detach(root, mappingValue(entry, key))
+	}
+
+	removeKey(entry, passwordKey)
+	setScalar(entry, passwordFileKey, file)
+
+	// In the order of the document, where a device comes before those that merge its settings.
+	for _, login := range logins {
+		if login.entry == entry {
+			login.held.Password, login.held.PasswordFile = "", file
+		}
+
+		err = login.keep()
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// login is how a device logs in, with what its entry merges from another.
+type login struct {
+	entry *yaml.Node
+	held  Credentials
+}
+
+func readLogins(devices *yaml.Node) ([]login, error) {
+	logins := make([]login, 0, len(devices.Content))
+
+	for _, entry := range devices.Content {
+		// The names, and the entries that are an alias of another: those are that one.
+		if entry.Kind != yaml.MappingNode {
+			continue
+		}
+
+		var held Credentials
+
+		err := entry.Decode(&held)
+		if err != nil {
+			return nil, fmt.Errorf("read the credentials: %w", err)
+		}
+
+		logins = append(logins, login{entry: entry, held: held})
+	}
+
+	return logins, nil
+}
+
+// keep writes the password of l in its entry when what it merges gives another.
+func (l *login) keep() error {
+	var current Credentials
+
+	err := l.entry.Decode(&current)
+	if err != nil {
+		return fmt.Errorf("read the credentials: %w", err)
+	}
+
+	if current != l.held {
+		setScalar(l.entry, passwordKey, l.held.Password)
+		setScalar(l.entry, passwordFileKey, l.held.PasswordFile)
+	}
+
+	return nil
 }
 
 // detach gives each alias of value, a scalar, a copy of it: the other devices that share it keep it.
