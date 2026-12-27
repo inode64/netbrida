@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -105,9 +106,26 @@ func (t *toolset) readDevice(_ context.Context, req *mcp.ReadResourceRequest) (*
 	return contents(text, uri), nil
 }
 
+// readBackup logs the read as a call: it gives a client the configuration that the backup tool saved.
 func (t *toolset) readBackup(_ context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
-	uri := req.Params.URI
+	started, uri := time.Now(), req.Params.URI
 
+	var texts []string
+
+	found, err := t.latestBackup(uri)
+	if err == nil {
+		for _, item := range found.Contents {
+			texts = append(texts, item.Text)
+		}
+	}
+
+	name := strings.TrimSuffix(strings.TrimPrefix(uri, backupScheme), latestPath)
+	t.record(uri, name, nil, nil, strings.Join(texts, ""), err, started)
+
+	return found, err
+}
+
+func (t *toolset) latestBackup(uri string) (*mcp.ReadResourceResult, error) {
 	cfg, name, _, err := t.readable(uri, backupScheme, latestPath, config.LevelBackup)
 	if err != nil {
 		return nil, err

@@ -471,7 +471,8 @@ argumentos, resultado o error, los primeros 4 KiB de la salida, su tamaño y la 
 contraseñas configuradas y la comunidad se ocultan en todos ellos, también en los argumentos, que las
 ejecuciones no enmascaran. Un secreto dado como argumento, como el `password` de `user-add`, se registra
 como `<SECRET>`, y la ejecución lo oculta en su salida y sus errores. El fichero se crea con modo `0600`.
-También se registran las recargas.
+También se registran las recargas, y las lecturas de `backup://NOMBRE/latest`, con esa dirección como
+herramienta.
 
 El servidor vuelve a leer el fichero de configuración antes de una petición cuando ha cambiado, así que
 un equipo añadido se ofrece sin abrir otra sesión: las listas de herramientas y resources lo siguen, y

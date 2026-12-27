@@ -127,21 +127,21 @@ func writeBackups(t *testing.T, dir string) {
 }
 
 // serveBackups serves copyDevice, with backup access, next to the devices of fileConfig, with the backups of
-// writeBackups.
-func serveBackups(t *testing.T) *mcp.ClientSession {
+// writeBackups; it returns the directory too.
+func serveBackups(t *testing.T) (*mcp.ClientSession, string) {
 	t.Helper()
 
 	session, dir := serveFile(t, "  "+copyDevice+":\n    address: 192.0.2.4\n    type: switch\n    family: fam-b\n"+
 		"    mcp:\n      access: backup\n")
 	writeBackups(t, dir)
 
-	return session
+	return session, dir
 }
 
 func TestResourcesFollowTheAccessLevel(t *testing.T) {
 	t.Parallel()
 
-	session := serveBackups(t)
+	session, _ := serveBackups(t)
 
 	uris := resourceURIs(t, session)
 	slices.Sort(uris)
@@ -171,10 +171,49 @@ func TestResourcesFollowTheAccessLevel(t *testing.T) {
 	}
 }
 
+func TestBackupResourceReadsAreLogged(t *testing.T) {
+	t.Parallel()
+
+	session, dir := serveBackups(t)
+
+	_, err := readResource(t, session, backupURI)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = os.RemoveAll(filepath.Join(dir, "backups"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = readResource(t, session, backupURI)
+	if err == nil {
+		t.Fatal("a missing backup was read")
+	}
+
+	lines := logLines(t, dir)
+	if len(lines) != 2 {
+		t.Fatalf("call log has %d lines: %v", len(lines), lines)
+	}
+
+	output, isText := lines[0]["output"].(string)
+	if lines[0]["tool"] != backupURI || lines[0]["device"] != copyDevice || lines[0]["result"] != "ok" ||
+		!isText || !strings.Contains(output, "hostname sw\n") ||
+		strings.Contains(output, fixturePassword) || strings.Contains(output, "linkkey") {
+		t.Fatalf("backup line = %v", lines[0])
+	}
+
+	if lines[1]["device"] != copyDevice || lines[1]["result"] != failure || lines[1]["error"] == "" {
+		t.Fatalf("failed backup line = %v", lines[1])
+	}
+}
+
 func TestBackupResourceHidesSecrets(t *testing.T) {
 	t.Parallel()
 
-	files, err := readResource(t, serveBackups(t), backupURI)
+	session, _ := serveBackups(t)
+
+	files, err := readResource(t, session, backupURI)
 	if err != nil || len(files) != 2 {
 		t.Fatalf("backup resource = %v, %v", files, err)
 	}

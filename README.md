@@ -462,7 +462,8 @@ line per call to that file, on the host it runs on: time, client, tool, device, 
 error, the first 4 KiB of the output, its size and the duration. Every configured password and the
 community are hidden in all of them, also in the arguments, which runs do not mask. A secret given as an
 argument, such as the `password` of `user-add`, is logged as `<SECRET>`, and the run hides it in its
-output and errors. The file is created with mode `0600`. Reloads are logged too.
+output and errors. The file is created with mode `0600`. Reloads are logged too, and so are the reads of
+`backup://NAME/latest`, with that address as the tool.
 
 The server reads the configuration file again before a request when the file changed, so a device added
 to it is offered without a new session: the lists of tools and resources follow, and the client is told
