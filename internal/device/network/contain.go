@@ -277,7 +277,8 @@ func (f *functions) protected(ctx context.Context, req *action.Request, target *
 	return nil
 }
 
-// configuredDevice refuses a device of the configuration, known by its address.
+// configuredDevice refuses a device of the configuration, known by its address. One the caller may not read is
+// refused too, but neither named nor told by the address it is configured with.
 func configuredDevice(ctx context.Context, req *action.Request, target *contained) error {
 	for _, name := range req.Config.Names() {
 		device, deviceErr := req.Config.Device(name)
@@ -286,15 +287,17 @@ func configuredDevice(ctx context.Context, req *action.Request, target *containe
 		}
 
 		host, _ := splitAddress(device.Address)
-
 		held, lookupErr := hostlookup.Lookup(ctx, req.Config, host)
+
+		why := fmt.Sprintf(": %v", lookupErr)
+
+		if !req.Reads(device) {
+			// The error quotes the address.
+			name, why = "a device you may not read", ""
+		}
+
 		if lookupErr != nil {
-			req.Printf(
-				"the address of %s is not known, so make sure that %s is not it: %v",
-				name,
-				target.mac,
-				lookupErr,
-			)
+			req.Printf("the address of %s is not known, so make sure that %s is not it%s", name, target.mac, why)
 
 			continue
 		}

@@ -390,6 +390,30 @@ func TestContainRefusesADeviceConfiguredByName(t *testing.T) {
 	}
 }
 
+// A device the caller may not read is refused too, without its name.
+func TestContainDoesNotNameADeviceTheCallerMayNotRead(t *testing.T) {
+	t.Parallel()
+
+	test := newContainmentOf(t, "  dns: {disabled: true}\n", "  bmc-a: {address: "+testPrinter+", type: bmc}\n"+
+		"  bmc-b: {address: no-lease, type: bmc}\n")
+	test.access["bmc-a"], test.access["bmc-b"] = config.LevelNone, config.LevelNone
+
+	output, err := test.contain(config.LevelRead, map[string]any{paramMAC: resolveMAC})
+	if err != nil || !strings.Contains(output, "so make sure that "+resolveMAC) || strings.Contains(output, "bmc-b") ||
+		strings.Contains(output, "no-lease") {
+		t.Fatalf("contain = %v\n%s", err, output)
+	}
+
+	test.table(testPrinter + " " + testPrinterMAC + " " + testInterface)
+
+	output, err = test.contain(config.LevelRead, map[string]any{paramMAC: testPrinterMAC})
+	test.wantRefused(err, "a device of the configuration, by its address "+testPrinter)
+
+	if strings.Contains(err.Error()+output, "bmc-a") {
+		t.Fatalf("contain names bmc-a: %v\n%s", err, output)
+	}
+}
+
 // The ARP table of a switch tells the gateway as well as that of this host, and the refusal says who told it: a host
 // that answers for the gateway holds its address too.
 func TestContainRefusesTheGatewayASwitchTells(t *testing.T) {
