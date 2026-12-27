@@ -326,3 +326,49 @@ func TestNetworkFunctionsCallDevicesWithTheCallerAccess(t *testing.T) {
 		}
 	}
 }
+
+// A name the caller gives for a device out of its reach, such as its address, is not answered with the name the
+// configuration has for it.
+func TestSelectionsKeepTheNamesOfDevicesOutOfReach(t *testing.T) {
+	t.Parallel()
+
+	catalog, cfg := testCatalog(t, &action.Spec{
+		Kind:     config.KindNetwork,
+		Name:     "chosen",
+		Summary:  "Chosen.",
+		Families: nil,
+		Change:   nil,
+		Params: []action.Param{
+			{Name: action.ParamDevices, Description: "Devices.", Type: action.Lines, Required: true},
+		},
+		Level: config.LevelRead,
+		Run: func(_ context.Context, req *action.Request) error {
+			req.Printf("%s", strings.Join(req.Args.Lines(action.ParamDevices), " "))
+
+			return nil
+		},
+	}), testConfig(t)
+
+	address := cfg.Devices[device].Address
+
+	for _, test := range []struct {
+		want  string
+		level config.Level
+	}{
+		{want: device, level: config.LevelRead},
+		{want: address, level: config.LevelNone},
+	} {
+		args := action.NewArgs()
+		args.Set(action.ParamDevices, []string{address})
+
+		var out bytes.Buffer
+
+		err := catalog.Run(t.Context(), &action.Invocation{
+			Config: cfg, Out: &out, Progress: nil, Args: args, Device: "", Function: "chosen", Limit: config.LevelAdmin,
+			Access: func(*config.Device) config.Level { return test.level },
+		})
+		if err != nil || out.String() != test.want+"\n" {
+			t.Errorf("with %s access, %s is %q, %v; want %q", test.level, address, out.String(), err, test.want)
+		}
+	}
+}

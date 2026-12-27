@@ -347,12 +347,15 @@ func (r *Request) resolveSelections(ctx context.Context) error {
 
 	names := slices.Clone(r.Args.Lines(ParamDevices))
 	for index, name := range names {
-		canonical, _, err := hostlookup.Device(ctx, r.Config, name)
+		canonical, device, err := hostlookup.Device(ctx, r.Config, name)
 		if err != nil {
 			return fmt.Errorf("%w: no device called %q is available: %w", ErrArguments, name, err)
 		}
 
-		names[index] = canonical
+		// The function refuses a device out of reach of the caller by its name: the one the caller gave.
+		if r.Reads(device) {
+			names[index] = canonical
+		}
 	}
 
 	r.Args = r.Args.Clone()
