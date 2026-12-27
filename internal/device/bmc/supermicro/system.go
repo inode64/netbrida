@@ -29,6 +29,7 @@ const (
 	allowableTypes  = resetTypeField + "@Redfish.AllowableValues"
 	powerOn         = "On"
 	powerOff        = "Off"
+	forceOff        = "ForceOff"
 	ledField        = "IndicatorLED"
 	locationField   = "LocationIndicatorActive"
 	defaultEvents   = 50
@@ -463,7 +464,7 @@ func (r *redfish) powerOff(ctx context.Context, req *action.Request, current *sy
 	}
 
 	if req.Args.Bool(paramForce) {
-		return r.reset(ctx, req, current, powerOff, wait.force, wait.poll, "ForceOff")
+		return r.reset(ctx, req, current, powerOff, wait.force, wait.poll, forceOff)
 	}
 
 	err := r.reset(ctx, req, current, powerOff, wait.graceful, wait.poll, "GracefulShutdown")
@@ -512,23 +513,27 @@ func (r *redfish) offAndOn(ctx context.Context, req *action.Request, current *sy
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), wait.force+wait.gap+wait.on)
 	defer cancel()
 
-	kind, err := r.request(ctx, req, current, "ForceOff")
-	if err != nil {
-		return err
+	kind, offErr := r.request(ctx, req, current, forceOff)
+	// A refusal leaves the server on; after any other error the BMC may have cut the power.
+	if errors.Is(offErr, errUnsupported) || errors.Is(offErr, errUnexpected) || errors.Is(offErr, errBadRequest) {
+		return offErr
 	}
 
-	offErr := r.await(ctx, req, kind, powerOff, wait.force, wait.poll)
+	awaitErr := r.await(ctx, req, kind, powerOff, wait.force, wait.poll)
+	if offErr == nil {
+		offErr = awaitErr
+	}
 
-	err = sleep.For(ctx, wait.gap)
+	err := sleep.For(ctx, wait.gap)
 	if err == nil {
 		err = r.reset(ctx, req, current, powerOn, wait.on, wait.poll, powerOn, "ForceOn")
 	}
 
 	if err != nil {
-		return fmt.Errorf("the server may be left off: %w", err)
+		err = fmt.Errorf("the server may be left off: %w", err)
 	}
 
-	return offErr
+	return errors.Join(offErr, err)
 }
 
 // reset sends the first allowed of kinds and waits up to limit for the server to reach want.

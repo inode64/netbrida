@@ -450,7 +450,7 @@ func (f *fakeBMC) change(writer http.ResponseWriter, request *http.Request) {
 		switch kind {
 		case "On", "ForceOn":
 			f.powerState = "On"
-		case "ForceOff":
+		case forceOff:
 			f.powerState = "Off"
 		}
 

@@ -15,6 +15,43 @@ import (
 	"github.com/inode64/netbrida/internal/device/uniform"
 )
 
+// offThenOn are the resets of a whole cycle without PowerCycle.
+const offThenOn = forceOff + " " + powerOn
+
+// lostAnswer is the answer of a BMC that does what it is asked and drops the connection.
+const lostAnswer = 0
+
+// newFakeAnswering is newFake with the answers to its first requests that change something: an HTTP status that
+// refuses one, http.StatusNoContent to do it, or lostAnswer.
+func newFakeAnswering(t *testing.T, answers ...int) (*fakeBMC, string, string) {
+	t.Helper()
+
+	var (
+		fake  *fakeBMC
+		posts atomic.Int32
+	)
+
+	fake, address, caFile := newFakeBehind(t, func(writer http.ResponseWriter, request *http.Request) bool {
+		if request.Method != http.MethodPost {
+			return false
+		}
+
+		switch answer := answers[posts.Add(1)-1]; answer {
+		case lostAnswer:
+			fake.ServeHTTP(writer, request)
+			panic(http.ErrAbortHandler)
+		case http.StatusNoContent:
+			return false
+		default:
+			writer.WriteHeader(answer)
+
+			return true
+		}
+	})
+
+	return fake, address, caFile
+}
+
 // quickWait is a power wait that does not slow the tests down: the fake BMC changes state at once.
 func quickWait() powerWait {
 	return powerWait{
@@ -73,7 +110,7 @@ func TestPowerShowsAndWaitsForTheState(t *testing.T) {
 	req, out = request(t, address, caFile, map[string]any{uniform.ParamState: stateCycle})
 
 	output = finish(t, req, out, powerWith(t.Context(), req, quickWait()))
-	if strings.Join(fake.systemResets, " ") != "ForceOff On" || !strings.Contains(output, "power On (") {
+	if strings.Join(fake.systemResets, " ") != offThenOn || !strings.Contains(output, "power On (") {
 		t.Fatalf("cycle sent %v, output %q", fake.systemResets, output)
 	}
 
@@ -88,7 +125,7 @@ func TestPowerShowsAndWaitsForTheState(t *testing.T) {
 	req, out = request(t, address, caFile, map[string]any{uniform.ParamState: "off", "force": true})
 
 	output = finish(t, req, out, powerWith(t.Context(), req, quickWait()))
-	if fake.systemResets[len(fake.systemResets)-1] != "ForceOff" || !strings.Contains(output, "power Off (") {
+	if fake.systemResets[len(fake.systemResets)-1] != forceOff || !strings.Contains(output, "power Off (") {
 		t.Fatalf("forced off sent %v, output %q", fake.systemResets, output)
 	}
 
@@ -139,8 +176,46 @@ func TestCycleTurnsTheServerOnAgainWhenCutShort(t *testing.T) {
 			req, _ := request(t, address, caFile, map[string]any{uniform.ParamState: stateCycle})
 			err := powerWith(ctx, req, quickWait())
 
-			if got := strings.Join(fake.systemResets, " "); got != "ForceOff On" {
+			if got := strings.Join(fake.systemResets, " "); got != offThenOn {
 				t.Fatalf("cycle sent %q and ended with %v; want ForceOff On", got, err)
+			}
+		})
+	}
+}
+
+// The BMC may cut the power and its answer be lost: only a refusal tells that the server is still on.
+func TestCycleTellsALostAnswerFromARefusal(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		resets  string
+		answers []int
+		tells   []string
+	}{
+		"lost":    {resets: offThenOn, answers: []int{lostAnswer, http.StatusNoContent}, tells: []string{"EOF"}},
+		"refused": {resets: "", answers: []int{http.StatusServiceUnavailable}, tells: []string{"HTTP 503"}},
+		"lost, and the power on refused": {
+			resets: forceOff, answers: []int{lostAnswer, http.StatusServiceUnavailable},
+			tells: []string{"EOF", "may be left off", "HTTP 503"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			fake, address, caFile := newFakeAnswering(t, test.answers...)
+			fake.systemTypes = `["On", "ForceOff"]`
+
+			req, _ := request(t, address, caFile, map[string]any{uniform.ParamState: stateCycle})
+			err := powerWith(t.Context(), req, quickWait())
+
+			if got := strings.Join(fake.systemResets, " "); err == nil || got != test.resets {
+				t.Fatalf("cycle sent %q and ended with %v; want %q and an error", got, err, test.resets)
+			}
+
+			for _, text := range test.tells {
+				if !strings.Contains(err.Error(), text) {
+					t.Errorf("cycle error = %v; want it to tell %q", err, text)
+				}
 			}
 		})
 	}
