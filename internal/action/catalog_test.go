@@ -349,7 +349,12 @@ func TestSelectionsKeepTheNamesOfDevicesOutOfReach(t *testing.T) {
 		},
 	}), testConfig(t)
 
-	address := cfg.Devices[device].Address
+	entry, found := cfg.Devices[device]
+	if !found || entry == nil {
+		t.Fatalf("no device %s", device)
+	}
+
+	address := entry.Address
 
 	for _, test := range []struct {
 		want  string

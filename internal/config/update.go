@@ -82,7 +82,7 @@ func usePasswordFile(root *yaml.Node, device, file string) error {
 	devices := mappingValue(root.Content[0], "devices")
 
 	entry := mappingValue(devices, device)
-	if entry == nil || entry.Kind != yaml.MappingNode {
+	if devices == nil || entry == nil || entry.Kind != yaml.MappingNode {
 		return fmt.Errorf("%w: no device %q", ErrInvalid, device)
 	}
 

@@ -644,7 +644,8 @@ func checkMergedPassword(t *testing.T, password, changed string) {
 			want.Password, want.PasswordFile = "", next
 		}
 
-		if got := after.Devices[name].Credentials; got != want {
+		got, found := after.Devices[name]
+		if !found || got == nil || got.Credentials != want {
 			t.Errorf("%s logs in with %+v; want %+v", name, got, want)
 		}
 	}
