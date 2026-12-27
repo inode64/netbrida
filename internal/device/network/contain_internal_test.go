@@ -414,6 +414,25 @@ func TestContainDoesNotNameADeviceTheCallerMayNotRead(t *testing.T) {
 	}
 }
 
+// LLDP does not make a neighbor send its name, and an agent then may leave the object out: the port still leads to it.
+func TestContainRefusesThePortOfANeighborWithoutAName(t *testing.T) {
+	t.Parallel()
+
+	test := newContainment(t, "")
+
+	switchB, found := test.agents["192.0.2.25"]
+	if !found || switchB == nil {
+		t.Fatal("newContainment lost sw-b")
+	}
+
+	switchB.Variables = append(switchB.Variables,
+		variable(lldpRemChassisID+".0.2.5", snmpclient.TagHexString, "00005e0053b0"),
+		variable(lldpRemPortID+".0.2.5", snmpclient.TagString, "gi9"))
+
+	_, err := test.contain(config.LevelRead, map[string]any{paramMAC: resolveMAC})
+	test.wantRefused(err, "no switch learned "+resolveMAC+" on a port without an LLDP neighbor")
+}
+
 // The ARP table of a switch tells the gateway as well as that of this host, and the refusal says who told it: a host
 // that answers for the gateway holds its address too.
 func TestContainRefusesTheGatewayASwitchTells(t *testing.T) {

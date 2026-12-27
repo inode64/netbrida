@@ -430,14 +430,9 @@ func neighbors(ctx context.Context, client snmpclient.Agent) ([]neighbor, error)
 
 	found := make([]neighbor, 0, len(remote))
 
+	// A neighbor may send no name, but its port leads to it all the same.
 	for _, index := range remote.Indexes("") {
 		row := remote[index]
-
-		system, named := row[lldpSysNameColumn]
-		if !named {
-			continue
-		}
-
 		parts := strings.Split(index, ".")
 
 		// The time mark, the local port and the remote index.
@@ -455,7 +450,7 @@ func neighbors(ctx context.Context, client snmpclient.Agent) ([]neighbor, error)
 		chassis, _ := chassisMAC(row[lldpChassisColumn])
 
 		found = append(found, neighbor{
-			system:  cmp.Or(system.Text(), "?"),
+			system:  cmp.Or(row[lldpSysNameColumn].Text(), "?"),
 			port:    cmp.Or(row[lldpPortDescColumn].Text(), row[lldpPortIDColumn].Text(), "?"),
 			chassis: chassis, local: local, capabilities: capabilitiesOf(row[lldpCapEnabledColumn]),
 		})
