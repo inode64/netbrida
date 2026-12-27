@@ -3,7 +3,9 @@ package network
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -307,5 +309,16 @@ func TestRunIPReadsWarningsApartFromTheJSON(t *testing.T) {
 	_, err = runIP(t.Context(), linuxNeighCommand, "show")
 	if err == nil || !strings.Contains(err.Error(), `Object "neigh" is unknown.`) {
 		t.Errorf("runIP() = %v; want what ip said", err)
+	}
+}
+
+func TestLimitIPCopy(t *testing.T) {
+	t.Parallel()
+
+	var output addressOutput
+
+	_, err := io.Copy(&output, io.LimitReader(strings.NewReader(strings.Repeat("x", stateLimit+1)), stateLimit+1))
+	if !errors.Is(err, errState) {
+		t.Fatalf("oversize output: %v", err)
 	}
 }

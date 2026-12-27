@@ -53,10 +53,10 @@ type ipRouteRow struct {
 	Type      string `json:"type"`
 }
 
-type addressOutput struct{ bytes.Buffer }
+type addressOutput struct{ Buffer bytes.Buffer }
 
 func (b *addressOutput) Write(data []byte) (int, error) {
-	if b.Len()+len(data) > stateLimit {
+	if b.Buffer.Len()+len(data) > stateLimit {
 		return 0, fmt.Errorf("%w: ip output exceeds %d bytes", errState, stateLimit)
 	}
 
@@ -79,10 +79,15 @@ func runIP(ctx context.Context, args ...string) ([]byte, error) {
 
 	err := command.Run()
 	if err != nil {
-		return nil, fmt.Errorf("read Linux %s: %w %s", strings.Join(args, " "), err, bytes.TrimSpace(problems.Bytes()))
+		return nil, fmt.Errorf(
+			"read Linux %s: %w %s",
+			strings.Join(args, " "),
+			err,
+			bytes.TrimSpace(problems.Buffer.Bytes()),
+		)
 	}
 
-	return output.Bytes(), nil
+	return output.Buffer.Bytes(), nil
 }
 
 func (r *resolveFunctions) linuxAddresses(ctx context.Context, now time.Time, notes *noter) []resolvedAddress {
