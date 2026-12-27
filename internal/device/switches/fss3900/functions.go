@@ -222,12 +222,7 @@ func snmp(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	shown := "disabled"
-	if enabled {
-		shown = "enabled"
-	}
-
-	req.Printf("%s: SNMP %s (%s)", req.Name, shown, text)
+	req.Printf("%s: SNMP %s (%s)", req.Name, switches.EnabledText(enabled), text)
 
 	return nil
 }

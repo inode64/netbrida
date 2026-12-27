@@ -163,12 +163,7 @@ func uptime(ctx context.Context, req *action.Request) error {
 			Name: "", Model: status[1], Serial: serialOf(device), Firmware: status[2], Uptime: uptimeOf(device),
 		}
 
-		var values []string
-		for _, match := range sysInfoValue.FindAllStringSubmatch(sysInfo.FindString(system), -1) {
-			values = append(values, match[1]+match[2])
-		}
-
-		if len(values) > 2 { //nolint:mnd // The system name is the third value of SysInfo_Setting.
+		if values := sysInfoValues(system); len(values) > 2 { //nolint:mnd // The system name is the third.
 			info.Name = values[2]
 		}
 

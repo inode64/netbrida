@@ -14,7 +14,6 @@ import (
 )
 
 const (
-	paramPort      = "port"
 	paramOff       = "off"
 	poeOffDefault  = 5
 	poeOffMost     = 60
@@ -38,7 +37,7 @@ func poeCycleSpec() *action.Spec {
 			"not saved: the startup configuration stays as it was.",
 		Params: []action.Param{
 			{
-				Name: paramPort, Type: action.String, Required: true,
+				Name: switches.ParamPort, Type: action.String, Required: true,
 				Description: "Port as interfaces names it, such as Gi1/0/5.",
 			},
 			{
@@ -89,7 +88,7 @@ func (c *CLI) PoECycle(ctx context.Context) error {
 
 // cycleArgs reads the port, as given and as the interface command names it, and the time without power.
 func (c *CLI) cycleArgs() (string, string, time.Duration, error) {
-	name := c.req.Args.String(paramPort)
+	name := c.req.Args.String(switches.ParamPort)
 
 	match := portName.FindStringSubmatch(name)
 	if match == nil {

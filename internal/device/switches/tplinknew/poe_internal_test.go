@@ -31,7 +31,7 @@ func poeConsole(status string) *fakeConsole {
 
 func poeArgs(port string, off int) action.Args {
 	args := action.NewArgs()
-	args.Set(paramPort, port)
+	args.Set(switches.ParamPort, port)
 	args.Set(paramOff, off)
 
 	return args

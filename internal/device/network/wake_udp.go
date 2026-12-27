@@ -127,8 +127,6 @@ func (w *wakeFunctions) destination(target netip.Addr, explicit string) (netip.A
 func subnetBroadcast(prefix netip.Prefix) netip.Addr {
 	octets := prefix.Masked().Addr().As4()
 
-	const bitsPerOctet = 8
-
 	for bit := prefix.Bits(); bit < bitsPerOctet*len(octets); bit++ {
 		octets[bit/bitsPerOctet] |= 1 << (bitsPerOctet - 1 - bit%bitsPerOctet)
 	}

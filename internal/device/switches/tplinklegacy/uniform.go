@@ -550,12 +550,7 @@ func (s *Session) snmp(ctx context.Context, req *action.Request, state string) e
 		}
 	}
 
-	shown := "disabled"
-	if match[1] == snmpOn {
-		shown = "enabled"
-	}
-
-	req.Printf("%s: SNMP agent %s", req.Name, shown)
+	req.Printf("%s: SNMP agent %s", req.Name, switches.EnabledText(match[1] == snmpOn))
 
 	return nil
 }

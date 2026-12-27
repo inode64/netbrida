@@ -181,11 +181,7 @@ func (s *Session) setName(ctx context.Context, req *action.Request, name string)
 		return err
 	}
 
-	var values []string
-	for _, match := range sysInfoValue.FindAllStringSubmatch(sysInfo.FindString(system), -1) {
-		values = append(values, match[1]+match[2])
-	}
-
+	values := sysInfoValues(system)
 	if len(values) < 5 { //nolint:mnd // Location and timeout are the fourth and fifth values.
 		return fmt.Errorf("%w: SysInfo_Setting has %d values", switches.ErrUnexpected, len(values))
 	}
@@ -200,6 +196,18 @@ func (s *Session) setName(ctx context.Context, req *action.Request, name string)
 	req.Printf("%s: name -> HTTP %d", req.Name, response.Status)
 
 	return nil
+}
+
+// sysInfoValues are the values of SysInfo_Setting in Sys.js.
+func sysInfoValues(system string) []string {
+	matches := sysInfoValue.FindAllStringSubmatch(sysInfo.FindString(system), -1)
+	values := make([]string, len(matches))
+
+	for index, match := range matches {
+		values[index] = match[1] + match[2]
+	}
+
+	return values
 }
 
 func (s *Session) setSyslog(ctx context.Context, req *action.Request, server string, level int) error {
