@@ -84,8 +84,8 @@ func consoleErrors(transcript string) error {
 // after returns the part of transcript from the last echo of command, so a listing is not mixed with what
 // was typed before it.
 func after(transcript, command string) string {
-	if index := strings.LastIndex(transcript, command); index >= 0 {
-		return transcript[index:]
+	if _, answer, found := strings.CutLast(transcript, command); found {
+		return answer
 	}
 
 	return transcript

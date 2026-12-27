@@ -232,8 +232,8 @@ func (c *card) snmp(ctx context.Context) error {
 
 	// Only the state and the access types: the summary also lists the communities.
 	shown := transcript
-	if index := strings.LastIndex(transcript, commandSNMP+"\n"); index >= 0 {
-		shown = transcript[index:]
+	if _, answer, found := strings.CutLast(transcript, commandSNMP+"\n"); found {
+		shown = answer
 	}
 
 	status := snmpState.FindStringSubmatch(shown)
