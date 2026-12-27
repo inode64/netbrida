@@ -23,12 +23,12 @@ const (
 )
 
 func (f *functions) resolveSpec() *action.Spec {
-	return (&resolveFunctions{network: f, run: runIP, now: time.Now, leaseFiles: leases.DefaultFiles()}).spec()
+	return (&resolveFunctions{network: f, open: openLinux, now: time.Now, leaseFiles: leases.DefaultFiles()}).spec()
 }
 
 type resolveFunctions struct {
 	network    *functions
-	run        func(context.Context, ...string) ([]byte, error)
+	open       func(context.Context) (*linuxReader, error)
 	now        func() time.Time
 	leaseFiles []config.DHCP
 }

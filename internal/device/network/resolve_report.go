@@ -43,7 +43,17 @@ func (r *resolveFunctions) completeLookup(
 ) error {
 	now := r.now().UTC()
 	notes := &noter{req: req, notes: base.Notes}
-	entries := r.linuxAddresses(ctx, now, notes)
+	reader, err := r.open(ctx)
+
+	var entries []resolvedAddress
+
+	if err != nil {
+		notes.notef("Linux network unavailable: %v", err)
+	} else {
+		defer reader.close()
+
+		entries = reader.linuxAddresses(ctx, now, notes)
+	}
 
 	for _, neighbor := range base.local {
 		entries = append(entries, resolvedCache(addressMatch{
@@ -54,10 +64,7 @@ func (r *resolveFunctions) completeLookup(
 	assignments, sources := readDHCP(settings, r.leaseFiles, now, notes)
 
 	entries = append(entries, assignments...)
-	for i := range entries {
-		entries[i].ObservedAt = now
-		entries[i].Historical = strings.HasPrefix(entries[i].Status, "lease-") && entries[i].Status != leases.Active
-	}
+	markObservations(entries, now)
 
 	if ctx.Err() != nil {
 		return fmt.Errorf("resolve: %w", ctx.Err())
@@ -73,7 +80,8 @@ func (r *resolveFunctions) completeLookup(
 	matches := filterResolved(entries, query)
 	markLatest(matches, query.mac == "")
 
-	routes := r.routes(ctx, query.addr, matches, notes)
+	routes := reader.routes(ctx, query.addr, matches, notes)
+
 	if ctx.Err() != nil {
 		return fmt.Errorf("resolve: %w", ctx.Err())
 	}
@@ -82,17 +90,14 @@ func (r *resolveFunctions) completeLookup(
 		notes.notef("no matching association in the available neighbor tables, DHCP leases or saved history")
 	}
 
-	return printResolved(
-		req,
-		resolveReport{
-			Matches:      matches,
-			Routes:       routes,
-			DHCP:         sources,
-			DNS:          matchingDNS(matches, query.ptr),
-			DNSResponses: query.responses,
-			Notes:        notes.notes,
-		},
-	)
+	return printResolved(req, resolveReport{
+		Matches:      matches,
+		Routes:       routes,
+		DHCP:         sources,
+		DNS:          matchingDNS(matches, query.ptr),
+		DNSResponses: query.responses,
+		Notes:        notes.notes,
+	})
 }
 
 func resolvedCache(match addressMatch, now time.Time) resolvedAddress {
@@ -213,4 +218,11 @@ func matchingDNS(matches []resolvedAddress, ptr map[string][]string) map[string]
 	}
 
 	return dns
+}
+
+func markObservations(entries []resolvedAddress, now time.Time) {
+	for i := range entries {
+		entries[i].ObservedAt = now
+		entries[i].Historical = strings.HasPrefix(entries[i].Status, "lease-") && entries[i].Status != leases.Active
+	}
 }

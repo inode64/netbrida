@@ -3,11 +3,14 @@ package network
 import (
 	"context"
 	"errors"
+	"net"
 	"net/netip"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/vishvananda/netlink"
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
@@ -25,11 +28,14 @@ const (
 `
 	testMovedAddress = "192.0.2.77"
 	testCamera       = "192.0.2.60"
+	stateStale       = "STALE"
+	stateReachable   = "REACHABLE"
+	stateFailed      = "FAILED"
 	stateIncomplete  = "INCOMPLETE"
 )
 
 var (
-	errNoIP        = errors.New("ip: command not found")
+	errNoIP        = errors.New("netlink unavailable")
 	errUnreachable = errors.New("network is unreachable")
 )
 
@@ -145,14 +151,19 @@ func TestArpAuditDoesNotAskHostsBeyondItsNetworks(t *testing.T) {
 	}
 }
 
-// neighborRows is what ip -j neigh show prints for each address and its state.
-func neighborRows(states ...[2]string) []byte {
-	rows := make([]string, 0, len(states))
-	for _, state := range states {
-		rows = append(rows, `{"dst":"`+state[0]+`","dev":"eth0","state":["`+state[1]+`"]}`)
+func neighborRows(states ...[2]string) []netlink.Neigh {
+	rows := make([]netlink.Neigh, len(states))
+	for index, pair := range states {
+		rows[index].IP = net.ParseIP(pair[0])
+		rows[index].State = map[string]int{
+			stateIncomplete: netlink.NUD_INCOMPLETE,
+			"DELAY":         netlink.NUD_DELAY, "PROBE": netlink.NUD_PROBE,
+			stateStale: netlink.NUD_STALE, stateReachable: netlink.NUD_REACHABLE,
+			stateFailed: netlink.NUD_FAILED,
+		}[pair[1]]
 	}
 
-	return []byte("[" + strings.Join(rows, ",") + "]")
+	return rows
 }
 
 func TestKnockWaitsUntilTheKernelHasTheAnswers(t *testing.T) {
@@ -160,10 +171,10 @@ func TestKnockWaitsUntilTheKernelHasTheAnswers(t *testing.T) {
 
 	clock := time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC)
 	sent := []netip.Addr{}
-	replies := [][]byte{
+	replies := [][]netlink.Neigh{
 		neighborRows([2]string{testPrinter, "DELAY"}, [2]string{testOwnAddress, stateIncomplete}),
-		neighborRows([2]string{testPrinter, "PROBE"}, [2]string{testOwnAddress, "STALE"}),
-		neighborRows([2]string{testPrinter, "REACHABLE"}, [2]string{testCamera, "FAILED"},
+		neighborRows([2]string{testPrinter, "PROBE"}, [2]string{testOwnAddress, stateStale}),
+		neighborRows([2]string{testPrinter, stateReachable}, [2]string{testCamera, stateFailed},
 			[2]string{testOwnAddress, stateIncomplete}),
 	}
 	reads := 0
@@ -176,7 +187,7 @@ func TestKnockWaitsUntilTheKernelHasTheAnswers(t *testing.T) {
 
 			return nil
 		},
-		run: func(context.Context, ...string) ([]byte, error) {
+		run: func(context.Context) ([]netlink.Neigh, error) {
 			reads++
 
 			return replies[min(reads, len(replies))-1], nil
@@ -198,7 +209,7 @@ func TestKnockWaitsUntilTheKernelHasTheAnswers(t *testing.T) {
 	}
 
 	// An answer that never comes stops the wait at knockWait.
-	replies, reads = [][]byte{neighborRows([2]string{testPrinter, stateIncomplete})}, 0
+	replies, reads = [][]netlink.Neigh{neighborRows([2]string{testPrinter, stateIncomplete})}, 0
 	started := clock
 
 	err = asking.knock(t.Context(), targets[:1])
@@ -206,11 +217,11 @@ func TestKnockWaitsUntilTheKernelHasTheAnswers(t *testing.T) {
 		t.Fatalf("knock without an answer = %v after %s", err, clock.Sub(started))
 	}
 
-	asking.run = func(context.Context, ...string) ([]byte, error) { return nil, errNoIP }
+	asking.run = func(context.Context) ([]netlink.Neigh, error) { return nil, errNoIP }
 
 	err = asking.knock(t.Context(), targets[:1])
 	if !errors.Is(err, errNoIP) {
-		t.Fatalf("knock without ip = %v", err)
+		t.Fatalf("knock without netlink = %v", err)
 	}
 }
 

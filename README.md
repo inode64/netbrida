@@ -1011,7 +1011,7 @@ and MACs use lowercase colon-separated form, such as `00:00:5e:00:53:01`. Empty 
 match a regex. Quote patterns in the shell; invalid or empty patterns fail before reading sources.
 
 The command combines Linux IPv4/IPv6 neighbors and local interface
-addresses (`ip -j`), the IPv4 ARP cache, switch neighbor tables by SNMP (IP-MIB), local DHCP leases and
+addresses (Netlink), the IPv4 ARP cache, switch neighbor tables by SNMP (IP-MIB), local DHCP leases and
 saved observations. Each match includes its source, interface, status, hostname and available dates.
 Routes show the selected interface, source IP and gateway separately: a gateway's MAC is never assigned
 to a remote destination. The SNMP interface is an `ifIndex`, not the PC's access port; use `locate` for that.

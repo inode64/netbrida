@@ -1044,7 +1044,7 @@ minúsculas separadas por dos puntos, como
 shell; los patrones vacíos o inválidos se rechazan antes de leer las fuentes.
 
 Combina los vecinos IPv4/IPv6 y las direcciones locales de Linux
-(`ip -j`), la caché ARP IPv4, las tablas de vecinos de los switches por SNMP (IP-MIB), las concesiones DHCP
+(Netlink), la caché ARP IPv4, las tablas de vecinos de los switches por SNMP (IP-MIB), las concesiones DHCP
 locales y el historial guardado. Cada asociación muestra fuente, interfaz, estado, nombre y fechas
 disponibles. Las rutas muestran por separado interfaz, IP de origen y puerta de enlace: la MAC del
 router nunca se asigna al destino remoto. La interfaz SNMP es un `ifIndex`, no la boca del PC; para eso

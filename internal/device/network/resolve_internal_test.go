@@ -71,9 +71,12 @@ func resolveFixture(t *testing.T) (*functions, *config.Config) {
 func runResolve(t *testing.T, tested *functions, cfg *config.Config, args map[string]any) (string, error) {
 	t.Helper()
 
-	resolver := &resolveFunctions{network: tested, run: func(context.Context, ...string) ([]byte, error) {
-		return []byte("[]"), nil
-	}, now: func() time.Time { return time.Date(2026, time.January, 2, 12, 0, 0, 0, time.UTC) }, leaseFiles: nil}
+	resolver := &resolveFunctions{
+		network:    tested,
+		open:       emptyLinux,
+		now:        func() time.Time { return time.Date(2026, time.January, 2, 12, 0, 0, 0, time.UTC) },
+		leaseFiles: nil,
+	}
 
 	return runResolver(t, resolver, cfg, args)
 }

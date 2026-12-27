@@ -1,42 +1,28 @@
 package network
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"net/netip"
-	"os/exec"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
+
+	"github.com/vishvananda/netlink"
 
 	"github.com/inode64/netbrida/internal/leases"
 )
 
 const (
-	linuxNeighbor         = "linux-neighbor"
-	linuxNeighCommand     = "neigh"
-	linuxAddress          = "linux-address"
-	resolveCommandTimeout = 3 * time.Second
-	maxResolveRoutes      = 32
+	linuxNeighbor = "linux-neighbor"
+
+	linuxAddress        = "linux-address"
+	resolveQueryTimeout = 3 * time.Second
+	maxResolveRoutes    = 32
 )
-
-// linuxNeighborRow follows iproute2's JSON names.
-type linuxNeighborRow struct {
-	IP        string   `json:"dst"`
-	MAC       string   `json:"lladdr"`
-	Interface string   `json:"dev"`
-	State     []string `json:"state"`
-}
-
-type linuxAddressRow struct {
-	Interface string `json:"ifname"`
-	MAC       string `json:"address"`
-	Addresses []struct {
-		IP string `json:"local"`
-	} `json:"addr_info"`
-}
 
 type resolveRoute struct {
 	IP        string `json:"ip"`
@@ -46,135 +32,249 @@ type resolveRoute struct {
 	Type      string `json:"type,omitempty"`
 }
 
-type ipRouteRow struct {
-	Interface string `json:"dev"`
-	Gateway   string `json:"gateway"`
-	Source    string `json:"prefsrc"`
-	Type      string `json:"type"`
+// Each lookup owns its socket and interface snapshot. The monitor can run several lookups concurrently.
+type linuxReader struct {
+	links     map[int]net.Interface
+	neighbors func(int, int) ([]netlink.Neigh, error)
+	addresses func(netlink.Link, int) ([]netlink.Addr, error)
+	route     func(net.IP) ([]netlink.Route, error)
+	close     func()
+	timeout   func(time.Duration) error
 }
 
-type addressOutput struct{ Buffer bytes.Buffer }
-
-func (b *addressOutput) Write(data []byte) (int, error) {
-	if b.Buffer.Len()+len(data) > stateLimit {
-		return 0, fmt.Errorf("%w: ip output exceeds %d bytes", errState, stateLimit)
-	}
-
-	return b.Buffer.Write(data) //nolint:wrapcheck // bytes.Buffer.Write never returns an error.
-}
-
-func runIP(ctx context.Context, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, resolveCommandTimeout)
-	defer cancel()
-
-	// A warning of ip, such as that of an interrupted dump, is no part of its JSON.
-	var output, problems addressOutput
-
-	// Arguments are fixed read commands and validated IP literals; no shell is involved.
-	command := exec.CommandContext(ctx, "ip", append([]string{"-j"}, args...)...) //nolint:gosec // See above.
-	command.Stdout = &output
-	command.Stderr = &problems
-
-	command.WaitDelay = resolveCommandTimeout
-
-	err := command.Run()
+func openLinux(ctx context.Context) (*linuxReader, error) {
+	err := ctx.Err()
 	if err != nil {
-		return nil, fmt.Errorf(
-			"read Linux %s: %w %s",
-			strings.Join(args, " "),
-			err,
-			bytes.TrimSpace(problems.Buffer.Bytes()),
-		)
+		return nil, fmt.Errorf("open route socket: %w", err)
 	}
 
-	return output.Buffer.Bytes(), nil
+	handle, err := netlink.NewHandle(syscall.NETLINK_ROUTE)
+	if err != nil {
+		return nil, fmt.Errorf("open route socket: %w", err)
+	}
+
+	links, err := net.Interfaces()
+	if err != nil {
+		handle.Close()
+
+		return nil, fmt.Errorf("list interfaces: %w", err)
+	}
+
+	byIndex := make(map[int]net.Interface, len(links))
+	for _, link := range links {
+		byIndex[link.Index] = link
+	}
+
+	return &linuxReader{
+		links:     byIndex,
+		neighbors: handle.NeighList,
+		addresses: handle.AddrList,
+		route:     handle.RouteGet,
+		close:     handle.Close,
+		timeout:   handle.SetSocketTimeout,
+	}, nil
 }
 
-func (r *resolveFunctions) linuxAddresses(ctx context.Context, now time.Time, notes *noter) []resolvedAddress {
+func (r *linuxReader) prepare(ctx context.Context) error {
+	err := ctx.Err()
+	if err != nil {
+		return fmt.Errorf("read routing table: %w", err)
+	}
+
+	limit := resolveQueryTimeout
+	if end, ok := ctx.Deadline(); ok {
+		limit = min(limit, time.Until(end))
+	}
+
+	if limit <= 0 {
+		return fmt.Errorf("read routing table: %w", context.DeadlineExceeded)
+	}
+
+	err = r.timeout(limit)
+	if err != nil {
+		return fmt.Errorf("set route socket timeout: %w", err)
+	}
+
+	return nil
+}
+
+// Bound the number of records before allocating the associations for a report.
+const maxLinuxRows = stateLimit / 256
+
+func readNeighbors(ctx context.Context) ([]netlink.Neigh, error) {
+	reader, err := openLinux(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer reader.close()
+
+	return reader.readNeighbors(ctx)
+}
+
+func (r *linuxReader) readNeighbors(ctx context.Context) ([]netlink.Neigh, error) {
+	err := r.prepare(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	rows, err := r.neighbors(0, netlink.FAMILY_ALL)
+
+	err = errors.Join(err, ctx.Err())
+	if err != nil {
+		return nil, fmt.Errorf("read neighbors: %w", err)
+	}
+
+	if len(rows) > maxLinuxRows {
+		return nil, fmt.Errorf("%w: too many neighbors", errState)
+	}
+
+	return rows, nil
+}
+
+func neighborState(state int) string {
+	var names []string
+
+	for _, flag := range []struct {
+		name string
+		bit  int
+	}{
+		{bit: netlink.NUD_INCOMPLETE, name: "INCOMPLETE"},
+		{bit: netlink.NUD_REACHABLE, name: "REACHABLE"},
+		{bit: netlink.NUD_STALE, name: "STALE"},
+		{bit: netlink.NUD_DELAY, name: "DELAY"},
+		{bit: netlink.NUD_PROBE, name: "PROBE"},
+		{bit: netlink.NUD_FAILED, name: "FAILED"},
+		{bit: netlink.NUD_NOARP, name: "NOARP"},
+		{bit: netlink.NUD_PERMANENT, name: "PERMANENT"},
+	} {
+		if state&flag.bit != 0 {
+			names = append(names, flag.name)
+		}
+	}
+
+	return strings.Join(names, ",")
+}
+
+func (r *linuxReader) linuxAddresses(ctx context.Context, now time.Time, notes *noter) []resolvedAddress {
 	entries := []resolvedAddress{}
+	add := func(address net.IP, mac net.HardwareAddr, index int, source, status string) {
+		link, ok := r.links[index]
+		if !ok {
+			notes.notef("Linux interface %d disappeared", index)
 
-	for _, command := range []string{linuxNeighCommand, "address"} {
-		data, err := r.run(ctx, command, "show")
-		if err != nil {
-			notes.notef("Linux %s unavailable: %v", command, err)
-
-			continue
+			return
 		}
 
-		found, err := parseLinuxAddresses(data, command)
-		if err != nil {
-			notes.notef("Linux %s: %v", command, err)
-
-			continue
+		entry := linuxAssociation(address.String(), mac.String(), link.Name, source, status)
+		if entry.IP != "" && entry.MAC != "" {
+			entry.LastSeen = now
+			entries = append(entries, entry)
 		}
+	}
 
-		for i := range found {
-			found[i].LastSeen = now
+	neighbors, err := r.readNeighbors(ctx)
+	if err != nil {
+		notes.notef("Linux neighbors unavailable: %v", err)
+	}
+
+	for _, row := range neighbors {
+		if row.State&(netlink.NUD_FAILED|netlink.NUD_INCOMPLETE|netlink.NUD_NOARP) == 0 && row.IP != nil {
+			add(row.IP, row.HardwareAddr, row.LinkIndex, linuxNeighbor, neighborState(row.State))
 		}
+	}
 
-		entries = append(entries, found...)
+	local, err := r.localAddresses(ctx)
+	if err != nil {
+		notes.notef("Linux addresses unavailable: %v", err)
+	}
+
+	for _, row := range local {
+		if row.IPNet != nil {
+			add(row.IP, r.links[row.LinkIndex].HardwareAddr, row.LinkIndex, linuxAddress, "local-address")
+		}
 	}
 
 	return entries
 }
 
-func parseLinuxAddresses(data []byte, command string) ([]resolvedAddress, error) {
-	if command == linuxNeighCommand {
-		return parseLinuxNeighbors(data)
-	}
-
-	entries := []resolvedAddress{}
-
-	var rows []linuxAddressRow
-
-	err := json.Unmarshal(data, &rows)
-	if err != nil {
-		return nil, fmt.Errorf("decode addresses: %w", err)
-	}
-
-	for _, row := range rows {
-		for _, addr := range row.Addresses {
-			entry := linuxAssociation(addr.IP, row.MAC, row.Interface, linuxAddress, "local-address")
-			if entry.IP != "" && entry.MAC != "" {
-				entries = append(entries, entry)
-			}
-		}
-	}
-
-	return entries, nil
-}
-
-func parseLinuxNeighbors(data []byte) ([]resolvedAddress, error) {
-	rows, err := decodeNeighbors(data)
+func (r *linuxReader) localAddresses(ctx context.Context) ([]netlink.Addr, error) {
+	err := r.prepare(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	entries := make([]resolvedAddress, 0, len(rows))
-	for _, row := range rows {
-		if slices.Contains(row.State, "FAILED") || slices.Contains(row.State, "INCOMPLETE") {
-			continue
-		}
+	rows, err := r.addresses(nil, netlink.FAMILY_ALL)
 
-		entry := linuxAssociation(row.IP, row.MAC, row.Interface, linuxNeighbor, strings.Join(row.State, ","))
-		if entry.IP != "" && entry.MAC != "" {
-			entries = append(entries, entry)
-		}
+	err = errors.Join(err, ctx.Err())
+	if err != nil {
+		return nil, fmt.Errorf("list addresses: %w", err)
 	}
 
-	return entries, nil
-}
-
-// decodeNeighbors reads the JSON of ip -j neigh show.
-func decodeNeighbors(data []byte) ([]linuxNeighborRow, error) {
-	var rows []linuxNeighborRow
-
-	err := json.Unmarshal(data, &rows)
-	if err != nil {
-		return nil, fmt.Errorf("decode neighbors: %w", err)
+	if len(rows) > maxLinuxRows {
+		return nil, fmt.Errorf("%w: too many addresses", errState)
 	}
 
 	return rows, nil
+}
+
+func routeAddress(ip net.IP) string {
+	if len(ip) == 0 {
+		return ""
+	}
+
+	return ip.String()
+}
+
+func (r *linuxReader) routeTo(ctx context.Context, address string) ([]resolveRoute, error) {
+	err := r.prepare(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	ip := net.ParseIP(address)
+	if ip == nil {
+		return nil, fmt.Errorf("%w: invalid route destination", errState)
+	}
+
+	rows, err := r.route(ip)
+
+	err = errors.Join(err, ctx.Err())
+	if err != nil {
+		return nil, fmt.Errorf("query route: %w", err)
+	}
+
+	if len(rows) > maxLinuxRows {
+		return nil, fmt.Errorf("%w: too many routes", errState)
+	}
+
+	out := make([]resolveRoute, 0, len(rows))
+	for _, row := range rows {
+		link, ok := r.links[row.LinkIndex]
+		if !ok && row.LinkIndex != 0 {
+			return nil, fmt.Errorf("%w: interface %d disappeared", errState, row.LinkIndex)
+		}
+
+		types := map[int]string{
+			syscall.RTN_LOCAL:       "local",
+			syscall.RTN_BROADCAST:   "broadcast",
+			syscall.RTN_MULTICAST:   "multicast",
+			syscall.RTN_UNREACHABLE: "unreachable",
+			syscall.RTN_PROHIBIT:    "prohibit",
+			syscall.RTN_BLACKHOLE:   "blackhole",
+		}
+		out = append(
+			out,
+			resolveRoute{
+				IP:        address,
+				Interface: link.Name,
+				Gateway:   routeAddress(row.Gw),
+				Source:    routeAddress(row.Src),
+				Type:      types[row.Type],
+			},
+		)
+	}
+
+	return out, nil
 }
 
 func linuxAssociation(ip, mac, iface, source, status string) resolvedAddress {
@@ -186,9 +286,13 @@ func linuxAssociation(ip, mac, iface, source, status string) resolvedAddress {
 	return entry
 }
 
-func (r *resolveFunctions) routes(
+func (r *linuxReader) routes(
 	ctx context.Context, addr netip.Addr, matches []resolvedAddress, notes *noter,
 ) []resolveRoute {
+	if r == nil {
+		return []resolveRoute{}
+	}
+
 	addresses := []string{}
 	if addr.IsValid() {
 		addresses = append(addresses, addr.String())
@@ -212,27 +316,14 @@ func (r *resolveFunctions) routes(
 			break
 		}
 
-		data, err := r.run(ctx, "route", "get", address)
+		found, err := r.routeTo(ctx, address)
 		if err != nil {
 			notes.notef("route to %s unavailable: %v", address, err)
 
 			continue
 		}
 
-		var rows []ipRouteRow
-
-		err = json.Unmarshal(data, &rows)
-		if err != nil {
-			notes.notef("route to %s: invalid Linux JSON", address)
-
-			continue
-		}
-
-		for _, row := range rows {
-			routes = append(routes, resolveRoute{
-				IP: address, Interface: row.Interface, Gateway: row.Gateway, Source: row.Source, Type: row.Type,
-			})
-		}
+		routes = append(routes, found...)
 	}
 
 	return routes

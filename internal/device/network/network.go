@@ -65,7 +65,7 @@ func Specs() []*action.Spec {
 	return (&functions{
 		connect: snmpclient.Open, probe: reach.Probe, sip: sipclient.Options, arp: "/proc/net/arp",
 		vendorFiles: DefaultVendorFiles(), own: ownInterfaces, now: time.Now, wait: sleep.For, sys: "/sys",
-		listen: listenLAN, knock: (&knocker{send: sendByte, run: runIP, wait: sleep.For, now: time.Now}).knock,
+		listen: listenLAN, knock: (&knocker{send: sendByte, run: readNeighbors, wait: sleep.For, now: time.Now}).knock,
 		dhcp: dhcpprobe.Discover, dns: (&dnsSweeper{wait: sleep.For, settle: dnsSettle, port: dnsPort}).ask,
 		poison: realAsker(sleep.For).ask, ipv6: dhcpprobe.Solicit,
 		hostKey: sshclient.ReadHostKey, certificate: web.ReadCertificate, redirects: redirectsToHTTPS,

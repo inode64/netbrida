@@ -3,12 +3,15 @@ package network
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/vishvananda/netlink"
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
@@ -114,13 +117,7 @@ func TestResolveRegexIncludesSelectedSwitchAndLinuxSources(t *testing.T) {
 	t.Parallel()
 
 	resolver, cfg := resolverFixture(t)
-	resolver.run = func(_ context.Context, args ...string) ([]byte, error) {
-		if args[0] == linuxNeighCommand {
-			return []byte(linuxNeighborsFixture), nil
-		}
-
-		return []byte("[]"), nil
-	}
+	resolver.open = withNeighbors
 	args := map[string]any{paramRegex: "^2001:db8::1$", paramDevices: []string{resolveSwitchB}, paramJSON: true}
 	data, err := runResolver(t, resolver, cfg, args)
 
@@ -145,10 +142,10 @@ func TestResolveInvalidSelectorsFailBeforeReadingSources(t *testing.T) {
 
 	resolver, cfg := resolverFixture(t)
 
-	resolver.run = func(context.Context, ...string) ([]byte, error) {
-		t.Error("invalid query ran a Linux command")
+	resolver.open = func(ctx context.Context) (*linuxReader, error) {
+		t.Error("invalid query read Linux network")
 
-		return []byte("[]"), nil
+		return emptyLinux(ctx)
 	}
 	for _, args := range []map[string]any{
 		{paramName: ""},
@@ -182,12 +179,17 @@ func TestResolveNameKeepsConflictsAndRoutesOnlyMatchingIPs(t *testing.T) {
 	resolver.network.arp = writeLeaseFixture(t, "arp", "")
 	leases := strings.ReplaceAll(iscLeaseFixture, "old;{host}", "new-host")
 	cfg.Global.DHCP = config.DHCP{Type: config.DHCPISC, DB: writeLeaseFixture(t, "dhcpd.leases", leases)}
-	resolver.run = func(_ context.Context, args ...string) ([]byte, error) {
-		if args[0] == "route" && strings.Join(args, " ") != "route get "+resolveIP {
-			t.Errorf("queried a route outside the matching addresses: %v", args)
+	resolver.open = func(context.Context) (*linuxReader, error) {
+		reader := fixtureReader()
+		reader.route = func(dst net.IP) ([]netlink.Route, error) {
+			if dst.String() != resolveIP {
+				t.Errorf("queried an unrelated address: %v", dst)
+			}
+
+			return nil, nil
 		}
 
-		return []byte("[]"), nil
+		return reader, nil
 	}
 	data, err := runResolver(t, resolver, cfg, map[string]any{
 		paramName: "new-host", paramLocalOnly: true, paramJSON: true,

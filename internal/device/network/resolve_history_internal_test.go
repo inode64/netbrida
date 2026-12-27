@@ -5,49 +5,106 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
+	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/vishvananda/netlink"
 
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/leases"
 )
 
-const linuxNeighborsFixture = `[
- {"dst":"192.0.2.51","dev":"eth0","lladdr":"00:00:5e:00:53:02","state":["STALE"]},
- {"dst":"2001:db8::1","dev":"eth0","lladdr":"00:00:5e:00:53:02","state":["REACHABLE"]},
- {"dst":"192.0.2.61","dev":"eth0","lladdr":"00:00:5e:00:53:03","state":["FAILED"]},
- {"dst":"192.0.2.62","dev":"eth0","state":["INCOMPLETE"]},
- {"dst":"192.0.2.63","dev":"eth0","lladdr":"bad","state":["STALE"]},
- {"dst":"bad","dev":"eth0","lladdr":"00:00:5e:00:53:04","state":["STALE"]}
-]`
+func emptyLinux(context.Context) (*linuxReader, error) { return fixtureReader(), nil }
+func fixtureReader() *linuxReader {
+	var link, loopback net.Interface
+
+	link.Name = testInterface
+	link.HardwareAddr = net.HardwareAddr{0, 0, 94, 0, 83, 4}
+
+	return &linuxReader{
+		links:     map[int]net.Interface{1: link, 2: loopback},
+		neighbors: func(int, int) ([]netlink.Neigh, error) { return nil, nil },
+		addresses: func(netlink.Link, int) ([]netlink.Addr, error) { return nil, nil },
+		route:     func(net.IP) ([]netlink.Route, error) { return nil, nil },
+		close:     func() {}, timeout: func(time.Duration) error { return nil },
+	}
+}
+
+func withNeighbors(context.Context) (*linuxReader, error) { return neighborReader(), nil }
+func neighborReader() *linuxReader {
+	reader := fixtureReader()
+	reader.neighbors = func(int, int) ([]netlink.Neigh, error) {
+		rows := neighborRows([2]string{resolveIP, stateStale}, [2]string{resolveIPv6, stateReachable},
+			[2]string{testSecondAddress, stateFailed}, [2]string{"192.0.2.62", stateIncomplete},
+			[2]string{"192.0.2.63", stateStale}, [2]string{"bad", stateStale})
+		for i := range rows {
+			rows[i].LinkIndex = 1
+			rows[i].HardwareAddr = net.HardwareAddr{0, 0, 94, 0, 83, 2}
+		}
+
+		rows[4].HardwareAddr = nil
+
+		return rows, nil
+	}
+
+	return reader
+}
 
 func TestLinuxAddressesNeighborsAndFailureStates(t *testing.T) {
 	t.Parallel()
 
-	entries, err := parseLinuxAddresses([]byte(linuxNeighborsFixture), linuxNeighCommand)
-	if err != nil || len(entries) != 2 || entries[0].MAC != resolveMAC || entries[1].IP != resolveIPv6 {
-		t.Fatalf("Linux neighbors: %+v, %v", entries, err)
-	}
-
-	data := `[{"ifname":"eth0","address":"00:00:5e:00:53:04",
- "addr_info":[{"local":"192.0.2.1"},{"local":"2001:db8::2"}]},
- {"ifname":"lo","address":"00:00:00:00:00:00","addr_info":[{"local":"127.0.0.1"}]}]`
-
-	entries, err = parseLinuxAddresses([]byte(data), "address")
-	if err != nil || len(entries) != 2 || entries[1].IP != "2001:db8::2" || entries[1].Source != linuxAddress {
-		t.Fatalf("Linux local addresses: %+v, %v", entries, err)
-	}
-
-	for _, command := range []string{linuxNeighCommand, "address"} {
-		_, err = parseLinuxAddresses([]byte("not JSON"), command)
-		if err == nil {
-			t.Errorf("accepted malformed %s output", command)
+	reader := neighborReader()
+	reader.addresses = func(netlink.Link, int) ([]netlink.Addr, error) {
+		rows := make([]netlink.Addr, 3)
+		for i, ip := range []string{testOwnAddress, "2001:db8::2", "127.0.0.1"} {
+			rows[i].LinkIndex = 1
+			rows[i].IPNet = &net.IPNet{IP: net.ParseIP(ip), Mask: nil}
 		}
+
+		rows[2].LinkIndex = 2
+
+		return rows, nil
+	}
+
+	entries := reader.linuxAddresses(t.Context(), resolveTestTime(), nil)
+	if len(entries) != 4 || entries[0].MAC != resolveMAC || entries[1].IP != resolveIPv6 ||
+		entries[3].IP != "2001:db8::2" ||
+		entries[3].Source != linuxAddress ||
+		entries[0].Status != stateStale {
+		t.Fatalf("Linux addresses: %+v", entries)
+	}
+}
+
+func TestLinuxRejectsPartialOrOversizedDumps(t *testing.T) {
+	t.Parallel()
+
+	reader := fixtureReader()
+	reader.neighbors = func(int, int) ([]netlink.Neigh, error) {
+		return make([]netlink.Neigh, 1), netlink.ErrDumpInterrupted
+	}
+
+	rows, err := reader.readNeighbors(t.Context())
+	if rows != nil || !errors.Is(err, netlink.ErrDumpInterrupted) {
+		t.Fatalf("interrupted dump: %v, %v", rows, err)
+	}
+
+	reader.neighbors = func(int, int) ([]netlink.Neigh, error) { return make([]netlink.Neigh, maxLinuxRows+1), nil }
+
+	rows, err = reader.readNeighbors(t.Context())
+	if rows != nil || !errors.Is(err, errState) {
+		t.Fatalf("oversized dump: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	_, err = reader.routeTo(ctx, resolveIP)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled route: %v", err)
 	}
 }
 
@@ -55,21 +112,32 @@ func TestResolveRouteNeverAssignsGatewayMACToDestination(t *testing.T) {
 	t.Parallel()
 
 	resolver, cfg := resolverFixture(t)
-	resolver.run = func(_ context.Context, args ...string) ([]byte, error) {
-		switch args[0] {
-		case linuxNeighCommand:
-			return []byte(`[{"dst":"192.0.2.1","dev":"eth0","lladdr":"00:00:5e:00:53:02",
- "state":["REACHABLE"]}]`), nil
-		case "route":
-			if strings.Join(args, " ") != "route get 198.51.100.80" {
-				t.Errorf("route arguments: %v", args)
+	resolver.open = func(context.Context) (*linuxReader, error) {
+		reader := neighborReader()
+		reader.neighbors = func(int, int) ([]netlink.Neigh, error) {
+			var item netlink.Neigh
+
+			item.LinkIndex = 1
+			item.IP = net.ParseIP(testOwnAddress)
+			item.HardwareAddr = net.HardwareAddr{0, 0, 94, 0, 83, 2}
+
+			return []netlink.Neigh{item}, nil
+		}
+		reader.route = func(dst net.IP) ([]netlink.Route, error) {
+			if dst.String() != "198.51.100.80" {
+				t.Errorf("route destination: %v", dst)
 			}
 
-			return []byte(`[{"dst":"198.51.100.80","gateway":"192.0.2.1","dev":"eth0",
- "prefsrc":"192.0.2.2"}]`), nil
-		default:
-			return []byte("[]"), nil
+			var route netlink.Route
+
+			route.Gw = net.ParseIP(testOwnAddress)
+			route.Src = net.ParseIP("192.0.2.2")
+			route.LinkIndex = 1
+
+			return []netlink.Route{route}, nil
 		}
+
+		return reader, nil
 	}
 
 	data, err := runResolver(t, resolver, cfg, map[string]any{
@@ -77,7 +145,7 @@ func TestResolveRouteNeverAssignsGatewayMACToDestination(t *testing.T) {
 	})
 
 	report := decodeResolved(t, data, err)
-	if len(report.Matches) != 0 || len(report.Routes) != 1 || report.Routes[0].Gateway != "192.0.2.1" ||
+	if len(report.Matches) != 0 || len(report.Routes) != 1 || report.Routes[0].Gateway != testOwnAddress ||
 		report.Routes[0].Source != "192.0.2.2" || report.Routes[0].Interface != testInterface {
 		t.Fatalf("routed destination was confused with its gateway: %+v", report)
 	}
@@ -87,13 +155,7 @@ func TestResolveOfflineHistoryKeepsOriginalDate(t *testing.T) {
 	t.Parallel()
 
 	resolver, cfg := resolverFixture(t)
-	resolver.run = func(_ context.Context, args ...string) ([]byte, error) {
-		if args[0] == linuxNeighCommand {
-			return []byte(linuxNeighborsFixture), nil
-		}
-
-		return []byte("[]"), nil
-	}
+	resolver.open = withNeighbors
 	args := map[string]any{"ip": resolveIP, paramLocalOnly: true, paramJSON: true}
 	data, err := runResolver(t, resolver, cfg, args)
 
@@ -102,7 +164,7 @@ func TestResolveOfflineHistoryKeepsOriginalDate(t *testing.T) {
 		t.Fatalf("live cache lookup: %+v", report)
 	}
 
-	resolver.run = func(context.Context, ...string) ([]byte, error) { return []byte("[]"), nil }
+	resolver.open = emptyLinux
 
 	resolver.now = func() time.Time { return resolveTestTime().Add(24 * time.Hour) }
 	for range 2 {
@@ -196,7 +258,7 @@ func TestAddressHistoryConcurrentWritersAndSourcePermissions(t *testing.T) {
 				resolveMAC,
 				testInterface,
 				linuxNeighbor,
-				"STALE",
+				stateStale,
 			)
 			entry.LastSeen, entry.ObservedAt = resolveTestTime(), resolveTestTime()
 
@@ -270,7 +332,7 @@ func TestResolveHistoryCannotBypassSwitchSelectionWithLocalName(t *testing.T) {
 func TestResolveLatestGroupsByQueryDirectionAndPreservesTies(t *testing.T) {
 	t.Parallel()
 
-	first := linuxAssociation(resolveIP, resolveMAC, testInterface, linuxNeighbor, "STALE")
+	first := linuxAssociation(resolveIP, resolveMAC, testInterface, linuxNeighbor, stateStale)
 	first.LastSeen = resolveTestTime()
 	second := first
 	second.IP, second.LastSeen = "192.0.2.70", first.LastSeen.Add(time.Hour)
@@ -287,38 +349,5 @@ func TestResolveLatestGroupsByQueryDirectionAndPreservesTies(t *testing.T) {
 
 	if !entries[0].Latest || !entries[1].Latest || !entries[2].Latest {
 		t.Fatalf("IP lookup lost a simultaneous conflicting MAC: %+v", entries)
-	}
-}
-
-// ip warns of an interrupted dump by its error output and ends well, and tells there what failed.
-func TestRunIPReadsWarningsApartFromTheJSON(t *testing.T) {
-	fakes, err := filepath.Abs("testdata")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	t.Setenv("PATH", filepath.Join(fakes, "ip-warns"))
-
-	data, err := runIP(t.Context(), linuxNeighCommand, "show")
-	if err != nil || string(data) != "[]\n" {
-		t.Errorf("runIP() = %q, %v; want the JSON alone", data, err)
-	}
-
-	t.Setenv("PATH", filepath.Join(fakes, "ip-fails"))
-
-	_, err = runIP(t.Context(), linuxNeighCommand, "show")
-	if err == nil || !strings.Contains(err.Error(), `Object "neigh" is unknown.`) {
-		t.Errorf("runIP() = %v; want what ip said", err)
-	}
-}
-
-func TestLimitIPCopy(t *testing.T) {
-	t.Parallel()
-
-	var output addressOutput
-
-	_, err := io.Copy(&output, io.LimitReader(strings.NewReader(strings.Repeat("x", stateLimit+1)), stateLimit+1))
-	if !errors.Is(err, errState) {
-		t.Fatalf("oversize output: %v", err)
 	}
 }

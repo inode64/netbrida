@@ -1,7 +1,6 @@
 package network
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -116,9 +115,7 @@ func resolverFixture(t *testing.T) (*resolveFunctions, *config.Config) {
 
 	network, cfg := resolveFixture(t)
 
-	return &resolveFunctions{network: network, run: func(context.Context, ...string) ([]byte, error) {
-		return []byte("[]"), nil
-	}, now: resolveTestTime, leaseFiles: nil}, cfg
+	return &resolveFunctions{network: network, open: emptyLinux, now: resolveTestTime, leaseFiles: nil}, cfg
 }
 
 func decodeResolved(t *testing.T, data string, err error) resolveReport {

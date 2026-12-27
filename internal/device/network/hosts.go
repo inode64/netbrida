@@ -8,6 +8,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/vishvananda/netlink"
+
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/device/uniform"
 )
@@ -33,13 +35,10 @@ const (
 	knockPoll = 250 * time.Millisecond
 )
 
-// The neighbour states of iproute2 an entry passes through while the kernel asks who holds its address.
-func unsettledStates() []string { return []string{"INCOMPLETE", "DELAY", "PROBE"} }
-
 // knocker asks hosts of the LAN by ARP who holds their addresses; tests replace what it sends and reads.
 type knocker struct {
 	send func(ctx context.Context, addr netip.Addr) error
-	run  func(ctx context.Context, args ...string) ([]byte, error)
+	run  func(ctx context.Context) ([]netlink.Neigh, error)
 	wait func(ctx context.Context, pause time.Duration) error
 	now  func() time.Time
 }
@@ -59,13 +58,12 @@ func (k *knocker) knock(ctx context.Context, targets []netip.Addr) error {
 	deadline := k.now().Add(knockWait)
 
 	for {
-		data, err := k.run(ctx, linuxNeighCommand, "show")
+		data, err := k.run(ctx)
 		if err != nil {
 			return errors.Join(failed, err)
 		}
 
-		pending, err := unsettled(data, targets)
-		if err != nil || !pending || !k.now().Before(deadline) {
+		if !unsettled(data, targets) || !k.now().Before(deadline) {
 			return errors.Join(failed, err)
 		}
 
@@ -77,20 +75,14 @@ func (k *knocker) knock(ctx context.Context, targets []netip.Addr) error {
 }
 
 // unsettled reports whether the kernel still asks who holds one of the targets.
-func unsettled(data []byte, targets []netip.Addr) (bool, error) {
-	rows, err := decodeNeighbors(data)
-	if err != nil {
-		return false, err
-	}
+func unsettled(rows []netlink.Neigh, targets []netip.Addr) bool {
+	const pending = netlink.NUD_INCOMPLETE | netlink.NUD_DELAY | netlink.NUD_PROBE
 
-	asking := unsettledStates()
+	return slices.ContainsFunc(rows, func(row netlink.Neigh) bool {
+		addr, valid := netip.AddrFromSlice(row.IP)
 
-	return slices.ContainsFunc(rows, func(row linuxNeighborRow) bool {
-		addr, parseErr := netip.ParseAddr(row.IP)
-
-		return parseErr == nil && slices.Contains(targets, addr) &&
-			slices.ContainsFunc(row.State, func(state string) bool { return slices.Contains(asking, state) })
-	}), nil
+		return valid && row.State&pending != 0 && slices.Contains(targets, addr.Unmap())
+	})
 }
 
 // sendByte sends one byte to the discard port of addr. The kernel queues it while it asks by ARP who holds the
