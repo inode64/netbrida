@@ -29,7 +29,7 @@ devices:
     address: 192.0.2.10
     type: switch
     family: dlink-dgs1210
-    description: Core switch
+    description: Core switch of the first rack, which joins the servers, the storage and the uplink to the building
     tags: [rack-1, core]
     mcp:
       access: write
@@ -478,7 +478,8 @@ func TestSetDevicePasswordFileKeepsComments(t *testing.T) {
 
 	text := string(data)
 	if strings.Contains(text, "ups-secret") || !strings.Contains(text, "password_file: /root/new.pass") ||
-		!strings.Contains(text, "# The core switch.") {
+		!strings.Contains(text, "# The core switch.") || !strings.Contains(text, "and the uplink to the building\n") ||
+		!strings.Contains(text, "Core switch of the first rack, which joins the servers, the storage and") {
 		t.Fatalf("updated configuration:\n%s", text)
 	}
 

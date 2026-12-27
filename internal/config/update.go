@@ -1,13 +1,11 @@
 package config
 
 import (
-	"bytes"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"time"
 
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 
 	"github.com/inode64/netbrida/internal/filelock"
 )
@@ -65,7 +63,8 @@ func SetDevicePasswordFile(path, device, file string) error {
 	removeKey(entry, "password")
 	setScalar(entry, passwordFileKey, file)
 
-	updated, err := encode(&root)
+	// Version 4 folds the long values of a file it rewrites unless told otherwise.
+	updated, err := yaml.Dump(&root, yaml.WithV3Defaults(), yaml.WithIndent(yamlIndent), yaml.WithLineWidth(-1))
 	if err != nil {
 		return fmt.Errorf("encode %s: %w", path, err)
 	}
@@ -81,17 +80,6 @@ func SetDevicePasswordFile(path, device, file string) error {
 	}
 
 	return filelock.Replace(path, updated)
-}
-
-func encode(root *yaml.Node) ([]byte, error) {
-	var out bytes.Buffer
-
-	encoder := yaml.NewEncoder(&out)
-	encoder.SetIndent(yamlIndent)
-
-	err := errors.Join(encoder.Encode(root), encoder.Close())
-
-	return out.Bytes(), err
 }
 
 // detach gives each alias of value, a scalar, a copy of it: the other devices that share it keep it.

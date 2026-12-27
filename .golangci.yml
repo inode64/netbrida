@@ -31,7 +31,7 @@ linters:
             - github.com/jlaffaye/ftp$
             - github.com/vishvananda/netlink$
             - github.com/modelcontextprotocol/go-sdk/mcp$
-            - go.yaml.in/yaml/v3$
+            - go.yaml.in/yaml/v4$
             - golang.org/x/crypto/ssh$
             - golang.org/x/crypto/ssh/knownhosts$
             - golang.org/x/sys/unix$

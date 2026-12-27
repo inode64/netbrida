@@ -15,7 +15,7 @@ import (
 	"slices"
 	"strings"
 
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 )
 
 // DefaultPath is read when neither -c nor NETBRIDA_CONFIG names another file.
