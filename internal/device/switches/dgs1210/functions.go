@@ -818,14 +818,18 @@ var communityRow = regexp.MustCompile(`\[\s*'([^']*)'\s*,\s*'([^']*)'\s*\]`)
 
 type community struct{ name, view string }
 
-func (s *Session) readCommunities(ctx context.Context) ([]community, error) {
+// readCommunities reads the communities of the switch and hides them in the output, since other devices may take
+// them too.
+func (s *Session) readCommunities(ctx context.Context, req *action.Request) ([]community, error) {
 	text, err := s.data(ctx, "SNMP_Community.js")
 	if err != nil {
 		return nil, err
 	}
 
 	var list []community
+
 	for _, match := range communityRow.FindAllStringSubmatch(text, -1) {
+		req.Masker.Add(match[1], "<COMMUNITY>")
 		list = append(list, community{name: match[1], view: match[2]})
 	}
 
@@ -833,7 +837,7 @@ func (s *Session) readCommunities(ctx context.Context) ([]community, error) {
 }
 
 func (s *Session) communities(ctx context.Context, req *action.Request, ours string) error {
-	list, err := s.readCommunities(ctx)
+	list, err := s.readCommunities(ctx, req)
 	if err != nil {
 		return err
 	}
@@ -851,7 +855,7 @@ func (s *Session) communities(ctx context.Context, req *action.Request, ours str
 
 		req.Printf("%s: SNMP add -> HTTP %d", req.Name, response.Status)
 
-		list, err = s.readCommunities(ctx)
+		list, err = s.readCommunities(ctx, req)
 		if err != nil {
 			return err
 		}
@@ -876,7 +880,7 @@ func (s *Session) communities(ctx context.Context, req *action.Request, ours str
 		req.Printf("%s: SNMP delete %s (%s) -> HTTP %d", req.Name, item.name, item.view, response.Status)
 	}
 
-	list, err = s.readCommunities(ctx)
+	list, err = s.readCommunities(ctx, req)
 	if err != nil {
 		return err
 	}

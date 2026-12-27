@@ -190,6 +190,12 @@ func TestSecurityKeepsOnlyOurCommunityAndTrustsTheManagers(t *testing.T) {
 	if saves != 1 || logouts != 1 || strings.Contains(output, ourCommunity) {
 		t.Fatalf("saves %d, logouts %d, output %q", saves, logouts, output)
 	}
+
+	// Other devices may still take the communities this switch had.
+	if strings.Contains(output, "public") || strings.Contains(output, "private") ||
+		!strings.Contains(output, "SNMP delete <COMMUNITY> (ReadWrite)") {
+		t.Fatalf("security shows the communities of the switch: %q", output)
+	}
 }
 
 // The switch cuts off every address Trusted Host lacks: when this host is not listed after its form, security
