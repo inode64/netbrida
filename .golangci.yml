@@ -34,6 +34,7 @@ linters:
             - go.yaml.in/yaml/v4$
             - golang.org/x/crypto/ssh$
             - golang.org/x/crypto/ssh/knownhosts$
+            - golang.org/x/net/dns/dnsmessage$
             - golang.org/x/sys/unix$
             - modernc.org/sqlite$
             - github.com/inode64/netbrida$

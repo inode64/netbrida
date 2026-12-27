@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/net/dns/dnsmessage"
+
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/sleep"
 )
@@ -23,6 +25,17 @@ const (
 	// testFarPoisoner answers from beyond the networks of this host, where ARP does not reach.
 	testFarPoisoner = "198.51.100.7"
 	nameAnswerWait  = 300 * time.Millisecond
+	// The parts of a DNS message (RFC 1035, 4.1): the counts of questions and answer records in the header, the
+	// type and class that end a question, and the first byte of a pointer to a name earlier in the message.
+	offsetQuestions = 4
+	offsetAnswers   = 6
+	questionTail    = 4
+	namePointer     = 0xc0
+	dnsTypeA        = byte(dnsmessage.TypeA)
+	dnsTypeAAAA     = byte(dnsmessage.TypeAAAA)
+	dnsClassIN      = byte(dnsmessage.ClassINET)
+	// nbnsQueryFlags are those of the broadcast name query Windows sends, with recursion desired (RFC 1002).
+	nbnsQueryFlags = 0x0110
 )
 
 func (a *audit) poison(args map[string]any) (string, error) {
@@ -147,11 +160,26 @@ func TestNetbiosEncodeFollowsRFC1001(t *testing.T) {
 // response is a response with the counts of questions and answer records given, and the body that follows
 // the header.
 func response(questions, records uint16, body ...[]byte) []byte {
-	message := nameHeader(0, dnsResponse)
+	message := make([]byte, dnsHeader)
+	binary.BigEndian.PutUint16(message[offsetDNSFlag:], dnsResponse)
 	binary.BigEndian.PutUint16(message[offsetQuestions:], questions)
 	binary.BigEndian.PutUint16(message[offsetAnswers:], records)
 
 	return slices.Concat(append([][]byte{message}, body...)...)
+}
+
+// packedQuestion is the question of a message that asks for the records of kind of name.
+func packedQuestion(t *testing.T, name string, kind dnsmessage.Type) []byte {
+	t.Helper()
+
+	message := nameQuestion(name, kind)
+
+	packed, err := message.Pack()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return packed[dnsHeader:]
 }
 
 // addressRecord ends an answer record that gives the poisoner's address, after its name.
@@ -265,7 +293,7 @@ func checkQueries(t *testing.T, llmnr, nbns, mdns []byte) {
 		t.Errorf("NBT-NS query = %q", nbns)
 	}
 
-	if binary.BigEndian.Uint16(mdns) != 0 || !bytes.HasSuffix(mdns, append([]byte(mdnsDomain), typeAClassIN...)) {
+	if binary.BigEndian.Uint16(mdns) != 0 || !bytes.HasSuffix(mdns, append([]byte("\x05local\x00"), typeAClassIN...)) {
 		t.Errorf("mDNS query = %q", mdns)
 	}
 }
@@ -304,7 +332,7 @@ func TestMatchAnswersNeedsARecordForTheName(t *testing.T) {
 
 	name := randomName()
 	asked := []askedName{{iface: testInterface, protocol: protocolMDNS, owner: name + ".local", wpad: false}}
-	question := nameQuestion(0, name, mdnsDomain, dnsTypeA)[dnsHeader:]
+	question := packedQuestion(t, name+mdnsDomain, dnsmessage.TypeA)
 	owner := question[:len(question)-questionTail]
 	from := netip.MustParseAddr(testPoisoner)
 
@@ -318,6 +346,14 @@ func TestMatchAnswersNeedsARecordForTheName(t *testing.T) {
 		}) {
 			t.Errorf("%s: answers = %+v", text, answers)
 		}
+	}
+
+	// A name the parser refuses does not hide the record after it.
+	dotted := []byte("\x0aprinter.a1\x05local\x00")
+	message := response(1, 2, question, dotted, addressRecord(), owner, addressRecord())
+
+	if answers := matchAnswers(asked, []heardReply{{from: from, iface: "eth9", message: message}}); len(answers) != 1 {
+		t.Errorf("after a name with a dot in a label: answers = %+v", answers)
 	}
 
 	// Some mDNS responders answer any query with their own name, repeating the question.
@@ -345,7 +381,7 @@ func TestMatchAnswersTakesWpadOnTheInterfaceThatHeardIt(t *testing.T) {
 		{iface: testInterface, protocol: protocolLLMNR, owner: wpadName, wpad: true},
 		{iface: otherInterface, protocol: protocolLLMNR, owner: wpadName, wpad: true},
 	}
-	question := nameQuestion(0, wpadName, "\x00", dnsTypeAAAA)[dnsHeader:]
+	question := packedQuestion(t, wpadName, dnsmessage.TypeAAAA)
 	from := netip.MustParseAddr(testPoisoner6)
 	reply := heardReply{
 		from:    from,

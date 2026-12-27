@@ -8,6 +8,8 @@ import (
 	"net"
 	"net/netip"
 	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
 )
 
 const (
@@ -20,17 +22,13 @@ const (
 	dnsSettle = 2 * time.Second
 )
 
-// The DNS messages of the sweep, RFC 1035: a recursive query for the name servers of the root.
+// The header of the answers to the sweep, RFC 1035.
 const (
 	dnsHeader     = 12
 	dnsResponse   = 0x8000
-	dnsRecursion  = 0x0100
 	dnsCodeMask   = 0x000f
 	dnsRefused    = 5
-	dnsTypeNS     = 2
-	dnsClassIN    = 1
 	offsetDNSFlag = 2
-	dnsQuestions  = 1
 )
 
 // dnsSweeper asks addresses whether they answer DNS; tests give it the port of a fake server.
@@ -52,7 +50,15 @@ func (s *dnsSweeper) ask(ctx context.Context, targets []netip.Addr) (map[netip.A
 
 	go func() { answers <- readAnswers(conn, identifier) }()
 
-	err = s.send(ctx, conn, dnsQuery(identifier), targets)
+	// Every resolver knows the name servers of the root.
+	message := nameQuestion("", dnsmessage.TypeNS)
+	message.ID, message.RecursionDesired = identifier, true
+
+	query, err := message.Pack()
+	if err == nil {
+		err = s.send(ctx, conn, query, targets)
+	}
+
 	if err == nil {
 		err = s.wait(ctx, s.settle)
 	}
@@ -100,14 +106,6 @@ func (s *dnsSweeper) send(ctx context.Context, conn net.PacketConn, query []byte
 	}
 
 	return nil
-}
-
-// dnsQuery asks recursively for the name servers of the root, which every resolver knows.
-func dnsQuery(identifier uint16) []byte {
-	query := append(nameHeader(identifier, dnsRecursion), 0)
-	query = binary.BigEndian.AppendUint16(query, dnsTypeNS)
-
-	return binary.BigEndian.AppendUint16(query, dnsClassIN)
 }
 
 // readAnswers reads the answers to query identifier until the socket closes, by the address each came from.

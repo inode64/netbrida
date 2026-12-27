@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/net/dns/dnsmessage"
+
 	"github.com/inode64/netbrida/internal/transport/packetsock"
 )
 
@@ -30,8 +32,8 @@ const (
 	// nameLength random characters make each name asked: no host holds such a name, so whoever answers for it
 	// would answer for any.
 	nameLength = 12
-	// mdnsDomain ends the names asked by mDNS, as the labels of a DNS message.
-	mdnsDomain = "\x05local\x00"
+	// mdnsDomain ends the names asked by mDNS.
+	mdnsDomain = ".local"
 	// namesAsked is how many queries a source sends at most: a name of its own and wpad by three protocols.
 	namesAsked = 6
 	// socketsPerSource are its own socket and that of the mDNS group of its interface.
@@ -41,34 +43,15 @@ const (
 	// wpadName is the name a browser or Windows asks for to find the web proxy of the LAN (WPAD); one that
 	// answers for it draws the web traffic of the hosts, as Responder does, even when it answers no other.
 	wpadName = "wpad"
-	// The broadcast name query Windows sends, with recursion desired (RFC 1002), for the file server service
-	// of a name, which a host asks for when it opens a share.
-	nbnsQueryFlags = 0x0110
+	// nbnsTypeNB is the type of a NetBIOS name (RFC 1002).
 	nbnsTypeNB     = 0x0020
-	dnsTypeAAAA    = 28
 	netbiosPadded  = 15
 	netbiosServer  = 0x20
 	netbiosEncoded = 32
 	halfByte       = 4
 	halfByteMask   = 0x0f
-	dnsTypeA       = 1
 	// mdnsLongest is the longest mDNS message (RFC 6762), longer than any LLMNR or NBT-NS answer.
 	mdnsLongest = 9000
-	// The parts of a DNS message an answer is read from (RFC 1035, 4.1): the counts of questions and answer
-	// records in the header, the type and class that end a question, and the type, class, time to live and
-	// data length that follow the name of a record.
-	offsetQuestions = 4
-	offsetAnswers   = 6
-	questionTail    = 4
-	recordHead      = 10
-	offsetDataSize  = 8
-	// A label is at most 63 bytes; a length with both top bits set points to a name earlier in the message,
-	// and maxPointers bounds how many a name follows, against a message whose pointers loop.
-	longestLabel = 63
-	namePointer  = 0xc0
-	pointerSize  = 2
-	pointerMask  = 0x3fff
-	maxPointers  = 16
 )
 
 // nameSource is an address of this host poison-audit asks from, and the broadcast address of its network,
@@ -122,7 +105,7 @@ type nameConn struct {
 type nameQuery struct {
 	to      netip.AddrPort
 	asked   askedName
-	message []byte
+	message dnsmessage.Message
 }
 
 // heardReply is a response, the address it came from and the interface it was heard on.
@@ -259,7 +242,11 @@ func (a *nameAsker) send(senders []net.PacketConn, sources []nameSource) ([]aske
 
 	for index, source := range sources {
 		for _, query := range a.queries(source, identifier) {
-			_, err := senders[index].WriteTo(query.message, net.UDPAddrFromAddrPort(query.to))
+			message, err := query.message.Pack()
+			if err == nil {
+				_, err = senders[index].WriteTo(message, net.UDPAddrFromAddrPort(query.to))
+			}
+
 			if err != nil {
 				return nil, fmt.Errorf("%s: send %s query: %w", source.iface, query.asked.protocol, err)
 			}
@@ -274,9 +261,9 @@ func (a *nameAsker) send(senders []net.PacketConn, sources []nameSource) ([]aske
 // queries are the queries of a source, of names of their own and of wpad: NBT-NS only where its network has a
 // broadcast address, which an IPv6 one has not. An IPv6 source asks for IPv6 addresses.
 func (a *nameAsker) queries(source nameSource, queryID uint16) []nameQuery {
-	llmnrTo, mdnsTo, kind := a.llmnr, a.mdns, uint16(dnsTypeA)
+	llmnrTo, mdnsTo, kind := a.llmnr, a.mdns, dnsmessage.TypeA
 	if source.addr.Is6() {
-		llmnrTo, mdnsTo, kind = zoned(a.llmnr6, source.iface), zoned(a.mdns6, source.iface), dnsTypeAAAA
+		llmnrTo, mdnsTo, kind = zoned(a.llmnr6, source.iface), zoned(a.mdns6, source.iface), dnsmessage.TypeAAAA
 	}
 
 	queries := make([]nameQuery, 0, namesAsked)
@@ -287,22 +274,31 @@ func (a *nameAsker) queries(source nameSource, queryID uint16) []nameQuery {
 			llmnr, mdns, nbns = wpadName, wpadName, wpadName
 		}
 
+		// An mDNS query carries the identifier 0 (RFC 6762).
+		llmnrMessage, mdnsMessage := nameQuestion(llmnr, kind), nameQuestion(mdns+mdnsDomain, kind)
+		llmnrMessage.ID = queryID
+
 		queries = append(queries, nameQuery{
 			asked:   askedName{iface: source.iface, protocol: protocolLLMNR, owner: llmnr, wpad: wpad},
-			message: nameQuestion(queryID, llmnr, "\x00", kind), to: llmnrTo,
+			message: llmnrMessage, to: llmnrTo,
 		}, nameQuery{
-			// Multicast queries carry the identifier 0 (RFC 6762).
-			asked:   askedName{iface: source.iface, protocol: protocolMDNS, owner: mdns + ".local", wpad: wpad},
-			message: nameQuestion(0, mdns, mdnsDomain, kind), to: mdnsTo,
+			asked:   askedName{iface: source.iface, protocol: protocolMDNS, owner: mdns + mdnsDomain, wpad: wpad},
+			message: mdnsMessage, to: mdnsTo,
 		})
 
 		if source.broadcast.IsValid() {
 			encoded := netbiosEncode(strings.ToUpper(nbns))
+
+			// The query Windows sends when it opens a share. The bit that disables checking in DNS is the one of
+			// a broadcast in NBT-NS (RFC 1002).
+			nbnsMessage := nameQuestion(encoded, nbnsTypeNB)
+			nbnsMessage.ID, nbnsMessage.RecursionDesired, nbnsMessage.CheckingDisabled = queryID, true, true
+
 			queries = append(queries, nameQuery{
 				asked: askedName{
 					iface: source.iface, protocol: protocolNBTNS, owner: strings.ToLower(encoded), wpad: wpad,
 				},
-				message: nbnsQuery(queryID, encoded), to: netip.AddrPortFrom(source.broadcast, a.nbns),
+				message: nbnsMessage, to: netip.AddrPortFrom(source.broadcast, a.nbns),
 			})
 		}
 	}
@@ -322,34 +318,15 @@ func zoned(group netip.AddrPort, iface string) netip.AddrPort {
 // randomName is a name of letters and digits no host holds.
 func randomName() string { return strings.ToLower(rand.Text()[:nameLength]) }
 
-// nameHeader starts a message of one question.
-func nameHeader(queryID, flags uint16) []byte {
-	message := binary.BigEndian.AppendUint16(nil, queryID)
-	message = binary.BigEndian.AppendUint16(message, flags)
-	message = binary.BigEndian.AppendUint16(message, dnsQuestions)
+// nameQuestion asks for the records of kind of a name.
+func nameQuestion(name string, kind dnsmessage.Type) dnsmessage.Message {
+	var message dnsmessage.Message
 
-	return append(message, make([]byte, dnsHeader-len(message))...)
-}
+	message.Questions = []dnsmessage.Question{
+		{Name: dnsmessage.MustNewName(name + "."), Type: kind, Class: dnsmessage.ClassINET},
+	}
 
-// nameQuestion asks for the addresses of kind, A or AAAA, of a name of one label in a domain, as LLMNR (RFC
-// 4795) and mDNS do; the names asked are short of the longest label.
-func nameQuestion(queryID uint16, name, domain string, kind uint16) []byte {
-	message := append(nameHeader(queryID, 0), byte(min(len(name), longestLabel)))
-	message = append(message, name[:min(len(name), longestLabel)]...)
-	message = append(message, domain...)
-	message = binary.BigEndian.AppendUint16(message, kind)
-
-	return binary.BigEndian.AppendUint16(message, dnsClassIN)
-}
-
-// nbnsQuery asks for a NetBIOS name, already encoded.
-func nbnsQuery(queryID uint16, encoded string) []byte {
-	message := append(nameHeader(queryID, nbnsQueryFlags), netbiosEncoded)
-	message = append(message, encoded...)
-	message = append(message, 0)
-	message = binary.BigEndian.AppendUint16(message, nbnsTypeNB)
-
-	return binary.BigEndian.AppendUint16(message, dnsClassIN)
+	return message
 }
 
 // netbiosEncode writes a NetBIOS name in the first level encoding (RFC 1001, 14.1): padded with spaces to 15
@@ -415,73 +392,25 @@ func matchAnswers(asked []askedName, replies []heardReply) []nameAnswer {
 
 // answerOwners are the names the answer records of a message hold, in lower case, as far as it can be read.
 func answerOwners(message []byte) []string {
-	if len(message) < dnsHeader {
-		return nil
+	var (
+		parser dnsmessage.Parser
+		owners []string
+	)
+
+	_, err := parser.Start(message)
+	if err == nil {
+		err = parser.SkipAllQuestions()
 	}
 
-	questions := int(binary.BigEndian.Uint16(message[offsetQuestions:]))
-	records := int(binary.BigEndian.Uint16(message[offsetAnswers:]))
-	offset := dnsHeader
-
-	for range questions {
-		_, next, isName := readName(message, offset)
-		if !isName {
-			return nil
+	for err == nil {
+		// The parser refuses some names, such as one with a dot in a label, which hide no record after them.
+		record, headerErr := parser.AnswerHeader()
+		if headerErr == nil {
+			owners = append(owners, strings.ToLower(strings.TrimSuffix(record.Name.String(), ".")))
 		}
 
-		offset = next + questionTail
-	}
-
-	var owners []string
-
-	for range records {
-		owner, next, isName := readName(message, offset)
-		if !isName || next+recordHead > len(message) {
-			return owners
-		}
-
-		owners = append(owners, owner)
-		offset = next + recordHead + int(binary.BigEndian.Uint16(message[next+offsetDataSize:]))
+		err = parser.SkipAnswer()
 	}
 
 	return owners
-}
-
-// readName reads the name at offset, in lower case, following compression pointers (RFC 1035, 4.1.4), and
-// returns the offset after it.
-func readName(message []byte, offset int) (string, int, bool) {
-	var labels []string
-
-	next, jumps := 0, 0
-
-	for offset < len(message) {
-		size := int(message[offset])
-
-		switch {
-		case size == 0:
-			if jumps == 0 {
-				next = offset + 1
-			}
-
-			return strings.ToLower(strings.Join(labels, ".")), next, true
-		case size&namePointer == namePointer:
-			if offset+1 >= len(message) || jumps == maxPointers {
-				return "", 0, false
-			}
-
-			if jumps == 0 {
-				next = offset + pointerSize
-			}
-
-			offset = int(binary.BigEndian.Uint16(message[offset:]) & pointerMask)
-			jumps++
-		case size > longestLabel || offset+1+size > len(message):
-			return "", 0, false
-		default:
-			labels = append(labels, string(message[offset+1:offset+1+size]))
-			offset += 1 + size
-		}
-	}
-
-	return "", 0, false
 }
