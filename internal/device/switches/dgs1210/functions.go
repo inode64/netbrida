@@ -995,12 +995,18 @@ func (s *Session) trustedHosts(ctx context.Context, req *action.Request, manager
 		"FormName", "TrustedHostEnable", "trusthosttype", "1", "over", "",
 	))
 	if err != nil {
-		return err
+		// The answer may be all that was lost, with Trusted Host already on.
+		return errors.Join(err, s.trustThisHost(ctx, req, managers[0]))
 	}
 
 	req.Printf("%s: Trusted Host on -> HTTP %d", req.Name, response.Status)
 
-	for _, host := range managers {
+	err = s.trustThisHost(ctx, req, managers[0])
+	if err != nil {
+		return err
+	}
+
+	for _, host := range managers[1:] {
 		err = s.trustHost(ctx, req, host)
 		if err != nil {
 			return err
@@ -1015,6 +1021,17 @@ func (s *Session) trustedHosts(ctx context.Context, req *action.Request, manager
 	req.Printf("%s: Trusted Host after: %s", req.Name, state)
 
 	return nil
+}
+
+// trustThisHost is trustHost for the address the switch must not keep out: it tries again when a request failed, as
+// when its answer was lost, but not when the switch refused the address.
+func (s *Session) trustThisHost(ctx context.Context, req *action.Request, host string) error {
+	err := s.trustHost(ctx, req, host)
+	if err == nil || errors.Is(err, switches.ErrUnexpected) {
+		return err
+	}
+
+	return s.trustHost(ctx, req, host)
 }
 
 // trustHost adds host to Trusted Host unless it is there and checks it was added: without the first one

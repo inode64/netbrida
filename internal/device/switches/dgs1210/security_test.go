@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -258,6 +259,54 @@ func TestSecurityTrustsThisHostWhenCancelled(t *testing.T) {
 
 	if state := fake.securityNow(); !state.trustOn || !slices.Contains(state.trusted, thisHost) {
 		t.Fatalf("after a cancelled security Trusted Host is on: %v, with %v", state.trustOn, state.trusted)
+	}
+}
+
+// newForgetfulSwitch is newFakeSwitch without the answer number lost, from 0, of those given with Trusted Host on.
+func newForgetfulSwitch(t *testing.T, lost int) (*fakeSwitch, *httptest.Server) {
+	t.Helper()
+
+	fake := newFake(t, "Current1")
+	answers := 0
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		fake.serve(writer, request)
+
+		if !fake.securityNow().trustOn {
+			return
+		}
+
+		answers++
+		if answers == lost+1 {
+			panic(http.ErrAbortHandler)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	return fake, server
+}
+
+// The same goes for a run that loses one answer once Trusted Host is on: to the form that turns it on, whose error
+// the run reports without saving, or to one of the four requests that add this host.
+func TestSecurityTrustsThisHostWhenAnAnswerIsLost(t *testing.T) {
+	t.Parallel()
+
+	for lost := range 5 {
+		t.Run(strconv.Itoa(lost), func(t *testing.T) {
+			t.Parallel()
+
+			fake, server := newForgetfulSwitch(t, lost)
+			cfg, catalog := setupSecurity(t, hostOf(server), thisHost, managerHost)
+			_, err := run(t, cfg, catalog, "security", action.NewArgs())
+			_, saves, _ := fake.state()
+
+			if lost == 0 && (!errors.Is(err, io.EOF) || saves != 0) || lost > 0 && (err != nil || saves != 1) {
+				t.Errorf("security error = %v after %d saves", err, saves)
+			}
+
+			if state := fake.securityNow(); !state.trustOn || !slices.Contains(state.trusted, thisHost) {
+				t.Errorf("Trusted Host is on: %v, with %v", state.trustOn, state.trusted)
+			}
+		})
 	}
 }
 
