@@ -23,14 +23,15 @@ type Listener struct {
 }
 
 // Listen opens a packet socket bound to the frames of etherType of the interface name, which needs root or
-// CAP_NET_RAW. Frames longer than size are cut, and program, when given, keeps only the frames it accepts.
+// CAP_NET_RAW. Frames longer than size are cut, and program, when given, keeps only the frames it accepts. Those
+// ownNetwork leaves out never reach the socket.
 func Listen(name string, etherType uint16, size int, program []Instruction) (*Listener, error) {
 	iface, err := net.InterfaceByName(name)
 	if err != nil {
 		return nil, fmt.Errorf("find the interface: %w", err)
 	}
 
-	fd, err := bound(syscall.SOCK_RAW, iface.Index, etherType, program)
+	fd, err := bound(syscall.SOCK_RAW, iface.Index, etherType, ownNetwork(program))
 	if err != nil {
 		return nil, err
 	}

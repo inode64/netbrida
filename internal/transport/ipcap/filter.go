@@ -80,7 +80,7 @@ func Answers6() []packetsock.Instruction { return slices.Concat(version(ipv6Vers
 // version drops what is no IP packet of version number, and leaves the others to the instructions after it. A
 // socket that takes the frames of every EtherType needs it: one bound to an EtherType only gets its packets. Such a
 // socket also gets, on a trunk, the frames of every VLAN with their tag: those belong to another network, not to the
-// interface. packetsock.Listener leaves them out for a socket bound to an EtherType, whose filter sees no tag.
+// interface. packetsock.Listen leaves them out for a socket bound to an EtherType, whose filter sees no tag.
 func version(number uint32) []packetsock.Instruction {
 	// The version is the high half of the first byte. Each jump leads to the instruction that drops the packet or
 	// skips it.
