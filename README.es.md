@@ -160,6 +160,18 @@ certificado no confiable, caducado o con otro nombre se rechaza antes de enviar 
 Los certificados caducados o sin el subjectAltName adecuado deben renovarse en el equipo. Las
 instalaciones existentes con certificados autofirmados necesitan configurar esta confianza para usar HTTPS.
 
+> [!IMPORTANT]
+> Limitación conocida: muchas máquinas en servicio usan sistemas antiguos, y así seguirán durante años. Unas no
+> ofrecen HTTPS; otras tienen un certificado de fábrica que no se puede verificar, o solo versiones antiguas de
+> TLS y claves SSH antiguas. netbrida tiene que gestionarlas tal como están. Los switches, las cámaras Dahua y
+> Hikvision y la mayoría de los teléfonos se gestionan por HTTP cuando no aceptan conexiones HTTPS. Donde HTTPS
+> sí funciona, pon `tls.skip_verify` para aceptar el certificado antiguo. Las cámaras Reolink, los teléfonos
+> Yealink T4xU y posteriores, las impresoras Sharp y Kyocera, los NAS QNAP y los BMC Supermicro se gestionan
+> solo por HTTPS, ya que la mayoría de sus logins llevan la contraseña. Un servidor SSH antiguo que solo tiene
+> una clave RSA puede cerrar la conexión si se le ofrece la lista completa de algoritmos: dale solo `ssh-rsa` en
+> `ssh.host_key_algorithms`. Nada de esto protege de alguien en la misma red, así que deja estos equipos en una
+> red de gestión de confianza.
+
 Muchos equipos antiguos guardan un certificado autofirmado caducado o que no nombra su dirección, como el
 de fábrica de un BMC, y `tls.ca_file` no puede hacerlo válido. Para ellos, y solo para ellos,
 `tls.skip_verify: true` en el equipo acepta cualquier certificado: la conexión sigue cifrada, pero nada

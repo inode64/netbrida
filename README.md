@@ -158,6 +158,18 @@ certificates fail before HTTPS sends credentials. Renew expired certificates or 
 with the correct subjectAltName on the device. Existing installations using self-signed certificates
 need to configure this trust before HTTPS will work.
 
+> [!IMPORTANT]
+> Known limitation: many machines still in service run old systems, and will for years. Some offer no HTTPS;
+> others have a factory certificate that cannot be verified, or only old versions of TLS and old SSH keys.
+> netbrida has to manage them as they are. Switches, Dahua and Hikvision cameras and most phones are managed
+> over HTTP when they do not take HTTPS connections. Where HTTPS does work, set `tls.skip_verify` to accept the
+> old certificate. Reolink cameras, Yealink T4xU and later phones, Sharp and Kyocera printers, QNAP NAS and
+> Supermicro BMCs are managed only over HTTPS, since most of their logins carry the password. An old SSH server
+> that only has an RSA key may close the connection when offered the full list of algorithms: give it `ssh-rsa`
+> alone in `ssh.host_key_algorithms`.
+> None of this protects from someone on the same network, so keep these devices on a management network you
+> trust.
+
 Many old devices keep a self-signed certificate that has expired or does not name their address, such
 as the factory certificate of a BMC, and `tls.ca_file` cannot make it valid. For those, and only those,
 `tls.skip_verify: true` on the device accepts any certificate: the connection stays encrypted, but
