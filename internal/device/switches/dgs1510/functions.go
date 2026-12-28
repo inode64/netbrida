@@ -3,6 +3,7 @@ package dgs1510
 import (
 	"context"
 	"fmt"
+	"net/netip"
 	"regexp"
 	"slices"
 	"strings"
@@ -19,7 +20,6 @@ const (
 )
 
 var (
-	address     = regexp.MustCompile(`^\d+(\.\d+){3}$`)
 	consoleWord = regexp.MustCompile(`^[\x21-\x7e]+$`)
 	shownLines  = regexp.MustCompile(
 		`ERROR|Invalid|Incomplete|Done|^\d+(\.\d+){3} |Current Time|Time Zone|Daylight|Recurring`,
@@ -73,13 +73,18 @@ func setTime(ctx context.Context, req *action.Request) error {
 	return saved(output, err)
 }
 
-// SNTPServers returns the servers show sntp lists: the lines that start with an IPv4 address.
+// SNTPServers returns the servers show sntp lists, IPv4 and IPv6: the lines that start with an address.
 func SNTPServers(transcript string) []string {
 	var servers []string
 
 	for line := range strings.Lines(transcript) {
 		fields := strings.Fields(line)
-		if len(fields) > 0 && address.MatchString(fields[0]) {
+		if len(fields) == 0 {
+			continue
+		}
+
+		_, err := netip.ParseAddr(fields[0])
+		if err == nil {
 			servers = append(servers, fields[0])
 		}
 	}

@@ -339,6 +339,27 @@ func TestTimeCommands(t *testing.T) {
 	}
 }
 
+// The answer of show sntp, as the command reference of the DGS-1510 gives it.
+func TestTimeTakesOutTheIPv6ServersToo(t *testing.T) {
+	t.Parallel()
+
+	transcript := "Switch# show sntp\n\nSNTP Status            :Enabled\nSNTP Pool Interval     : 720 seconds\n\n" +
+		"SNTP Server Status:\n\nSNTP Server      Stratum Version Last Receive\n---------------- ------- ------- ----\n" +
+		"192.0.2.9        8       4       00:02:02\n192.0.2.1        7       4       00:01:02 Synced\n" +
+		"2001:DB8::2      ------- ------- ---------------\n---------------- ------- ------- ----\n\n" +
+		"Total Entries:3\n\nSwitch# logout\n"
+
+	current := dgs1510.SNTPServers(transcript)
+	if !slices.Equal(current, []string{"192.0.2.9", "192.0.2.1", "2001:DB8::2"}) {
+		t.Fatalf("SNTPServers() = %v", current)
+	}
+
+	commands := dgs1510.Commands(current, "192.0.2.1", "")
+	if !slices.Contains(commands, "no sntp server 2001:DB8::2") {
+		t.Fatalf("Commands() = %q leaves the IPv6 server", commands)
+	}
+}
+
 // The switch gives the session in the redirect of the login; the page after it fails. The logout names the session as
 // every other request does, by its cookie.
 func TestALoginCutAfterItsSessionLogsOutAndHidesTheToken(t *testing.T) {
