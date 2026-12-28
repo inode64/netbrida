@@ -452,7 +452,7 @@ func printDNS(req *action.Request, setting *dnsSetting) {
 	case setting.dhcp:
 		req.Printf("address: DHCP; DNS servers set by hand: %s", strings.Join(setting.servers, ", "))
 	default:
-		req.Printf("address: static; DNS servers: %s", strings.Join(setting.servers, ", "))
+		req.Printf("address: not from DHCP; DNS servers: %s", strings.Join(setting.servers, ", "))
 	}
 }
 
@@ -484,7 +484,7 @@ func parseServers(value string) ([]string, error) {
 // back to the servers of DHCP, which none asks for.
 func accepts(dhcp bool, most int, servers []string) error {
 	if len(servers) == 0 && !dhcp {
-		return fmt.Errorf("%w: the phone has a static address, so there are no DNS servers of DHCP to go back to",
+		return fmt.Errorf("%w: the address of the phone is not from DHCP: it has no DNS servers of DHCP to go back to",
 			action.ErrArguments)
 	}
 
