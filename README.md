@@ -88,15 +88,14 @@ clients:
 
 - **`global`** holds the default `user` and `password` (or `password_file`), the default MCP
   `access` and the MCP call `log`, the `server` address devices use to reach this host (default: the source address of the
-  route to each device), the `backups` directory, the `state` directory of the LAN audits (default
-  `/var/lib/netbrida/state`), the [`history`](#history) database of what they found, the `dhcp` lease
-  database and the `dns` resolvers used to look a name up,
-  the SNMP `community` (or `community_file`), the `management` addresses
-  allowed after hardening, the `closed_services`, `telnet` and `http`, that `management-audit` reports open on
-  any device, and under `lan` what the LAN audits take as normal: `expected` lists the
-  `macs` that may hold some `ips` (IPv4 or IPv6 addresses or prefixes), and `uplinks` the `switch` and `port` toward
-  this host, `shared_ports` those where several hosts hang on purpose and `max_port_macs` how many MAC
-  addresses any other access port may hold, `stp_root` the root of the spanning tree and
+  route to each device), the `backups` directory and the `state` directory of the LAN audits (absolute paths; by
+  default `/var/lib/netbrida/backups` and `/var/lib/netbrida/state`), the [`history`](#history) database of what they
+  found, the `dhcp` lease database and the `dns` resolvers used to look a name up, the SNMP `community` (or
+  `community_file`), the `management` addresses allowed after hardening, the `closed_services`, `telnet` and `http`,
+  that `management-audit` reports open on any device, and under `lan` what the LAN audits take as normal:
+  `expected` lists the `macs` that may hold some `ips` (IPv4 or IPv6 addresses or prefixes), and `uplinks` the
+  `switch` and `port` toward this host, `shared_ports` those where several hosts hang on purpose and
+  `max_port_macs` how many MAC addresses any other access port may hold, `stp_root` the root of the spanning tree and
   `stp_instance_roots` that of an MSTP instance that has another, `scanners` the hosts
   `arp-watch` lets scan, `hosts` the stations whose address, MAC address and switch port `arp-audit` checks,
   `change_exempt` the hosts whose address or MAC address may change without a finding, `dhcp_ranges` the

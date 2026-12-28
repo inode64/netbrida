@@ -88,10 +88,10 @@ clients:
 
 - **`global`** contiene el `user` y la `password` (o `password_file`) por defecto, el `access` MCP
   por defecto y el `log` de llamadas MCP, la dirección `server` por la que los equipos llegan a este
-  servidor (por defecto, la de origen de la ruta hacia cada equipo), el directorio `backups`, el
-  directorio `state` de las auditorías de la LAN (por defecto `/var/lib/netbrida/state`), la base de datos
-  del [`history`](#historial) de lo que encontraron, la base de concesiones `dhcp` y los servidores `dns`
-  con los que se resuelve un nombre, la `community`
+  servidor (por defecto, la de origen de la ruta hacia cada equipo), el directorio `backups` y el
+  directorio `state` de las auditorías de la LAN (rutas absolutas; por defecto `/var/lib/netbrida/backups` y
+  `/var/lib/netbrida/state`), la base de datos del [`history`](#historial) de lo que encontraron, la base de
+  concesiones `dhcp` y los servidores `dns` con los que se resuelve un nombre, la `community`
   SNMP (o `community_file`), las direcciones `management` que quedan autorizadas al endurecer, los
   `closed_services`, `telnet` y `http`, que `management-audit` informa abiertos en cualquier equipo, y en `lan`
   lo que las auditorías de la LAN dan por normal: `expected` lista las `macs` que pueden tener ciertas

@@ -663,12 +663,12 @@ func (g *Global) validate() error {
 		return fmt.Errorf("%w: snmp sets both community and community_file", ErrInvalid)
 	}
 
-	if g.MCP.Log != "" && !filepath.IsAbs(g.MCP.Log) {
-		return fmt.Errorf("%w: mcp log %q is not an absolute path", ErrInvalid, g.MCP.Log)
-	}
-
-	if g.State != "" && !filepath.IsAbs(g.State) {
-		return fmt.Errorf("%w: state %q is not an absolute path", ErrInvalid, g.State)
+	for _, path := range []struct{ key, value string }{
+		{key: "mcp log", value: g.MCP.Log}, {key: "backups", value: g.Backups}, {key: "state", value: g.State},
+	} {
+		if path.value != "" && !filepath.IsAbs(path.value) {
+			return fmt.Errorf("%w: %s %q is not an absolute path", ErrInvalid, path.key, path.value)
+		}
 	}
 
 	for _, section := range []func() error{

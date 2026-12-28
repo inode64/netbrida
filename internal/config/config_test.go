@@ -423,14 +423,15 @@ func TestParseRejectsInvalidDefinitions(t *testing.T) {
 		"relative CA":      "devices:\n  sw: {address: 192.0.2.1, type: switch, user: a, tls: {ca_file: ca.pem}}\n",
 		"CA and no verify": "devices:\n  sw: {address: 192.0.2.1, type: switch, user: a, " +
 			"tls: {ca_file: /ca.pem, skip_verify: true}}\n",
-		"bad tag":         "devices:\n  sw: {address: 192.0.2.1, type: switch, user: a, tags: [Rack 1]}\n",
-		"bad management":  "global:\n  management: [gateway]\n",
-		"two documents":   "global: {}\n---\nglobal: {}\n",
-		"relative state":  "global:\n  state: state\n",
-		"expected bare":   "global:\n  lan: {expected: [{description: vrrp, ips: [192.0.2.1]}]}\n",
-		"expected MAC":    "global:\n  lan: {expected: [{macs: [00:00:5e:00:53], ips: [192.0.2.1]}]}\n",
-		"expected mapped": "global:\n  lan: {expected: [{macs: [00:00:5e:00:53:01], ips: ['::ffff:192.0.2.1']}]}\n",
-		"expected name":   "global:\n  lan: {expected: [{macs: [00:00:5e:00:53:01], ips: [gateway]}]}\n",
+		"bad tag":          "devices:\n  sw: {address: 192.0.2.1, type: switch, user: a, tags: [Rack 1]}\n",
+		"bad management":   "global:\n  management: [gateway]\n",
+		"two documents":    "global: {}\n---\nglobal: {}\n",
+		"relative state":   "global:\n  state: state\n",
+		"relative backups": "global:\n  backups: backups\n",
+		"expected bare":    "global:\n  lan: {expected: [{description: vrrp, ips: [192.0.2.1]}]}\n",
+		"expected MAC":     "global:\n  lan: {expected: [{macs: [00:00:5e:00:53], ips: [192.0.2.1]}]}\n",
+		"expected mapped":  "global:\n  lan: {expected: [{macs: [00:00:5e:00:53:01], ips: ['::ffff:192.0.2.1']}]}\n",
+		"expected name":    "global:\n  lan: {expected: [{macs: [00:00:5e:00:53:01], ips: [gateway]}]}\n",
 		"uplink device": "global:\n  user: a\n  lan: {uplinks: [{switch: ups, port: '1'}]}\n" +
 			"devices:\n  ups: {address: 192.0.2.1, type: ups}\n",
 		"uplink port": "global:\n  user: a\n  lan: {uplinks: [{switch: sw}]}\n" +
