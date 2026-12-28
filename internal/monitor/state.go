@@ -45,6 +45,7 @@ type report struct {
 	Notes      []string  `json:"notes"`
 	Findings   []finding `json:"findings"`
 	Unanswered []string  `json:"unanswered"`
+	Unchecked  []string  `json:"unchecked"`
 }
 
 // state is what the monitor keeps between runs and the monitor-events function reads.

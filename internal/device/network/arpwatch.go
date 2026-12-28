@@ -270,7 +270,10 @@ func (f *functions) watchReport(req *action.Request, scope *lanScope, watch *wat
 		return nil, err
 	}
 
-	return &arpReport{Frames: &watch.frames, Stations: stations, lanReport: f.settle("arp-watch", seen, nil)}, nil
+	report := &arpReport{Frames: &watch.frames, Stations: stations, lanReport: f.settle("arp-watch", seen, nil)}
+	report.Unchecked = pools.unchecked()
+
+	return report, nil
 }
 
 // captured is a frame as it came in on an interface, or, with dropped, how many the kernel dropped there.

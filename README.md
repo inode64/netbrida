@@ -296,8 +296,9 @@ it, so only the failures of `arp-watch` are followed. A problem is notified when
 above, when it rises above what was notified (an alert that turns into a warning and back, as a spanning tree
 change does, is not notified again), every `remind` while it lasts and, if it was notified, when it ends:
 after three runs in a row of its audit that do not see it. A run where a switch or device did not answer, which
-lists it in `unanswered`, ends no problem. An audit that fails is notified at its first failure in a row and when it
-works again; a run that a signal cuts short counts as nothing.
+lists it in `unanswered`, ends no problem, and one that could not check some kinds of findings, which lists them in
+`unchecked`, ends none of those. An audit that fails is notified at its first failure in a row and when it works again;
+a run that a signal cuts short counts as nothing.
 
 `slack` takes an `https` incoming webhook in `webhook` or, owner-only, in `webhook_file`. `email` sends by
 SMTP to `server` (host:port): `starttls` refuses a server that does not offer it, `tls` suits port 465, and
@@ -1524,7 +1525,9 @@ of a storm, so a loop that moves many MAC addresses is one problem of its switch
 switches that did not answer or that did not give all it reads, such as their LLDP neighbors or the end of a
 table, whose findings may be missing; for `loop-audit`, also one that answered the first reading and not the
 second, for `management-audit` the devices, and for `hardening-audit` the switches whose configuration it did
-not read.
+not read. `unchecked` lists the kinds of findings the run could not look for: `no-lease` without the DHCP leases,
+`host-mac`, `host-ip` and `host-offline` when asking by ARP failed, and `storm`, `multicast-storm` and `reflection`
+when the SNMP agent of a switch restarted between the two readings.
 
 `contain` goes from a finding to the switch port. It takes the MAC address a finding of `rogue-audit`,
 `poison-audit`, `arp-audit` or `canary-audit` gives (`--mac`), or an address a single MAC address holds

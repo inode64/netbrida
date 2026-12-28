@@ -19,6 +19,8 @@ type leaseCheck struct {
 	current map[netip.Addr]leases.Lease
 	ranges  []config.AddressRange
 	exempt  config.Allowed
+	// unread is set when the leases should be there and were not read.
+	unread bool
 }
 
 // leaseCheck reads the leases of the DHCP server of this host when global.lan.dhcp_ranges is set. Without a
@@ -28,7 +30,7 @@ func (f *functions) leaseCheck(req *action.Request, notes *noter) (*leaseCheck, 
 	lan := &req.Config.Global.LAN
 	none := &leaseCheck{
 		exempt: config.Allowed{MACs: nil, Prefixes: nil, Set: false}, leased: map[netip.Addr][]string{},
-		current: map[netip.Addr]leases.Lease{}, ranges: nil,
+		current: map[netip.Addr]leases.Lease{}, ranges: nil, unread: false,
 	}
 
 	if len(lan.DHCPRanges) == 0 {
@@ -54,6 +56,7 @@ func (f *functions) leaseCheck(req *action.Request, notes *noter) (*leaseCheck, 
 	}
 
 	entries, sources, err := leases.Read(req.Config.Global.DHCP, f.leaseFiles, f.now())
+	none.unread = err != nil || len(sources) == 0
 
 	switch {
 	case err != nil:
@@ -83,6 +86,15 @@ func (f *functions) leaseCheck(req *action.Request, notes *noter) (*leaseCheck, 
 	}
 
 	return check, nil
+}
+
+// unchecked are the kinds of findings the leases that were not read leave out.
+func (c *leaseCheck) unchecked() []string {
+	if c.unread {
+		return []string{kindNoLease}
+	}
+
+	return nil
 }
 
 // findings are the addresses of batch in a range that a MAC address uses without any lease of the database

@@ -274,6 +274,15 @@ func (f *functions) loopAudit(ctx context.Context, req *action.Request) error {
 		lanReport: f.settle("loop-audit", append(all, f.hostBridges(now)...), unanswered),
 	}
 
+	// The counters of an agent that restarted start again from 0, so a storm of its switch does not show.
+	if slices.ContainsFunc(read, func(item loopSwitch) bool {
+		_, restarted := item.elapsed()
+
+		return restarted
+	}) {
+		report.Unchecked = []string{kindStorm, kindMulticast, kindReflection}
+	}
+
 	return report.finish(ctx, req, report, notes, func() error { return printPorts(req, report.Ports) }, stateFile)
 }
 

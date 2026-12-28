@@ -411,6 +411,21 @@ func TestLoopAuditWarnsOfABridgeOfThisHostWithoutSTP(t *testing.T) {
 	}
 }
 
+func TestLoopAuditTellsWhatARestartLeavesUnchecked(t *testing.T) {
+	t.Parallel()
+
+	audit, agent := newLoopAudit(t)
+	audit.between = func() { agent.Set(sysUpTime, "10") }
+
+	var report loopReport
+
+	audit.read("loop-audit", map[string]any{}, &report)
+
+	if !slices.Equal(report.Unchecked, []string{kindStorm, kindMulticast, kindReflection}) {
+		t.Fatalf("unchecked = %q, notes %q", report.Unchecked, report.Notes)
+	}
+}
+
 func TestLoopAuditNotesWhatItCannotMeasure(t *testing.T) {
 	t.Parallel()
 

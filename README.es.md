@@ -300,8 +300,9 @@ que lo informa, así que de `arp-watch` solo se siguen sus fallos. Un problema s
 o más, cuando sube por encima de lo avisado (una alerta que pasa a aviso y vuelve, como hace un cambio del spanning
 tree, no se avisa otra vez), cada `remind` mientras dura y, si se avisó, cuando termina: tras tres pasadas seguidas
 de su auditoría que no lo ven. Una pasada en la que un switch o un equipo no respondió, que lo lista en
-`unanswered`, no termina ningún problema. Una auditoría que falla se avisa en el primer fallo seguido y cuando
-vuelve a funcionar; una pasada que una señal interrumpe no cuenta.
+`unanswered`, no termina ningún problema, y una que no pudo comprobar algunos tipos de hallazgo, que los lista en
+`unchecked`, no termina ninguno de esos. Una auditoría que falla se avisa en el primer fallo seguido y cuando vuelve
+a funcionar; una pasada que una señal interrumpe no cuenta.
 
 `slack` toma un webhook entrante `https` en `webhook` o, solo para el propietario, en `webhook_file`.
 `email` envía por SMTP a `server` (host:puerto): `starttls` rechaza un servidor que no lo ofrezca, `tls`
@@ -1573,7 +1574,10 @@ cuál de dos MAC reclamó antes una dirección, el puerto donde se vio por últi
 de una tormenta, así que un bucle que mueve muchas MAC es un solo problema de su switch. `unanswered` lista los
 switches que no respondieron o que no dieron todo lo que lee, como sus vecinos LLDP o el final de una tabla,
 cuyos hallazgos pueden faltar; en `loop-audit`, también el que respondió a la primera lectura y no a la segunda,
-en `management-audit` los equipos, y en `hardening-audit` los switches cuya configuración no leyó.
+en `management-audit` los equipos, y en `hardening-audit` los switches cuya configuración no leyó. `unchecked`
+lista los tipos de hallazgo que la pasada no pudo buscar: `no-lease` sin las concesiones DHCP, `host-mac`, `host-ip`
+y `host-offline` cuando falló la pregunta por ARP, y `storm`, `multicast-storm` y `reflection` cuando el agente SNMP
+de un switch se reinició entre las dos lecturas.
 
 `contain` lleva de un hallazgo al puerto del switch. Toma la MAC que da un hallazgo de `rogue-audit`,
 `poison-audit`, `arp-audit` o `canary-audit` (`--mac`), o una dirección que tiene una sola MAC (`--ip`),

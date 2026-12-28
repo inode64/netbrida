@@ -583,7 +583,7 @@ func (d *daemon) audit(ctx context.Context, item audit) (report, error) {
 		Config: d.cfg, Out: &out, Progress: nil, Access: nil, Args: args, Device: "", Function: item.name,
 		Limit: config.LevelAdmin,
 	})
-	found := report{Notes: nil, Findings: nil, Unanswered: nil}
+	found := report{Notes: nil, Findings: nil, Unanswered: nil, Unchecked: nil}
 
 	if err != nil {
 		return found, err

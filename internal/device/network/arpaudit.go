@@ -116,12 +116,10 @@ func (f *functions) arpAudit(ctx context.Context, req *action.Request) error {
 	}
 
 	batch := observations(entries, scope, view)
-	stations := []station{}
+	found, stations := []finding{}, []station{}
 	now := f.now()
 
 	run := &portAudit{lan: &req.Config.Global.LAN, view: view, notes: notes, batch: batch, scope: scope, now: now}
-
-	var found []finding
 
 	err = updateState(req.State(), func(state *lanState) {
 		baseline := state.Updated.IsZero()
@@ -147,6 +145,7 @@ func (f *functions) arpAudit(ctx context.Context, req *action.Request) error {
 	}
 
 	report := &arpReport{Frames: nil, Stations: stations, lanReport: f.settle("arp-audit", found, view.unread())}
+	report.Unchecked = slices.Concat(watch.unchecked(), pools.unchecked())
 
 	return report.finish(ctx, req, notes)
 }

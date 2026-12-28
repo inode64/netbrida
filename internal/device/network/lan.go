@@ -84,8 +84,10 @@ type lanReport struct {
 	Findings []reportedFinding `json:"findings"`
 	// Unanswered are the switches that did not answer: what they would tell is missing from Findings.
 	Unanswered []string `json:"unanswered,omitempty"`
-	Alerts     int      `json:"alerts"`
-	Warnings   int      `json:"warnings"`
+	// Unchecked are the kinds of findings the run could not look for: that Findings has none proves nothing.
+	Unchecked []string `json:"unchecked,omitempty"`
+	Alerts    int      `json:"alerts"`
+	Warnings  int      `json:"warnings"`
 }
 
 // settled sorts what a run found, alerts first, names the problem of each finding and counts the alerts and
@@ -100,8 +102,8 @@ func settled(found []finding, unanswered []string) lanReport {
 	}
 
 	return lanReport{
-		Notes: nil, Findings: reported, Unanswered: unanswered, at: time.Time{}, audit: "", Alerts: alerts,
-		Warnings: warnings,
+		Notes: nil, Findings: reported, Unanswered: unanswered, Unchecked: nil, at: time.Time{}, audit: "",
+		Alerts: alerts, Warnings: warnings,
 	}
 }
 

@@ -189,7 +189,7 @@ func (s *state) succeeded(audit string, started, now time.Time, found *report, r
 
 	// A switch that did not answer hides what it would tell: the run proves no problem over.
 	if len(found.Unanswered) == 0 {
-		s.clear(audit, seen, now, rules)
+		s.clear(audit, seen, found.Unchecked, now, rules)
 	} else {
 		s.resetClean(audit)
 	}
@@ -279,10 +279,17 @@ func (s *state) resetClean(audit string) {
 }
 
 // clear counts a clean run for the open problems of audit the run did not see, and resolves those it did
-// not see for cleanRuns runs. A problem that was notified is notified resolved.
-func (s *state) clear(audit string, seen map[string]finding, now time.Time, rules *policy) {
+// not see for cleanRuns runs. A problem that was notified is notified resolved. One of a kind the run did not check
+// starts counting again.
+func (s *state) clear(audit string, seen map[string]finding, unchecked []string, now time.Time, rules *policy) {
 	s.Open = slices.DeleteFunc(s.Open, func(open *issue) bool {
 		if _, still := seen[open.Problem]; open.Audit != audit || still {
+			return false
+		}
+
+		if slices.Contains(unchecked, open.Finding.Kind) {
+			open.Clean = 0
+
 			return false
 		}
 

@@ -323,6 +323,7 @@ func TestTheARPAuditsTellAnAddressOfTheDHCPRangesUsedWithoutALease(t *testing.T)
 func TestTheDHCPRangesNeedALeaseDatabase(t *testing.T) {
 	t.Parallel()
 
+	// What the configuration turns off is not checked on purpose; a database that is not there may come back.
 	for kind, want := range map[string]string{
 		"":              "no DHCP lease database on this host: the addresses of global.lan.dhcp_ranges are not checked",
 		config.DHCPNone: "global.dhcp.type is none: the addresses of global.lan.dhcp_ranges are not checked",
@@ -338,6 +339,10 @@ func TestTheDHCPRangesNeedALeaseDatabase(t *testing.T) {
 
 		if !slices.Contains(report.Notes, want) || countKind(asFindings(report.Findings), kindNoLease) != 0 {
 			t.Errorf("type %q: notes %q, findings %s", kind, report.Notes, kindsOf(report.Findings))
+		}
+
+		if missing := kind == ""; slices.Contains(report.Unchecked, kindNoLease) != missing {
+			t.Errorf("type %q: unchecked = %q", kind, report.Unchecked)
 		}
 	}
 }

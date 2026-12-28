@@ -138,6 +138,14 @@ func TestArpAuditReportsAHostUnseenForTooLong(t *testing.T) {
 		!strings.Contains(output, "lan hosts: asking by ARP failed, offline hosts are not reported: "+errNoIP.Error()) {
 		t.Fatalf("asking failed = %v\n%s", err, output)
 	}
+
+	var report arpReport
+
+	audit.read("arp-audit", map[string]any{}, &report)
+
+	if !slices.Equal(report.Unchecked, []string{kindHostMAC, kindHostIP, kindHostOffline}) {
+		t.Fatalf("asking failed: unchecked = %q", report.Unchecked)
+	}
 }
 
 func TestArpAuditDoesNotAskHostsBeyondItsNetworks(t *testing.T) {

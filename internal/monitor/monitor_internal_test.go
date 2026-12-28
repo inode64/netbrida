@@ -70,7 +70,7 @@ func (f *fakeAudits) spec(name string) *action.Spec {
 
 			found := f.reports[name]
 			if found == nil {
-				found = &report{Notes: []string{}, Findings: []finding{}, Unanswered: nil}
+				found = &report{Notes: []string{}, Findings: []finding{}, Unanswered: nil, Unchecked: nil}
 			}
 
 			data, err := json.Marshal(found)
@@ -174,7 +174,9 @@ func (m *monitorTest) cycle() {
 
 // report sets what an audit finds from now on.
 func (m *monitorTest) report(audit string, unanswered []string, found ...finding) {
-	m.audits.reports[audit] = &report{Notes: []string{}, Findings: found, Unanswered: unanswered}
+	m.audits.reports[audit] = &report{
+		Notes: []string{}, Findings: found, Unanswered: unanswered, Unchecked: nil,
+	}
 }
 
 // subjects lists the subjects a channel was sent.
@@ -263,6 +265,43 @@ func TestMonitorKeepsProblemsOpenWhileASwitchDoesNotAnswer(t *testing.T) {
 		t.Fatalf("open %d, sent %q; a switch that did not answer proves nothing over",
 			len(test.daemon.state.Open), subjects(test.slack))
 	}
+}
+
+func TestMonitorKeepsOpenTheKindsOfProblemsARunCouldNotCheck(t *testing.T) {
+	t.Parallel()
+
+	test := newMonitorTest(t, monitorConfig)
+	offline := problemFinding(config.SeverityAlert, "host-offline|192.0.2.50|00:00:5e:00:53:01")
+	test.report(auditARPAudit, nil, problemFinding(config.SeverityAlert, problemClaim), offline)
+	test.cycle()
+
+	test.audits.reports[auditARPAudit] = &report{
+		Notes: []string{}, Findings: []finding{}, Unanswered: nil, Unchecked: []string{offline.Kind},
+	}
+
+	for range 5 {
+		test.cycle()
+	}
+
+	// Asking the hosts by ARP failed, which says nothing of them; the gateway was checked.
+	if open := test.daemon.state.Open; len(open) != 1 || open[0].Problem != offline.Problem {
+		t.Fatalf("open %d, sent %q; want only the host still offline", len(open), subjects(test.slack))
+	}
+
+	test.wantSubjects(test.slack, "2 new alerts", "1 resolved")
+
+	// Its clean runs count from the first one that checked it.
+	test.report(auditARPAudit, nil)
+
+	for left := cleanRuns; left > 0; left-- {
+		if len(test.daemon.state.Open) != 1 {
+			t.Fatalf("resolved %d runs too soon", left)
+		}
+
+		test.cycle()
+	}
+
+	test.wantSubjects(test.slack, "2 new alerts", "1 resolved", "1 resolved")
 }
 
 func TestMonitorNotifiesWarningsOnlyWhenTheyBecomeAlerts(t *testing.T) {

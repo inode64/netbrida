@@ -132,6 +132,15 @@ func (f *functions) watchHosts(
 	return watch, nil
 }
 
+// unchecked are the kinds of findings about the hosts that asking by ARP would have told.
+func (w *hostWatch) unchecked() []string {
+	if w.blind {
+		return []string{kindHostMAC, kindHostIP, kindHostOffline}
+	}
+
+	return nil
+}
+
 // targets are the addresses to ask: of each host, and those the ARP tables give its MAC address, on the
 // networks of this host.
 func (w *hostWatch) targets(before []neighbour, view *switchView) []netip.Addr {
