@@ -91,7 +91,7 @@ func runResolver(t *testing.T, tested *resolveFunctions, cfg *config.Config, arg
 		Access:   cfg.Access,
 		Args:     testArgs(args),
 		Device:   "",
-		Function: "resolve",
+		Function: resolveName,
 		Limit:    config.LevelRead,
 	})
 }

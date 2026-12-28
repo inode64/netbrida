@@ -95,7 +95,9 @@ func (q *resolveQuery) matches(entry resolvedAddress) bool {
 }
 
 func (q *resolveQuery) parseIPName(req *action.Request) error {
-	name, err := hostlookup.ConfiguredHost(req.Config, req.Args.String(paramIP))
+	given := req.Args.String(paramIP)
+
+	name, err := hostlookup.ConfiguredHost(req.LookupConfig(given), given)
 	if err != nil {
 		return fmt.Errorf("%w: %w", action.ErrArguments, err)
 	}

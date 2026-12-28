@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/inode64/netbrida/internal/backups"
+	"github.com/inode64/netbrida/internal/hostlookup"
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
@@ -79,6 +80,7 @@ func (f *functions) walk(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
+	ctx = hostlookup.WithConfig(ctx, req.LookupConfig(host))
 	roots := make([]string, 0, len(req.Args.Lines(paramOIDs)))
 
 	for _, value := range req.Args.Lines(paramOIDs) {

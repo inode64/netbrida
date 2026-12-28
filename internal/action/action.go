@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"regexp"
 	"slices"
@@ -151,6 +152,21 @@ func (r *Request) Statusf(format string, args ...any) {
 // MCP server only shows the devices the configuration grants its clients.
 func (r *Request) Reads(device *config.Device) bool {
 	return r.Allows(device, config.LevelRead)
+}
+
+// LookupConfig is the configuration to look up a name the caller gave in. It leaves out a device of that name the
+// caller may not read: its address would tell what the configuration hides, so the name is like one nobody knows.
+func (r *Request) LookupConfig(name string) *config.Config {
+	device, err := r.Config.Device(name)
+	if err != nil || r.Reads(device) {
+		return r.Config
+	}
+
+	without := *r.Config
+	without.Devices = maps.Clone(without.Devices)
+	delete(without.Devices, name)
+
+	return &without
 }
 
 // HideUnread is what a function does to a text kept from runs with more access than the caller, such as those of the

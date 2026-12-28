@@ -129,7 +129,7 @@ func wakeTarget(ctx context.Context, req *action.Request) (netip.Addr, net.Hardw
 	}
 
 	if address != "" {
-		target, err := hostlookup.Lookup(ctx, req.Config, address)
+		target, err := hostlookup.Lookup(ctx, req.LookupConfig(address), address)
 		addr := target.IP
 
 		if err != nil {

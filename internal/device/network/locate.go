@@ -175,7 +175,9 @@ func (f *functions) locate(ctx context.Context, req *action.Request) error {
 	}
 
 	if addr.IsValid() {
-		target, lookupErr := hostlookup.Lookup(ctx, req.Config, req.Args.String(paramIP))
+		name := req.Args.String(paramIP)
+
+		target, lookupErr := hostlookup.Lookup(ctx, req.LookupConfig(name), name)
 		if lookupErr != nil {
 			return lookupErr
 		}

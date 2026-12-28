@@ -61,7 +61,7 @@ func ipQuery(ctx context.Context, req *action.Request, value string) (netip.Addr
 
 	addr, err := netip.ParseAddr(value)
 	if err != nil {
-		target, lookupErr := hostlookup.Lookup(ctx, req.Config, value)
+		target, lookupErr := hostlookup.Lookup(ctx, req.LookupConfig(value), value)
 		if lookupErr != nil {
 			return netip.Addr{}, fmt.Errorf("%w: %w", action.ErrArguments, lookupErr)
 		}

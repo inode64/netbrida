@@ -161,7 +161,7 @@ func runLocate(t *testing.T, args map[string]any) (string, error) {
 	}
 
 	return invoke(t, nil, functions.specs(), &action.Invocation{
-		Config: cfg, Out: nil, Progress: nil, Access: nil, Args: testArgs(args), Device: "", Function: "locate",
+		Config: cfg, Out: nil, Progress: nil, Access: nil, Args: testArgs(args), Device: "", Function: locateName,
 		Limit: config.LevelRead,
 	})
 }
@@ -392,7 +392,7 @@ func TestLocateTellsWhyATableIsNotUsed(t *testing.T) {
 
 	for _, args := range []map[string]any{{paramMAC: resolveMAC}, {}} {
 		output, err := invoke(t, nil, tested.specs(), &action.Invocation{
-			Config: cfg, Out: nil, Progress: nil, Access: nil, Args: testArgs(args), Device: "", Function: "locate",
+			Config: cfg, Out: nil, Progress: nil, Access: nil, Args: testArgs(args), Device: "", Function: locateName,
 			Limit: config.LevelRead,
 		})
 		if err != nil {

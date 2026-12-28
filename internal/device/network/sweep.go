@@ -125,12 +125,14 @@ func (f *functions) sweep(ctx context.Context, req *action.Request) error {
 	networks := slices.Clone(req.Args.Lines(paramNetworks))
 	for index, value := range networks {
 		if !strings.Contains(value, "/") {
-			host, lookupErr := hostlookup.Host(hostlookup.WithConfig(ctx, req.Config), strings.TrimSpace(value))
+			value = strings.TrimSpace(value)
+
+			target, lookupErr := hostlookup.Lookup(ctx, req.LookupConfig(value), value)
 			if lookupErr != nil {
 				return lookupErr
 			}
 
-			networks[index] = host
+			networks[index] = target.IP.String()
 		}
 	}
 

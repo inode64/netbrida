@@ -42,7 +42,7 @@ func runWake(
 	t.Helper()
 
 	return invoke(t, nil, []*action.Spec{wake.spec()}, &action.Invocation{
-		Config: cfg, Device: "", Function: "wake", Args: testArgs(args),
+		Config: cfg, Device: "", Function: wakeName, Args: testArgs(args),
 		Limit: level, Access: cfg.Access, Out: nil, Progress: nil,
 	})
 }
