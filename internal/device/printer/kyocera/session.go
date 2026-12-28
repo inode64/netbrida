@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"time"
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/transport/web"
@@ -14,12 +13,11 @@ const (
 	startPage  = "/startwlm/Start_Wlm.htm"
 	startModel = "/js/jssrc/model/startwlm/Start_Wlm.model.htm" +
 		"?arg1=&arg2=&arg3=&arg4=&arg5=&arg6=&arg8=&arg9=&arg10=0&arg11="
-	loginCGI      = "/startwlm/login.cgi"
-	setCGI        = "/basic/set.cgi"
-	modelPrefix   = "/js/jssrc/model/basic/"
-	listModel     = "AddrBook_Addr.model.htm"
-	contactModel  = "AddrBook_Addr_NewCntct_Prpty.model.htm"
-	logoutTimeout = 5 * time.Second
+	loginCGI     = "/startwlm/login.cgi"
+	setCGI       = "/basic/set.cgi"
+	modelPrefix  = "/js/jssrc/model/basic/"
+	listModel    = "AddrBook_Addr.model.htm"
+	contactModel = "AddrBook_Addr_NewCntct_Prpty.model.htm"
 )
 
 type session struct {
