@@ -236,7 +236,12 @@ func classify(ctx context.Context, session *web.Session, page string) (string, e
 
 	// The header carries a version after the name, as in "Management Switch Web Server 0.01".
 	response, err := session.Do(ctx, http.MethodHead, "/", "", nil)
-	if err == nil && strings.HasPrefix(strings.ToLower(response.Header.Get("Server")), "management switch web server") {
+	if err != nil {
+		return "", fmt.Errorf("the web of %s has the login page of no family, and did not give its header: %w",
+			session.Host(), err)
+	}
+
+	if strings.HasPrefix(strings.ToLower(response.Header.Get("Server")), "management switch web server") {
 		return DGS1510, nil
 	}
 

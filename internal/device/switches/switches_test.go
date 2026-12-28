@@ -57,6 +57,25 @@ func TestDetectRecognizesEachLoginPage(t *testing.T) {
 	}
 }
 
+// Only the header of the web tells a DGS-1510: without it the family is not known, which is not to be of none.
+func TestDetectTellsAnAnswerThatWasLost(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method == http.MethodHead {
+			panic(http.ErrAbortHandler)
+		}
+
+		_, _ = writer.Write([]byte("<html>login</html>")) //nolint:errcheck // Test server.
+	}))
+	t.Cleanup(server.Close)
+
+	family, err := switches.Detect(t.Context(), web.New(strings.TrimPrefix(server.URL, "http://")))
+	if err == nil {
+		t.Fatalf("Detect = %q without the header; want an error", family)
+	}
+}
+
 // webSession is a session that logs out by the web of the switch.
 type webSession struct{ web *web.Session }
 
