@@ -229,7 +229,7 @@ func (r *managementRun) notes(req *action.Request, notes *noter) {
 
 // manage checks one device.
 func (f *functions) manage(ctx context.Context, req *action.Request, item member, run *managementRun) managedDevice {
-	host, webPort := splitAddress(item.device.Address)
+	host, webPort := item.device.HostPort("")
 	result := managedDevice{
 		Expires: time.Time{}, Name: item.name, Address: host, SSHKey: "", SSHType: "", Certificate: "", Subject: "",
 		Issuer: "", Factory: []string{}, Open: []string{}, notes: nil, Answered: false,

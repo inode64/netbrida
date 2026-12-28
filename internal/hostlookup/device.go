@@ -3,7 +3,6 @@ package hostlookup
 import (
 	"context"
 	"fmt"
-	"net"
 
 	"github.com/inode64/netbrida/internal/config"
 )
@@ -30,14 +29,9 @@ func Device(ctx context.Context, cfg *config.Config, name string) (string, *conf
 			return "", nil, entryErr
 		}
 
-		address := entry.Address
+		host, _ := entry.HostPort("")
 
-		host, _, splitErr := net.SplitHostPort(address)
-		if splitErr == nil {
-			address = host
-		}
-
-		resolved, lookupErr := Lookup(ctx, cfg, address)
+		resolved, lookupErr := Lookup(ctx, cfg, host)
 		if lookupErr != nil || resolved.IP != target.IP {
 			continue
 		}

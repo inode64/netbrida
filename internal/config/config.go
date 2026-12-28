@@ -332,6 +332,16 @@ type Device struct {
 	SIP          SIP      `yaml:"sip"`
 }
 
+// HostPort separates the host of the address from the port of its web, port when the address names none.
+func (d *Device) HostPort(port string) (string, string) {
+	host, named, err := net.SplitHostPort(d.Address)
+	if err != nil {
+		return d.Address, port
+	}
+
+	return host, named
+}
+
 // OwnPassword reports whether the device sets a password of its own rather than taking the global one. Printers,
 // NAS and phones log in to their web only with one: the global password is the switches'.
 func (d *Device) OwnPassword() bool {

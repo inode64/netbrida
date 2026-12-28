@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"net"
 	"path/filepath"
 	"strings"
 	"time"
@@ -203,14 +202,4 @@ func (s *Session) webPort() string {
 	}
 
 	return httpPort
-}
-
-// Endpoint returns the host of address and the port its web answers on: the one address names, else port.
-func Endpoint(address, port string) (string, string) {
-	host, named, err := net.SplitHostPort(address)
-	if err != nil {
-		return address, port
-	}
-
-	return host, named
 }

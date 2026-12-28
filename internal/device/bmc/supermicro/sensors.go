@@ -90,13 +90,13 @@ type status struct {
 // reading is a sensor of Thermal or Power; field names follow the Redfish schema, which encoding/json
 // matches without tags. FanName and ReadingRPM are those of the Thermal 1.0 schema of older firmware.
 type reading struct {
-	Name, FanName, ReadingUnits, MemberID string
-	ReadingCelsius, Reading, ReadingRPM   *float64
-	ReadingVolts                          *float64
-	UpperThresholdCritical                *float64
-	UpperThresholdNonCritical             *float64
-	LowerThresholdCritical                *float64
-	Status                                status
+	Name, FanName, ReadingUnits         string
+	ReadingCelsius, Reading, ReadingRPM *float64
+	ReadingVolts                        *float64
+	UpperThresholdCritical              *float64
+	UpperThresholdNonCritical           *float64
+	LowerThresholdCritical              *float64
+	Status                              status
 }
 
 type thermal struct {
@@ -104,22 +104,21 @@ type thermal struct {
 }
 
 type supply struct {
-	Name, Model, SerialNumber                                 string
+	Name                                                      string
 	PowerInputWatts, LastPowerOutputWatts, PowerCapacityWatts *float64
 	LineInputVoltage                                          *float64
 	Status                                                    status
 }
 
 type redundancy struct {
-	Name, Mode      string
-	MinNumNeeded    *int
-	MaxNumSupported *int
-	Status          status
+	Name, Mode   string
+	MinNumNeeded *int
+	Status       status
 }
 
 type powerControl struct {
 	PowerMetrics struct {
-		AverageConsumedWatts, MaxConsumedWatts, MinConsumedWatts *float64
+		AverageConsumedWatts, MaxConsumedWatts *float64
 	}
 	PowerConsumedWatts *float64
 	PowerCapacityWatts *float64

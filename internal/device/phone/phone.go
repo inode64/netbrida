@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"strconv"
 	"strings"
 	"time"
@@ -84,7 +83,9 @@ func (p *phones) specs() []*action.Spec {
 }
 
 func (p *phones) resolve(ctx context.Context, _ *config.Config, name string, device *config.Device) (string, error) {
-	answer, err := p.options(ctx, host(device.Address), sipclient.PortOr(device.SIP.Port))
+	host, _ := device.HostPort("")
+
+	answer, err := p.options(ctx, host, sipclient.PortOr(device.SIP.Port))
 	if err != nil {
 		return "", fmt.Errorf("family of %s, from its SIP answer: %w", name, err)
 	}
@@ -105,18 +106,10 @@ func familyOf(agent string) string {
 	return SIP
 }
 
-// host drops the web port an address may carry: SIP has its own.
-func host(address string) string {
-	name, _, err := net.SplitHostPort(address)
-	if err != nil {
-		return address
-	}
-
-	return name
-}
-
 func (p *phones) uptime(ctx context.Context, req *action.Request) error {
-	answer, err := p.options(ctx, host(req.Address()), sipclient.PortOr(req.Device.SIP.Port))
+	host, _ := req.Device.HostPort("")
+
+	answer, err := p.options(ctx, host, sipclient.PortOr(req.Device.SIP.Port))
 	if err != nil {
 		return err
 	}
@@ -179,7 +172,9 @@ func (p *phones) sipOptions(ctx context.Context, req *action.Request) error {
 		port = strconv.Itoa(number)
 	}
 
-	answer, err := p.options(ctx, host(req.Address()), port)
+	host, _ := req.Device.HostPort("")
+
+	answer, err := p.options(ctx, host, port)
 	if err != nil {
 		return err
 	}

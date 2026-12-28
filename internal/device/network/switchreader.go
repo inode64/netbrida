@@ -21,7 +21,7 @@ type switchReader struct {
 }
 
 func (f *functions) openSwitch(req *action.Request, item member, options *snmpclient.Options) switchReader {
-	host, _ := splitAddress(item.device.Address)
+	host, _ := item.device.HostPort("")
 
 	return switchReader{agent: f.connect(host, options), state: req.State(), host: host}
 }

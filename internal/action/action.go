@@ -209,6 +209,17 @@ func (r *Request) Password() (string, error) {
 	return password, nil
 }
 
+// OwnPassword is Password for the web of a device that takes only a password of its own entry: the global one
+// is the switches', and a refused login counts toward a lockout.
+func (r *Request) OwnPassword() (string, error) {
+	if !r.Device.OwnPassword() {
+		return "", fmt.Errorf("%w: %s logs in to its web only with a password of its own in the configuration",
+			ErrUnsupported, r.Name)
+	}
+
+	return r.Password()
+}
+
 // Community reads the SNMP community of the network and hides it in the output.
 func (r *Request) Community() (string, error) {
 	community, err := r.Config.Community()
@@ -260,10 +271,7 @@ func (r *Request) Server(ctx context.Context) (string, error) {
 	}
 
 	// An address may name a port, as for a device behind a port forward; the route goes to its host.
-	host, _, err := net.SplitHostPort(r.Address())
-	if err != nil {
-		host = r.Address()
-	}
+	host, _ := r.Device.HostPort("")
 
 	// Connecting a UDP socket only selects the route; nothing is sent.
 	var dialer net.Dialer

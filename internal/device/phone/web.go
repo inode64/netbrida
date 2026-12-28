@@ -1,6 +1,7 @@
 package phone
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -105,17 +106,11 @@ type open func(ctx context.Context, req *action.Request) (managed, error)
 // bounce waits for the phone of req to leave the network and answer again on port.
 type bounce func(ctx context.Context, req *action.Request, port string, down, up time.Duration) error
 
-// openWeb logs in with the phone's own password only: the global one is the switches', and Yealink locks its
-// web after a few refused logins.
+// openWeb logs in with the phone's own password only: Yealink locks its web after a few refused logins.
 //
 //nolint:ireturn // Each family logs in to its own web.
 func openWeb(ctx context.Context, req *action.Request) (managed, error) {
-	if !req.Device.OwnPassword() {
-		return nil, fmt.Errorf("%w: %s logs in to its web only with a password of its own in the configuration",
-			action.ErrUnsupported, req.Name)
-	}
-
-	password, err := req.Password()
+	password, err := req.OwnPassword()
 	if err != nil {
 		return nil, err
 	}
@@ -261,19 +256,12 @@ func printState(req *action.Request, current *state) {
 
 	rows := [][]string{{"LINE", "USER", "SERVER", "STATE"}}
 	for _, account := range current.lines {
-		rows = append(rows, []string{account.name, dash(account.user), dash(account.server), account.state})
+		rows = append(rows, []string{
+			account.name, cmp.Or(account.user, "-"), cmp.Or(account.server, "-"), account.state,
+		})
 	}
 
 	_ = uniform.PrintTable(req, rows) //nolint:errcheck // A write error is kept for Err.
-}
-
-// dash stands for an empty cell.
-func dash(value string) string {
-	if value == "" {
-		return "-"
-	}
-
-	return value
 }
 
 // idle reads the status and refuses a phone in a call.

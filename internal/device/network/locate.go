@@ -423,7 +423,7 @@ func bridgePort(interfaces map[int]int, port int) int {
 // without LLDP-MIB gives none; an error is one that has it and did not tell all.
 func neighbors(ctx context.Context, client snmpclient.Agent) ([]neighbor, error) {
 	// Some agents, such as a TP-Link SG2210MP 4.20, give the rows out of order, where an ordered walk stops.
-	remote, err := snmpclient.ReadUnorderedTable(ctx, client, lldpRemEntry)
+	remote, err := snmpclient.ReadTable(ctx, snmpclient.Unordered(client), lldpRemEntry)
 	if err != nil {
 		return nil, fmt.Errorf("LLDP neighbors: %w", err)
 	}
@@ -603,7 +603,7 @@ func (f *functions) describeRows(ctx context.Context, rows []row, switches []mem
 	contexts := map[[2]int][3]string{}
 
 	for switchIndex, indexes := range asked {
-		host, _ := splitAddress(switches[switchIndex].device.Address)
+		host, _ := switches[switchIndex].device.HostPort("")
 		readContext(ctx, f.connect(host, options), contexts, switchIndex, indexes)
 	}
 

@@ -134,28 +134,12 @@ type api struct {
 	sid     string
 }
 
-// webOnly refuses a NAS without a password of its own: the global one belongs to the switches, and a refused
-// login counts against the address in the Network Access Protection of QTS.
-func webOnly(req *action.Request) error {
-	if !req.Device.OwnPassword() {
-		return fmt.Errorf("%w: %s logs in to its web only with a password of its own in the configuration",
-			action.ErrUnsupported, req.Name)
-	}
-
-	return nil
-}
-
 // withAPI logs in, runs work and logs out, also when work fails. A logout that fails is told and no more: what
 // work read is what matters, and QTS ends the session by itself.
 func withAPI(ctx context.Context, req *action.Request, work func(api *api) error) error {
-	err := webOnly(req)
-	if err != nil {
-		return err
-	}
-
 	api := &api{req: req, session: nil, sid: ""}
 
-	err = api.login(ctx)
+	err := api.login(ctx)
 	if err != nil {
 		return err
 	}
@@ -170,9 +154,10 @@ func withAPI(ctx context.Context, req *action.Request, work func(api *api) error
 	return err
 }
 
-// login opens a session over HTTPS only: QTS takes the password in base64, which is no protection.
+// login opens a session over HTTPS only: QTS takes the password in base64, which is no protection. A refused login
+// counts against the address in its Network Access Protection.
 func (a *api) login(ctx context.Context) error {
-	password, err := a.req.Password()
+	password, err := a.req.OwnPassword()
 	if err != nil {
 		return err
 	}

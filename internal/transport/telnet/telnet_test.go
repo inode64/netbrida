@@ -162,7 +162,7 @@ func TestSessionPausesAfterTheLastCommand(t *testing.T) {
 
 		transcript, err := telnet.RunSession(t.Context(), console, &telnet.SessionOptions{
 			User: "admin", Password: testPassword, EOL: "\r\n", Commands: []string{"show running-config"},
-			LoginWait: time.Second, Pause: pause, Timeout: time.Minute,
+			LoginWait: time.Second, Pause: pause,
 		})
 		if err != nil || !strings.Contains(transcript, "slow output") {
 			t.Fatalf("RunSession() = %q, %v; want the output of the last command", transcript, err)
@@ -223,7 +223,7 @@ func TestSessionTellsAConsoleThatHungUpBeforeTheCommand(t *testing.T) {
 
 		transcript, err := telnet.RunSession(t.Context(), console, &telnet.SessionOptions{
 			User: "admin", Password: testPassword, EOL: "\r\n", Commands: []string{"reboot"},
-			LoginWait: time.Second, Pause: time.Second, Timeout: time.Minute,
+			LoginWait: time.Second, Pause: time.Second,
 		})
 		if !errors.Is(err, telnet.ErrClosed) || !strings.Contains(transcript, "Too many sessions") {
 			t.Fatalf("RunSession() = %q, %v; want ErrClosed with what the console said", transcript, err)

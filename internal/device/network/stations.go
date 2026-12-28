@@ -145,13 +145,7 @@ func (s *lanState) expireKnown(now time.Time) {
 
 // trimKnown applies the cap after the run has refreshed the stations it saw.
 func (s *lanState) trimKnown() {
-	if len(s.Known) > mostKnown {
-		slices.SortStableFunc(s.Known, func(left, right knownStation) int {
-			return right.LastSeen.Compare(left.LastSeen)
-		})
-		s.Known = s.Known[:mostKnown]
-	}
-
+	s.Known = newest(s.Known, mostKnown, func(item knownStation) time.Time { return item.LastSeen })
 	slices.SortFunc(s.Known, func(left, right knownStation) int { return strings.Compare(left.MAC, right.MAC) })
 }
 

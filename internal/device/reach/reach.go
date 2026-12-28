@@ -31,12 +31,7 @@ var ErrNotBack = errors.New("did not come back")
 // Bounce waits until the device of req leaves the network and comes back, as after a reboot, probing the
 // port of its address, or port when the address names none, and reporting each step.
 func Bounce(ctx context.Context, req *action.Request, port string, downLimit, upLimit time.Duration) error {
-	host, addressPort, err := net.SplitHostPort(req.Address())
-	if err != nil {
-		host = req.Address()
-	} else {
-		port = addressPort
-	}
+	host, port := req.Device.HostPort(port)
 
 	req.Statusf("%s: waiting for it to leave the network (up to %s)", req.Name, downLimit)
 

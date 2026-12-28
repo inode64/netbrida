@@ -104,7 +104,7 @@ func (f *functions) inventory(ctx context.Context, req *action.Request) error {
 
 	forEach(ctx, len(members), workers, func(index int) {
 		item := members[index]
-		host, _ := splitAddress(item.device.Address)
+		host, _ := item.device.HostPort("")
 		found[index] = identify(ctx, f.connect(host, options))
 		found[index].Name, found[index].Type = item.name, string(item.device.Type)
 		found[index].Backup = latestBackup(req, item)

@@ -186,7 +186,7 @@ func (f *functions) resolveSwitchAddresses(
 	var finished atomic.Int64
 
 	forEach(ctx, len(switches), workers, func(index int) {
-		host, _ := splitAddress(switches[index].device.Address)
+		host, _ := switches[index].device.HostPort("")
 		tables[index].source = switches[index].name
 		tables[index].entries, tables[index].err = addressEntries(ctx, f.connect(host, options))
 

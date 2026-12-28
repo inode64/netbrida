@@ -126,18 +126,8 @@ func compareArc(left, right string) int {
 	return strings.Compare(left, right)
 }
 
-// ReadUnorderedTable is ReadTable for agents whose table indexes are not lexicographically ordered,
-// such as LLDP time marks on some switches. Repeated OIDs and excessive walks still fail.
-func ReadUnorderedTable(ctx context.Context, walker Walker, entry string) (Table, error) {
-	if client, ok := walker.(*Client); ok {
-		return ReadTable(ctx, unorderedAgent{Client: client}, entry)
-	}
-
-	return ReadTable(ctx, walker, entry)
-}
-
-// Unordered is agent with walks that take indexes out of lexicographic order, as ReadUnorderedTable does, for
-// agents such as a TP-Link SG3428 that walks its forwarding table out of order now and then.
+// Unordered is agent with walks that take indexes out of lexicographic order, such as the LLDP time marks of some
+// switches or the forwarding table of a TP-Link SG3428 now and then. Repeated OIDs and excessive walks still fail.
 //
 //nolint:ireturn // It stands for the agent it wraps.
 func Unordered(agent Agent) Agent {

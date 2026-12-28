@@ -219,12 +219,12 @@ func printUsers(req *action.Request, users []account) {
 	for _, user := range users {
 		idWidth = max(idWidth, len(user.id))
 		nameWidth = max(nameWidth, len([]rune(user.name)))
-		emailWidth = max(emailWidth, len([]rune(orDash(user.email))))
+		emailWidth = max(emailWidth, len([]rune(cmp.Or(user.email, "-"))))
 	}
 
 	for _, user := range users {
 		req.Printf("  %*s  %s%s  %s%s  %s", idWidth, user.id, user.name, pad(user.name, nameWidth),
-			orDash(user.email), pad(orDash(user.email), emailWidth), orDash(user.authority))
+			cmp.Or(user.email, "-"), pad(cmp.Or(user.email, "-"), emailWidth), cmp.Or(user.authority, "-"))
 	}
 }
 
@@ -240,14 +240,6 @@ func number(id string) int {
 
 func pad(value string, width int) string {
 	return strings.Repeat(" ", width-len([]rune(value)))
-}
-
-func orDash(value string) string {
-	if value == "" {
-		return "-"
-	}
-
-	return value
 }
 
 // listed is a name as the lists of the printer show it, with its runs of spaces as one: sent otherwise, a new

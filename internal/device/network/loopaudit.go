@@ -234,12 +234,7 @@ func (f *functions) loopAudit(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	settings.recent = scope.recent
-
-	settings.known, err = knownByConfig(&req.Config.Global.LAN, scope)
-	if err != nil {
-		return err
-	}
+	settings.recent, settings.known = scope.recent, scope.known
 
 	read, err := f.readLoops(ctx, req, settings.interval)
 	if err != nil {

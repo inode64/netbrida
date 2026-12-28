@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"net/netip"
 	"slices"
 	"strings"
@@ -95,13 +94,7 @@ func ConfiguredHost(cfg *config.Config, name string) (string, error) {
 			return validHost(name)
 		}
 
-		host := device.Address
-
-		split, _, err := net.SplitHostPort(host)
-		if err == nil {
-			host = split
-		}
-
+		host, _ := device.HostPort("")
 		if host == name {
 			return validHost(host)
 		}

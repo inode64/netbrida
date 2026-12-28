@@ -414,7 +414,7 @@ func TestOutOfOrderLLDPTable(t *testing.T) {
 		return []gosnmp.SnmpPDU{{Name: asked, Type: gosnmp.EndOfMibView, Value: nil}}
 	})
 
-	table, err := snmpclient.ReadUnorderedTable(t.Context(), dial(port, community), root)
+	table, err := snmpclient.ReadTable(t.Context(), snmpclient.Unordered(dial(port, community)), root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -521,7 +521,7 @@ func TestUnorderedWalkRefusesCyclesAndPreservesOrderedChecks(t *testing.T) {
 	})
 	client := dial(port, community)
 
-	_, err := snmpclient.ReadUnorderedTable(t.Context(), client, root)
+	_, err := snmpclient.ReadTable(t.Context(), snmpclient.Unordered(client), root)
 	if !errors.Is(err, snmpclient.ErrAgent) {
 		t.Fatalf("cycle error = %v", err)
 	}

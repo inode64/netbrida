@@ -252,7 +252,7 @@ func (s *state) see(audit string, item finding, now time.Time, rules *policy) {
 	case config.SeverityRank(item.Severity) > config.SeverityRank(open.NotifiedSeverity):
 		open.notified(item.Severity, now, rules)
 		s.note(open.event(eventEscalated, now), rules, true)
-	case len(rules.channels) == 0 || open.NotifiedSeverity == "":
+	case len(rules.channels) == 0:
 	// One no channel was there for is told to the first one the configuration gets.
 	case open.Notified.IsZero(), rules.remind > 0 && now.Sub(open.Notified) >= rules.remind:
 		open.Notified = now

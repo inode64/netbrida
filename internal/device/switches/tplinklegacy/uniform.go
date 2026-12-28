@@ -591,7 +591,7 @@ func restoreWaiting(ctx context.Context, req *action.Request, down time.Duration
 // applied waits up to down for the switch to reboot with the restored file and then to come back; one that keeps
 // answering applied it without, and the session ends here.
 func (s *Session) applied(ctx context.Context, req *action.Request, down time.Duration) error {
-	host, port := tplinknew.Endpoint(req.Address(), webPort)
+	host, port := req.Device.HostPort(webPort)
 
 	gone, err := reach.Down(ctx, host, port, down)
 	if errors.Is(err, reach.ErrTimeout) {

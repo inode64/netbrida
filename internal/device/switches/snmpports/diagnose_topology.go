@@ -113,7 +113,7 @@ func diagnoseLLDP(ctx context.Context, req *action.Request, client snmpclient.Ag
 		return err
 	}
 
-	remote, err := snmpclient.ReadUnorderedTable(ctx, client, lldpRemoteEntry)
+	remote, err := snmpclient.ReadTable(ctx, snmpclient.Unordered(client), lldpRemoteEntry)
 	if err != nil {
 		return err
 	}

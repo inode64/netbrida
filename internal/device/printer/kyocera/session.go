@@ -28,13 +28,6 @@ type session struct {
 }
 
 func withSession(ctx context.Context, req *action.Request, work func(*session) error) error {
-	if !req.Device.OwnPassword() {
-		return fmt.Errorf(
-			"%w: address book requires the printer's own password or password_file",
-			action.ErrUnsupported,
-		)
-	}
-
 	client, err := web.NewWithTLS(req.Address(), req.Device.TLS.CAFile, req.Device.TLS.SkipVerify)
 	if err != nil {
 		return err
@@ -56,7 +49,7 @@ func withSession(ctx context.Context, req *action.Request, work func(*session) e
 }
 
 func (s *session) login(ctx context.Context, req *action.Request) error {
-	password, err := req.Password()
+	password, err := req.OwnPassword()
 	if err != nil {
 		return err
 	}

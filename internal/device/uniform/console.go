@@ -64,7 +64,7 @@ func Console(ctx context.Context, req *action.Request, commands []string, option
 	case "", ViaTelnet:
 		transcript, err = telnet.Session(ctx, req.Address(), &telnet.SessionOptions{
 			User: req.User(), Password: password, EOL: options.EOL, Commands: commands,
-			LoginWait: options.LoginWait, Pause: options.Pause, Timeout: options.Timeout,
+			LoginWait: options.LoginWait, Pause: options.Pause,
 		})
 	case ViaSSH:
 		transcript, err = Shell(ctx, req, password, commands, options.LoginWait, options.Pause)

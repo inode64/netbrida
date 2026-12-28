@@ -387,14 +387,15 @@ func (s *lanState) expireAddresses(now time.Time) {
 }
 
 func (s *lanState) trimDevices() {
-	if len(s.Devices) > mostDevices {
-		slices.SortStableFunc(s.Devices, func(left, right learnedMAC) int {
-			return right.LastSeen.Compare(left.LastSeen)
-		})
-		s.Devices = s.Devices[:mostDevices]
-	}
-
+	s.Devices = newest(s.Devices, mostDevices, func(item learnedMAC) time.Time { return item.LastSeen })
 	slices.SortFunc(s.Devices, func(left, right learnedMAC) int { return strings.Compare(left.MAC, right.MAC) })
+}
+
+// newest keeps the most items seen last, latest first.
+func newest[T any](items []T, most int, seen func(item T) time.Time) []T {
+	slices.SortStableFunc(items, func(left, right T) int { return seen(right).Compare(seen(left)) })
+
+	return items[:min(len(items), most)]
 }
 
 // prune drops what is older than its retention, then the oldest beyond the caps, and sorts the pairs by
@@ -405,11 +406,8 @@ func (s *lanState) prune(now time.Time) {
 	s.Events = slices.DeleteFunc(s.Events, func(item finding) bool { return now.Sub(item.At) > eventRetention })
 	s.Tallies = slices.DeleteFunc(s.Tallies, func(item askedBy) bool { return now.Sub(item.Last) > eventRetention })
 
-	slices.SortStableFunc(s.Pairs, func(left, right pair) int { return right.LastSeen.Compare(left.LastSeen) })
-	s.Pairs = s.Pairs[:min(len(s.Pairs), mostPairs)]
-
-	slices.SortStableFunc(s.Events, func(left, right finding) int { return right.At.Compare(left.At) })
-	s.Events = s.Events[:min(len(s.Events), mostEvents)]
+	s.Pairs = newest(s.Pairs, mostPairs, func(item pair) time.Time { return item.LastSeen })
+	s.Events = newest(s.Events, mostEvents, func(item finding) time.Time { return item.At })
 	slices.Reverse(s.Events)
 
 	slices.SortStableFunc(s.Pairs, func(left, right pair) int {

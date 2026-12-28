@@ -286,7 +286,7 @@ func configuredDevice(ctx context.Context, req *action.Request, target *containe
 			continue
 		}
 
-		host, _ := splitAddress(device.Address)
+		host, _ := device.HostPort("")
 		held, lookupErr := hostlookup.Lookup(ctx, req.Config, host)
 
 		why := fmt.Sprintf(": %v", lookupErr)

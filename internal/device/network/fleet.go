@@ -3,7 +3,6 @@ package network
 import (
 	"context"
 	"fmt"
-	"net"
 	"slices"
 	"strconv"
 	"strings"
@@ -236,7 +235,7 @@ func (f *functions) summarize(
 		return f.summarizePhone(ctx, req, item)
 	}
 
-	host, port := splitAddress(item.device.Address)
+	host, port := item.device.HostPort("")
 	result := summary{state: "", family: "-", uptime: "-", detail: "", portsDown: 0, alarm: false, down: false}
 
 	var client snmpclient.Agent
@@ -287,7 +286,7 @@ func (f *functions) summarize(
 // summarizePhone asks a phone by SIP OPTIONS instead of SNMP, which phones seldom run: the answer names its
 // model and firmware. A phone whose SIP does not answer cannot ring, so it is down whatever its web does.
 func (f *functions) summarizePhone(ctx context.Context, req *action.Request, item member) summary {
-	host, port := splitAddress(item.device.Address)
+	host, port := item.device.HostPort("")
 	result := summary{
 		state: "up (sip)", family: configured(item.device.Family), uptime: "-", detail: "", portsDown: 0,
 		alarm: false, down: false,
@@ -320,16 +319,6 @@ func configured(family string) string {
 	}
 
 	return family
-}
-
-// splitAddress separates the port an address may carry, which is the port of its web.
-func splitAddress(address string) (string, string) {
-	host, port, err := net.SplitHostPort(address)
-	if err != nil {
-		return address, ""
-	}
-
-	return host, port
 }
 
 // reachWeb probes the web port of a device that does not answer SNMP.

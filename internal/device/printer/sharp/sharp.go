@@ -93,11 +93,6 @@ type session struct {
 
 // withSession logs in, runs work and logs out, also when work fails.
 func withSession(ctx context.Context, req *action.Request, work func(login *session) error) error {
-	if !req.Device.OwnPassword() {
-		return fmt.Errorf("%w: %s logs in to its web only with a password of its own in the configuration",
-			action.ErrUnsupported, req.Name)
-	}
-
 	login := &session{req: req, web: nil}
 
 	err := login.login(ctx)
@@ -115,7 +110,7 @@ func withSession(ctx context.Context, req *action.Request, work func(login *sess
 // login sends the login form as the page does, over HTTPS only since it carries the password: the names of
 // its fields are generated, so they are read from the page.
 func (s *session) login(ctx context.Context) error {
-	password, err := s.req.Password()
+	password, err := s.req.OwnPassword()
 	if err != nil {
 		return err
 	}

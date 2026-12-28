@@ -318,17 +318,12 @@ type SessionOptions struct {
 	LoginWait time.Duration
 	// Pause follows each command.
 	Pause time.Duration
-	// Timeout bounds the whole session.
-	Timeout time.Duration
 }
 
 // Session logs in with fixed pauses, as an operator typing would, sends each command and returns the whole
 // transcript without carriage returns. A command @PASSWORD@ sends the password, for consoles that ask for
 // it again. Consoles close the connection at logout, so a close at the end is not an error.
 func Session(ctx context.Context, host string, options *SessionOptions) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, options.Timeout)
-	defer cancel()
-
 	console, err := Dial(ctx, host, options.EOL)
 	if err != nil {
 		return "", err
