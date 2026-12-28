@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/inode64/netbrida/internal/transport/snmpclient"
 	"github.com/inode64/netbrida/internal/transport/sshclient"
 	"github.com/inode64/netbrida/internal/transport/web"
 )
@@ -188,5 +189,26 @@ func TestRedirectsToHTTPSOnlyForARedirectToHTTPS(t *testing.T) {
 
 	if redirectsToHTTPS(t.Context(), host, port) {
 		t.Fatal("redirectsToHTTPS of a closed port = true")
+	}
+}
+
+// An agent that answers with an error took the community, unless the error is that it did not.
+func TestManagementAuditTakesAnErrorOfTheAgentAsAnAnswer(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		refusal  error
+		findings []string
+	}{
+		"no such object": {refusal: snmpclient.ErrAgent, findings: []string{"factory-community|lost"}},
+		"not authorized": {refusal: snmpclient.ErrUnauthorized, findings: []string{}},
+	} {
+		audit := managedAudit(t)
+		audit.managed.refusal["192.0.2.40"] = test.refusal
+
+		report := audit.managementReport(map[string]any{paramDevices: []string{"lost"}})
+		if !slices.Equal(problems(&report), test.findings) || len(report.Unanswered) != 0 {
+			t.Errorf("%s = %+v", name, report)
+		}
 	}
 }

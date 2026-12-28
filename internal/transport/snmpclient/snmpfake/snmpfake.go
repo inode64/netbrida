@@ -30,6 +30,11 @@ func Silent() *Agent {
 	return &Agent{Variables: nil, err: ErrTimeout, mu: sync.Mutex{}, largest: 0}
 }
 
+// Refusing is an agent that answers every request with err.
+func Refusing(err error) *Agent {
+	return &Agent{Variables: nil, err: err, mu: sync.Mutex{}, largest: 0}
+}
+
 // With holds values by OID, in OID order: a value in single or double quotes is a string, one that starts
 // with 0x octets in hexadecimal, and any other an integer.
 func With(values map[string]string) *Agent {

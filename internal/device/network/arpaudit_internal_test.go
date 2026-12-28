@@ -87,7 +87,9 @@ type audit struct {
 // answers, the ports that take connections (host:port), their SSH host key, their HTTPS certificate and
 // whether their web only redirects to HTTPS.
 type managedFakes struct {
-	factory   map[string][]string
+	factory map[string][]string
+	// refusal is how an agent answers any community, when it answers them with an error.
+	refusal   map[string]error
 	ports     map[string]bool
 	keys      map[string]sshclient.HostKey
 	certs     map[string]web.Certificate
@@ -153,8 +155,8 @@ func newAudit(t *testing.T, configText string) *audit {
 		dnsAnswers: map[netip.Addr]int{}, dhcpErr: nil, asked: nil, probe: &nameProbe{answers: nil, notes: nil},
 		sources: nil, heard6: map[string]*dhcpprobe.Heard{}, ipv6Errs: map[string]error{},
 		managed: managedFakes{
-			factory: map[string][]string{}, ports: map[string]bool{}, keys: map[string]sshclient.HostKey{},
-			certs: map[string]web.Certificate{}, redirects: map[string]bool{},
+			factory: map[string][]string{}, refusal: map[string]error{}, ports: map[string]bool{},
+			keys: map[string]sshclient.HostKey{}, certs: map[string]web.Certificate{}, redirects: map[string]bool{},
 		},
 	}
 }
@@ -240,6 +242,11 @@ func (a *audit) functions() *functions {
 //
 //nolint:ireturn // A Connect returns the Agent interface.
 func (a *audit) agent(host string, options *snmpclient.Options) snmpclient.Agent {
+	refusal := a.managed.refusal[host]
+	if refusal != nil {
+		return snmpfake.Refusing(refusal)
+	}
+
 	if slices.Contains(a.managed.factory[host], options.Community) {
 		return snmpfake.With(map[string]string{})
 	}

@@ -277,7 +277,7 @@ func (f *functions) factory(ctx context.Context, host string, run *managementRun
 
 		// An agent that takes the community answers, even without the object.
 		_, err := f.connect(host, &options).Get(ctx, sysObjectID)
-		if err == nil {
+		if (err == nil || errors.Is(err, snmpclient.ErrAgent)) && !errors.Is(err, snmpclient.ErrUnauthorized) {
 			answered = append(answered, community)
 		}
 	}
@@ -333,7 +333,7 @@ func (f *functions) reached(ctx context.Context, host, webPort string, run *mana
 		options.Community = run.community
 
 		_, err := f.connect(host, &options).Get(ctx, sysObjectID)
-		if err == nil {
+		if err == nil || errors.Is(err, snmpclient.ErrAgent) {
 			return true
 		}
 	}

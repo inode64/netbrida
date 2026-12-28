@@ -39,6 +39,8 @@ const (
 var (
 	ErrValue = errors.New("unexpected SNMP value")
 	ErrAgent = errors.New("snmp agent error")
+	// ErrUnauthorized is the ErrAgent of an agent that does not let the community read.
+	ErrUnauthorized = fmt.Errorf("%w: AuthorizationError", ErrAgent)
 )
 
 // Variable is one object instance: its numeric OID without a leading dot, its snmprec type tag and its
@@ -165,6 +167,10 @@ func (c *Client) Get(ctx context.Context, oids ...string) ([]Variable, error) {
 	packet, err := snmp.Get(oids)
 	if err != nil {
 		return nil, fmt.Errorf("snmp get %s: %w", c.host, err)
+	}
+
+	if packet.Error == gosnmp.AuthorizationError {
+		return nil, fmt.Errorf("get %s: %w", c.host, ErrUnauthorized)
 	}
 
 	if packet.Error != gosnmp.NoError {
