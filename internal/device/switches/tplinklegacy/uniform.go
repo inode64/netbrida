@@ -52,13 +52,17 @@ const (
 	defaultUnit   = "1"
 )
 
+// arrayText is what an array of the pages holds: a parenthesis inside quotes, such as one of a port description,
+// does not end it.
+const arrayText = `(?:"[^"]*"|[^")])*`
+
 var (
 	// systemFields are hardware, firmware, description, name, location, contact and running time.
 	systemFields = regexp.MustCompile(`gSysInfo = new Array\((?:\s*"[^"]*"\s*,){7}`)
 	// systemRow is a row of the system information of the T2600G of 2017, such as ["l._RUN_TIME","5 day"].
 	systemRow    = regexp.MustCompile(`\["l\._([A-Z_]+)" *, *"([^"]*)"\]`)
 	portStatus   = regexp.MustCompile(`gPortInfo = new Array\(([^)]*)\)`)
-	portSettings = regexp.MustCompile(`bcListInfo = new Array\(([^)]*)\)`)
+	portSettings = regexp.MustCompile(`bcListInfo = new Array\((` + arrayText + `)\)`)
 	portLayout   = regexp.MustCompile(`bcInfo = new Array\(([^)]*)\)`)
 	snmpState    = regexp.MustCompile(
 		`gSNMPv3GloConfInfo = new Array\(\s*"[^"]*"\s*,\s*"[^"]*"\s*,\s*"[^"]*"\s*,\s*(\d)`,
@@ -147,7 +151,7 @@ func community(ctx context.Context, req *action.Request) error {
 }
 
 var (
-	communityList = regexp.MustCompile(`bcListInfo = new Array\(([^)]*)`)
+	communityList = regexp.MustCompile(`bcListInfo = new Array\((` + arrayText + `)`)
 	communityInfo = regexp.MustCompile(`bcInfo = new Array\(([^)]*)`)
 )
 

@@ -297,6 +297,37 @@ func TestInterfacesJoinLinkAndPortSettings(t *testing.T) {
 	}
 }
 
+// The web of the switch takes a parenthesis in a description, where the arrays of its pages end in one.
+func TestInterfacesReadADescriptionWithAParenthesis(t *testing.T) {
+	t.Parallel()
+
+	fake, address := newFakeSwitch(t, flatUsers)
+	fake.descriptions[0] = "Room (north)"
+
+	req, out := switchtest.Request(t, switches.TPLinkLegacy, address, t.TempDir(), action.NewArgs())
+
+	err := switchtest.Run(t, Specs(), req, uniform.Interfaces)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !regexp.MustCompile(`(?m)^1 +up +1000M Full(?: +-){6} +Room \(north\)$`).MatchString(out.String()) {
+		t.Fatalf("interfaces output = %q", out)
+	}
+}
+
+func TestCommunityAccessReadsOneWithAParenthesis(t *testing.T) {
+	t.Parallel()
+
+	page := `var bcListInfo = new Array("a(b)c", 2, "viewDefault", "reader", 1, "viewDefault", 0,0 );` +
+		"var bcInfo = new Array(3,2, 0,0);"
+
+	access, err := communityAccess(page, "reader")
+	if err != nil || access != "1" {
+		t.Fatalf("communityAccess() = %q, %v; want read-only", access, err)
+	}
+}
+
 func TestPortLabelsNameComboRows(t *testing.T) {
 	t.Parallel()
 
