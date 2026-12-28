@@ -72,8 +72,9 @@ var (
 	// Lines several languages share.
 	arpInspection     = regexp.MustCompile(`^ip arp inspection(?: vlan .+)?$`)
 	arpInspectionVLAN = regexp.MustCompile(`^ip arp inspection vlan `)
-	stormControl      = regexp.MustCompile(`^storm-control `)
-	accessClass       = regexp.MustCompile(`^(?:ip https? )?access-class \S`)
+	// A storm control names the frames it limits; its other lines, such as action or rate-mode, only say how.
+	stormControl = regexp.MustCompile(`^storm-control (?:broadcast|multicast|(?:\S+-)?unicast|dlf)\b`)
+	accessClass  = regexp.MustCompile(`^(?:ip https? )?access-class \S`)
 )
 
 // protectionRule tells the lines that turn a protection on: switch for the whole switch, port for the port
@@ -176,7 +177,8 @@ func readPosture(text string) (*posture, bool) {
 		onSwitch: map[string]bool{}, onPorts: map[string]int{}, language: language.name, allowed: nil, ports: 0,
 	}
 	counted := map[string]int{}
-	inPort := false
+	// A block of another interface, such as a port channel or a VLAN, is of no port nor of the whole switch.
+	inPort, inOther := false, false
 
 	for _, raw := range lines {
 		line := strings.TrimSpace(raw)
@@ -186,9 +188,12 @@ func readPosture(text string) (*posture, bool) {
 		case line == "":
 		case language.port != nil && language.port.MatchString(line):
 			found.ports++
-			inPort = true
+			inPort, inOther = true, false
+		case strings.HasPrefix(line, "interface "):
+			inPort, inOther = false, true
+		case inOther && indented(raw):
 		default:
-			inPort = inPort && (raw[0] == ' ' || raw[0] == '\t')
+			inPort, inOther = inPort && indented(raw), false
 
 			found.allowed = append(found.allowed, allowedBy(&language, line)...)
 			found.apply(language.rules, line, inPort, counted)
@@ -197,6 +202,9 @@ func readPosture(text string) (*posture, bool) {
 
 	return found, true
 }
+
+// indented tells whether a line belongs to the block above it.
+func indented(raw string) bool { return raw[0] == ' ' || raw[0] == '\t' }
 
 // apply takes what a line turns on: for its port inside a port block, for the switch outside. counted is the
 // last port each protection was counted on, as several lines of one port count once.
