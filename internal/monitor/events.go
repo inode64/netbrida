@@ -268,12 +268,7 @@ func (v *view) hideUnread(req *action.Request) {
 	}
 
 	for index := range v.Events {
-		item := &v.Events[index]
-		item.Problem, item.Detail = hide(item.Problem), hide(item.Detail)
-
-		if item.Finding != nil {
-			item.Finding.Rewrite(hide)
-		}
+		v.Events[index].Rewrite(hide)
 	}
 }
 

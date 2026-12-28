@@ -130,6 +130,15 @@ type Event struct {
 	Detail string `json:"detail,omitempty"`
 }
 
+// Rewrite changes with change the texts that may name a device.
+func (e *Event) Rewrite(change func(text string) string) {
+	e.Problem, e.Detail = change(e.Problem), change(e.Detail)
+
+	if e.Finding != nil {
+		e.Finding.Rewrite(change)
+	}
+}
+
 // found is the finding of the event, an empty one when it has none.
 func (e *Event) found() *Finding {
 	if e.Finding != nil {

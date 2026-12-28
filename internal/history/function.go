@@ -159,12 +159,7 @@ func (r *report) hideUnread(req *action.Request) {
 
 	if r.Events != nil {
 		for index := range *r.Events {
-			item := &(*r.Events)[index]
-			item.Problem, item.Detail = hide(item.Problem), hide(item.Detail)
-
-			if item.Finding != nil {
-				item.Finding.Rewrite(hide)
-			}
+			(*r.Events)[index].Rewrite(hide)
 		}
 	}
 }
