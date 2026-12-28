@@ -4,12 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"math"
 	"time"
 )
 
-// Filter is what a query asks for. Empty strings and the zero Until ask for anything; Severity is the lowest
-// rank, 0 for info, 1 for warning and 2 for alert.
+// Filter is what a query asks for. Empty strings ask for anything; Severity is the lowest rank, 0 for info, 1 for
+// warning and 2 for alert.
 type Filter struct {
 	Since, Until time.Time
 	// IP and MAC match the address or MAC address of an entry, or the previous one it tells.
@@ -46,16 +45,9 @@ const matches = `(?3 = '' OR ip = ?3 OR previous = ?3) AND (?4 = '' OR mac = ?4 
 
 // arguments are the parameters of a query, ?1 to ?9.
 func (f *Filter) arguments() []any {
-	since, until := int64(math.MinInt64), int64(math.MaxInt64)
-	if !f.Since.IsZero() {
-		since = f.Since.UnixNano()
+	return []any{
+		f.Since.UnixNano(), f.Until.UnixNano(), f.IP, f.MAC, f.Kind, f.Audit, f.Where, f.Severity, f.Limit,
 	}
-
-	if !f.Until.IsZero() {
-		until = f.Until.UnixNano()
-	}
-
-	return []any{since, until, f.IP, f.MAC, f.Kind, f.Audit, f.Where, f.Severity, f.Limit}
 }
 
 // Findings are the entries reported since Since that started by Until, the latest reported first.

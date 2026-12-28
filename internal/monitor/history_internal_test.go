@@ -23,7 +23,7 @@ func (m *monitorTest) storedEvents() []string {
 	defer func() { _ = store.Close() }() //nolint:errcheck // Read only.
 
 	events, err := store.Events(m.t.Context(), &historydb.Filter{
-		Since: time.Time{}, Until: time.Time{}, IP: "", MAC: "", Kind: "", Audit: "", Where: "", Severity: 0,
+		Since: time.Unix(0, 0), Until: m.clock, IP: "", MAC: "", Kind: "", Audit: "", Where: "", Severity: 0,
 		Limit: 100,
 	})
 	if err != nil {

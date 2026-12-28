@@ -37,8 +37,8 @@ func testStart() time.Time { return time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC)
 // anything is a filter that asks for every entry.
 func anything() *Filter {
 	return &Filter{
-		Since: time.Time{}, Until: time.Time{}, IP: "", MAC: "", Kind: "", Audit: "", Where: "", Severity: 0,
-		Limit: mostLimit,
+		Since: time.Unix(0, 0), Until: testStart().AddDate(1, 0, 0), IP: "", MAC: "", Kind: "", Audit: "",
+		Where: "", Severity: 0, Limit: mostLimit,
 	}
 }
 

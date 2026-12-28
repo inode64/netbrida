@@ -25,7 +25,7 @@ func TestLANAuditsRecordTheirFindingsInTheHistory(t *testing.T) {
 	defer func() { _ = store.Close() }() //nolint:errcheck // Read only.
 
 	entries, err := store.Findings(t.Context(), &history.Filter{
-		Since: time.Time{}, Until: time.Time{}, IP: "", MAC: "", Kind: kindNewStation, Audit: "", Where: "",
+		Since: time.Unix(0, 0), Until: audit.clock, IP: "", MAC: "", Kind: kindNewStation, Audit: "", Where: "",
 		Severity: 0, Limit: 10,
 	})
 	if err != nil || len(entries) != 3 || !slices.ContainsFunc(entries, func(entry history.Entry) bool {

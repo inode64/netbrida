@@ -256,9 +256,6 @@ const (
 // neighbours reads the complete IPv4 entries of this host's ARP table, a file such as /proc/net/arp.
 func neighbours(path string) ([]neighbour, error) {
 	entries := []neighbour{}
-	if path == "" {
-		return entries, nil
-	}
 
 	data, err := os.ReadFile(path) //nolint:gosec // The ARP table of the kernel, or a test file.
 	if err != nil {
