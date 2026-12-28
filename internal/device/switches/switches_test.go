@@ -3,6 +3,8 @@ package switches_test
 import (
 	"context"
 	"errors"
+	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -54,6 +56,28 @@ func TestDetectRecognizesEachLoginPage(t *testing.T) {
 				t.Fatalf("Detect = %q, %v; want %q", family, err, test.want)
 			}
 		})
+	}
+}
+
+// An address may name the port of the HTTPS web, which answers HTTP with 400.
+func TestDetectAtAnHTTPSPort(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		_, _ = writer.Write([]byte(`<frame src="/logon/LogonRpm.htm">`)) //nolint:errcheck // Test server.
+	}))
+	server.Config.ErrorLog = log.New(io.Discard, "", 0)
+	server.StartTLS()
+	t.Cleanup(server.Close)
+
+	session, err := web.NewWithTLS(strings.TrimPrefix(server.URL, "https://"), "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	family, err := switches.Detect(t.Context(), session)
+	if err != nil || family != switches.TPLinkLegacy || !session.HTTPS() {
+		t.Fatalf("Detect = %q, %v, HTTPS %t", family, err, session.HTTPS())
 	}
 }
 

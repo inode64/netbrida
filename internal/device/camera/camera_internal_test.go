@@ -805,6 +805,29 @@ func TestTimeFailsWhenTheCameraKeepsItsClock(t *testing.T) {
 	}
 }
 
+// An address may name the port of the HTTPS web, as behind a port forward.
+func TestCheckAtAnHTTPSPort(t *testing.T) {
+	t.Parallel()
+
+	pages := map[string]string{hikvisionInfo: "<DeviceInfo><model>A</model></DeviceInfo>"}
+	endpoint := serve(t, digestCamera(pages), true)
+	req, out := request(t, serverAddress(endpoint), Hikvision, rightPassword, nil)
+	trustServer(t, req, endpoint)
+
+	_, err := run(t, req, out, uniform.Check)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Without the certificate, the error says why HTTPS did not do either.
+	req, out = request(t, serverAddress(endpoint), Hikvision, rightPassword, nil)
+
+	_, err = run(t, req, out, uniform.Check)
+	if err == nil || !strings.Contains(err.Error(), "certificate") {
+		t.Fatalf("check without its certificate = %v", err)
+	}
+}
+
 func TestReolinkCancelledWorkStillLogsOut(t *testing.T) {
 	t.Parallel()
 

@@ -863,7 +863,8 @@ y `global.cgi?action=setCurrentTime`, Reolink por `SetNtp` y `SetTime`, que reci
 `GetNtp` y `GetTime` con solo esos valores cambiados. Hikvision no tiene `time`: no ha habido una cámara
 suya a mano para probar las escrituras. Dahua
 (`magicBox.cgi` y `global.cgi`) y Hikvision (ISAPI) piden HTTP Digest, que netbrida responde una vez por
-petición, por HTTP o por HTTPS cuando la cámara rechaza las conexiones HTTP. Reolink abre una sesión con
+petición, por HTTP, o por HTTPS cuando la cámara rechaza las conexiones HTTP o su dirección nombra el puerto
+de su web HTTPS. Reolink abre una sesión con
 token por `/cgi-bin/api.cgi`, solo por HTTPS porque su login lleva la contraseña en el cuerpo, y la
 cierra al terminar cada función. Las cámaras bloquean la cuenta o la dirección tras unos pocos logins
 rechazados, así que una función se detiene en el primer rechazo y nunca vuelve a probar la contraseña.
@@ -891,7 +892,7 @@ tienen una web de servlets, por HTTP hasta el firmware 69.84 y solo por HTTPS de
 reconoce por su formulario de login, y los T4xU y posteriores una API JSON por HTTPS; los dos certificados
 suelen ser autofirmados (`tls.skip_verify`), y en las dos webs la contraseña va cifrada como la cifra su
 página de login. Los adaptadores Grandstream HT81x se gestionan por HTTP, o por HTTPS
-cuando lo rechazan; desde el firmware 1.0.39 su login
+cuando lo rechazan o su dirección nombra ese puerto; desde el firmware 1.0.39 su login
 pide también el usuario y la contraseña en base64, y cada cambio el token de la sesión. Los teléfonos
 Panasonic y los de otros fabricantes no tienen funciones web.
 

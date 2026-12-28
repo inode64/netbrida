@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/inode64/netbrida/internal/hostlookup"
@@ -329,6 +330,34 @@ func (s *Session) Host() string { return s.host }
 
 // UseHTTPS switches the session to HTTPS.
 func (s *Session) UseHTTPS() { s.scheme = httpsScheme }
+
+// WantsHTTPS tells from the first answer to a session over HTTP, or from how it failed, whether to try HTTPS: a
+// refused connection or, when the address names the port, an answer of 400 or none, which is what a web that waits for
+// TLS there gives. The same port does not speak both, so what was sent in the clear reached no web that could take it
+// as a login.
+func (s *Session) WantsHTTPS(response *Response, err error) bool {
+	if s.HTTPS() {
+		return false
+	}
+
+	_, _, bare := net.SplitHostPort(s.host)
+
+	return errors.Is(err, syscall.ECONNREFUSED) ||
+		bare == nil && (err != nil || response != nil && response.Status == http.StatusBadRequest)
+}
+
+// GetOverHTTPS switches the session to HTTPS and gets path, which failed over HTTP with plain, if it was no answer:
+// when HTTPS fails too, the error tells both.
+func (s *Session) GetOverHTTPS(ctx context.Context, path string, plain error, options ...Option) (*Response, error) {
+	s.UseHTTPS()
+
+	response, err := s.Get(ctx, path, options...)
+	if err != nil && plain != nil {
+		return nil, fmt.Errorf("%w; over HTTPS: %w", plain, err)
+	}
+
+	return response, err
+}
 
 // HTTPS reports whether the session uses HTTPS.
 func (s *Session) HTTPS() bool { return s.scheme == httpsScheme }

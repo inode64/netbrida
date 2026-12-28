@@ -202,7 +202,13 @@ func Detect(ctx context.Context, session *web.Session) (string, error) {
 }
 
 func root(ctx context.Context, session *web.Session) (string, error) {
-	response, err := session.Get(ctx, "/", web.Follow(3)) //nolint:mnd // As curl --max-redirs 3.
+	const redirects = 3 // As curl --max-redirs 3.
+
+	response, err := session.Get(ctx, "/", web.Follow(redirects))
+	if session.WantsHTTPS(response, err) {
+		response, err = session.GetOverHTTPS(ctx, "/", err, web.Follow(redirects))
+	}
+
 	if err != nil {
 		return "", fmt.Errorf("web of %s: %w", session.Host(), err)
 	}

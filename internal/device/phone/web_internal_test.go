@@ -1727,12 +1727,14 @@ func TestALoginCutShortLogsOut(t *testing.T) {
 	}
 }
 
-// clearListener keeps what arrives at a port before its TLS.
+// clearListener keeps what arrives at a port before its TLS; hangsUp closes the connection of who does not start one,
+// as most devices do, instead of answering 400.
 type clearListener struct {
 	net.Listener
 
-	seen bytes.Buffer
-	mu   sync.Mutex
+	seen    bytes.Buffer
+	mu      sync.Mutex
+	hangsUp bool
 }
 
 type clearConn struct {
@@ -1758,6 +1760,10 @@ func (c *clearConn) Read(data []byte) (int, error) {
 
 	_, _ = c.to.seen.Write(data[:size]) //nolint:errcheck // A bytes.Buffer always takes it.
 
+	if c.to.hangsUp && bytes.HasPrefix(data[:size], []byte("GET ")) {
+		return 0, io.EOF
+	}
+
 	return size, err //nolint:wrapcheck // The TLS server looks for io.EOF.
 }
 
@@ -1766,15 +1772,19 @@ func (c *clearConn) Read(data []byte) (int, error) {
 func TestGrandstreamAtAnHTTPSPort(t *testing.T) {
 	t.Parallel()
 
-	for _, recent := range []bool{false, true} {
-		t.Run(fmt.Sprintf("recent %t", recent), func(t *testing.T) {
+	for _, test := range []struct{ recent, hangsUp bool }{
+		{recent: false, hangsUp: false}, {recent: true, hangsUp: false}, {recent: true, hangsUp: true},
+	} {
+		t.Run(fmt.Sprintf("%+v", test), func(t *testing.T) {
 			t.Parallel()
 
-			tested := newRig(t, Grandstream, newGrandstreamAdapter(recent), false)
+			tested := newRig(t, Grandstream, newGrandstreamAdapter(test.recent), false)
 			tested.server.Close()
 
-			server := httptest.NewUnstartedServer(newGrandstreamAdapter(recent))
-			wire := &clearListener{Listener: server.Listener, seen: bytes.Buffer{}, mu: sync.Mutex{}}
+			server := httptest.NewUnstartedServer(newGrandstreamAdapter(test.recent))
+			wire := &clearListener{
+				Listener: server.Listener, seen: bytes.Buffer{}, mu: sync.Mutex{}, hangsUp: test.hangsUp,
+			}
 			server.Listener = wire
 			server.Config.ErrorLog = log.New(io.Discard, "", 0)
 			server.StartTLS()

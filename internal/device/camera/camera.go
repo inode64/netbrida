@@ -229,12 +229,10 @@ func digestGet(ctx context.Context, req *action.Request, path string) (string, e
 	}
 
 	response, err := session.Get(ctx, path, web.Digest(req.User(), password))
-	// Some recorders answer only over HTTPS. A refused connection reached nothing, so trying HTTPS costs no
-	// login attempt.
-	if refused(err) {
-		session.UseHTTPS()
-
-		response, err = session.Get(ctx, path, web.Digest(req.User(), password))
+	// Some recorders answer only over HTTPS. A refused connection reached nothing, nor did HTTP at the port of an
+	// HTTPS web, so trying HTTPS costs no login attempt.
+	if refused(err) || session.WantsHTTPS(response, err) {
+		response, err = session.GetOverHTTPS(ctx, path, err, web.Digest(req.User(), password))
 	}
 
 	if err != nil {

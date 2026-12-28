@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/secret"
@@ -121,12 +120,10 @@ func openGrandstream(ctx context.Context, req *action.Request, password string) 
 	}
 
 	page, err := session.Get(ctx, gsLoginPage)
-	// An adapter set to HTTPS only refuses HTTP, or answers it with an error or a redirection when the address names
-	// the port; the login page asks for no password.
-	if errors.Is(err, syscall.ECONNREFUSED) || err == nil && page.Status != http.StatusOK {
-		session.UseHTTPS()
-
-		page, err = session.Get(ctx, gsLoginPage)
+	// An adapter set to HTTPS only refuses HTTP or answers it with an error or a redirection; the login page asks for no
+	// password.
+	if session.WantsHTTPS(page, err) || err == nil && page.Status != http.StatusOK {
+		page, err = session.GetOverHTTPS(ctx, gsLoginPage, err)
 	}
 
 	if err != nil {

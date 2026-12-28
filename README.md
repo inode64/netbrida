@@ -840,10 +840,11 @@ what `GetNtp` and `GetTime` gave with only those values changed. Hikvision has n
 at hand to try the
 writes on. Dahua
 (`magicBox.cgi` and `global.cgi`) and Hikvision (ISAPI) ask for HTTP Digest, which netbrida answers once
-per request, over HTTP or over HTTPS when the camera refuses HTTP connections. Reolink opens a token
-session through `/cgi-bin/api.cgi`, only over HTTPS because its login carries the password in its body,
-and logs out after each function. Cameras lock the account or the address after a few refused logins, so
-a function stops at the first refusal and never tries the password again. Dahua and Reolink give their
+per request, over HTTP, or over HTTPS when the camera refuses HTTP connections or its address names the port of
+its HTTPS web. Reolink opens a token session through `/cgi-bin/api.cgi`, only over HTTPS because its login
+carries the password in its body, and logs out after each function. Cameras lock the account or the address after a
+few refused logins, so a function stops at the first refusal and never tries the password again. Dahua and Reolink
+give their
 time without UTC offset. A `camera` needs `family`: its web changes more with the firmware than with the
 maker.
 
@@ -867,8 +868,9 @@ Yealink locks its web after a few refused logins. Yealink T2xG phones have a ser
 firmware 69.84 and over HTTPS only from 69.86 on, which netbrida recognizes from its login form, and T4xU
 and later phones a JSON API over HTTPS; both certificates are usually self-signed (`tls.skip_verify`), and
 both webs encrypt the password as their login page does. Grandstream HT81x adapters are managed over HTTP, or
-over HTTPS when they refuse it; from firmware 1.0.39 on, their login also takes the user and the password in
-base64, and each change the session's token. Panasonic phones and other makers have no web functions.
+over HTTPS when they refuse it or their address names that port; from firmware 1.0.39 on, their login
+also takes the user and the password in base64, and each change the session's token. Panasonic phones and other
+makers have no web functions.
 
 - `check` logs in and out. `status` shows the model, firmware, MAC address, uptime, IPv4 address, whether a call
   is in progress, and each SIP account of a Yealink or each port of an adapter with its user and registration
