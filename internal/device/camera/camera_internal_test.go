@@ -38,6 +38,9 @@ const (
 	testServer    = "192.0.2.254"
 )
 
+// oldClock is what a Dahua answers of its clock before it is set.
+const oldClock = "result=2026-12-6 9:30:00"
+
 // fakeDigest is a Dahua or Hikvision camera: it serves pages by request URI to requests answering its
 // Digest challenge for admin and rightPassword, checked with its own computation, and counts requests. It
 // answers OK to the settings of the Dahua API (action=set), which it keeps in order and, for setConfig, in
@@ -46,7 +49,13 @@ type fakeDigest struct {
 	pages    map[string]string
 	sets     []string
 	requests int
-	lock     sync.Mutex
+	// keepsClock answers OK to setCurrentTime and changes nothing.
+	keepsClock bool
+	lock       sync.Mutex
+}
+
+func digestCamera(pages map[string]string) *fakeDigest {
+	return &fakeDigest{pages: pages, sets: nil, requests: 0, keepsClock: false, lock: sync.Mutex{}}
 }
 
 func (f *fakeDigest) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
@@ -104,9 +113,13 @@ func (f *fakeDigest) ServeHTTP(writer http.ResponseWriter, request *http.Request
 	_, _ = io.WriteString(writer, page) //nolint:errcheck // Test server.
 }
 
-// apply keeps each Table.Key=value of a setConfig in the getConfig page of its table, replacing the line of the
-// key or adding it; the caller holds the lock.
+// apply takes the clock of setCurrentTime, and keeps each Table.Key=value of a setConfig in the getConfig page of its
+// table, replacing the line of the key or adding it; the caller holds the lock.
 func (f *fakeDigest) apply(query url.Values) {
+	if set := query.Get("time"); set != "" && !f.keepsClock {
+		f.pages[dahuaTime] = "result=" + set + "\r\n"
+	}
+
 	if query.Get("action") != "setConfig" {
 		return
 	}
@@ -229,7 +242,7 @@ func TestDahuaUptimeAndClock(t *testing.T) {
 		dahuaVersion: "version=2.800.0000016.0.R,build:2022-07-28\r\n",
 		dahuaTime:    "result=2000-1-6 8:48:38\r\n",
 	}
-	endpoint := serve(t, &fakeDigest{pages: pages, sets: nil, requests: 0, lock: sync.Mutex{}}, false)
+	endpoint := serve(t, digestCamera(pages), false)
 
 	req, out := request(t, serverAddress(endpoint), Dahua, rightPassword, nil)
 
@@ -246,7 +259,7 @@ func TestDahuaUptimeAndClock(t *testing.T) {
 	// A firmware without getSerialNo answers 404 to it; the rest still shows.
 	delete(pages, dahuaSerial)
 
-	withoutSerial := serve(t, &fakeDigest{pages: pages, sets: nil, requests: 0, lock: sync.Mutex{}}, false)
+	withoutSerial := serve(t, digestCamera(pages), false)
 	req, out = request(t, serverAddress(withoutSerial), Dahua, rightPassword, nil)
 
 	output, err = run(t, req, out, uniform.Uptime)
@@ -277,7 +290,7 @@ func TestDahuaClockComparesTheZoneAndSummerTime(t *testing.T) {
 	t.Parallel()
 
 	pages := map[string]string{
-		dahuaTime: "result=2026-12-6 9:30:00\r\n",
+		dahuaTime: oldClock + "\r\n",
 		dahuaConfig + "getConfig&name=NTP": "table.NTP.Address=192.0.2.254\r\ntable.NTP.Enable=true\r\n" +
 			"table.NTP.TimeZone=1\r\n",
 		dahuaConfig + "getConfig&name=Locales": "table.Locales.DSTEnable=true\r\ntable.Locales.DSTEnd.Day=30\r\n" +
@@ -289,7 +302,7 @@ func TestDahuaClockComparesTheZoneAndSummerTime(t *testing.T) {
 	}
 	req, out := request(
 		t,
-		serverAddress(serve(t, &fakeDigest{pages: pages, sets: nil, requests: 0, lock: sync.Mutex{}}, false)),
+		serverAddress(serve(t, digestCamera(pages), false)),
 		Dahua,
 		rightPassword,
 		nil,
@@ -311,7 +324,7 @@ func TestDahuaClockComparesTheZoneAndSummerTime(t *testing.T) {
 func TestHikvisionUptimeAndClock(t *testing.T) {
 	t.Parallel()
 
-	endpoint := serve(t, &fakeDigest{pages: map[string]string{
+	endpoint := serve(t, digestCamera(map[string]string{
 		hikvisionInfo: `<?xml version="1.0" encoding="UTF-8"?>
 <DeviceInfo version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">
 <deviceName>Muelle 3</deviceName>
@@ -325,7 +338,7 @@ func TestHikvisionUptimeAndClock(t *testing.T) {
 <localTime>2026-12-05T21:17:28+01:00</localTime>
 <timeZone>CST-1:00:00</timeZone>
 </Time>`,
-	}, sets: nil, requests: 0, lock: sync.Mutex{}}, false)
+	}), false)
 
 	req, out := request(t, serverAddress(endpoint), Hikvision, rightPassword, nil)
 
@@ -360,7 +373,7 @@ func TestCheckTriesAWrongPasswordOnce(t *testing.T) {
 			pages: map[string]string{path: map[string]string{
 				Dahua: "type=IPC-TEST\r\n", Hikvision: "<DeviceInfo><model>DS-TEST</model></DeviceInfo>",
 			}[family]},
-			sets: nil, requests: 0, lock: sync.Mutex{},
+			keepsClock: false, sets: nil, requests: 0, lock: sync.Mutex{},
 		}
 		endpoint := serve(t, camera, false)
 
@@ -447,10 +460,12 @@ func (f *fakeReolink) ServeHTTP(writer http.ResponseWriter, request *http.Reques
 		answer = `[{"cmd":"GetDevInfo","code":0,"value":{"DevInfo":{"firmVer":"v3.0.0.4867_2505072124",` +
 			`"hardVer":"IPC_NT13NA68MP","model":"RLC-510A","name":"Patio","serial":"00000000000000"}}}]`
 	case command.Cmd == "GetTime":
-		// As an RLC-820A 3.1 gives it, with the summer time of its factory settings or the one SetTime sent.
-		answer = `[{"cmd":"GetTime","code":0,"value":{"Dst":` + f.dst() + `,"Time":{"day":5,"hour":21,` +
-			`"hourFmt":0,"isDst":0,"min":17,"mon":12,"sec":28,"timeFmt":"DD/MM/YYYY","timeZone":-3600,` +
-			`"year":2026}}}]`
+		// As an RLC-820A 3.1 gives it, with its factory settings or those SetTime sent.
+		answer = `[{"cmd":"GetTime","code":0,"value":{"Dst":` + f.set("Dst", `{"enable":0,"endHour":2,`+
+			`"endMin":0,"endMon":10,"endSec":0,"endWeek":5,"endWeekday":0,"offset":1,"startHour":2,"startMin":0,`+
+			`"startMon":3,"startSec":0,"startWeek":2,"startWeekday":0}`) + `,"Time":` + f.set("Time", `{"day":5,`+
+			`"hour":21,"hourFmt":0,"isDst":0,"min":17,"mon":12,"sec":28,"timeFmt":"DD/MM/YYYY","timeZone":-3600,`+
+			`"year":2026}`) + `}}]`
 	case command.Cmd == "GetNtp":
 		answer = `[{"cmd":"GetNtp","code":0,"value":{"Ntp":{"enable":1,"interval":1440,"port":123,` +
 			`"server":"198.51.100.254"}}}]`
@@ -463,19 +478,18 @@ func (f *fakeReolink) ServeHTTP(writer http.ResponseWriter, request *http.Reques
 	_, _ = io.WriteString(writer, answer) //nolint:errcheck // Test server.
 }
 
-// dst is the Dst of GetTime: the factory one of an RLC-820A 3.1, or the one SetTime sent.
-func (f *fakeReolink) dst() string {
+// set is what SetTime sent under key, or factory before it.
+func (f *fakeReolink) set(key, factory string) string {
 	f.lock.Lock()
 	defer f.lock.Unlock()
 
-	var set struct{ Dst json.RawMessage }
+	var set map[string]json.RawMessage
 
-	if decode([]byte(f.sets["SetTime"]), &set) == nil && len(set.Dst) > 0 {
-		return string(set.Dst)
+	if decode([]byte(f.sets["SetTime"]), &set) == nil && len(set[key]) > 0 {
+		return string(set[key])
 	}
 
-	return `{"enable":0,"endHour":2,"endMin":0,"endMon":10,"endSec":0,"endWeek":5,"endWeekday":0,"offset":1,` +
-		`"startHour":2,"startMin":0,"startMon":3,"startSec":0,"startWeek":2,"startWeekday":0}`
+	return factory
 }
 
 // keep takes a setting and answers it was done.
@@ -638,7 +652,7 @@ func TestOnlyARefusedConnectionCountsAsRefused(t *testing.T) {
 		t.Fatalf("a closed port: refused(%v) = false", err)
 	}
 
-	endpoint := serve(t, &fakeDigest{pages: nil, sets: nil, requests: 0, lock: sync.Mutex{}}, false)
+	endpoint := serve(t, digestCamera(nil), false)
 
 	response, err := web.New(serverAddress(endpoint)).Get(t.Context(), hikvisionInfo)
 	if err != nil {
@@ -654,12 +668,12 @@ func TestOnlyARefusedConnectionCountsAsRefused(t *testing.T) {
 func TestDahuaTimeTakesNTPAndSummerTimeAndSetsTheClock(t *testing.T) {
 	t.Parallel()
 
-	camera := &fakeDigest{pages: map[string]string{
+	camera := digestCamera(map[string]string{
 		dahuaConfig + "getConfig&name=NTP": "table.NTP.Address=192.0.2.254\r\ntable.NTP.Enable=false\r\n" +
 			"table.NTP.Port=123\r\ntable.NTP.TimeZone=1\r\ntable.NTP.UpdatePeriod=10\r\n",
 		dahuaConfig + "getConfig&name=Locales": "table.Locales.DSTEnable=false\r\n",
-		dahuaTime:                              "result=2026-12-6 9:30:00\r\n",
-	}, sets: nil, requests: 0, lock: sync.Mutex{}}
+		dahuaTime:                              oldClock + "\r\n",
+	})
 	endpoint := serve(t, camera, false)
 
 	req, out := request(t, serverAddress(endpoint), Dahua, rightPassword, nil)
@@ -687,7 +701,7 @@ func TestDahuaTimeTakesNTPAndSummerTimeAndSetsTheClock(t *testing.T) {
 	for _, line := range []string{
 		"cam1: before: NTP Address=192.0.2.254 Enable=false Port=123 TimeZone=1 UpdatePeriod=10\n",
 		"cam1: before: Locales DSTEnable=false\n", "cam1: NTP from " + server + ", UTC+01:00 with summer time",
-		"cam1: after: NTP ", "shown:  result=2026-12-6 9:30:00",
+		"cam1: after: NTP ", "\ndrift:  none beyond the margin",
 		"\nrule:   Central European time with its summer time\n",
 	} {
 		if !strings.Contains(output, line) {
@@ -757,7 +771,7 @@ func TestReolinkTimeTakesNTPAndSummerTimeAndSetsTheClock(t *testing.T) {
 	for _, line := range []string{
 		`cam1: before: Ntp {"enable":1,"interval":1440,"port":123,"server":"198.51.100.254"} timeZone -3600 Dst `,
 		"cam1: NTP from " + server + ", UTC+01:00 with summer time", "cam1: after: Ntp ",
-		"shown:  GetTime 2026-12-05 21:17:28", "\nrule:   Central European time with its summer time\n",
+		"\ndrift:  none beyond the margin", "\nrule:   Central European time with its summer time\n",
 	} {
 		if !strings.Contains(output, line) {
 			t.Errorf("time output lacks %q:\n%s", line, output)
@@ -769,6 +783,25 @@ func TestReolinkTimeTakesNTPAndSummerTimeAndSetsTheClock(t *testing.T) {
 	if camera.count() != 2 || camera.tokenLogins != 0 {
 		t.Errorf("time logged out %d times, %d logins with a token; want 2 and 0", camera.count(),
 			camera.tokenLogins)
+	}
+}
+
+// A camera answers OK and keeps the clock it had.
+func TestTimeFailsWhenTheCameraKeepsItsClock(t *testing.T) {
+	t.Parallel()
+
+	camera := digestCamera(map[string]string{
+		dahuaConfig + "getConfig&name=NTP":     "table.NTP.Enable=false\r\n",
+		dahuaConfig + "getConfig&name=Locales": "table.Locales.DSTEnable=false\r\n",
+		dahuaTime:                              oldClock + "\r\n",
+	})
+	camera.keepsClock = true
+
+	req, out := request(t, serverAddress(serve(t, camera, false)), Dahua, rightPassword, nil)
+
+	output, err := run(t, req, out, "time")
+	if !errors.Is(err, errUnexpected) || !strings.Contains(output, "shown:  "+oldClock) {
+		t.Fatalf("time of a camera that keeps its clock = %v\n%s", err, output)
 	}
 }
 

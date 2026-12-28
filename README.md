@@ -834,9 +834,10 @@ Reolink cameras also have `time`, which needs write access: it points their NTP 
 reaches this host by, sets Central European time (UTC+01:00) with summer time from the last Sunday of
 March to the last Sunday of October, as the switches take it, sets the clock to this host's local time at
 once, since the camera asks NTP only every few minutes or once a day, shows the settings before and after
-and reads the clock back. Dahua takes them through `configManager.cgi` and the `setCurrentTime` of
-`global.cgi`, Reolink through `SetNtp` and `SetTime`, which get back what `GetNtp` and `GetTime` gave
-with only those values changed. Hikvision has no `time`: no camera of it has been at hand to try the
+and reads the clock back: it fails when the camera kept the one it had. Dahua takes them through
+`configManager.cgi` and the `setCurrentTime` of `global.cgi`, Reolink through `SetNtp` and `SetTime`, which get back
+what `GetNtp` and `GetTime` gave with only those values changed. Hikvision has no `time`: no camera of it has been
+at hand to try the
 writes on. Dahua
 (`magicBox.cgi` and `global.cgi`) and Hikvision (ISAPI) ask for HTTP Digest, which netbrida answers once
 per request, over HTTP or over HTTPS when the camera refuses HTTP connections. Reolink opens a token

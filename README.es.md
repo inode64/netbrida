@@ -857,7 +857,8 @@ Dahua y Reolink tienen además `time`, que necesita acceso write: apunta su NTP 
 la cámara llega a este servidor, pone la hora de Europa central (UTC+01:00) con horario de verano del
 último domingo de marzo al último domingo de octubre, como la toman los switches, pone ya el reloj a la
 hora local de este servidor, porque la cámara solo pregunta al NTP cada pocos minutos o una vez al día,
-muestra los ajustes de antes y de después y vuelve a leer el reloj. Dahua los toma por `configManager.cgi`
+muestra los ajustes de antes y de después y vuelve a leer el reloj: falla si la cámara conserva el que tenía.
+Dahua los toma por `configManager.cgi`
 y `global.cgi?action=setCurrentTime`, Reolink por `SetNtp` y `SetTime`, que reciben lo que dieron
 `GetNtp` y `GetTime` con solo esos valores cambiados. Hikvision no tiene `time`: no ha habido una cámara
 suya a mano para probar las escrituras. Dahua

@@ -145,9 +145,16 @@ func uptime(ctx context.Context, req *action.Request, camera api) error {
 }
 
 func clock(ctx context.Context, req *action.Request, camera api) error {
+	_, err := readClock(ctx, req, camera)
+
+	return err
+}
+
+// readClock reads the clock of the camera and its rule, and shows them.
+func readClock(ctx context.Context, req *action.Request, camera api) (*uniform.Reading, error) {
 	reading, err := uniform.ReadClock(ctx, camera.clock)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	if reader, ok := camera.(ruleReader); ok {
@@ -156,10 +163,15 @@ func clock(ctx context.Context, req *action.Request, camera api) error {
 
 	uniform.PrintClock(req, &reading)
 
-	return nil
+	return &reading, nil
 }
 
-// setClock sets the time of a camera whose family can, then reads its clock back.
+// setMargin is how far from this host's the clock of a camera may be just after time sets it: the setting takes as
+// long as its requests.
+const setMargin = 10 * time.Second
+
+// setClock sets the time of a camera whose family can, then reads its clock back: a camera may answer OK and keep the
+// one it had.
 func setClock(ctx context.Context, req *action.Request, camera api) error {
 	setter, ok := camera.(timeSetter)
 	if !ok {
@@ -176,7 +188,17 @@ func setClock(ctx context.Context, req *action.Request, camera api) error {
 		return err
 	}
 
-	return clock(ctx, req, camera)
+	reading, err := readClock(ctx, req, camera)
+	if err != nil {
+		return err
+	}
+
+	if reading.Drift().Abs() > setMargin || reading.Rule != nil && len(reading.Rule.Differs) > 0 {
+		return fmt.Errorf("%w: %s took the time and kept its clock, or its time zone and summer time", errUnexpected,
+			req.Name)
+	}
+
+	return nil
 }
 
 // hostNow is this host's time in its zone, the one the camera clocks are compared in.

@@ -45,6 +45,14 @@ type Reading struct {
 	Answer        Answer
 }
 
+// Drift is the device clock minus this host's.
+func (r *Reading) Drift() time.Duration { return clockDrift(&r.Answer, r.host()).Round(time.Second) }
+
+// host is this host's clock when the device answered: the middle of the request.
+func (r *Reading) host() time.Time {
+	return r.Before.Add(r.After.Sub(r.Before) / 2).In(HostZone()) //nolint:mnd // The middle.
+}
+
 // CentralEuropean is the time zone and summer time the time functions set, as their descriptions give it.
 const CentralEuropean = "Central European time (UTC+01:00) with summer time from the last Sunday of March to " +
 	"the last Sunday of October"
@@ -151,10 +159,10 @@ func ReadClock(ctx context.Context, read func(context.Context) (Answer, error)) 
 // PrintClock writes the device time, this host's and their difference.
 func PrintClock(req *action.Request, reading *Reading) {
 	answer := reading.Answer
-	host := reading.Before.Add(reading.After.Sub(reading.Before) / 2) //nolint:mnd // The middle of the request.
+	host := reading.host()
 	// The device shows whole seconds and the answer came at some moment of the request.
 	margin := (reading.After.Sub(reading.Before)/2 + time.Second).Round(time.Second)
-	drift := clockDrift(&answer, host.In(HostZone())).Round(time.Second)
+	drift := reading.Drift()
 
 	device := answer.Time.Format(time.DateTime + " -07:00")
 	if !answer.Zoned {
@@ -171,7 +179,7 @@ func PrintClock(req *action.Request, reading *Reading) {
 		req.Printf("note:   %s", answer.Note)
 	}
 
-	req.Printf("host:   %s", host.In(HostZone()).Format(time.DateTime+" -07:00 MST"))
+	req.Printf("host:   %s", host.Format(time.DateTime+" -07:00 MST"))
 
 	switch {
 	case drift.Abs() <= margin:
@@ -189,12 +197,12 @@ func PrintClock(req *action.Request, reading *Reading) {
 	}
 
 	_, deviceOffset := answer.Time.Zone()
-	_, hostOffset := host.In(HostZone()).Zone()
+	_, hostOffset := host.Zone()
 
 	if deviceOffset != hostOffset {
 		wall := drift + time.Duration(deviceOffset-hostOffset)*time.Second
 		req.Printf("zone:   the device is on UTC%s and this host on UTC%s: its local times differ from this "+
-			"host's by %s", answer.Time.Format("-07:00"), host.In(HostZone()).Format("-07:00"), Signed(wall))
+			"host's by %s", answer.Time.Format("-07:00"), host.Format("-07:00"), Signed(wall))
 	}
 }
 
