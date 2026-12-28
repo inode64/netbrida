@@ -455,9 +455,9 @@ The server also offers resources and prompts. `device://NAME` is the `list_devic
 `backup` access also the name of its latest backup, and `backup://NAME/latest` is that backup: the newest
 files the backup function left for the device in the backups directory, not those `download` copies from a
 UPS card (`NAME-download-…`). Text files are shown with the configured passwords and community hidden, and
-with the value after any key or keyword that names a password, secret, key, PSK or community, as `console`
-hides them in the transcript of a switch; binary files, such as a Supermicro `.bin`, and those over 1 MiB are
-only named.
+with the value after any key or keyword that names a password, secret, key, PSK or community, and what follows
+the address of `snmp-server host` and `auth`, `md5` or `sha` of `snmp-server user`, as `console` hides them in the
+transcript of a switch; binary files, such as a Supermicro `.bin`, and those over 1 MiB are only named.
 `device://` needs `read` access to the device and `backup://` needs `backup`. The prompts `port_down`
 (device and port), `maintenance_window` (optional devices), `ups_review` (device), `server_down` (BMC, and
 optionally the MAC address of the server and its UPS: power, events, sensors, switch port and UPS),

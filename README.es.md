@@ -465,7 +465,8 @@ con acceso `backup` también el nombre de su última copia, y `backup://NOMBRE/l
 más recientes que la función de copia dejó para el equipo en el directorio de copias, no los que `download` trae
 de una tarjeta de SAI (`NOMBRE-download-…`). Los ficheros de texto se muestran con las contraseñas y la
 comunidad de la configuración ocultas, y con el valor que sigue a cualquier clave o palabra que nombre una
-contraseña, secreto, clave, PSK o comunidad, como los oculta `console` en la transcripción de un switch; los
+contraseña, secreto, clave, PSK o comunidad, y lo que sigue a la dirección de `snmp-server host` y a `auth`,
+`md5` o `sha` de `snmp-server user`, como los oculta `console` en la transcripción de un switch; los
 binarios, como el `.bin` de Supermicro, y los de más de 1 MiB solo se nombran. `device://` necesita acceso
 `read` al equipo y `backup://`, acceso `backup`. Los prompts `port_down` (equipo y puerto), `maintenance_window`
 (equipos, opcional), `ups_review` (equipo), `server_down` (BMC y, opcionales, la MAC del servidor y su SAI:
