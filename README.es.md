@@ -216,10 +216,9 @@ printf '%s\n' '2|AP almacén' '9|Enlace' | netbrida core-switch ports
 netbrida termina con estado 2 ante una línea de órdenes errónea, 3 cuando una ejecución con `--strict`
 funcionó y encontró problemas, y 1 ante cualquier otro fallo.
 
-`netbrida completion bash|zsh|fish` imprime un guion de autocompletado para ese shell: completa las
-órdenes, los nombres de equipo de la configuración, las funciones que ofrece la familia de cada equipo,
-sus parámetros y los valores de `--type`, `--tag` y `--devices`. Se carga desde el fichero de arranque del
-shell:
+`netbrida completion bash|zsh|fish` imprime un guion de autocompletado para ese shell: completa las órdenes, los
+nombres de equipo de la configuración, las funciones que ofrece la familia de cada equipo, sus parámetros y los
+valores de `--type`, `--tag`, `--devices` y `--client`. Se carga desde el fichero de arranque del shell:
 
 ```sh
 source <(netbrida completion bash)       # ~/.bashrc
@@ -474,11 +473,12 @@ como `<SECRET>`, y la ejecución lo oculta en su salida y sus errores. El ficher
 También se registran las recargas, y las lecturas de `backup://NOMBRE/latest`, con esa dirección como
 herramienta.
 
-El servidor vuelve a leer el fichero de configuración antes de una petición cuando ha cambiado, así que
-un equipo añadido se ofrece sin abrir otra sesión: las listas de herramientas y resources lo siguen, y
-se avisa al cliente de que han cambiado. Un fichero que no carga, como uno guardado a medias, deja en uso
-la configuración anterior. Una sesión guardada de un equipo no se reutiliza tras una recarga; la
-siguiente llamada vuelve a entrar.
+El servidor vuelve a leer el fichero de configuración antes de una petición cuando ha cambiado, así que un
+equipo añadido se ofrece sin abrir otra sesión: las listas de herramientas y resources lo siguen, y se avisa al
+cliente de que han cambiado. Un fichero que no carga, como uno guardado a medias o con un modo que deja leerlo a
+otros, deja en uso la configuración anterior y se vuelve a probar en la siguiente petición. Una sesión guardada
+de un equipo no se reutiliza tras una recarga; la siguiente llamada vuelve a entrar. SIGTERM o SIGINT terminan
+las llamadas en curso, y el servidor cierra las sesiones que guarda antes de acabar.
 
 Una llamada que trae un progress token recibe una notificación con cada línea de salida según la
 escribe la función, y otra cada 15 segundos mientras dura, así que un cliente que se rinde tras un
@@ -495,7 +495,7 @@ Todos los tipos de equipo comparten estas funciones, en las familias que las adm
 
 | Función | Acceso | Qué hace |
 | --- | --- | --- |
-| `interfaces` | read | Switches, BMC Supermicro y airOS: estado, velocidad y descripción; añaden contadores. |
+| `interfaces` | read | Switches (con contadores), BMC Supermicro y airOS: estado, velocidad y descripción. |
 | `uptime` | read | Nombre, modelo, firmware y tiempo desde el último arranque. |
 | `snmp` | admin | Muestra el estado del agente SNMP, o lo activa o desactiva y guarda; `fs-s3900` solo lo muestra. |
 | `ports` | write | Switches: pone o quita descripciones de puerto, una línea `PUERTO\|texto` por puerto. |
@@ -655,19 +655,19 @@ Las demás funciones dependen de la familia:
 | phone | `panasonic` | sip-options |
 | phone | `sip` | sip-options |
 
-En los BMC Supermicro, `events` muestra el registro de eventos del sistema (SEL) por Redfish, del más
-antiguo al más reciente. `power` muestra el estado de alimentación del servidor con acceso read; `on`,
-`off` y `cycle` necesitan admin. `off` pide al sistema operativo que se apague y espera hasta cinco
-minutos, y `--force` corta la alimentación. Si el firmware no tiene PowerCycle, `cycle` corta la
-alimentación y la vuelve a dar, también si la ejecución se cancela o se pierde una respuesta entre medias.
-`uid` muestra la luz de identificación con acceso read, y
-`blink`, `on` y `off` necesitan write. `reboot` reinicia solo el BMC; el servidor sigue encendido.
-`sensors` muestra las temperaturas y sus umbrales, los ventiladores, las fuentes con su redundancia y la
-potencia que consume el servidor (Thermal y Power de Redfish) y el sensor de intrusión del chasis, y repite
-al final las lecturas cuya salud no es OK y una intrusión. `boot` muestra el arranque forzado con acceso
-read; `--target pxe`, `bios`, `cd`, `hdd`, `usb` o `none` lo fija para el siguiente arranque (para todos
-con `--persistent`) y necesita admin. No reinicia nada: el servidor lo toma en su siguiente arranque. `uid` y
-`boot` releen el valor y fallan si el BMC conservó el anterior.
+En los BMC Supermicro, `events` muestra el registro de eventos del sistema (SEL) por Redfish, del más antiguo al
+más reciente. `power` muestra el estado de alimentación del servidor con acceso read; `on`, `off` y `cycle`
+necesitan admin. `off` pide al sistema operativo que se apague y espera hasta cinco minutos, y `--force` corta
+la alimentación. Si el firmware no tiene PowerCycle, `cycle` corta la alimentación y la vuelve a dar, también si
+la ejecución se cancela o se pierde una respuesta entre medias. `uid` muestra la luz de identificación con
+acceso read, y `blink`, `on` y `off` necesitan write. `reboot` reinicia solo el BMC; el servidor sigue
+encendido. `sensors` muestra las temperaturas y sus umbrales, los ventiladores, las fuentes con su redundancia y
+la potencia que consume el servidor (Thermal y Power de Redfish) y el sensor de intrusión del chasis, y repite
+al final las lecturas cuya salud no es OK y una intrusión. Si no hay ninguna, lo dice, y cuántos sensores no dan
+lectura, como los de un servidor apagado. `boot` muestra el arranque forzado con acceso read; `--target pxe`,
+`bios`, `cd`, `hdd`, `usb` o `none` lo fija para el siguiente arranque (para todos con `--persistent`) y
+necesita admin. No reinicia nada: el servidor lo toma en su siguiente arranque. `uid` y `boot` releen el valor y
+fallan si el BMC conservó el anterior.
 
 `intrusion` muestra el sensor de intrusión del chasis de un BMC Supermicro (`PhysicalSecurity` del Chassis
 de Redfish) con acceso read: `Normal`, o `HardwareIntrusion` desde que se abrió el chasis. El sensor sigue
@@ -692,11 +692,12 @@ corriente a un puerto que estaba apagado; una vez cortada, la vuelve a dar aunqu
 posterior o se cancele la ejecución. No guarda la configuración. Las demás familias no tienen
 `poe-cycle`.
 
-En las tarjetas APC, `status` lee el SAI por SNMP con acceso read: modelo, número de serie y firmware,
-salida (en línea o en batería, carga, tensión), tensión de entrada, batería (estado, carga, temperatura,
-autonomía), el último autotest y las alarmas, de PowerNet-MIB y si no de UPS-MIB. `self-test` lanza un
-autotest desde la consola de la tarjeta (`ups -s start`) y necesita write; `status` muestra su resultado
-un minuto después. El `password_file` de la tarjeta guarda solo la contraseña: el usuario sale de `user`.
+En las tarjetas APC, `status` lee el SAI por SNMP con acceso read: modelo, número de serie y firmware, salida
+(en línea o en batería, carga, tensión), tensión de entrada, batería (estado, carga, temperatura, autonomía), el
+último autotest y las alarmas, de PowerNet-MIB y si no de UPS-MIB. Una salida que alimenta la carga desde la
+red, como boost, trim o un modo de ahorro, no es una alarma. `self-test` lanza un autotest desde la consola de
+la tarjeta (`ups -s start`) y necesita write; `status` muestra su resultado un minuto después. El
+`password_file` de la tarjeta guarda solo la contraseña: el usuario sale de `user`.
 
 En impresoras, `status` lee por SNMP con acceso read las MIB estándar Printer-MIB y HOST-RESOURCES-MIB,
 así que vale para impresoras de cualquier marca: modelo y número de serie, si está en reposo o
@@ -714,24 +715,24 @@ los muestra con las palabras de la impresora, en el idioma de su web, así que n
 de login nombra sus campos con identificadores generados, así que netbrida los lee de la página. Una
 Sharp sin contraseña propia se lee por SNMP, como `printer-mib`, y no ofrece `check` ni `uptime`.
 
-Por la misma web, `users` lista las cuentas de usuario de una Sharp con su número, nombre, correo y grupo
-de autoridad, con las palabras de la impresora; la web oculta los nombres de inicio de sesión y las
-contraseñas. `user-add`, `user-edit` y `user-delete` requieren acceso write. `user-add` rechaza un nombre
-que ya existe y toma la contraseña de un fichero solo del propietario, o directamente con `--password`,
-que en la línea de órdenes queda en el historial de la shell y la ven en `ps` los demás usuarios del
-servidor. Con `--like`, da al usuario nuevo los grupos de otro que ya existe: índice, organizaciones,
-límite de páginas, autoridad, operaciones favoritas y autenticación; sin él, los valores predeterminados
-de la impresora. El nombre de inicio de sesión es el nombre del usuario salvo que `--login` dé otro.
-`user-edit` y `user-delete` piden el número y el nombre exacto que da `users`. `user-edit` cambia el
-correo y, con `--like`, da al usuario los grupos y la autenticación de otro; envía el formulario como lo
-hace el navegador, así que el nombre de inicio de sesión y la contraseña no cambian, y vuelve a leer el
-formulario para comprobar el cambio. `user-delete` marca solo esa fila. `user-add` y `user-delete`
-vuelven a leer la lista para comprobar el cambio. La web no tiene ningún ajuste para la pantalla de
-inicio de sesión rápido del panel (*Habilitar inicio de sesión rápido*), así que un usuario dado de alta
-con `user-add` no aparece en ella: sus iconos, hasta 20, se registran solo en el panel táctil, desde esa
-misma pantalla, que pide su propio nombre de inicio de sesión, correo y contraseña. Un usuario
-registrado ahí recibe los valores predeterminados de la impresora, que `user-edit --like` puede igualar
-a los de los demás.
+Por la misma web, `users` lista las cuentas de usuario de una Sharp con su número, nombre, correo y grupo de
+autoridad, con las palabras de la impresora; la web oculta los nombres de inicio de sesión y las contraseñas.
+`user-add`, `user-edit` y `user-delete` requieren acceso write. `user-add` rechaza un nombre que ya existe y
+toma la contraseña de un fichero solo del propietario, o directamente con `--password`, que en la línea de
+órdenes queda en el historial de la shell y la ven en `ps` los demás usuarios del servidor. Con `--like`, da al
+usuario nuevo los grupos de otro que ya existe: índice, organizaciones, límite de páginas, autoridad,
+operaciones favoritas y autenticación; sin él, los valores predeterminados de la impresora. El nombre de inicio
+de sesión es el nombre del usuario salvo que `--login` dé otro. `user-edit` y `user-delete` piden el número y el
+nombre exacto que da `users`. `user-edit` cambia el correo y, con `--like`, da al usuario los grupos y la
+autenticación de otro; envía el formulario como lo hace el navegador, así que el nombre de inicio de sesión y la
+contraseña no cambian, y vuelve a leer el formulario para comprobar el cambio. `user-delete` marca solo esa
+fila. `user-add` y `user-delete` vuelven a leer la lista para comprobar el cambio, y `user-add` también el
+formulario del usuario nuevo: falla si la impresora guardó otro correo u otros grupos. La web no tiene ningún
+ajuste para la pantalla de inicio de sesión rápido del panel (*Habilitar inicio de sesión rápido*), así que un
+usuario dado de alta con `user-add` no aparece en ella: sus iconos, hasta 20, se registran solo en el panel
+táctil, desde esa misma pantalla, que pide su propio nombre de inicio de sesión, correo y contraseña. Un usuario
+registrado ahí recibe los valores predeterminados de la impresora, que `user-edit --like` puede igualar a los de
+los demás.
 
 ```sh
 netbrida sharp-printer users
@@ -898,7 +899,8 @@ Panasonic y los de otros fabricantes no tienen funciones web.
   el teléfono reinicie y falla si vuelve con la misma versión.
 - `backup` guarda el `config.bin` cifrado de un Yealink o la configuración en texto de un Grandstream,
   contraseñas SIP incluidas, en el directorio de copias con permisos solo para el propietario; `restore` la
-  carga, y el teléfono reinicia para aplicarla.
+  carga, y el teléfono reinicia para aplicarla. `restore` rechaza una página web y, en un Grandstream, un fichero
+  sin sus valores P, como el `.cfg` de un switch.
 - `reboot`, `firmware`, `restore` y un cambio de `dns` rechazan un teléfono en llamada, y un adaptador cuya
   página de estado no lista ningún puerto que lo diga; los tres primeros esperan a que el puerto de la web
   vuelva a contestar.
@@ -927,11 +929,11 @@ cliente puede leer.
 no por TCP 443 u 80 (nunca el puerto de consola, porque los switches TP-Link cuentan las conexiones telnet sin
 login como intentos fallidos), familia, uptime, en los switches los puertos Ethernet activos y los puertos
 habilitados con descripción que están caídos, diciendo de cuántos no se leyó la descripción, y en los SAI las
-alarmas de PowerNet-MIB y UPS-MIB. Un switch que responde y no da sus puertos, o una tarjeta sus alarmas, es
-`unread` en el objeto JSON. A los teléfonos se les pregunta en su lugar por SIP OPTIONS, y muestran el modelo y
-el firmware que dan: uno que no contesta SIP sale caído aunque responda su web, porque no puede sonar.
-`--devices` elige equipos y `--parallel` cuántos se consultan a la vez (8 por defecto, 32 como mucho). Por MCP
-muestra solo los equipos que el cliente puede leer.
+alarmas de PowerNet-MIB y UPS-MIB. Un switch o una tarjeta que responde por SNMP y no da el estado de sus
+puertos o sus alarmas es `unread` en el objeto JSON, y un problema para `--strict`. A los teléfonos se les
+pregunta en su lugar por SIP OPTIONS, y muestran el modelo y el firmware que dan: uno que no contesta SIP sale
+caído aunque responda su web, porque no puede sonar. `--devices` elige equipos y `--parallel` cuántos se
+consultan a la vez (8 por defecto, 32 como mucho). Por MCP muestra solo los equipos que el cliente puede leer.
 
 `check` ejecuta el `check` de cada equipo configurado por la web y por la consola, y pide `sysName` a su agente
 SNMP con la comunidad de la configuración; imprime una línea por equipo y después los fallos, como una
@@ -943,20 +945,20 @@ defecto, 16 como mucho. `fleet` y `check` admiten `--json`, que imprime un objet
 todo lo que se le pide, un puerto caído, una alarma de SAI, un login fallido), para la monitorización.
 
 `clock` lee el reloj de cada equipo con su propia función `clock` y los ordena por su deriva respecto a este
-servidor, primero los que pasan de `--max-drift` (5s por defecto); su columna RULE dice si su zona horaria y
-su horario de verano son los de Europa central (`ok`, `wrong`, o `-` donde la familia no los lee). `time-sync`
-hace lo mismo y después ejecuta `time` en los que pasan del límite o tienen la regla mal, lo que necesita
-write: los switches toman la hora por SNTP de este servidor y guardan, y las cámaras Dahua y Reolink la toman
-por NTP y se les pone ya el reloj. Los equipos cuya familia no tiene `time` se listan para ponerles la hora a
-mano. `backup` hace la copia de cada equipo pedido, con acceso backup, y lista los fallos y las familias sin
-copia. Las dos terminan con estado 1, después de acabar con los demás, cuando falla alguno: un reloj o una
-copia que no se pudo leer, o un `time` que no se aplicó; una familia sin la función no es un fallo.
-`inventory` lista modelo, número de serie y firmware por SNMP (la información de sistema de TP-Link,
-PowerNet-MIB, ENTITY-MIB y si no `sysDescr`) y, con acceso backup, la fecha de la última copia; admite
-`--json`. Un equipo cuyo agente no responde, como una cámara o una radio airOS sin SNMP, toma el modelo, el
-número de serie y el firmware de su `uptime`, que entra en él, unos pocos equipos a la vez; uno cuyo agente no
-publica el número de serie, como un switch D-Link DGS-1210, toma el de su `uptime` (en el DGS-1210, de la
-información del equipo de su web).
+servidor, primero los que pasan de `--max-drift` (5s por defecto); su columna RULE dice si su zona horaria y su
+horario de verano son los de Europa central (`ok`, `wrong`, `unread` si el equipo no los dijo, o `-` donde la
+familia no los lee). `time-sync` hace lo mismo y después ejecuta `time` en los que pasan del límite o tienen la
+regla mal, lo que necesita write: los switches toman la hora por SNTP de este servidor y guardan, y las cámaras
+Dahua y Reolink la toman por NTP y se les pone ya el reloj. Los equipos cuya familia no tiene `time` se listan
+para ponerles la hora a mano. `backup` hace la copia de cada equipo pedido, con acceso backup, y lista los
+fallos y las familias sin copia. Las dos terminan con estado 1, después de acabar con los demás, cuando falla
+alguno: un reloj o una copia que no se pudo leer, o un `time` que no se aplicó; en `time-sync`, también una
+regla que no se pudo leer. Una familia sin la función no es un fallo. `inventory` lista modelo, número de serie
+y firmware por SNMP (la información de sistema de TP-Link, PowerNet-MIB, ENTITY-MIB y si no `sysDescr`) y, con
+acceso backup, la fecha de la última copia; admite `--json`. Un equipo cuyo agente no responde, como una cámara
+o una radio airOS sin SNMP, toma el modelo, el número de serie y el firmware de su `uptime`, que entra en él,
+unos pocos equipos a la vez; uno cuyo agente no publica el número de serie, como un switch D-Link DGS-1210, toma
+el de su `uptime` (en el DGS-1210, de la información del equipo de su web).
 
 `locate` responde dónde está una MAC y qué switches son vecinos, por SNMP y sin entrar en ninguno. Lee
 la tabla de reenvío de cada switch configurado (Q-BRIDGE-MIB con la VLAN, si no BRIDGE-MIB) y sus vecinos
@@ -1152,20 +1154,21 @@ tabla de su router, y los cambios en redes en las que no está este servidor, do
 un hallazgo. Sin switches, o sin comunidad, lee solo la tabla de este servidor.
 
 Las tablas de reenvío de los switches dicen además qué equipos hay aunque este servidor nunca hable con ellos.
-Cada MAC cuelga del puerto de acceso que tiene menos, uno sin vecino LLDP y que no está en
-`global.lan.uplinks`, y `arp-audit` guarda las que vio en `lan.json` durante 30 días. La primera pasada que
-lee los switches, todos ellos, registra la línea base, ya que sin uno tomaría por nuevos los equipos que
-cuelgan de él; después, una MAC aprendida por primera vez es un aviso,
-`new-device`, con su puerto, su fabricante o que es aleatoria o administrada localmente, y su dirección si la
-tiene la tabla ARP de este servidor, que se muestra durante `--recent`. Un puerto de acceso con más MAC que
-`global.lan.max_port_macs` (4 por defecto) es un aviso, `crowded-port`: un switch pequeño, un hub o un
-servidor con máquinas virtuales donde se esperaba un equipo. Uno con 256 o más es una alerta, `mac-flood`:
-una inundación de MAC inventadas, como la que envía macof, llena la tabla de reenvío de un switch, que
-entonces envía cada trama por todos los puertos, donde cualquiera puede escucharla. `global.lan.shared_ports`
-lista los puertos de los que cuelgan varios equipos a propósito, como un punto de acceso: no se avisa de sus
-equipos nuevos ni de cuántas MAC tienen, pero sí de una inundación, y las MAC de un puerto inundado no se
-guardan. Mientras un switch no responde, las MAC de detrás cuelgan del puerto hacia él, así que entonces no se
-cuentan los puertos.
+Cada MAC cuelga del puerto de acceso que tiene menos, uno sin vecino LLDP y que no está en `global.lan.uplinks`,
+y `arp-audit` guarda las que vio en `lan.json` durante 30 días. No se dan los equipos para los que un puerto
+listado es el que tiene menos, como este servidor y sus máquinas virtuales; de dos puertos con las mismas, el
+que no está listado es el de acceso. La primera pasada que lee los switches, todos ellos, registra la línea
+base, ya que sin uno tomaría por nuevos los equipos que cuelgan de él; después, una MAC aprendida por primera
+vez es un aviso, `new-device`, con su puerto, su fabricante o que es aleatoria o administrada localmente, y su
+dirección si la tiene la tabla ARP de este servidor, que se muestra durante `--recent`. Un puerto de acceso con
+más MAC que `global.lan.max_port_macs` (4 por defecto) es un aviso, `crowded-port`: un switch pequeño, un hub o
+un servidor con máquinas virtuales donde se esperaba un equipo. Uno con 256 o más es una alerta, `mac-flood`:
+una inundación de MAC inventadas, como la que envía macof, llena la tabla de reenvío de un switch, que entonces
+envía cada trama por todos los puertos, donde cualquiera puede escucharla. `global.lan.shared_ports` lista los
+puertos de los que cuelgan varios equipos a propósito, como un punto de acceso: no se avisa de sus equipos
+nuevos ni de cuántas MAC tienen, pero sí de una inundación, y las MAC de un puerto inundado no se guardan.
+Mientras un switch no responde, las MAC de detrás cuelgan del puerto hacia él, así que entonces no se cuentan
+los puertos.
 
 `arp-learn` crea un inventario de las estaciones, como arpwatch aprende las suyas, y una vez creado, una MAC
 que `arp-audit` o `arp-watch` ven y que no está en el inventario es un aviso, `new-station`, con su
@@ -1572,7 +1575,7 @@ formas distintas (`gigabitEthernet 1/0/5` y `Gi1/0/5`, `Slot0/5` y `5`), así qu
 - un puerto de `global.lan.uplinks` o de `shared_ports`, y uno con más MAC que `global.lan.max_port_macs`
   (4 por defecto), que puede llevar a un switch que netbrida no lee. Las demás MAC de un puerto que sí
   propone se listan, porque también se quedan sin red;
-- un puerto con tantas MAC como el de otro switch que también aprendió el equipo: uno de los dos lleva al otro
+- un puerto con tantas MAC como el de otro switch que también aprendió el equipo: uno de ellos lleva al otro
   switch, y `global.lan.uplinks` dice cuál;
 - este servidor, un equipo de la configuración cuya dirección tiene esa MAC en la tabla ARP de este servidor o
   de un switch, o en una concesión de su servidor DHCP, y un servidor o un router que permiten `dhcp_servers`,
@@ -1580,10 +1583,10 @@ formas distintas (`gigabitEthernet 1/0/5` y `Gi1/0/5`, `Slot0/5` y `5`), así qu
   así. El rechazo nombra la tabla: un equipo que responde por la dirección de un router se ve ahí igual. Un
   equipo configurado por un nombre que no resuelve solo da un aviso;
 - una dirección que tienen dos MAC, que es lo que deja un equipo que responde por otro: indica `--mac`;
-- una búsqueda en la que un switch no respondió, porque el equipo puede colgar detrás de él; una MAC que
-  ningún switch aprendió en un puerto sin vecino LLDP; y un puerto cuyo nombre no puede dar con certeza. Un
-  switch que responde y no da una tabla de reenvío de la que fiarse solo da un aviso, porque el equipo puede
-  colgar de él;
+- una búsqueda en la que un switch no respondió, porque el equipo puede colgar detrás de él, o no dio entera su
+  tabla ARP, porque el equipo puede ser un router o un servidor que solo esa tabla delata; una MAC que ningún
+  switch aprendió en un puerto sin vecino LLDP; y un puerto cuyo nombre no puede dar con certeza. Un switch que
+  responde y no da una tabla de reenvío de la que fiarse solo da un aviso, porque el equipo puede colgar de él;
 - un `--confirm` que nombra otro puerto que aquel del que cuelga el equipo ahora, como cuando se ha movido.
 
 ```sh

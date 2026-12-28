@@ -213,9 +213,9 @@ printf '%s\n' '2|Warehouse AP' '9|Uplink' | netbrida core-switch ports
 netbrida exits with status 2 on a wrong command line, 3 when a run with `--strict` worked and found
 problems, and 1 on any other failure.
 
-`netbrida completion bash|zsh|fish` prints a completion script for that shell: it completes the commands,
-the device names of the configuration, the functions the family of each device offers, their parameters,
-and the values of `--type`, `--tag` and `--devices`. Load it from the shell's startup file:
+`netbrida completion bash|zsh|fish` prints a completion script for that shell: it completes the commands, the
+device names of the configuration, the functions the family of each device offers, their parameters, and the
+values of `--type`, `--tag`, `--devices` and `--client`. Load it from the shell's startup file:
 
 ```sh
 source <(netbrida completion bash)       # ~/.bashrc
@@ -465,10 +465,12 @@ argument, such as the `password` of `user-add`, is logged as `<SECRET>`, and the
 output and errors. The file is created with mode `0600`. Reloads are logged too, and so are the reads of
 `backup://NAME/latest`, with that address as the tool.
 
-The server reads the configuration file again before a request when the file changed, so a device added
-to it is offered without a new session: the lists of tools and resources follow, and the client is told
-they changed. A file that does not load, such as one saved half way, leaves the configuration in use. A
-session kept for a device is not reused after a reload; the next call logs in again.
+The server reads the configuration file again before a request when the file changed, so a device added to it is
+offered without a new session: the lists of tools and resources follow, and the client is told they changed. A
+file that does not load, such as one saved half way or with a mode that lets others read it, leaves the
+configuration in use and is tried again at the next request. A session kept for a device is not reused after a
+reload; the next call logs in again. SIGTERM or SIGINT ends the calls in progress, and the server logs out of
+the sessions it keeps before it ends.
 
 A call that carries a progress token receives a notification with each line of output as the function
 writes it, and another every 15 seconds while it runs, so a client that gives up after a minute
@@ -641,18 +643,18 @@ The other functions depend on the family:
 | phone | `panasonic` | sip-options |
 | phone | `sip` | sip-options |
 
-On Supermicro BMCs, `events` lists the system event log (SEL) through Redfish, oldest first. `power` shows
-the server's power state with read access; `on`, `off` and `cycle` need admin access. `off` asks the
-operating system to shut down and waits up to five minutes, and `--force` cuts the power instead. Where the
-firmware has no PowerCycle, `cycle` cuts the power and turns it back on, also when the run is cancelled or
-an answer is lost in between. `uid` shows the identify light with read access, and `blink`, `on` and `off`
-need write access. `reboot` restarts only the BMC; the server stays on. `sensors` shows the temperatures and
-their thresholds, the fans, the power supplies with their redundancy and the power the server draws (Redfish
-Thermal and Power) and the chassis intrusion sensor, and lists again at the end any reading whose health is
-not OK and an intrusion. `boot` shows the boot override with read access; `--target pxe`, `bios`, `cd`,
-`hdd`, `usb` or `none` sets it for the next boot (every boot with `--persistent`) and needs admin access.
-Nothing restarts: the server takes it at its next boot. `uid` and `boot` read the value back and fail when
-the BMC kept the old one.
+On Supermicro BMCs, `events` lists the system event log (SEL) through Redfish, oldest first. `power` shows the
+server's power state with read access; `on`, `off` and `cycle` need admin access. `off` asks the operating
+system to shut down and waits up to five minutes, and `--force` cuts the power instead. Where the firmware has
+no PowerCycle, `cycle` cuts the power and turns it back on, also when the run is cancelled or an answer is lost
+in between. `uid` shows the identify light with read access, and `blink`, `on` and `off` need write access.
+`reboot` restarts only the BMC; the server stays on. `sensors` shows the temperatures and their thresholds, the
+fans, the power supplies with their redundancy and the power the server draws (Redfish Thermal and Power) and
+the chassis intrusion sensor, and lists again at the end any reading whose health is not OK and an intrusion.
+When none is, it says so and how many sensors give no reading, as those of a server that is off. `boot` shows
+the boot override with read access; `--target pxe`, `bios`, `cd`, `hdd`, `usb` or `none` sets it for the next
+boot (every boot with `--persistent`) and needs admin access. Nothing restarts: the server takes it at its next
+boot. `uid` and `boot` read the value back and fail when the BMC kept the old one.
 
 `intrusion` shows the chassis intrusion sensor of a Supermicro BMC (Redfish Chassis `PhysicalSecurity`)
 with read access: `Normal`, or `HardwareIntrusion` once the chassis was opened. The sensor stays asserted
@@ -676,11 +678,12 @@ needs write access. It refuses a port whose PoE it cannot read as enabled, so it
 was off; once the power is off, it turns it back on even when a later step fails or the run is cancelled.
 The configuration is not saved. The other families have no `poe-cycle`.
 
-On APC cards, `status` reads the UPS by SNMP with read access: model, serial and firmware, output (on
-line or on battery, load, voltage), input voltage, battery (status, charge, temperature, runtime), the
-last self-test and the alarms, from PowerNet-MIB and else UPS-MIB. `self-test` starts a self-test from
-the card console (`ups -s start`) and needs write access; `status` shows its result about a minute
-later. The card's `password_file` holds only the password: the user comes from `user`.
+On APC cards, `status` reads the UPS by SNMP with read access: model, serial and firmware, output (on line or on
+battery, load, voltage), input voltage, battery (status, charge, temperature, runtime), the last self-test and
+the alarms, from PowerNet-MIB and else UPS-MIB. An output that feeds the load from the mains, such as boost,
+trim or an economy mode, is no alarm. `self-test` starts a self-test from the card console (`ups -s start`) and
+needs write access; `status` shows its result about a minute later. The card's `password_file` holds only the
+password: the user comes from `user`.
 
 On printers, `status` reads the standard Printer-MIB and HOST-RESOURCES-MIB by SNMP with read access,
 so it works with printers of any brand: model and serial, whether the printer is idle or printing, the
@@ -698,22 +701,22 @@ its own. `check` logs in and out once and `uptime` shows the model, serial numbe
 form names its fields with generated identifiers, so netbrida reads them from the page. A Sharp without a
 password of its own is read by SNMP, as `printer-mib`, and offers neither `check` nor `uptime`.
 
-Through the same web, `users` lists the user accounts of a Sharp with their number, name, email and
-authority group, as the printer words them; the web hides login names and passwords. `user-add`,
-`user-edit` and `user-delete` need write access. `user-add` refuses a name already in use and takes the
-password from an owner-only file, or directly with `--password`, which on the command line stays in the
-shell history and shows in `ps` to the other users of the host. With `--like`, it gives the new user the
-groups of an existing one: index, organizations, page limit, authority, favourite operations and
-authentication; without it, the defaults of the printer. The login name is the user name unless
-`--login` gives another. `user-edit` and `user-delete` need the number and the exact name from `users`.
-`user-edit` changes the email and, with `--like`, gives the user the groups and authentication of
-another; it sends the form as the browser does, so the login name and the password stay as they are, and
-reads the form again to check the change. `user-delete` ticks only that row. `user-add` and
-`user-delete` read the list again to check the change. The web has no setting for the quick login screen
-of the panel (*Enable Quick Login*), so a user added with `user-add` does not appear there: its icons, up
-to 20, are registered only on the touch panel, from that same screen, which asks for a login name, email
-and password of its own. A user registered there gets the defaults of the printer, which
-`user-edit --like` can bring in line with the others.
+Through the same web, `users` lists the user accounts of a Sharp with their number, name, email and authority
+group, as the printer words them; the web hides login names and passwords. `user-add`, `user-edit` and
+`user-delete` need write access. `user-add` refuses a name already in use and takes the password from an
+owner-only file, or directly with `--password`, which on the command line stays in the shell history and shows
+in `ps` to the other users of the host. With `--like`, it gives the new user the groups of an existing one:
+index, organizations, page limit, authority, favourite operations and authentication; without it, the defaults
+of the printer. The login name is the user name unless `--login` gives another. `user-edit` and `user-delete`
+need the number and the exact name from `users`. `user-edit` changes the email and, with `--like`, gives the
+user the groups and authentication of another; it sends the form as the browser does, so the login name and the
+password stay as they are, and reads the form again to check the change. `user-delete` ticks only that row.
+`user-add` and `user-delete` read the list again to check the change, and `user-add` the form of the new user
+too: it fails when the printer kept another email or other groups. The web has no setting for the quick login
+screen of the panel (*Enable Quick Login*), so a user added with `user-add` does not appear there: its icons, up
+to 20, are registered only on the touch panel, from that same screen, which asks for a login name, email and
+password of its own. A user registered there gets the defaults of the printer, which `user-edit --like` can
+bring in line with the others.
 
 ```sh
 netbrida sharp-printer users
@@ -872,7 +875,8 @@ base64, and each change the session's token. Panasonic phones and other makers h
   phone to restart and fails if it comes back with the same version.
 - `backup` saves the encrypted `config.bin` of a Yealink or the text configuration of a Grandstream, SIP
   passwords included, in the backups directory with owner-only permissions; `restore` loads it, and the
-  phone restarts to apply it.
+  phone restarts to apply it. `restore` refuses a web page and, on a Grandstream, a file without its P values,
+  such as the `.cfg` of a switch.
 - `reboot`, `firmware`, `restore` and a `dns` change refuse a phone in a call, and an adapter whose status
   page lists no port to tell; the first three wait until the web port answers again.
 
@@ -900,10 +904,11 @@ may read.
 or else TCP 443 or 80 (never the console port, as TP-Link switches count bare telnet connections as failed
 logins), family, uptime, on switches the Ethernet ports up and the enabled ports with a description that are
 down, saying of how many the description was not read, and on UPS cards the PowerNet-MIB and UPS-MIB alarms. A
-switch that answers and does not tell its ports, or a card its alarms, is `unread` in the JSON object. Phones
-are asked by SIP OPTIONS instead, and show the model and firmware they name: one that does not answer SIP is
-down even if its web answers, since it cannot ring. `--devices` picks devices and `--parallel` sets how many are
-asked at once (8 by default, at most 32). Through MCP it shows only the devices the client may read.
+switch or a card that answers SNMP and does not tell the state of its ports or its alarms is `unread` in the
+JSON object, and a problem for `--strict`. Phones are asked by SIP OPTIONS instead, and show the model and
+firmware they name: one that does not answer SIP is down even if its web answers, since it cannot ring.
+`--devices` picks devices and `--parallel` sets how many are asked at once (8 by default, at most 32). Through
+MCP it shows only the devices the client may read.
 
 `check` runs the `check` of every configured device through the web and through the console, and asks its SNMP
 agent for `sysName` with the configured community; it prints one line per device and then the failures, such as
@@ -916,19 +921,19 @@ asked, a port down, a UPS alarm, a failed login), for monitoring.
 
 `clock` reads the clock of every device with its own `clock` function and lists them by their drift from this
 host's, those beyond `--max-drift` (5s by default) first; its RULE column tells whether their time zone and
-summer time are Central European time's (`ok`, `wrong`, or `-` where the family does not read them).
-`time-sync` does the same and then runs `time` on the devices beyond the limit or with a wrong rule, which
-needs write access: switches take the time by SNTP from this host and save, and Dahua and Reolink cameras take
-it by NTP and get their clock set at once. Devices whose family has no `time` are listed to set by hand.
-`backup` takes the backup of every device asked for, with backup access, and lists the failures and the
-families without one. Both end with status 1, once the other devices are done, when one failed: a clock or a
-backup that could not be read, or a `time` that was not applied; a family without the function is not a
-failure. `inventory` lists model, serial and firmware by SNMP (the TP-Link system information, PowerNet-MIB,
-ENTITY-MIB, else `sysDescr`) and, with backup access, the date of the latest backup; it takes `--json`. A
-device whose agent does not answer, such as a camera or an airOS radio without SNMP, gets the model, serial
-and firmware of its `uptime`, which logs in to it, a few devices at a time; one whose agent publishes no
-serial, such as a D-Link DGS-1210 switch, gets the serial of its `uptime` (on the DGS-1210, from the device
-information of its web).
+summer time are Central European time's (`ok`, `wrong`, `unread` where the device did not tell them, or `-`
+where the family does not read them). `time-sync` does the same and then runs `time` on the devices beyond the
+limit or with a wrong rule, which needs write access: switches take the time by SNTP from this host and save,
+and Dahua and Reolink cameras take it by NTP and get their clock set at once. Devices whose family has no `time`
+are listed to set by hand. `backup` takes the backup of every device asked for, with backup access, and lists
+the failures and the families without one. Both end with status 1, once the other devices are done, when one
+failed: a clock or a backup that could not be read, or a `time` that was not applied; for `time-sync`, a rule
+that could not be read too. A family without the function is not a failure. `inventory` lists model, serial and
+firmware by SNMP (the TP-Link system information, PowerNet-MIB, ENTITY-MIB, else `sysDescr`) and, with backup
+access, the date of the latest backup; it takes `--json`. A device whose agent does not answer, such as a camera
+or an airOS radio without SNMP, gets the model, serial and firmware of its `uptime`, which logs in to it, a few
+devices at a time; one whose agent publishes no serial, such as a D-Link DGS-1210 switch, gets the serial of its
+`uptime` (on the DGS-1210, from the device information of its web).
 
 `locate` answers where a MAC address is and which switches are neighbors, by SNMP and without logging
 in. It reads the forwarding table of each configured switch (Q-BRIDGE-MIB with the VLAN, else
@@ -1112,20 +1117,21 @@ each switch for 30 days, show the poisoning aimed at them, such as a man in the 
 address of a host in the table of its router, and the changes on networks this host is not on, where a
 first sighting is no finding. Without switches, or without a community, it reads only this host's table.
 
-The forwarding tables of the switches also tell the devices this host never talks to. Each MAC address
-hangs from the access port that holds the fewest, one without an LLDP neighbor and not in
-`global.lan.uplinks`, and `arp-audit` keeps those it saw in `lan.json` for 30 days. The first run that reads
-the switches, all of them, records a baseline, since one without a switch would take the devices behind it
-for new; later, a MAC address first learned is a warning, `new-device`, with its
-port, its maker or that it is random or locally administered, and its address when the ARP table of this
-host has it, reported for `--recent`. An access port with more MAC addresses than
+The forwarding tables of the switches also tell the devices this host never talks to. Each MAC address hangs
+from the access port that holds the fewest, one without an LLDP neighbor and not in `global.lan.uplinks`, and
+`arp-audit` keeps those it saw in `lan.json` for 30 days. The devices for which a listed port holds the fewest,
+such as this host and its guests, are not told; of two ports that hold as many, the one that is not listed is
+the access port. The first run that reads the switches, all of them, records a baseline, since one without a
+switch would take the devices behind it for new; later, a MAC address first learned is a warning, `new-device`,
+with its port, its maker or that it is random or locally administered, and its address when the ARP table of
+this host has it, reported for `--recent`. An access port with more MAC addresses than
 `global.lan.max_port_macs` (4 by default) is a warning, `crowded-port`: a small switch, a hub or a host with
-virtual machines where one host was expected. One with 256 or more is an alert, `mac-flood`: a flood of
-made-up MAC addresses, such as macof sends, fills the forwarding table of a switch, which then sends every
-frame out of every port, where anyone can listen. `global.lan.shared_ports` lists the ports where several
-hosts hang on purpose, such as an access point: their new devices and how many MAC addresses they hold are
-not reported, but a flood is, and the MAC addresses of a flooded port are not kept. While a switch does not
-answer, the MAC addresses behind it hang from the port toward it, so the ports are not counted.
+virtual machines where one host was expected. One with 256 or more is an alert, `mac-flood`: a flood of made-up
+MAC addresses, such as macof sends, fills the forwarding table of a switch, which then sends every frame out of
+every port, where anyone can listen. `global.lan.shared_ports` lists the ports where several hosts hang on
+purpose, such as an access point: their new devices and how many MAC addresses they hold are not reported, but a
+flood is, and the MAC addresses of a flooded port are not kept. While a switch does not answer, the MAC
+addresses behind it hang from the port toward it, so the ports are not counted.
 
 `arp-learn` builds an inventory of the stations, as arpwatch learns its own, and once it exists a MAC
 address `arp-audit` or `arp-watch` sees that the inventory does not hold is a warning, `new-station`, with
@@ -1521,7 +1527,7 @@ tells why:
 - a port of `global.lan.uplinks` or `shared_ports`, and one that holds more MAC addresses than
   `global.lan.max_port_macs` (4 by default), which may lead to a switch netbrida does not read. The other MAC
   addresses of a port it does propose are listed, since they lose the network too;
-- a port that holds as many MAC addresses as one of another switch that learned the device too: one of the two
+- a port that holds as many MAC addresses as one of another switch that learned the device too: one of them
   leads to the other switch, and `global.lan.uplinks` tells which;
 - this host, a device of the configuration whose address the ARP table of this host or of a switch, or a lease
   of its DHCP server, gives that MAC address, and a server or a router that `dhcp_servers`, `dns_servers`,
@@ -1529,7 +1535,8 @@ tells why:
   The refusal names the table: a host that answers for the address of a router looks the same there. A device
   configured by a name that does not resolve only gets a warning;
 - an address two MAC addresses hold, which is what a host that answers for another leaves: give `--mac`;
-- a search where a switch did not answer, since the device may hang behind it; a MAC address no switch
+- a search where a switch did not answer, since the device may hang behind it, or did not give its ARP table
+  whole, since the device may be a router or a server that only that table tells; a MAC address no switch
   learned on a port without an LLDP neighbor; and a port whose name it cannot tell for sure. A switch that
   answers and gives no forwarding table to rely on only gets a warning, as the device may hang from it;
 - a `--confirm` that names another port than the one the device hangs from now, as after it moved.
