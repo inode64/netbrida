@@ -232,6 +232,12 @@ func RuleDiffers(output string) (bool, bool) {
 	return match[1] != "", true
 }
 
+// unreadLine is the rule line PrintClock writes when the family reads the rule and this time could not.
+var unreadLine = regexp.MustCompile(`(?m)^rule:\s+` + ruleUnread)
+
+// RuleUnread tells from the output of a clock function whether the device did not give a rule its family reads.
+func RuleUnread(output string) bool { return unreadLine.MatchString(output) }
+
 // driftLine is the drift line PrintClock writes.
 var driftLine = regexp.MustCompile(`(?m)^drift:\s+(?:none beyond the margin|device (\S+) (ahead of|behind) this host)`)
 

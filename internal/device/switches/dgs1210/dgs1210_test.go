@@ -135,7 +135,8 @@ func (f *fakeSwitch) script(name string) string {
 	case "Device.js":
 		return deviceScript
 	case "Sys.js":
-		return strings.Replace(systemScript, "sw-test", f.security.name, 1)
+		// As the web writes the descriptions of the ports.
+		return strings.Replace(systemScript, "sw-test", strings.ReplaceAll(f.security.name, " ", "&nbsp;"), 1)
 	case "SNMP_GlobalState.js":
 		return "var SNMP_GlobalState = '" + f.snmp + "';\n"
 	case "SNMP_Trap.js":

@@ -242,7 +242,7 @@ func configScript(name, server string) (string, error) {
 	return fileLine + copyLine + nameLine +
 		setLine("syslog.remote.status", "enabled") +
 		setLine("syslog.remote.ip", address.String()) +
-		"diff $f.antes $f\n" + saveLine + applyLine, nil
+		"diff $f.antes $f\n" + saveOrRestore + applyLine, nil
 }
 
 // setLine replaces the line of key in $f, or adds it when missing. Callers check value.

@@ -332,9 +332,14 @@ func hostPort(host *config.Host, view *switchView, now time.Time) []finding {
 	mac := host.HardwareAddr()
 	place, learned := view.where[mac]
 
-	if host.Switch == "" || !host.Watches(config.WatchPort) || !learned || !view.tells(host) ||
-		listedPort([]config.Uplink{{Switch: host.Switch, Port: host.Port}}, place.device, place.port, place.number) {
+	if host.Switch == "" || !host.Watches(config.WatchPort) || !learned || !view.tells(host) {
 		return nil
+	}
+
+	for at := &place; at != nil; at = at.rival {
+		if listedPort([]config.Uplink{{Switch: host.Switch, Port: host.Port}}, at.device, at.port, at.number) {
+			return nil
+		}
 	}
 
 	return []finding{{

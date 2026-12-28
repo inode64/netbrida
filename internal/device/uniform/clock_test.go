@@ -202,6 +202,10 @@ func TestPrintClockShowsTheRule(t *testing.T) {
 			t.Errorf("PrintClock output = %q; want the rule line %q", output, test.line)
 		}
 
+		if uniform.RuleUnread(output) != (test.rule == &unread) {
+			t.Errorf("RuleUnread(%q) = %v", output, uniform.RuleUnread(output))
+		}
+
 		differs, known := uniform.RuleDiffers(output)
 		if differs != test.differs || known != test.known {
 			t.Errorf("RuleDiffers(%q) = %v, %v; want %v, %v", output, differs, known, test.differs, test.known)

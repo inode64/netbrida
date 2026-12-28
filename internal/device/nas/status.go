@@ -134,7 +134,14 @@ func printState(req *action.Request, state *State) {
 	req.Printf("  system:   %s", cmp.Or(strings.Join(state.System, ", "), missing))
 	printItems(req, "volumes:", state.Volumes)
 	printItems(req, "disks:  ", state.Disks)
-	req.Printf("  alarms:   %s", cmp.Or(strings.Join(state.Alarms, "; "), "none"))
+
+	none := "none"
+	if len(state.System)+len(state.Volumes)+len(state.Disks) == 0 {
+		// An agent that gives none of them has not said that nothing is wrong.
+		none = missing
+	}
+
+	req.Printf("  alarms:   %s", cmp.Or(strings.Join(state.Alarms, "; "), none))
 }
 
 func printItems(req *action.Request, label string, items []Item) {

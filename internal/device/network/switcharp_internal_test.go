@@ -124,7 +124,7 @@ func TestArpAuditTakesNoPortFromASwitchWithoutAForwardingTable(t *testing.T) {
 
 	for name, want := range map[string]bool{resolveSwitchB: false, testSwitchA: true} {
 		audit.cfg.Global.LAN.Hosts = []config.Host{{
-			Description: "Camera", IP: resolveIP, MAC: resolveMAC, Switch: name, Port: "gi2",
+			Description: "Camera", IP: resolveIP, MAC: resolveMAC, Switch: name, Port: containPortB,
 			Watch: []string{config.WatchPort}, OfflineAfter: 0,
 		}}
 

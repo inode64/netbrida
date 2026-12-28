@@ -594,7 +594,7 @@ func (s *Session) send(
 		return nil, fmt.Errorf("%s %s: %w", method, target, err)
 	}
 
-	data, err = gunzip(data, response.Header.Get("Content-Encoding") == compression)
+	data, err = gunzip(data, strings.EqualFold(response.Header.Get("Content-Encoding"), compression))
 	if err != nil {
 		return nil, fmt.Errorf("%s %s: %w", method, target, err)
 	}

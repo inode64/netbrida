@@ -348,6 +348,11 @@ func (r *Request) resolveSelections(ctx context.Context) error {
 	names := slices.Clone(r.Args.Lines(ParamDevices))
 	for index, name := range names {
 		canonical, device, err := hostlookup.Device(ctx, r.Config, name)
+		if err != nil && r.access != nil {
+			// The reason would tell a client the devices it may not see from those that do not exist.
+			return fmt.Errorf("%w: no device called %q is available", ErrArguments, name)
+		}
+
 		if err != nil {
 			return fmt.Errorf("%w: no device called %q is available: %w", ErrArguments, name, err)
 		}

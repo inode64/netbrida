@@ -35,8 +35,10 @@ const (
 	showName    = "show"
 	showTool    = "switch_show"
 	listTool    = "list_devices"
-	hidden      = "sw-hidden"
-	failure     = "error"
+	// reloadLine is what the call log calls the configuration read again.
+	reloadLine = "reload"
+	hidden     = "sw-hidden"
+	failure    = "error"
 )
 
 func testCatalog(t *testing.T) *action.Catalog {

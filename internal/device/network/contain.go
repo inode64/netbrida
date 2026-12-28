@@ -156,7 +156,7 @@ func (f *functions) containTarget(
 
 	target := &contained{
 		addrs: nil, tables: map[netip.Addr][]string{}, others: nil, mac: mac, native: "", status: "",
-		at: edge{place: "", device: "", port: "", number: 0, count: 0, named: false, rival: nil},
+		at: edge{place: "", device: "", port: "", number: 0, count: 0, named: false, uplink: false, rival: nil},
 	}
 
 	if addr.IsValid() {
@@ -350,6 +350,9 @@ func (c *contained) place(req *action.Request, view *switchView) error {
 	case len(view.unanswered) > 0:
 		return refuse("%s did not answer: without every switch, the port nearest %s is not known",
 			listed(view.unanswered), c.mac)
+	case len(view.partial) > 0:
+		return refuse("the ARP table of %s was not read whole: whether %s is a server, a router or a device of the "+
+			"configuration is not known", listed(view.partial), c.mac)
 	}
 
 	where, known := view.where[c.mac]
@@ -361,13 +364,8 @@ func (c *contained) place(req *action.Request, view *switchView) error {
 	lan := &req.Config.Global.LAN
 	most := portLimit(lan)
 
-	// Of two ports with as many addresses, the one that leads to the other switch is not where the device hangs.
-	if where.rival != nil && listedPort(lan.Uplinks, where.device, where.port, where.number) {
-		where = *where.rival
-	}
-
 	switch {
-	case listedPort(lan.Uplinks, where.device, where.port, where.number):
+	case where.uplink:
 		return refuse("%s hangs from %s, a port of global.lan.uplinks: the way toward this host", c.mac, where.place)
 	case listedPort(lan.SharedPorts, where.device, where.port, where.number):
 		return refuse("%s hangs from %s, a port of global.lan.shared_ports, where several hosts hang on purpose: "+
@@ -376,8 +374,7 @@ func (c *contained) place(req *action.Request, view *switchView) error {
 		return refuse("%s hangs from %s, which holds %d MAC addresses, more than global.lan.max_port_macs (%d) "+
 			"takes for an access port: it may lead to a switch that is not read; find the device behind it",
 			c.mac, where.place, where.count, most)
-	case where.rival != nil &&
-		!listedPort(lan.Uplinks, where.rival.device, where.rival.port, where.rival.number):
+	case where.rival != nil:
 		return refuse("%s hangs from %s or from %s, which hold as many MAC addresses: one of them leads to the other "+
 			"switch; list that one in global.lan.uplinks", c.mac, where.place, where.rival.place)
 	}
@@ -387,19 +384,14 @@ func (c *contained) place(req *action.Request, view *switchView) error {
 	return nil
 }
 
-// alongside are the other MAC addresses that hang from place, in order.
+// alongside are the other MAC addresses learned on place, in order.
 func (v *switchView) alongside(mac, place string) []string {
-	var others []string
+	others := slices.DeleteFunc(
+		slices.Sorted(slices.Values(v.held[place])),
+		func(held string) bool { return held == mac },
+	)
 
-	for other, at := range v.where {
-		if other != mac && (at.place == place || at.rival != nil && at.rival.place == place) {
-			others = append(others, other)
-		}
-	}
-
-	slices.Sort(others)
-
-	return others
+	return slices.Compact(others)
 }
 
 // name asks the switch how its port functions name the port: SNMP and the web or the console of a switch

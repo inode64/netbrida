@@ -162,7 +162,12 @@ func (s *Session) configure(ctx context.Context, req *action.Request, server str
 		return err
 	}
 
-	req.Printf("%s: syslog: %s", req.Name, syslogInfo.FindString(syslog))
+	shown := syslogInfo.FindString(syslog)
+	req.Printf("%s: syslog: %s", req.Name, shown)
+
+	if server != "" && shown != "" && !strings.Contains(shown, `"`+server+`"`) {
+		return fmt.Errorf("%w: the switch did not take the syslog server %s, not saved", switches.ErrUnexpected, server)
+	}
 
 	return switches.SaveConfiguration(ctx, req, s)
 }
@@ -213,6 +218,8 @@ var (
 	timeInfo   = regexp.MustCompile(`dateTimeInfo = (?:new Array\(([^)]*)|\[([^\]]*))`)
 	timeShown  = regexp.MustCompile(`sIndex=\d|dateTimeInfo = (?:new Array\([^)]*|\[[^\]]*)`)
 	summerInfo = regexp.MustCompile(`dstCfgInfo = (?:new Array\(([^)]*)|\[([^\]]*))`)
+	// ntpServer is the first address in dateTimeInfo, the one of NTP server 1.
+	ntpServer = regexp.MustCompile(`\b\d+\.\d+\.\d+\.\d+\b`)
 )
 
 // Fields of dateTimeInfo, as a timeLayout places them.
@@ -336,7 +343,7 @@ func (s *Session) setTime(ctx context.Context, req *action.Request, server strin
 	}
 
 	if err == nil {
-		err = s.checkTime(ctx, req)
+		err = s.checkTime(ctx, req, server)
 	}
 
 	if err == nil {
@@ -351,8 +358,8 @@ func (s *Session) setTime(ctx context.Context, req *action.Request, server strin
 }
 
 // checkTime waits for the switch to apply the time, shows the time and summer time pages again and fails when the
-// switch kept another zone or rule.
-func (s *Session) checkTime(ctx context.Context, req *action.Request) error {
+// switch kept another zone, rule or NTP server.
+func (s *Session) checkTime(ctx context.Context, req *action.Request, server string) error {
 	err := sleep.For(ctx, settlePause)
 	if err != nil {
 		return err
@@ -370,13 +377,26 @@ func (s *Session) checkTime(ctx context.Context, req *action.Request) error {
 
 	req.Printf("%s: after: %s%s", req.Name, shownTime(page), shownSummer(summer))
 
-	rule, err := compareRule(page, summer)
-	if err == nil && len(rule.Differs) > 0 {
-		err = fmt.Errorf("%w: the switch did not take the time zone, not saved: %s", switches.ErrUnexpected,
+	want := zoneRule()
+	if !europeanPage(summer) {
+		want = want[:1] // setSummerTime left the rule alone: only the zone was asked for.
+	}
+
+	rule, err := compareRule(want, page, summer)
+	if err != nil {
+		return err
+	}
+
+	if len(rule.Differs) > 0 {
+		return fmt.Errorf("%w: the switch did not take the time zone, not saved: %s", switches.ErrUnexpected,
 			strings.Join(rule.Differs, "; "))
 	}
 
-	return err
+	if kept := ntpServer.FindString(shownTime(page)); kept != "" && kept != server {
+		return fmt.Errorf("%w: the switch kept the NTP server %s, not saved", switches.ErrUnexpected, kept)
+	}
+
+	return nil
 }
 
 // setSummerTime applies summerTime when page, the summer time page as it was, is the expected one; a page
@@ -432,7 +452,7 @@ func clock(ctx context.Context, req *action.Request) error {
 				return uniform.Rule{}, err
 			}
 
-			return compareRule(page, summer)
+			return compareRule(zoneRule(), page, summer)
 		})
 		uniform.PrintClock(req, &reading)
 
@@ -441,21 +461,21 @@ func clock(ctx context.Context, req *action.Request) error {
 }
 
 // compareRule compares the zone of dateTimeInfo in the time page and the state, mode and predefined rule
-// dstCfgInfo starts with in the summer time page, with zoneRule.
-func compareRule(page, summer string) (uniform.Rule, error) {
+// dstCfgInfo starts with in the summer time page, with want: zoneRule, or its zone alone.
+func compareRule(want web.Form, page, summer string) (uniform.Rule, error) {
 	values, layout, err := timeArray(page)
 	rule := arrayValues(summerInfo, summer)
 
-	if err != nil || len(values) <= layout[fieldZone] || len(rule) < len(summerTime()) {
+	if err != nil || len(values) <= layout[fieldZone] || len(rule) < len(want)-1 {
 		return uniform.Rule{}, fmt.Errorf("%w: no time zone or summer time in the pages", switches.ErrUnexpected)
 	}
 
 	have := map[string]string{"slct_time_zone": values[layout[fieldZone]]}
-	for index, field := range summerTime() {
+	for index, field := range want[1:] {
 		have[field.Name] = rule[index]
 	}
 
-	return uniform.CompareRule(zoneRule(), have), nil
+	return uniform.CompareRule(want, have), nil
 }
 
 // arrayValues are the values of the array pattern captures in page, without spaces or quotes. A pattern

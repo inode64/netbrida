@@ -32,6 +32,8 @@ const (
 	testSID         = "SIDa1b2c3d4e5"
 	testCSRF        = "TOKf6e5d4c3b2a1"
 	menuPage        = "topmenu"
+	redirectPath    = "/cgi/url_redirect.cgi"
+	ipmiPath        = "/cgi/ipmi.cgi"
 	testPassword    = "Secret123"
 	phase           = "phase"
 	oemSNMPPath     = "/redfish/v1/Managers/1/SNMP"
@@ -118,7 +120,7 @@ func (f *fakeBMC) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 
 func (f *fakeBMC) cgi(writer http.ResponseWriter, request *http.Request) {
 	page := request.URL.Query().Get("url_name")
-	if request.URL.Path == "/cgi/url_redirect.cgi" && page == menuPage {
+	if request.URL.Path == redirectPath && page == menuPage {
 		write(writer, `<script>SmcCsrfInsert ("CSRF_TOKEN", "`+testCSRF+`");</script><a href="/cgi/fw.cgi">`)
 
 		return
@@ -138,7 +140,7 @@ func (f *fakeBMC) cgi(writer http.ResponseWriter, request *http.Request) {
 	}
 
 	switch request.URL.Path {
-	case "/cgi/url_redirect.cgi":
+	case redirectPath:
 		f.page(writer, request, page)
 	case "/cgi/op.cgi", "/cgi/save_IPMI_config.cgi":
 		body, _ := io.ReadAll(request.Body) //nolint:errcheck // Test server.
@@ -146,7 +148,7 @@ func (f *fakeBMC) cgi(writer http.ResponseWriter, request *http.Request) {
 		f.prepared = true
 	case configReload:
 		f.reload(writer, request)
-	case "/cgi/ipmi.cgi":
+	case ipmiPath:
 		body, _ := io.ReadAll(request.Body) //nolint:errcheck // Test server.
 		f.ipmi = append(f.ipmi, string(body))
 
@@ -695,7 +697,7 @@ func TestFirmwarePhasesKeepTheSession(t *testing.T) {
 		{phase: "ipmi", "op": "FW_UPLOAD.XML", "data": "r=(0,0)"},
 		{phase: "upload", "field": "fw_image", "image": image},
 		{phase: phaseGet, "path": "/cgi/url_redirect.cgi?url_name=main_fw_upload"},
-		{phase: "progress"},
+		{phase: phaseProgress},
 	} {
 		next, nextOut := request(t, address, caFile, args)
 		next.Config.Global.Backups = backups
@@ -755,7 +757,7 @@ func TestFirmwareValidatesPhases(t *testing.T) {
 		}
 	}
 
-	req, _ := request(t, "192.0.2.30", "", map[string]any{phase: "progress"})
+	req, _ := request(t, "192.0.2.30", "", map[string]any{phase: phaseProgress})
 
 	err := firmware(t.Context(), req)
 	if !errors.Is(err, errNoSession) {
@@ -937,8 +939,10 @@ func (s *sessionsBMC) serve(writer http.ResponseWriter, request *http.Request) b
 		}
 	case request.URL.Query().Get("url_name") == menuPage:
 		write(writer, `<script>SmcCsrfInsert ("CSRF_TOKEN", "`+testCSRF+`");</script>`)
-	case request.URL.Path == "/cgi/ipmi.cgi":
+	case request.URL.Path == ipmiPath:
 		write(writer, `<LOCK_FW_UPLOAD RES="0"/>`)
+	case request.URL.Path == redirectPath:
+		write(writer, "<html></html>")
 	default:
 		return false
 	}
@@ -983,5 +987,50 @@ func TestALoginCutAfterItsSessionLogsOut(t *testing.T) {
 	err := withCGI(t.Context(), req, func(*cgi) error { return nil })
 	if err == nil || sessions.left() != 0 {
 		t.Fatalf("a login cut short = %v with %d sessions left on the BMC; want none", err, sessions.left())
+	}
+}
+
+// The BMC refuses with the status of its answer, as it does a request without its token.
+func TestTheFirmwarePhasesFailWithTheStatusOfTheBMC(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		args    map[string]any
+		refused string
+	}{
+		{refused: ipmiPath, args: map[string]any{phase: phasePrepare}},
+		{refused: "/cgi/url_redirect.cgi?url_name=main_fw_upload", args: map[string]any{phase: phasePrepare}},
+		{refused: ipmiPath, args: map[string]any{phase: phaseIPMI, paramOp: "FW_UPLOAD.XML", paramData: "r=(0,0)"}},
+		{refused: "/cgi/upgrade_process.cgi", args: map[string]any{phase: phaseProgress}},
+		{refused: "/cgi/other.cgi", args: map[string]any{phase: phaseGet, paramPath: "/cgi/other.cgi"}},
+	} {
+		refuse := test.args[phase] == phasePrepare
+		_, address, caFile := newFakeBehind(t, func(writer http.ResponseWriter, request *http.Request) bool {
+			if !refuse || !strings.HasPrefix(request.URL.RequestURI(), test.refused) {
+				return false
+			}
+
+			http.Error(writer, "Access denied", http.StatusForbidden)
+
+			return true
+		})
+
+		first, _ := request(t, address, caFile, map[string]any{phase: phasePrepare})
+
+		err := firmware(t.Context(), first)
+		if !refuse {
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			refuse = true
+			next, _ := request(t, address, caFile, test.args)
+			next.Config.Global.Backups = first.Backups()
+			err = firmware(t.Context(), next)
+		}
+
+		if err == nil || !strings.Contains(err.Error(), "HTTP 403") {
+			t.Errorf("%v with %s refused = %v; want its status", test.args[phase], test.refused, err)
+		}
 	}
 }

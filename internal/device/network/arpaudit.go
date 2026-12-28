@@ -241,17 +241,21 @@ type switchView struct {
 	blind      []string
 	// partial are those that told their ports but not their whole ARP table.
 	partial []string
+	// held are the MAC addresses learned on each port without an LLDP neighbor, by its place.
+	held    map[string][]string
+	uplinks []config.Uplink
 }
 
 // edge is a switch port without an LLDP neighbor where a MAC address was learned, with how many addresses
 // that port holds: the fewer, the nearer the device. Place is the switch name and the port name; named tells
-// that the port name is the one SNMP gives its interface, not its number. Rival is a port of another switch with as
-// many addresses, which may be the one the device hangs from all the same.
+// that the port name is the one SNMP gives its interface, not its number, and uplink that global.lan.uplinks lists
+// it. Rival is a port of another switch with as many addresses, which may be the one the device hangs from all the
+// same, and may have a rival too.
 type edge struct {
 	rival               *edge
 	place, device, port string
 	number, count       int
-	named               bool
+	named, uplink       bool
 }
 
 // arpSighting is a MAC address the ARP table of a switch gives an address.
@@ -266,6 +270,7 @@ func (f *functions) readSwitches(
 	view := &switchView{
 		where: map[string]edge{}, arp: map[netip.Addr][]arpSighting{}, names: map[string][]string{},
 		asked: map[string]bool{}, unanswered: nil, blind: nil, partial: nil, learned: map[string]bool{},
+		held: map[string][]string{}, uplinks: req.Config.Global.LAN.Uplinks,
 	}
 
 	// Switches are optional unless some were asked for.
@@ -351,6 +356,10 @@ func (v *switchView) unread() []string {
 
 // add records what one switch told.
 func (v *switchView) add(name string, found *bridge, table map[netip.Addr]string, notes *noter) {
+	for _, seen := range found.macs {
+		v.learned[seen.mac] = true
+	}
+
 	switch {
 	case found.err != nil:
 		notes.notef("no answer from %s: %v", name, found.err)
@@ -376,8 +385,6 @@ func (v *switchView) add(name string, found *bridge, table map[netip.Addr]string
 	v.names[name] = slices.Sorted(maps.Values(found.ports))
 
 	for _, seen := range found.macs {
-		v.learned[seen.mac] = true
-
 		if len(peersOn(found, seen.port, seen.mac)) > 0 {
 			continue
 		}
@@ -391,21 +398,27 @@ func (v *switchView) add(name string, found *bridge, table map[netip.Addr]string
 }
 
 // hangs records that a switch learned a MAC address on a port without an LLDP neighbor that holds count of them,
-// unless another port holds fewer.
+// unless another port holds fewer. Of two that hold as many, one that leads to another switch is not where the
+// device hangs.
 func (v *switchView) hangs(name string, found *bridge, seen *sighting, count int) {
 	port := portName(found.ports, seen.port)
 	here := edge{
 		place: name + " " + port, device: name, port: port, number: seen.port, count: count, rival: nil,
 		// readBridge names a port SNMP gives no name by its number.
-		named: port != "" && port != "port "+strconv.Itoa(seen.port) && port != strconv.Itoa(seen.port),
+		named:  port != "" && port != "port "+strconv.Itoa(seen.port) && port != strconv.Itoa(seen.port),
+		uplink: listedPort(v.uplinks, name, port, seen.port),
 	}
+	v.held[here.place] = append(v.held[here.place], seen.mac)
 	known, ok := v.where[seen.mac]
 
 	switch {
 	case !ok || count < known.count:
 		v.where[seen.mac] = here
-	case count > known.count:
+	case count > known.count, here.uplink && !known.uplink:
+	case known.uplink && !here.uplink:
+		v.where[seen.mac] = here
 	case known.device != name:
+		here.rival = known.rival
 		known.rival = &here
 		v.where[seen.mac] = known
 	case seen.port < known.number:

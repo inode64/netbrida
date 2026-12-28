@@ -356,7 +356,12 @@ func TestCheckTriesAWrongPasswordOnce(t *testing.T) {
 	t.Parallel()
 
 	for family, path := range map[string]string{Dahua: dahuaType, Hikvision: hikvisionInfo} {
-		camera := &fakeDigest{pages: map[string]string{path: "ok"}, sets: nil, requests: 0, lock: sync.Mutex{}}
+		camera := &fakeDigest{
+			pages: map[string]string{path: map[string]string{
+				Dahua: "type=IPC-TEST\r\n", Hikvision: "<DeviceInfo><model>DS-TEST</model></DeviceInfo>",
+			}[family]},
+			sets: nil, requests: 0, lock: sync.Mutex{},
+		}
 		endpoint := serve(t, camera, false)
 
 		req, out := request(t, serverAddress(endpoint), family, rightPassword, nil)
@@ -786,5 +791,25 @@ func TestReolinkCancelledWorkStillLogsOut(t *testing.T) {
 	})
 	if !errors.Is(err, context.Canceled) || fake.count() != 1 {
 		t.Fatalf("cancelled run: %d logouts, error %v", fake.count(), err)
+	}
+}
+
+// The address of the camera now belongs to something that answers every path and asks for no login.
+func TestCheckNeedsACamera(t *testing.T) {
+	t.Parallel()
+
+	for _, family := range []string{Dahua, Hikvision} {
+		server := serve(t, http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+			http.Error(writer, "<html><body>Welcome</body></html>", http.StatusOK)
+		}), false)
+
+		for _, name := range []string{uniform.Check, uniform.Uptime} {
+			req, out := request(t, serverAddress(server), family, "Wrong-Passw0rd", nil)
+
+			output, err := run(t, req, out, name)
+			if !errors.Is(err, errUnexpected) || output != "" {
+				t.Errorf("%s %s of a web that is no camera = %q, %v", family, name, output, err)
+			}
+		}
 	}
 }

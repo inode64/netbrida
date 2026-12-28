@@ -302,6 +302,11 @@ func (s *session) identity(ctx context.Context, main string) (identity, error) {
 		found.firmware = match[1]
 	}
 
+	// A notice in place of the pages, as while another administrator uses the web.
+	if found == (identity{model: "", serial: "", firmware: ""}) {
+		return found, fmt.Errorf("%w: neither the main page nor %s tells the printer", errUnexpected, firmwarePage)
+	}
+
 	return found, nil
 }
 

@@ -14,6 +14,7 @@ import (
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/device/uniform"
+	"github.com/inode64/netbrida/internal/device/ups"
 	"github.com/inode64/netbrida/internal/transport/sipclient"
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
 )
@@ -63,26 +64,8 @@ func upsAlarms() []string {
 	}
 }
 
-// apcOutputs names the values of upsBasicOutputStatus.
-func apcOutputs() map[string]string {
-	return map[string]string{
-		"1": "unknown", "2": "on line", "3": "on battery", "4": "on smart boost", "5": "timed sleeping",
-		"6": "software bypass", "7": "off", "8": "rebooting", "9": "switched bypass",
-		"10": "hardware failure bypass", "11": "sleeping until power returns", "12": "on smart trim",
-		"13": "eco mode", "14": "hot standby", "15": "on battery test", "16": "emergency static bypass",
-		"17": "static bypass standby", "18": "power saving mode", "19": "spot mode", "20": "eConversion",
-		"21": "charger spot mode", "22": "inverter spot mode", "23": "active load",
-		"24": "battery discharge spot mode", "25": "inverter standby", "26": "charger only",
-		"27": "distributed energy reserve", "28": "self test",
-	}
-}
-
 // fleetParallel is also the parallel parameter of inventory: both only ask by SNMP.
 func fleetParallel() parallel { return parallel{fallback: fleetAtOnce, most: fleetMost} }
-
-// apcMains lists the upsBasicOutputStatus values of a UPS that feeds its load from the mains, correcting
-// the voltage or saving energy: worth a note, not an alarm.
-func apcMains() []string { return []string{"4", "12", "13", "14", "18", "20", "23"} }
 
 func (f *functions) fleetSpec() *action.Spec {
 	return spec("fleet", "Summarize the devices in one line each, without logging in to any: whether "+
@@ -385,6 +368,10 @@ func ports(ctx context.Context, client snmpclient.Agent) (string, int, bool) {
 		return "ports not read: " + err.Error(), 0, true
 	}
 
+	if len(types) == 0 || len(admin) == 0 || len(oper) == 0 {
+		return "ports not read: the agent gives no state of them", 0, true
+	}
+
 	var ethernet, running int
 
 	var down []int
@@ -524,7 +511,7 @@ func upsAlarm(ctx context.Context, client snmpclient.Agent) (string, bool, bool)
 	case unread:
 		return "UPS alarms not read: " + firstError(err, presentErr).Error(), false, true
 	case !answered:
-		return "UPS: no PowerNet-MIB or UPS-MIB alarm data", false, false
+		return "UPS: no PowerNet-MIB or UPS-MIB alarm data", false, true
 	case len(notes) > 0:
 		return "UPS ok: " + strings.Join(notes, "; "), false, false
 	default:
@@ -554,14 +541,14 @@ func apcAlarms(variables []snmpclient.Variable) ([]string, []string) {
 				problems = append(problems, "battery needs replacing")
 			}
 		case apcOutput:
-			name := apcOutputs()[variable.Value]
+			name := ups.Outputs()[variable.Value]
 			if name == "" {
 				name = "output status " + variable.Value
 			}
 
 			switch {
 			case variable.Value == "2":
-			case slices.Contains(apcMains(), variable.Value):
+			case slices.Contains(ups.Mains(), variable.Value):
 				notes = append(notes, name)
 			default:
 				problems = append(problems, name)

@@ -43,8 +43,14 @@ type dahua struct {
 	req *action.Request
 }
 
+// errNoDahua is the answer of something that asks for no login and is no Dahua device.
+var errNoDahua = fmt.Errorf("%w: %s gave no device type", errUnexpected, dahuaType)
+
 func (d *dahua) check(ctx context.Context) error {
-	_, err := digestGet(ctx, d.req, dahuaType)
+	text, err := digestGet(ctx, d.req, dahuaType)
+	if err == nil && !strings.HasPrefix(strings.TrimSpace(text), "type=") {
+		err = errNoDahua
+	}
 
 	return err
 }
@@ -70,6 +76,10 @@ func (d *dahua) system(ctx context.Context) (uniform.System, error) {
 				values[strings.TrimSpace(key)] = strings.TrimSpace(value)
 			}
 		}
+	}
+
+	if values["type"] == "" {
+		return uniform.System{}, errNoDahua
 	}
 
 	return uniform.System{

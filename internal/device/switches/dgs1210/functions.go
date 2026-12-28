@@ -214,33 +214,26 @@ func sysInfoValues(system string) []string {
 	values := make([]string, len(matches))
 
 	for index, match := range matches {
-		values[index] = match[1] + match[2]
+		values[index] = plainText(match[1] + match[2])
 	}
 
 	return values
 }
 
 func (s *Session) setSyslog(ctx context.Context, req *action.Request, server string, level int) error {
-	response, err := s.post(ctx, "System_Log_Settings.htm", "SystemLogSetting.js",
+	const page, handler = "System_Log_Settings.htm", "SystemLogSetting.js"
+
+	err := s.apply(ctx, req, "syslog state", page, handler,
 		web.Values("FormName", "formSystemlogstate", "SyslogState", "1"))
 	if err != nil {
 		return err
 	}
 
-	req.Printf("%s: syslog state -> HTTP %d", req.Name, response.Status)
-
-	response, err = s.post(ctx, "System_Log_Settings.htm", "SystemLogSetting.js", web.Values(
+	return s.apply(ctx, req, "syslog to "+server, page, handler, web.Values(
 		"FormName", "formsystemlog", "SrvIpType", "1", "IsLinkLocal", "0", "InterfaceName", "",
 		"DestinationIP", "", "radio_serverip", "on", "DesIP", server, "Tlog", strconv.Itoa(level),
 		"DesIP_v6", "", "FA", "128", "DesIP_Domain", "", "UP", "514", "Time_Stamp", "1",
 	))
-	if err != nil {
-		return err
-	}
-
-	req.Printf("%s: syslog to %s -> HTTP %d", req.Name, server, response.Status)
-
-	return nil
 }
 
 var timeVariables = regexp.MustCompile(
@@ -262,7 +255,7 @@ func setTime(ctx context.Context, req *action.Request) error {
 		}
 
 		// The hidden fields as apply() leaves them with three IPv4 servers.
-		response, err := session.post(ctx, "Sntp_TimeSettings.htm", "SNTPTimeSet.js", web.Values(
+		err = session.apply(ctx, req, "SNTP from "+server, "Sntp_TimeSettings.htm", "SNTPTimeSet.js", web.Values(
 			"SNTP_STATUS", "1", "PriSrvIpType", "1", "SecSrvIpType", "1", "ThiSrvIpType", "1",
 			"Pri_IsLinkLocal", "0", "Sec_IsLinkLocal", "0", "Thi_IsLinkLocal", "0",
 			"PriInterfaceName", "", "SecInterfaceName", "", "ThiInterfaceName", "",
@@ -276,14 +269,10 @@ func setTime(ctx context.Context, req *action.Request) error {
 			return err
 		}
 
-		req.Printf("%s: SNTP from %s -> HTTP %d", req.Name, server, response.Status)
-
-		response, err = session.post(ctx, "Sntp_TimeZoneSettings.htm", "SNTPTimeZone.js", zoneForm())
+		err = session.apply(ctx, req, "time zone", "Sntp_TimeZoneSettings.htm", "SNTPTimeZone.js", zoneForm())
 		if err != nil {
 			return err
 		}
-
-		req.Printf("%s: time zone -> HTTP %d", req.Name, response.Status)
 
 		err = session.setName(ctx, req, req.Args.String(switches.ParamName))
 		if err == nil {

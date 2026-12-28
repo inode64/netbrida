@@ -37,10 +37,11 @@ type containment struct {
 	*audit
 
 	// native are the port names the interfaces function of each switch lists, and access what the caller may
-	// do on each device; calls are the changes port-state was asked for.
-	native map[string][]string
-	access map[string]config.Level
-	calls  []string
+	// do on each device; calls are the changes port-state was asked for, and deafRoot a table no switch answers.
+	native   map[string][]string
+	access   map[string]config.Level
+	deafRoot string
+	calls    []string
 }
 
 func newContainment(t *testing.T, lan string) *containment {
@@ -56,7 +57,7 @@ func newContainmentOf(t *testing.T, lan, devices string) *containment {
 	test := &containment{
 		audit:  newAudit(t, containGlobal+lan+containSwitches+devices),
 		native: map[string][]string{testSwitchA: {containPort, "Gi24"}, resolveSwitchB: {"gi1", containPortB}},
-		access: map[string]config.Level{}, calls: nil,
+		access: map[string]config.Level{}, deafRoot: "", calls: nil,
 	}
 	test.table()
 
@@ -104,9 +105,16 @@ func (c *containment) specs() []*action.Spec {
 func (c *containment) contain(limit config.Level, args map[string]any) (string, error) {
 	c.t.Helper()
 
+	tested := c.functions()
+	if c.deafRoot != "" {
+		tested.connect = func(host string, options *snmpclient.Options) snmpclient.Agent {
+			return deafAgent{Agent: c.agent(host, options), on: always, root: c.deafRoot, part: ""}
+		}
+	}
+
 	return invoke(c.t, []action.Kind{
 		{Resolve: fixedFamily(famX), Kind: config.KindSwitch, Families: []string{famX}},
-	}, append(c.functions().specs(), c.specs()...), &action.Invocation{
+	}, append(tested.specs(), c.specs()...), &action.Invocation{
 		Config: c.cfg, Out: nil, Progress: nil, Args: testArgs(args), Device: "", Function: "contain", Limit: limit,
 		Access: func(device *config.Device) config.Level {
 			for name, level := range c.access {

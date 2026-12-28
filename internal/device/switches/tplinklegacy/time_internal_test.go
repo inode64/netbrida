@@ -2,6 +2,7 @@ package tplinklegacy
 
 import (
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -14,13 +15,16 @@ import (
 	"github.com/inode64/netbrida/internal/device/uniform"
 )
 
+// timeName is the function most of these tests run.
+const timeName = "time"
+
 func TestTimeFollowsTheEuropeanSummerTimeAndSaves(t *testing.T) {
 	t.Parallel()
 
 	fake, address := newFakeSwitch(t, flatUsers)
 	req, out := switchtest.Request(t, switches.TPLinkLegacy, address, t.TempDir(), action.NewArgs())
 
-	err := switchtest.Run(t, Specs(), req, "time")
+	err := switchtest.Run(t, Specs(), req, timeName)
 	if err != nil {
 		t.Fatalf("time error = %v; output %s", err, out)
 	}
@@ -76,7 +80,7 @@ func TestClockComparesTheZoneAndSummerTime(t *testing.T) {
 func TestCompareRuleNamesWhatDiffers(t *testing.T) {
 	t.Parallel()
 
-	rule, err := compareRule("var dateTimeInfo = new Array(12,6,2026,18,10,37,800,0,0)",
+	rule, err := compareRule(zoneRule(), "var dateTimeInfo = new Array(12,6,2026,18,10,37,800,0,0)",
 		"var dstCfgInfo = new Array( 0, 0, 0, 60)")
 	if err != nil {
 		t.Fatal(err)
@@ -96,7 +100,7 @@ func TestCompareRuleNamesWhatDiffers(t *testing.T) {
 		"var dateTimeInfo = [2026,12,6,18,10,37,0]":                   "var dstCfgInfo = [1,1,3,]",
 		"var dateTimeInfo = [2026,12,6,18,10,37,0,100,\"192.0.2.1\"]": "var dstCfgInfo = [1,1]",
 	} {
-		_, err = compareRule(page, summer)
+		_, err = compareRule(zoneRule(), page, summer)
 		if err == nil {
 			t.Errorf("pages without zone or summer time were compared: %q and %q", page, summer)
 		}
@@ -116,15 +120,18 @@ func TestSummerTimeIsLeftAloneOnAnUnknownPage(t *testing.T) {
 func TestNothingIsSavedWhenTheSwitchKeepsItsValues(t *testing.T) {
 	t.Parallel()
 
-	for _, test := range []struct{ function, page, want string }{
-		{function: "configure", page: descriptionPage, want: "did not take the name SW-NEW"},
-		{function: "time", page: descriptionPage, want: "did not take the name SW-NEW"},
-		{function: "time", page: timePage, want: "slct_time_zone is 800, not 100"},
+	for _, test := range []struct{ function, page, zone, want string }{
+		{function: "configure", page: descriptionPage, zone: "800", want: "did not take the name SW-NEW"},
+		{function: "configure", page: syslogPage, zone: "800", want: "did not take the syslog server " + switchtest.Server},
+		{function: timeName, page: descriptionPage, zone: "800", want: "did not take the name SW-NEW"},
+		{function: timeName, page: timePage, zone: "800", want: "slct_time_zone is 800, not 100"},
+		{function: timeName, page: timePage, zone: "100", want: "kept the NTP server " + otherServer},
 	} {
-		t.Run(test.function+" "+test.page, func(t *testing.T) {
+		t.Run(test.function+" "+test.page+" "+test.zone, func(t *testing.T) {
 			t.Parallel()
 
 			fake, _ := newFakeSwitch(t, flatUsers)
+			fake.zone = test.zone
 			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 				if request.URL.Path == test.page {
 					request.URL.RawQuery = "_tid_=" + testTID
@@ -143,6 +150,45 @@ func TestNothingIsSavedWhenTheSwitchKeepsItsValues(t *testing.T) {
 			if err == nil || !errors.Is(err, switches.ErrUnexpected) || !strings.Contains(err.Error(), test.want) ||
 				strings.Contains(out.String(), "configuration saved") {
 				t.Fatalf("%s = %v; want %q and no save\n%s", test.function, err, test.want, out)
+			}
+		})
+	}
+}
+
+// setSummerTime leaves alone a page that is not the expected one: the zone and the server are what the switch took.
+func TestTimeSavesWithoutTheExpectedSummerPage(t *testing.T) {
+	t.Parallel()
+
+	for name, page := range map[string]string{
+		"another rule": `<select name="sl_dst_status"></select><span id="t_dst_pre_mode3">USA</span>` +
+			"<script>var dstCfgInfo = new Array(0, 0, 0, 60)</script>",
+		"no page": "<html>404</html>",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			fake, _ := newFakeSwitch(t, flatUsers)
+			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				if request.URL.Path != summerPage {
+					fake.ServeHTTP(writer, request)
+
+					return
+				}
+
+				_, err := io.WriteString(writer, page)
+				if err != nil {
+					t.Error(err)
+				}
+			}))
+			t.Cleanup(server.Close)
+
+			req, out := switchtest.Request(t, switches.TPLinkLegacy, strings.TrimPrefix(server.URL, "http://"),
+				t.TempDir(), action.NewArgs())
+
+			err := switchtest.Run(t, Specs(), req, timeName)
+			if err != nil || !strings.Contains(out.String(), "left as it is") ||
+				!strings.Contains(out.String(), "configuration saved") {
+				t.Fatalf("time = %v; want the summer time left as it is and a save\n%s", err, out)
 			}
 		})
 	}

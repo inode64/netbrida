@@ -180,6 +180,12 @@ func sensors(ctx context.Context, req *action.Request) error {
 		return nil
 	}
 
+	if silent := withoutReading(&heat, power.Voltages); len(alarms) == 0 && silent > 0 {
+		req.Printf("%s: every sensor with a reading reads OK; %d give none", req.Name, silent)
+
+		return nil
+	}
+
 	if len(alarms) == 0 {
 		req.Printf("%s: every sensor reads OK", req.Name)
 
@@ -226,6 +232,30 @@ func printTrailer(req *action.Request, power *powerReadings, sensor *physicalSec
 // unread tells whether to leave a sensor out: it is absent, or has no reading and nothing wrong.
 func unread(value *float64, current status) bool {
 	return current.State == stateAbsent || value == nil && (current.Health == "" || current.Health == healthOK)
+}
+
+// withoutReading counts the sensors unread leaves out though they are there, as all are while the server is off.
+func withoutReading(heat *thermal, voltages []reading) int {
+	count := 0
+	tally := func(value *float64, current status) {
+		if current.State != stateAbsent && unread(value, current) {
+			count++
+		}
+	}
+
+	for _, item := range heat.Temperatures {
+		tally(item.ReadingCelsius, item.Status)
+	}
+
+	for _, item := range heat.Fans {
+		tally(cmp.Or(item.Reading, item.ReadingRPM), item.Status)
+	}
+
+	for _, item := range voltages {
+		tally(item.ReadingVolts, item.Status)
+	}
+
+	return count
 }
 
 func temperatureRows(rows [][]string, alarms []string, readings []reading) ([][]string, []string) {

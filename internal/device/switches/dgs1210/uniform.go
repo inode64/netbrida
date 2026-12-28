@@ -116,11 +116,16 @@ func portDescriptions(script string) map[int]string {
 	for _, row := range descriptionRow.FindAllStringSubmatch(list[1], -1) {
 		number, err := strconv.Atoi(row[1])
 		if err == nil {
-			texts[number] = html.UnescapeString(strings.ReplaceAll(row[2], "&nbsp;", " "))
+			texts[number] = plainText(row[2])
 		}
 	}
 
 	return texts
+}
+
+// plainText is a text of a data script, which writes them for HTML, spaces too.
+func plainText(text string) string {
+	return html.UnescapeString(strings.ReplaceAll(text, "&nbsp;", " "))
 }
 
 // linkSpeed is getLinkStatusText of Port_Status_table.htm for a port with link; empty otherwise.

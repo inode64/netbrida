@@ -28,6 +28,8 @@ type fake struct {
 	password string
 	status   int
 	mu       sync.Mutex
+	// cut makes the page after the login shorter than it says.
+	cut bool
 }
 
 func (f *fake) record(request *http.Request) {
@@ -95,6 +97,10 @@ func (f *fake) start(t *testing.T) string {
 		http.Redirect(writer, request, "/main.htm", http.StatusFound)
 	})
 	mux.HandleFunc("/main.htm", func(writer http.ResponseWriter, _ *http.Request) {
+		if f.cut {
+			writer.Header().Set("Content-Length", "1000") // More than what comes before the cut.
+		}
+
 		page := []byte(`<frame id="mainFrame" name="main" src="sys.htm">`)
 		_, _ = writer.Write(page) //nolint:errcheck // Test server.
 	})
@@ -136,7 +142,7 @@ func (f *fake) start(t *testing.T) string {
 func newFake() *fake {
 	return &fake{
 		forms: map[string]url.Values{}, logout: nil, startup: runningConfig, password: "Secret123",
-		status: 0, mu: sync.Mutex{},
+		status: 0, mu: sync.Mutex{}, cut: false,
 	}
 }
 
@@ -199,6 +205,22 @@ func TestSaveDetectsAMismatch(t *testing.T) {
 	err = session.Save(t.Context())
 	if !errors.Is(err, switches.ErrUnexpected) {
 		t.Fatalf("Save() error = %v; want a mismatch", err)
+	}
+}
+
+func TestALoginCutAfterItsGrantLogsOut(t *testing.T) {
+	t.Parallel()
+
+	device := newFake()
+	device.cut = true
+
+	_, err := fsies3110.Family().Login(t.Context(), web.New(device.start(t)), "admin", device.password)
+
+	device.mu.Lock()
+	defer device.mu.Unlock()
+
+	if err == nil || errors.Is(err, switches.ErrLogin) || device.logout.Get("sessid") == "" {
+		t.Fatalf("Login() = %v, logout %v; want the cut answer and a logout", err, device.logout)
 	}
 }
 

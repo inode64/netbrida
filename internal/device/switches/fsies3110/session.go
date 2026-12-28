@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/device/switches"
 	"github.com/inode64/netbrida/internal/secret"
 	"github.com/inode64/netbrida/internal/transport/web"
@@ -66,12 +67,15 @@ func login(ctx context.Context, browser *web.Session, user, password string) (sw
 
 	response, err := browser.Post(ctx, "/config/login", web.Values("username", user, "password", password),
 		web.Follow(3)) //nolint:mnd // As curl -L --max-redirs 3.
+	session := &Session{web: browser, id: sessionID, deviceID: deviceID}
+
 	if err != nil {
-		return nil, err
+		// The switch may have opened the session before its answer was cut, and does not tell.
+		return nil, action.Logout(ctx, err, session.Logout)
 	}
 
 	if mainFrame.MatchString(response.Text()) {
-		return &Session{web: browser, id: sessionID, deviceID: deviceID}, nil
+		return session, nil
 	}
 
 	if response.Status == http.StatusTooManyRequests || response.Status == http.StatusServiceUnavailable {

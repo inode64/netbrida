@@ -322,6 +322,10 @@ func (p *phones) firmware(ctx context.Context, req *action.Request) error {
 			filepath.Base(path))
 	}
 
+	if len(image) == 0 {
+		return fmt.Errorf("%w: %s is empty", action.ErrArguments, filepath.Base(path))
+	}
+
 	before, port := "", ""
 
 	err = p.with(ctx, req, func(phone managed) error {
@@ -524,6 +528,11 @@ func (p *phones) restore(ctx context.Context, req *action.Request) error {
 	if !strings.EqualFold(filepath.Ext(name), suffix) {
 		return fmt.Errorf("%w: %s takes %s configurations, not %s", action.ErrArguments, req.Name, suffix,
 			filepath.Base(name))
+	}
+
+	// The directory of the backups holds those of the other devices, some with the same extension.
+	if isPage(data) || req.Family == Grandstream && !hasPValues(data) {
+		return fmt.Errorf("%w: %s is no configuration of a %s", action.ErrArguments, filepath.Base(name), req.Family)
 	}
 
 	port := ""

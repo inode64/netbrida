@@ -162,3 +162,22 @@ func TestSize(t *testing.T) {
 		}
 	}
 }
+
+// An agent that gives the model alone has not said that nothing is wrong.
+func TestStatusOfTheModelAloneTellsNoAlarms(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		read          nas.Reader
+		family, model string
+	}{
+		{read: synology.Read, family: nas.Synology, model: ".1.3.6.1.4.1.6574.1.5.1.0"},
+		{read: qnap.Read, family: nas.QNAP, model: ".1.3.6.1.4.1.24681.1.2.12.0"},
+	} {
+		output, err := runStatus(t, test.family, testCommunity, test.read,
+			snmpfake.With(map[string]string{test.model: "'NAS'"}))
+		if err != nil || !strings.HasSuffix(output, "alarms:   -\n") {
+			t.Errorf("%s status = %v\n%s", test.family, err, output)
+		}
+	}
+}

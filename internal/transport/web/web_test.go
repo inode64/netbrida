@@ -535,6 +535,8 @@ func TestACompressedAnswerCutHalfwayIsAnError(t *testing.T) {
 	heading := "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\n"
 
 	for name, answer := range map[string]string{
+		// The names of the codings are not case-sensitive.
+		"in capitals":        strings.ToUpper(heading) + "Connection: close\r\n\r\n" + whole[:len(whole)/2],
 		"with its length":    heading + "Content-Length: " + strconv.Itoa(len(whole)) + "\r\n\r\n" + whole[:len(whole)/2],
 		"without its length": heading + "Connection: close\r\n\r\n" + whole[:len(whole)/2],
 	} {

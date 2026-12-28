@@ -691,3 +691,28 @@ func TestANameWithTwoSpacesIsFoundAfterAddingIt(t *testing.T) {
 		t.Fatalf("first %v; second %v; contacts added %d, want 1", first, second, added)
 	}
 }
+
+// The printer takes the form and keeps neither the email nor, in the second, the index of the model.
+func TestUserAddTellsWhatThePrinterKept(t *testing.T) {
+	t.Parallel()
+
+	for field, value := range map[string]string{emailField: "", "ggt_select(4)": "1"} {
+		fake, req, out := userRequest(t, map[string]string{
+			nameParam: newName, emailParam: editedEmail, passwordParam: keyFile(t, testUserKey), likeParam: modelName,
+		})
+		web := fake.server.Config.Handler
+		fake.server.Config.Handler = http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			err := request.ParseForm()
+			if err == nil && request.PostForm.Has(emailField) {
+				request.PostForm.Set(field, value)
+			}
+
+			web.ServeHTTP(writer, request)
+		})
+
+		err := addUser(t.Context(), req)
+		if !errors.Is(err, errRefused) || !strings.Contains(err.Error(), "added user 13 otherwise: "+field) {
+			t.Errorf("user-add that keeps %s %q = %v\n%s", field, value, err, out.String())
+		}
+	}
+}

@@ -200,23 +200,53 @@ func prepare(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
+	err = accepted(response, "the upload lock")
+	if err != nil {
+		return err
+	}
+
 	req.Printf("%s: lock: %s", req.Name, lockAnswer.FindString(newlines.ReplaceAllString(response.Text(), "")))
 
 	for _, page := range []string{"topmenu_fw_update", "main_fw_upload"} {
-		response, err = session.get(ctx, "/cgi/url_redirect.cgi?url_name="+page)
+		err = session.savePage(ctx, req, page)
 		if err != nil {
 			return err
 		}
-
-		text := strings.ReplaceAll(response.Text(), session.token, "<CSRF>")
-
-		err = os.WriteFile(filepath.Join(dir, page+".html"), []byte(text), 0o600)
-		if err != nil {
-			return fmt.Errorf("save %s: %w", page, err)
-		}
-
-		req.Printf("%s: %s saved in %s (%d lines)", req.Name, page, dir, strings.Count(text, "\n"))
 	}
+
+	return nil
+}
+
+// accepted fails with the status of an answer that refuses, as the 403 of the BMC to a request without its token.
+func accepted(response *web.Response, what string) error {
+	if response.Success() {
+		return nil
+	}
+
+	return fmt.Errorf("%w: %s answered HTTP %d", errUnexpected, what, response.Status)
+}
+
+// savePage saves a page of the upload next to the state of the session, with the token hidden.
+func (c *cgi) savePage(ctx context.Context, req *action.Request, page string) error {
+	response, err := c.get(ctx, "/cgi/url_redirect.cgi?url_name="+page)
+	if err != nil {
+		return err
+	}
+
+	err = accepted(response, page)
+	if err != nil {
+		return err
+	}
+
+	dir := stateDir(req)
+	text := strings.ReplaceAll(response.Text(), c.token, "<CSRF>")
+
+	err = os.WriteFile(filepath.Join(dir, page+".html"), []byte(text), 0o600)
+	if err != nil {
+		return fmt.Errorf("save %s: %w", page, err)
+	}
+
+	req.Printf("%s: %s saved in %s (%d lines)", req.Name, page, dir, strings.Count(text, "\n"))
 
 	return nil
 }
@@ -229,7 +259,7 @@ func (c *cgi) print(ctx context.Context, req *action.Request, path, body string)
 
 	req.Printf("%s (HTTP %d)", strings.TrimRight(response.Text(), "\r\n"), response.Status)
 
-	return nil
+	return accepted(response, path)
 }
 
 // page shows a whole page; the masker hides the session in it.
@@ -240,8 +270,11 @@ func (c *cgi) page(ctx context.Context, req *action.Request, path string) error 
 	}
 
 	_, err = req.Write(response.Body)
+	if err != nil {
+		return err
+	}
 
-	return err
+	return accepted(response, path)
 }
 
 func (c *cgi) ipmi(ctx context.Context, req *action.Request) error {

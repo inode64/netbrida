@@ -282,7 +282,7 @@ func addUser(ctx context.Context, req *action.Request) error {
 			return err
 		}
 
-		return login.reportAdded(ctx, req, user.name)
+		return login.reportAdded(ctx, req, user.name, asked(controls, model))
 	})
 }
 
@@ -427,8 +427,21 @@ func (s *session) submitUser(ctx context.Context, controls []formControl) error 
 	return nil
 }
 
-// reportAdded finds the new user in the list and prints it as users does.
-func (s *session) reportAdded(ctx context.Context, req *action.Request, name string) error {
+// asked are the settings of the filled form of a new user that were chosen for it: the email and the groups it takes
+// from model. The printer sets the rest.
+func asked(controls, model []formControl) map[string]string {
+	chosen, taken := settings(controls), settings(model)
+	maps.DeleteFunc(chosen, func(name, _ string) bool {
+		_, copied := taken[name]
+
+		return !copied && name != emailField
+	})
+
+	return chosen
+}
+
+// reportAdded finds the new user in the list, checks that its form holds wanted and prints it as users does.
+func (s *session) reportAdded(ctx context.Context, req *action.Request, name string, wanted map[string]string) error {
 	users, err := s.users(ctx)
 	if err != nil {
 		return err
@@ -439,13 +452,17 @@ func (s *session) reportAdded(ctx context.Context, req *action.Request, name str
 		return fmt.Errorf("%w: %s accepted the user but does not list %q", errRefused, s.req.Name, name)
 	}
 
-	added, err := s.details(ctx, users[index])
+	controls, err := s.userForm(ctx, users[index].id)
 	if err != nil {
 		return err
 	}
 
+	if reason := difference(settings(controls), wanted); reason != "" {
+		return fmt.Errorf("%w: %s added user %s otherwise: %s", errRefused, s.req.Name, users[index].id, reason)
+	}
+
 	req.Printf("%s: user added", req.Name)
-	printUsers(req, []account{added})
+	printUsers(req, []account{describe(users[index], controls)})
 
 	return nil
 }
@@ -563,6 +580,17 @@ func settings(controls []formControl) map[string]string {
 	return held
 }
 
+// difference tells the first of the settings wanted that held does not have; empty when it has them all.
+func difference(held, wanted map[string]string) string {
+	for _, name := range slices.Sorted(maps.Keys(wanted)) {
+		if held[name] != wanted[name] {
+			return fmt.Sprintf("%s holds %q, not %q", name, held[name], wanted[name])
+		}
+	}
+
+	return ""
+}
+
 // reportEdited reads the form of target again, checks that it holds wanted and prints the user as users does.
 // answer is the page the printer showed after the change, whose message tells why it refused one.
 func (s *session) reportEdited(ctx context.Context, req *action.Request, target account,
@@ -573,14 +601,7 @@ func (s *session) reportEdited(ctx context.Context, req *action.Request, target 
 		return err
 	}
 
-	held := settings(controls)
-
-	for _, name := range slices.Sorted(maps.Keys(wanted)) {
-		if held[name] == wanted[name] {
-			continue
-		}
-
-		reason := fmt.Sprintf("%s holds %q, not %q", name, held[name], wanted[name])
+	if reason := difference(settings(controls), wanted); reason != "" {
 		if hasForm(answer, userEntryForm) {
 			reason = refusal(answer)
 		}

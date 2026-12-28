@@ -1792,3 +1792,47 @@ func TestGrandstreamAtAnHTTPSPort(t *testing.T) {
 		})
 	}
 }
+
+// The directory of the backups holds the .cfg files of switches and radios too.
+func TestRestoreAndFirmwareRefuseAFileOfAnotherDevice(t *testing.T) {
+	t.Parallel()
+
+	const (
+		login  = "<html><body>login</body></html>"
+		update = "firmware"
+	)
+
+	for _, test := range []struct{ family, function, file, data string }{
+		{family: Grandstream, function: uniform.Restore, file: "sw1-x.cfg", data: "! switch\nhostname sw1\n"},
+		{family: Grandstream, function: uniform.Restore, file: "phone1-x.cfg", data: login},
+		{family: Yealink, function: uniform.Restore, file: "phone1-x.bin", data: login},
+		{family: Grandstream, function: update, file: "image.bin", data: ""},
+		{family: Yealink, function: update, file: "image.rom", data: ""},
+	} {
+		sent := 0
+		tested := newRig(t, test.family, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { sent++ }), false)
+		path := filepath.Join(tested.backups, test.file)
+
+		err := os.WriteFile(path, []byte(test.data), 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		args := map[string]any{uniform.ParamFile: test.file}
+		if test.data == "" {
+			args = map[string]any{paramImage: path}
+		}
+
+		_, err = tested.run(test.function, args)
+		if !errors.Is(err, action.ErrArguments) || sent != 0 {
+			t.Errorf(
+				"%s %s of %q = %v after %d requests; want it refused",
+				test.family,
+				test.function,
+				test.data,
+				err,
+				sent,
+			)
+		}
+	}
+}

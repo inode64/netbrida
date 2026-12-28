@@ -65,15 +65,40 @@ var ErrArguments = errors.New("invalid arguments")
 // the last one left while it is fresh: an agent chains several calls, and some devices lock their console
 // or web after a few logins.
 func Serve(ctx context.Context, cfg *config.Config, catalog *action.Catalog, version string) error {
+	return serve(ctx, cfg, catalog, version, new(mcp.StdioTransport))
+}
+
+func serve(
+	ctx context.Context, cfg *config.Config, catalog *action.Catalog, version string, transport mcp.Transport,
+) error {
 	catalog.KeepSessions(sessionIdle, sessionAge)
 	defer catalog.CloseSessions(context.WithoutCancel(ctx))
 
-	err := NewServer(cfg, catalog, version).Run(ctx, new(mcp.StdioTransport))
+	server := NewServer(cfg, catalog, version)
+	server.AddReceivingMiddleware(endingWith(ctx))
+
+	err := server.Run(ctx, transport)
 	if err != nil {
 		return fmt.Errorf("mcp server: %w", err)
 	}
 
 	return nil
+}
+
+// endingWith ends the requests in progress when ctx ends. The SDK hides that end from them and then waits for them,
+// so a signal would neither stop a long call nor get to the logout of the sessions kept.
+func endingWith(ctx context.Context) mcp.Middleware {
+	return func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(request context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			request, cancel := context.WithCancel(request)
+			defer cancel()
+
+			stop := context.AfterFunc(ctx, cancel)
+			defer stop()
+
+			return next(request, method, req)
+		}
+	}
 }
 
 // NewServer registers list_devices, one tool per function that some device, or the network, allows, a
@@ -96,7 +121,8 @@ func NewServer(cfg *config.Config, catalog *action.Catalog, version string) *mcp
 	tools := &toolset{
 		config: atomic.Pointer[config.Config]{}, catalog: catalog,
 		server: server, client: cfg.ClientName(), tools: nil, resources: nil, log: callLog{mu: sync.Mutex{}},
-		stamp: config.StampOf(cfg.Path), heartbeat: heartbeat, mu: sync.Mutex{},
+		stamp: config.StampOf(cfg.Path), refused: refusal{reason: "", stamp: config.StampOf("")},
+		heartbeat: heartbeat, mu: sync.Mutex{},
 	}
 
 	server.AddTool(tool(devicesTool, "List the devices you may use: type, family, address, description, "+
@@ -119,9 +145,11 @@ type toolset struct {
 	client string
 	// tools and resources are the names registered for the configuration in use.
 	tools, resources []string
-	log              callLog
-	stamp            config.Stamp
-	heartbeat        time.Duration
+	// refused is the configuration the log already told is not in use, and why.
+	refused   refusal
+	log       callLog
+	stamp     config.Stamp
+	heartbeat time.Duration
 	// mu serializes reloads.
 	mu sync.Mutex
 }

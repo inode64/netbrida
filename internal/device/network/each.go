@@ -132,8 +132,8 @@ func (f *functions) clockSpec() *action.Spec {
 		"read only, and list them by their drift from this host's, those beyond max_drift first: the devices "+
 		"whose time synchronization fails, before their logs are compared. The RULE column tells whether the "+
 		"time zone and summer time are the Central European ones the time function sets (ok), are not "+
-		"(wrong), or the family does not read them (-); a clock on time does not show a wrong summer time "+
-		"until it starts or ends.", f.clock,
+		"(wrong), were not read this time (unread), or are none the family reads (-); a clock on time does "+
+		"not show a wrong summer time until it starts or ends.", f.clock,
 		append(eachParams("asked"), driftParam())...)
 }
 
@@ -149,7 +149,7 @@ func (f *functions) timeSyncSpec() *action.Spec {
 		"Central European time, and save the startup configuration; Dahua and Reolink cameras take it by NTP "+
 		"the same way and get their clock set at once. Devices whose family has no time function are listed. "+
 		"A switch may take a few minutes to correct its clock: read it again with clock. The run fails, after "+
-		"the others are corrected, when a clock was not read or a time function failed.",
+		"the others are corrected, when a clock or its time zone was not read or a time function failed.",
 		f.timeSync, append(eachParams("asked"), driftParam())...)
 	sync.Level = config.LevelWrite
 
@@ -157,7 +157,7 @@ func (f *functions) timeSyncSpec() *action.Spec {
 }
 
 // reading is the drift of one device, or why there is none, and how its time zone and summer time compare with
-// Central European time: ruleOK, ruleWrong, or missing where its family does not read them.
+// Central European time: ruleOK, ruleWrong, ruleUnread, or missing where its family does not read them.
 type reading struct {
 	err   error
 	item  member
@@ -169,6 +169,7 @@ type reading struct {
 const (
 	ruleOK        = "ok"
 	ruleWrong     = "wrong"
+	ruleUnread    = "unread"
 	paramMaxDrift = "max_drift"
 )
 
@@ -192,20 +193,7 @@ func (*functions) timeSync(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	var wrong []member
-
-	failed := 0
-
-	for _, item := range readings {
-		switch {
-		case errors.Is(item.err, action.ErrUnsupported):
-		case item.err != nil:
-			failed++
-		case item.drift.Abs() > limit || item.rule == ruleWrong:
-			wrong = append(wrong, item.item)
-		}
-	}
-
+	wrong, failed := toCorrect(readings, limit)
 	if len(wrong) == 0 {
 		req.Printf("no device beyond %s or with a wrong time zone or summer time: nothing to correct", limit)
 
@@ -235,6 +223,25 @@ func (*functions) timeSync(ctx context.Context, req *action.Request) error {
 	}
 
 	return undone("time-sync", failed, len(readings))
+}
+
+// toCorrect returns the devices whose time function is to run, and how many clocks or rules were not read.
+func toCorrect(readings []reading, limit time.Duration) ([]member, int) {
+	var wrong []member
+
+	failed := 0
+
+	for _, item := range readings {
+		switch {
+		case errors.Is(item.err, action.ErrUnsupported):
+		case item.err == nil && (item.drift.Abs() > limit || item.rule == ruleWrong):
+			wrong = append(wrong, item.item)
+		case item.err != nil || item.rule == ruleUnread:
+			failed++
+		}
+	}
+
+	return wrong, failed
 }
 
 // readClocks reads the drift of every device asked for, sorted by how far it is, failures last.
@@ -284,11 +291,14 @@ func readClocks(ctx context.Context, req *action.Request) ([]reading, time.Durat
 	return readings, limit, nil
 }
 
-// ruleOf is the RULE of a clock output: ruleOK, ruleWrong, or missing where the family does not read it.
+// ruleOf is the RULE of a clock output: ruleOK, ruleWrong, ruleUnread, or missing where the family does not read
+// it.
 func ruleOf(output string) string {
 	differs, known := uniform.RuleDiffers(output)
 
 	switch {
+	case uniform.RuleUnread(output):
+		return ruleUnread
 	case !known:
 		return noValue
 	case differs:

@@ -531,7 +531,7 @@ func (g *grandstream) backup(ctx context.Context) ([]byte, error) {
 		return nil, err
 	}
 
-	if response.Status != http.StatusOK || !bytes.HasPrefix(bytes.TrimSpace(response.Body), []byte("P")) {
+	if response.Status != http.StatusOK || !hasPValues(response.Body) {
 		return nil, fmt.Errorf("%w: %s answered HTTP %d without P values", errAnswer, gsDownload, response.Status)
 	}
 
@@ -553,3 +553,6 @@ func (g *grandstream) restore(ctx context.Context, data []byte) error {
 
 	return nil
 }
+
+// hasPValues tells the text configuration of an adapter, a list of P values.
+func hasPValues(data []byte) bool { return bytes.HasPrefix(bytes.TrimSpace(data), []byte("P")) }

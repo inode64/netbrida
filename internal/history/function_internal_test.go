@@ -18,6 +18,15 @@ import (
 func historyAt(t *testing.T, cfg *config.Config, args map[string]any) (string, error) {
 	t.Helper()
 
+	return historyFor(t, cfg, nil, args)
+}
+
+// historyFor is historyAt for a client with access on each device.
+func historyFor(
+	t *testing.T, cfg *config.Config, access func(*config.Device) config.Level, args map[string]any,
+) (string, error) {
+	t.Helper()
+
 	raw, err := json.Marshal(args)
 	if err != nil {
 		t.Fatal(err)
@@ -38,7 +47,7 @@ func historyAt(t *testing.T, cfg *config.Config, args map[string]any) (string, e
 	var out bytes.Buffer
 
 	err = catalog.Run(t.Context(), &action.Invocation{
-		Config: cfg, Out: &out, Progress: nil, Access: nil, Args: given, Device: "", Function: spec.Name,
+		Config: cfg, Out: &out, Progress: nil, Access: access, Args: given, Device: "", Function: spec.Name,
 		Limit: config.LevelRead,
 	})
 
@@ -239,5 +248,49 @@ func TestHistoryFindsALinkLocalAddressWithItsInterface(t *testing.T) {
 	shown := historyJSON(t, cfg, map[string]any{paramIP: "fe80::5"})
 	if shown.Findings == nil || len(*shown.Findings) != 1 || (*shown.Findings)[0].IP != found.IP {
 		t.Fatalf("history of fe80::5 = %+v", shown)
+	}
+}
+
+// The caller may not read sw-secret, whose entry is the latest: it does not take the place of one that stays.
+func TestHistoryCountsTheLimitAfterTheHiddenPlaces(t *testing.T) {
+	t.Parallel()
+
+	const secret = "sw-secret"
+
+	cfg, err := config.Parse([]byte("global: {user: admin, state: " + t.TempDir() + "}\ndevices:\n" +
+		"  sw-a: {address: 192.0.2.20, type: switch}\n  " + secret + ": {address: 192.0.2.25, type: switch}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for index, place := range []string{"sw-a gi1", secret + " gi1"} {
+		found := crowded(place, "")
+		found.At = testStart().Add(time.Duration(index) * time.Minute)
+		found.Problem = found.Kind + "|" + place
+
+		err = errors.Join(Keep(t.Context(), cfg, "arp-audit", []Finding{found}, found.At),
+			KeepEvents(t.Context(), cfg, []Event{{
+				At: found.At, Opened: found.At, Finding: &found, Type: testOpened, Audit: testAudit, Channel: "",
+				Problem: found.Problem, Detail: "",
+			}}, found.At))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	access := func(device *config.Device) config.Level {
+		if device.Address == "192.0.2.25" {
+			return config.LevelNone
+		}
+
+		return config.LevelRead
+	}
+
+	for _, events := range []bool{false, true} {
+		output, runErr := historyFor(t, cfg, access,
+			map[string]any{paramWhere: "sw-", paramLimit: 1, paramEvents: events, paramJSON: true})
+		if runErr != nil || !strings.Contains(output, "sw-a gi1") || strings.Contains(output, secret) {
+			t.Errorf("events %t: history of sw- with limit 1 = %v\n%s", events, runErr, output)
+		}
 	}
 }

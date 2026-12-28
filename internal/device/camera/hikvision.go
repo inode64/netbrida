@@ -29,7 +29,7 @@ type deviceInfo struct {
 }
 
 func (h *hikvision) check(ctx context.Context) error {
-	_, err := digestGet(ctx, h.req, hikvisionInfo)
+	_, err := h.system(ctx)
 
 	return err
 }
@@ -45,6 +45,10 @@ func (h *hikvision) system(ctx context.Context) (uniform.System, error) {
 	err = xml.Unmarshal([]byte(text), &info)
 	if err != nil {
 		return uniform.System{}, fmt.Errorf("%w: %s: %w", errUnexpected, hikvisionInfo, err)
+	}
+
+	if info == (deviceInfo{DeviceName: "", Model: "", SerialNumber: "", FirmwareVersion: ""}) {
+		return uniform.System{}, fmt.Errorf("%w: %s described no device", errUnexpected, hikvisionInfo)
 	}
 
 	return uniform.System{

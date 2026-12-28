@@ -178,3 +178,16 @@ func TestStatusWithoutThePrinterTable(t *testing.T) {
 		t.Fatalf("status = %v\n%s", err, output)
 	}
 }
+
+// The row of the printer has its state and not the column of its errors.
+func TestStatusWithoutTheColumnOfErrors(t *testing.T) {
+	t.Parallel()
+
+	output, err := runStatus(t, testCommunity, snmpfake.With(map[string]string{
+		hrPrinterEntry + ".1.1": "3", hrDeviceDescr + ".1": "'Printer'",
+		prtMarker + ".3.1.1": "7", prtMarker + ".4.1.1": "100",
+	}))
+	if err != nil || !regexp.MustCompile(`(?m)errors: +-$`).MatchString(output) {
+		t.Fatalf("status = %v\n%s", err, output)
+	}
+}

@@ -171,10 +171,10 @@ func read(ctx context.Context, client snmpclient.Agent) (*reading, error) {
 		return nil, errNoPrinterMIB
 	}
 
-	faults := detected(printers[device][colPrinterErrors].Bytes())
-	if len(printers) == 0 {
-		// Without hrPrinterTable nothing tells whether there is one.
-		faults = []string{missing}
+	// Without its column nothing tells whether there is one.
+	faults := []string{missing}
+	if state, told := printers[device][colPrinterErrors]; told {
+		faults = detected(state.Bytes())
 	}
 
 	return &reading{

@@ -152,6 +152,34 @@ func TestTimeSyncCorrectsTheDevicesBeyondTheLimitOrWithAnotherRule(t *testing.T)
 	}
 }
 
+// A device whose family reads the rule and could not this time is not one whose family does not read it.
+func TestAClockWithoutItsRuleIsToldAndFailsTheSync(t *testing.T) {
+	t.Parallel()
+
+	specs := []*action.Spec{
+		uniform.ClockSpec(config.KindSwitch, []string{famX}, "", func(_ context.Context, req *action.Request) error {
+			now := time.Now()
+			uniform.PrintClock(req, &uniform.Reading{
+				Rule: &uniform.Rule{Err: errFixture, Differs: nil}, Before: now, After: now,
+				Answer: uniform.Answer{Time: now, Shown: "", Note: "", Zoned: true},
+			})
+
+			return nil
+		}),
+	}
+	switches := map[string]any{paramType: string(config.KindSwitch)}
+
+	output, err := runInFleet(t, new(functions), specs, "clock", config.LevelRead, switches, nil)
+	if err != nil || !regexp.MustCompile(`(?m)^sw-a +switch +\+0s +unread +ok$`).MatchString(output) {
+		t.Fatalf("clock without the rule = %v\n%s", err, output)
+	}
+
+	output, err = runInFleet(t, new(functions), specs, "time-sync", config.LevelWrite, switches, nil)
+	if !errors.Is(err, errUndone) {
+		t.Fatalf("time-sync without the rule = %v; want errUndone\n%s", err, output)
+	}
+}
+
 func TestBackupTakesEveryBackupAndListsTheFailures(t *testing.T) {
 	t.Parallel()
 

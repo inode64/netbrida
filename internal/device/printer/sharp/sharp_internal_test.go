@@ -368,3 +368,29 @@ func TestALoginWithoutItsAnswerLogsOut(t *testing.T) {
 		})
 	}
 }
+
+// After the login the web answers 200 with a notice in place of each page.
+func TestStatusAndUptimeRefuseANotice(t *testing.T) {
+	t.Parallel()
+
+	for name, run := range map[string]func(context.Context, *action.Request) error{"status": status, "uptime": uptime} {
+		fake := newSharp(t)
+		req, out := fake.request(t, "    password: "+testPassword+"\n")
+		web := fake.server.Config.Handler
+		fake.server.Config.Handler = http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			if request.Method != http.MethodGet || strings.HasPrefix(request.URL.Path, "/login") ||
+				request.URL.RequestURI() == logoutPage {
+				web.ServeHTTP(writer, request)
+
+				return
+			}
+
+			writeText(writer, "<html><body><p>Another administrator is using the device.</p></body></html>")
+		})
+
+		err := run(t.Context(), req)
+		if !errors.Is(err, errUnexpected) {
+			t.Errorf("%s of a notice = %v\n%s", name, err, out.String())
+		}
+	}
+}

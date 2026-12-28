@@ -286,28 +286,29 @@ func TestUPSAlarmReadsEitherMIB(t *testing.T) {
 		want      string
 		variables []snmpclient.Variable
 		alarm     bool
+		unread    bool
 	}{
 		{
 			name: "nothing", variables: []snmpclient.Variable{variable(sysUpTime, snmpclient.TagTimeTicks, "1")},
-			want: "UPS: no PowerNet-MIB or UPS-MIB alarm data", alarm: false,
+			want: "UPS: no PowerNet-MIB or UPS-MIB alarm data", alarm: false, unread: true,
 		},
 		{name: "trim", variables: []snmpclient.Variable{
 			variable(apcBattery, snmpclient.TagInteger, "2"), variable(apcOutput, snmpclient.TagInteger, "12"),
-		}, want: "UPS ok: on smart trim", alarm: false},
+		}, want: "UPS ok: on smart trim", alarm: false, unread: false},
 		{name: "rfc1628", variables: []snmpclient.Variable{
 			variable(upsAlarmsPresent, snmpclient.TagInteger, "2"),
 			variable(upsAlarmDescr+".3", snmpclient.TagOID, upsWellKnown+"3"),
 			variable(upsAlarmDescr+".4", snmpclient.TagOID, "1.3.6.1.4.1.99999.1"),
-		}, want: "UPS ALARM: low battery; alarm 1.3.6.1.4.1.99999.1", alarm: true},
+		}, want: "UPS ALARM: low battery; alarm 1.3.6.1.4.1.99999.1", alarm: true, unread: false},
 		{name: "clear", variables: []snmpclient.Variable{
 			variable(apcBattery, snmpclient.TagInteger, "2"), variable(apcReplace, snmpclient.TagInteger, "1"),
 			variable(apcOutput, snmpclient.TagInteger, "2"), variable(upsAlarmsPresent, snmpclient.TagInteger, "0"),
-		}, want: "UPS ok", alarm: false},
+		}, want: "UPS ok", alarm: false, unread: false},
 	} {
 		text, alarm, unread := upsAlarm(t.Context(), &snmpfake.Agent{Variables: test.variables})
-		if text != test.want || alarm != test.alarm || unread {
-			t.Fatalf("%s: upsAlarm = %q, %t, %t; want %q, %t, false", test.name, text, alarm, unread, test.want,
-				test.alarm)
+		if text != test.want || alarm != test.alarm || unread != test.unread {
+			t.Fatalf("%s: upsAlarm = %q, %t, %t; want %q, %t, %t", test.name, text, alarm, unread, test.want,
+				test.alarm, test.unread)
 		}
 	}
 }

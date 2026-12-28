@@ -107,8 +107,8 @@ func loopCounters() []string {
 func (f *functions) loopAuditSpec() *action.Spec {
 	return spec("loop-audit", "Audit the switches for network loops, read only, by SNMP: it never changes the "+
 		"spanning tree or the loop detection of a switch. It reads every switch you may read twice, interval "+
-		"apart, and reports as alerts a port taking more than storm broadcasts or multicast multicasts a "+
-		"second (multicast-storm: mDNS, SSDP or IGMP flooding), a port without an LLDP "+
+		"apart, and reports as alerts a port taking storm broadcasts or multicast multicasts a "+
+		"second or more (multicast-storm: mDNS, SSDP or IGMP flooding), a port without an LLDP "+
 		"neighbor that sends back nearly as many broadcasts as it receives (reflection, the mark of a loop "+
 		"behind it), a MAC address that moved between ports in the interval (mac-flap), a MAC address of this "+
 		"host learned on another port than the way toward it (own-mac: global.lan.uplinks, an LLDP neighbor, "+

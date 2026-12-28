@@ -94,6 +94,11 @@ func (r *reader) run(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
+	limit := asked.Limit
+	if asked.Where != "" {
+		asked.Limit = -1 // only takes entries out afterwards: the limit counts those that stay.
+	}
+
 	path := Path(req.Config)
 	found := &report{Findings: nil, Events: nil, Database: path, Notes: []string{}}
 
@@ -124,24 +129,26 @@ func (r *reader) run(ctx context.Context, req *action.Request) error {
 	}
 
 	found.hideUnread(req)
-	found.only(asked.Where)
+	found.only(asked.Where, limit)
 
 	return printReport(req, found)
 }
 
 // only leaves out what the filter by place found by the name of a device the caller may not read: the entry would tell
-// that the text asked for is in that name.
-func (r *report) only(where string) {
+// that the text asked for is in that name. Of the rest it keeps limit.
+func (r *report) only(where string, limit int) {
 	if r.Findings != nil {
 		*r.Findings = slices.DeleteFunc(*r.Findings, func(item Entry) bool {
 			return !strings.Contains(item.Where, where)
 		})
+		*r.Findings = (*r.Findings)[:min(limit, len(*r.Findings))]
 	}
 
 	if r.Events != nil {
 		*r.Events = slices.DeleteFunc(*r.Events, func(item Event) bool {
 			return !strings.Contains(item.found().Where, where)
 		})
+		*r.Events = (*r.Events)[:min(limit, len(*r.Events))]
 	}
 }
 

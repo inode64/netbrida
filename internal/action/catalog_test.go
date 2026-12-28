@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 
@@ -327,14 +328,13 @@ func TestNetworkFunctionsCallDevicesWithTheCallerAccess(t *testing.T) {
 	}
 }
 
-// A name the caller gives for a device out of its reach, such as its address, is not answered with the name the
-// configuration has for it.
-func TestSelectionsKeepTheNamesOfDevicesOutOfReach(t *testing.T) {
-	t.Parallel()
+// chosen is a network function that prints the devices it was given.
+const chosen = "chosen"
 
-	catalog, cfg := testCatalog(t, &action.Spec{
+func chosenSpec() *action.Spec {
+	return &action.Spec{
 		Kind:     config.KindNetwork,
-		Name:     "chosen",
+		Name:     chosen,
 		Summary:  "Chosen.",
 		Families: nil,
 		Change:   nil,
@@ -347,7 +347,15 @@ func TestSelectionsKeepTheNamesOfDevicesOutOfReach(t *testing.T) {
 
 			return nil
 		},
-	}), testConfig(t)
+	}
+}
+
+// A name the caller gives for a device out of its reach, such as its address, is not answered with the name the
+// configuration has for it.
+func TestSelectionsKeepTheNamesOfDevicesOutOfReach(t *testing.T) {
+	t.Parallel()
+
+	catalog, cfg := testCatalog(t, chosenSpec()), testConfig(t)
 
 	entry, found := cfg.Devices[device]
 	if !found || entry == nil {
@@ -369,11 +377,35 @@ func TestSelectionsKeepTheNamesOfDevicesOutOfReach(t *testing.T) {
 		var out bytes.Buffer
 
 		err := catalog.Run(t.Context(), &action.Invocation{
-			Config: cfg, Out: &out, Progress: nil, Args: args, Device: "", Function: "chosen", Limit: config.LevelAdmin,
+			Config: cfg, Out: &out, Progress: nil, Args: args, Device: "", Function: chosen, Limit: config.LevelAdmin,
 			Access: func(*config.Device) config.Level { return test.level },
 		})
 		if err != nil || out.String() != test.want+"\n" {
 			t.Errorf("with %s access, %s is %q, %v; want %q", test.level, address, out.String(), err, test.want)
 		}
+	}
+}
+
+// The function answers the same of a device out of reach, so the reason of the lookup would tell them apart.
+func TestSelectionsTellAClientNoReasonForAMissingDevice(t *testing.T) {
+	t.Parallel()
+
+	catalog := testCatalog(t, chosenSpec())
+	missing := &action.Invocation{
+		Config: testConfig(t), Out: io.Discard, Progress: nil, Args: action.NewArgs(), Device: "", Function: chosen,
+		Limit: config.LevelAdmin, Access: func(*config.Device) config.Level { return config.LevelNone },
+	}
+	missing.Args.Set(action.ParamDevices, []string{"192.0.2.99"})
+
+	err := catalog.Run(t.Context(), missing)
+	if err == nil || !strings.HasSuffix(err.Error(), `no device called "192.0.2.99" is available`) {
+		t.Errorf("a client asking for a device that does not exist = %v; want no reason", err)
+	}
+
+	missing.Access = nil
+
+	err = catalog.Run(t.Context(), missing)
+	if err == nil || !strings.Contains(err.Error(), "no configured device matches") {
+		t.Errorf("the command line asking for a device that does not exist = %v; want the reason", err)
 	}
 }

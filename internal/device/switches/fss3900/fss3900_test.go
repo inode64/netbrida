@@ -188,6 +188,28 @@ func TestLoginChangeSaveLogout(t *testing.T) {
 	}
 }
 
+func TestALoginCutAfterItsGrantLogsOut(t *testing.T) {
+	t.Parallel()
+
+	device := newFake("0")
+	whole := device.handler()
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/LoginNamePass" {
+			writer.Header().Set("Content-Length", "1000") // More than what comes before the cut.
+		}
+
+		whole.ServeHTTP(writer, request)
+	}))
+	t.Cleanup(server.Close)
+
+	_, err := fss3900.Family().
+		Login(t.Context(), web.New(strings.TrimPrefix(server.URL, "http://")), "admin", "Secret123")
+	if err == nil || errors.Is(err, switches.ErrLogin) || device.form("/goform/LogoutForm") == nil {
+		t.Fatalf("Login() = %v, logged out %t; want the cut answer and a logout", err,
+			device.form("/goform/LogoutForm") != nil)
+	}
+}
+
 func TestLoginRefusedAndLockoutGuard(t *testing.T) {
 	t.Parallel()
 

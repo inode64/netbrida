@@ -439,7 +439,7 @@ func TestConfigurationChangesWithoutANewSession(t *testing.T) {
 	var reloads []string
 
 	for _, line := range logLines(t, dir) {
-		if line["tool"] == "reload" {
+		if line["tool"] == reloadLine {
 			outcome, isText := line["result"].(string)
 			if !isText {
 				t.Fatalf("reload line = %v", line)
@@ -451,6 +451,41 @@ func TestConfigurationChangesWithoutANewSession(t *testing.T) {
 
 	if !slices.Equal(reloads, []string{"ok", failure}) {
 		t.Fatalf("reloads logged = %q", reloads)
+	}
+}
+
+// A new mode changes neither the time nor the size of the file: a refused one is tried at every request and told once.
+func TestAConfigurationRefusedForItsModeIsUsedOnceItIsFixed(t *testing.T) {
+	t.Parallel()
+
+	session, dir := serveFile(t, "")
+	path := filepath.Join(dir, "netbrida.yaml")
+	writeFile(t, path, fileConfig(dir, "  sw-new:\n    address: 192.0.2.9\n    type: switch\n    family: fam-a\n"))
+
+	for _, step := range []struct {
+		mode    os.FileMode
+		offered bool
+	}{{mode: 0o644, offered: false}, {mode: 0o644, offered: false}, {mode: 0o600, offered: true}} {
+		err := os.Chmod(path, step.mode)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if text, _ := call(t, session, listTool, nil); strings.Contains(text, "sw-new") != step.offered {
+			t.Fatalf("with mode %o, sw-new offered: %t\n%s", step.mode, !step.offered, text)
+		}
+	}
+
+	told := 0
+
+	for _, line := range logLines(t, dir) {
+		if line["tool"] == reloadLine && line["result"] == failure {
+			told++
+		}
+	}
+
+	if told != 1 {
+		t.Fatalf("the refusal was logged %d times", told)
 	}
 }
 
@@ -507,7 +542,7 @@ func TestClientHasItsLevelAndLogUntilItIsRemoved(t *testing.T) {
 
 	lines := logFile(t, filepath.Join(dir, client+".log"))
 	if len(lines) != 2 || lines[0]["client"] != client || lines[0]["tool"] != showTool ||
-		lines[1]["tool"] != "reload" || lines[1]["result"] != failure {
+		lines[1]["tool"] != reloadLine || lines[1]["result"] != failure {
 		t.Fatalf("client log = %v", lines)
 	}
 

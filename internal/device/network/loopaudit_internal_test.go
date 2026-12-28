@@ -263,7 +263,7 @@ func TestLoopAuditKnowsTheWayTowardThisHost(t *testing.T) {
 		t.Fatalf("own MAC address elsewhere = %v\n%s", err, output)
 	}
 
-	audit.cfg.Global.LAN.Uplinks = []config.Uplink{{Switch: testSwitchA, Port: "gi2"}}
+	audit.cfg.Global.LAN.Uplinks = []config.Uplink{{Switch: testSwitchA, Port: containPortB}}
 
 	output, err = audit.loops(map[string]any{paramStrict: true})
 	if err != nil || !strings.Contains(output, "no finding") {

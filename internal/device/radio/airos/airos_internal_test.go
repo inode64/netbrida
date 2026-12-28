@@ -3,6 +3,8 @@ package airos
 import (
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -84,5 +86,29 @@ func TestConfigureEnablesRemoteSyslogWithoutItsLine(t *testing.T) {
 	if saved := fake.read("flash.cfg"); !strings.Contains(saved, "syslog.remote.ip=192.0.2.5\n") ||
 		!strings.Contains(saved, "syslog.remote.status=enabled\n") {
 		t.Fatalf("saved without remote syslog enabled:\n%s\noutput:\n%s", saved, output)
+	}
+}
+
+// The next change would save to the flash what this one could not, without showing it.
+func TestConfigureThatCannotSaveKeepsNothing(t *testing.T) {
+	t.Parallel()
+
+	fake := newFakeRadio(t)
+	before := fake.read(stateFile)
+
+	// A directory in the place of the file makes cfgmtd fail.
+	err := os.MkdirAll(filepath.Join(fake.path("flash.cfg"), stateFile), 0o700)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	script, err := configScript("renamed", "192.0.2.5")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	output, err := fake.shell(t.Context(), script)
+	if err == nil || fake.read(stateFile) != before {
+		t.Fatalf("configure = %v; the running configuration is now\n%s\n%s", err, fake.read(stateFile), output)
 	}
 }

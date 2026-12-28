@@ -109,3 +109,30 @@ func TestSelfTestStartsFromTheConsole(t *testing.T) {
 		t.Fatalf("self-test refused error = %v; want errResult", err)
 	}
 }
+
+// What feeds the load from the mains is no alarm, and a card that gives no state has not said that all is well.
+func TestStatusAlarms(t *testing.T) {
+	t.Parallel()
+
+	const model = "'UPS'"
+
+	for want, all := range map[string][]map[string]string{
+		"none": {
+			{apcModel: model, apcOutputStatus: "4", apcBatteryStatus: "2"},
+			{apcModel: model, apcOutputStatus: "20", apcBatteryStatus: "2"},
+			{upsModel: model, upsOutputSource: "6", upsBatteryStatus: "2"},
+			{upsModel: model, upsOutputSource: "7", upsAlarms: "0"},
+		},
+		"output static bypass standby": {{apcModel: model, apcOutputStatus: "17", apcBatteryStatus: "2"}},
+		"battery not present":          {{apcModel: model, apcOutputStatus: "2", apcBatteryStatus: "5"}},
+		"output on battery":            {{upsModel: model, upsOutputSource: "5"}},
+		"-":                            {{apcModel: model}},
+	} {
+		for _, values := range all {
+			output, err := runStatus(t, snmpfake.With(values))
+			if err != nil || !strings.HasSuffix(output, "alarms:    "+want+"\n") {
+				t.Errorf("status of %v = %v; want the alarms %q\n%s", values, err, want, output)
+			}
+		}
+	}
+}

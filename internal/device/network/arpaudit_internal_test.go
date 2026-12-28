@@ -672,7 +672,7 @@ func TestSwitchViewTakesTheSamePortOfTwoAlike(t *testing.T) {
 		found := readBridge(t.Context(), reader, addrList(testPrinter)[0])
 		view := &switchView{
 			where: map[string]edge{}, arp: nil, names: map[string][]string{}, asked: nil, unanswered: nil, blind: nil,
-			partial: nil, learned: map[string]bool{},
+			partial: nil, learned: map[string]bool{}, held: map[string][]string{}, uplinks: nil,
 		}
 		view.add(testSwitchA, &found, nil, &noter{req: nil, notes: nil})
 

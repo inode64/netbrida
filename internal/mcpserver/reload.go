@@ -23,7 +23,8 @@ func (t *toolset) reloading(next mcp.MethodHandler) mcp.MethodHandler {
 }
 
 // reload puts the configuration file in use again when it changed. A file that does not load, as one
-// saved half way, leaves the one in use and is tried again once it changes; the call log notes both.
+// saved half way or with a mode that lets others read it, leaves the one in use and is tried again at the next
+// request, since a new mode does not change the stamp; the call log notes both, a refusal once.
 // Sessions kept for a device belong to its old definition, and the next run on it logs in anew.
 func (t *toolset) reload() {
 	t.mu.Lock()
@@ -36,7 +37,6 @@ func (t *toolset) reload() {
 		return
 	}
 
-	t.stamp = current
 	started := time.Now()
 
 	cfg, err := config.Load(path)
@@ -45,11 +45,16 @@ func (t *toolset) reload() {
 	}
 
 	if err != nil {
-		t.record("reload", "", nil, nil, "", fmt.Errorf("%s: %w; the previous configuration stays in use", path, err),
-			started)
+		if refused := (refusal{reason: err.Error(), stamp: current}); refused != t.refused {
+			t.refused = refused
+			t.record("reload", "", nil, nil, "",
+				fmt.Errorf("%s: %w; the previous configuration stays in use", path, err), started)
+		}
 
 		return
 	}
+
+	t.stamp = current
 
 	// A file that loads without the client revokes it: Select leaves it no access. The note goes to the log
 	// in use, which may be the client's own.
@@ -62,4 +67,10 @@ func (t *toolset) reload() {
 
 	t.install(cfg)
 	t.record("reload", "", nil, nil, fmt.Sprintf("%s: %d devices", path, len(cfg.Devices)), nil, started)
+}
+
+// refusal is why the configuration file with stamp is not in use.
+type refusal struct {
+	reason string
+	stamp  config.Stamp
 }

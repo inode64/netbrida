@@ -32,6 +32,9 @@ const (
 		"<HR>please mail problems to support@tp-link.com"
 )
 
+// otherServer is the NTP and syslog server a switch had.
+const otherServer = "192.0.2.1"
+
 // fakeSwitch answers like the web of an older TP-Link: the session belongs to the client, not to a cookie.
 type fakeSwitch struct {
 	portStates map[int]string
@@ -41,6 +44,9 @@ type fakeSwitch struct {
 	snmp       string
 	zone       string
 	summer     string
+	// ntp and syslog are the servers the switch has.
+	ntp    string
+	syslog string
 	// config is what the page of the backup answers, with configStatus as its HTTP status.
 	config       string
 	descriptions []string
@@ -64,6 +70,8 @@ func newFakeSwitch(t *testing.T, users string) (*fakeSwitch, string) {
 		snmp:         "1",
 		zone:         "800",
 		summer:       "0,0,0",
+		ntp:          otherServer,
+		syslog:       otherServer,
 		descriptions: []string{"Uplink", "", "", "Old trunk"},
 		communities:  []string{`"public", 2, "viewDefault"`},
 		uploads:      nil,
@@ -111,7 +119,8 @@ func (f *fakeSwitch) ServeHTTP(writer http.ResponseWriter, request *http.Request
 			f.name,
 		)
 	case "/userRpm/SyslogServerRpm.htm":
-		page = `<input name="txt_ip"><input name="sl_srvstatus">var bcListInfo = new Array("192.0.2.10", 7, 2);`
+		f.syslog = map[bool]string{true: switchtest.Server, false: f.syslog}[query.Get("txt_ip") == switchtest.Server]
+		page = `<input name="txt_ip"><input name="sl_srvstatus">var bcListInfo = new Array("` + f.syslog + `", 7, 2);`
 	case "/userRpm/ConfigsaveFileRpm.htm":
 		page = "var result = new Array(\r\n0,\r\n0);"
 	case "/userRpm/UserManageRpm.htm":

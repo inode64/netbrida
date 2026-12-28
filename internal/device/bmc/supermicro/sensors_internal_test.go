@@ -165,3 +165,31 @@ func TestSensorsWithoutAnyReadingAreNotOK(t *testing.T) {
 		})
 	}
 }
+
+// A server that is off: the supply, on standby power, reads OK and nothing else gives a reading.
+func TestSensorsTellsHowManyGiveNoReading(t *testing.T) {
+	t.Parallel()
+
+	const silent = `"Status": {"State": "Enabled"}}]`
+
+	_, address, caFile := newFakeBehind(t, func(writer http.ResponseWriter, request *http.Request) bool {
+		switch request.URL.Path {
+		case thermalPath:
+			write(writer, `{"Temperatures": [{"Name": "CPU Temp", "ReadingCelsius": null, `+silent+
+				`, "Fans": [{"Name": "FAN9", "Status": {"State": "Absent"}}, {"Name": "FAN1", "Reading": null, `+silent+`}`)
+		case powerPath:
+			write(writer, `{"PowerSupplies": [{"Name": "PS1", "LineInputVoltage": 230, "Status": {"State": "Enabled", `+
+				`"Health": "OK"}}], "Voltages": [{"Name": "12V", "ReadingVolts": null, `+silent+`}`)
+		default:
+			return false
+		}
+
+		return true
+	})
+	req, out := request(t, address, caFile, nil)
+
+	output := finish(t, req, out, sensors(t.Context(), req))
+	if !strings.Contains(output, "every sensor with a reading reads OK; 3 give none") {
+		t.Fatalf("sensors shows\n%s", output)
+	}
+}

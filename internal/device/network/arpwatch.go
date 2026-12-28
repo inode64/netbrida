@@ -110,7 +110,7 @@ func (f *functions) arpWatchSpec() *action.Spec {
 		"(gratuitous ARP and unsolicited neighbor advertisements too), two MAC addresses claiming one IPv4 or "+
 		"IPv6 address within a minute (conflict) or an address going back to a MAC address it had (flip-flop), "+
 		"this host's own frames coming back (own-frames: a loop, or someone using its MAC address), an "+
-		"interface taking more than storm ARP frames a second, those the kernel dropped as the capture fell "+
+		"interface taking storm ARP frames a second or more, those the kernel dropped as the capture fell "+
 		"behind included, and an ICMP or ICMPv6 redirect toward a router "+
 		"global.lan.gateways or ipv6_routers does not list (redirect, a warning when the list is not set); as "+
 		"warnings a MAC address claiming several IPv4 addresses, or another one than it had within recent "+

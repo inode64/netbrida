@@ -4,12 +4,14 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/device/ups"
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
 )
 
@@ -39,6 +41,8 @@ const (
 	commandSelfTest   = "ups -s start"
 	alarmsNone        = "0"
 	upsOutputNormal   = "3"
+	upsOutputBooster  = "6"
+	upsOutputReducer  = "7"
 	upsBatteryNormal  = "2"
 	upsTestInProgress = "5"
 )
@@ -184,11 +188,18 @@ func upsReading(values map[string]snmpclient.Variable) *upsState {
 
 // withAlarms lists what needs attention: the output off line, the battery, and the UPS-MIB alarm table.
 func withAlarms(state *upsState, text func(oids ...string) string) *upsState {
-	if abnormal(text(apcOutputStatus), apcOutputOnLine, text(upsOutputSource), upsOutputNormal) {
+	// A UPS that corrects the voltage or saves energy still feeds the load from the mains.
+	if abnormal(text(apcOutputStatus), append(ups.Mains(), apcOutputOnLine),
+		text(upsOutputSource), []string{upsOutputNormal, upsOutputBooster, upsOutputReducer}) {
 		state.alarms = append(state.alarms, "output "+state.output)
 	}
 
-	if abnormal(text(apcBatteryStatus), apcBatteryNormal, text(upsBatteryStatus), upsBatteryNormal) {
+	if abnormal(
+		text(apcBatteryStatus),
+		[]string{apcBatteryNormal},
+		text(upsBatteryStatus),
+		[]string{upsBatteryNormal},
+	) {
 		state.alarms = append(state.alarms, "battery "+state.battery)
 	}
 
@@ -200,33 +211,33 @@ func withAlarms(state *upsState, text func(oids ...string) string) *upsState {
 		state.alarms = append(state.alarms, count+" UPS-MIB alarms (see net fleet)")
 	}
 
+	// A card that gives none of them has not said that nothing is wrong.
+	if text(apcOutputStatus, upsOutputSource, apcBatteryStatus, upsBatteryStatus, apcReplace, upsAlarms) == "" {
+		state.alarms = []string{missing}
+	}
+
 	return state
 }
 
-// abnormal tells whether the PowerNet-MIB value differs from its normal one or, when the card gives none, the
-// UPS-MIB value does.
-func abnormal(apc, apcNormal, generic, genericNormal string) bool {
+// abnormal tells whether the PowerNet-MIB value is none of its normal ones or, when the card gives none, the
+// UPS-MIB value.
+func abnormal(apc string, apcNormal []string, generic string, genericNormal []string) bool {
 	if apc != "" {
-		return apc != apcNormal
+		return !slices.Contains(apcNormal, apc)
 	}
 
-	return generic != "" && generic != genericNormal
+	return generic != "" && !slices.Contains(genericNormal, generic)
 }
 
 func outputState(apc, generic string) string {
 	if apc != "" {
-		return cmp.Or(map[string]string{
-			"1": "unknown", "2": "on line", "3": "on battery", "4": "on smart boost", "5": "timed sleeping",
-			"6": "software bypass", "7": "off", "8": "rebooting", "9": "switched bypass",
-			"10": "hardware failure bypass", "11": "sleeping until power returns", "12": "on smart trim",
-			"13": "eco mode", "14": "hot standby", "15": "on battery test",
-		}[apc], "state "+apc)
+		return cmp.Or(ups.Outputs()[apc], "state "+apc)
 	}
 
 	if generic != "" {
 		return cmp.Or(map[string]string{
-			"1": "other", "2": "none", "3": "on line", "4": "bypass", "5": "on battery", "6": "booster",
-			"7": "reducer",
+			"1": "other", "2": "none", "3": "on line", "4": "bypass", "5": "on battery",
+			upsOutputBooster: "booster", upsOutputReducer: "reducer",
 		}[generic], "source "+generic)
 	}
 
@@ -238,7 +249,7 @@ func batteryState(apc, generic string) string {
 
 	switch {
 	case apc != "":
-		return cmp.Or(map[string]string{"4": "in fault condition"}[apc], names[apc], "state "+apc)
+		return cmp.Or(map[string]string{"4": "in fault condition", "5": "not present"}[apc], names[apc], "state "+apc)
 	case generic != "":
 		return cmp.Or(map[string]string{"4": "depleted"}[generic], names[generic], "state "+generic)
 	default:

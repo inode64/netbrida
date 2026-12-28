@@ -38,8 +38,9 @@ const (
 	readOnly       = "ReadOnly"
 	readWrite      = "ReadWrite"
 	deleteAction   = "Delete"
-	// securityName is the function these tests run.
+	// securityName and timeName are functions these tests run.
 	securityName = "security"
+	timeName     = "time"
 )
 
 // securityState is what security reads and changes on the fake: the SNMP communities as name and view, DDP,
@@ -384,7 +385,7 @@ func TestConfigureNamesTheSwitchAndSendsSyslogHere(t *testing.T) {
 	cfg.Global.Server = thisHost
 
 	args := action.NewArgs()
-	args.Set(switches.ParamName, "sw-lab")
+	args.Set(switches.ParamName, "sw lab")
 	args.Set(switches.ParamSyslogLevel, 4)
 
 	output, err := run(t, cfg, catalog, "configure", args)
@@ -397,7 +398,7 @@ func TestConfigureNamesTheSwitchAndSendsSyslogHere(t *testing.T) {
 		t.Fatalf("system forms %v; want one", system)
 	}
 
-	fields(t, system[0], map[string]string{fieldFormName: "sys_set", "sys": "sw-lab", "loc": "Lab", "SysTimeout": "5"})
+	fields(t, system[0], map[string]string{fieldFormName: "sys_set", "sys": "sw lab", "loc": "Lab", "SysTimeout": "5"})
 
 	syslog := fake.posted("/iss/specific/SystemLogSetting.js")
 	if len(syslog) != 2 {
@@ -479,8 +480,8 @@ func TestNothingIsSavedWhenTheSwitchKeepsItsValues(t *testing.T) {
 		function, ignored, want string
 	}{
 		{function: "configure", ignored: systemHandler, want: "did not take the name sw-lab"},
-		{function: "time", ignored: systemHandler, want: "did not take the name sw-lab"},
-		{function: "time", ignored: zoneHandler, want: "did not take the time zone"},
+		{function: timeName, ignored: systemHandler, want: "did not take the name sw-lab"},
+		{function: timeName, ignored: zoneHandler, want: "did not take the time zone"},
 		{function: securityName, ignored: trustHandler, want: "Trusted Host is still off"},
 	} {
 		t.Run(test.function+" "+test.ignored, func(t *testing.T) {
@@ -509,13 +510,48 @@ func TestNothingIsSavedWhenTheSwitchKeepsItsValues(t *testing.T) {
 	}
 }
 
+// What the switch has of these forms is not compared: its HTTP status is all that tells a refusal.
+func TestNothingIsSavedAfterARefusedForm(t *testing.T) {
+	t.Parallel()
+
+	for function, handler := range map[string]string{
+		"configure": "/iss/specific/SystemLogSetting.js", timeName: "/iss/specific/SNTPTimeSet.js",
+	} {
+		t.Run(function, func(t *testing.T) {
+			t.Parallel()
+
+			fake, _ := newFakeSwitch(t, "Current1")
+			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				if request.Method == http.MethodPost && request.URL.Path == handler {
+					writer.WriteHeader(http.StatusInternalServerError)
+
+					return
+				}
+
+				fake.serve(writer, request)
+			}))
+			t.Cleanup(server.Close)
+
+			cfg, catalog := setupSecurity(t, hostOf(server), thisHost)
+			args := action.NewArgs()
+			args.Set(switches.ParamName, "sw-lab")
+
+			output, err := run(t, cfg, catalog, function, args)
+			if _, saves, _ := fake.state(); err == nil || !errors.Is(err, switches.ErrUnexpected) || saves != 0 {
+				t.Fatalf("%s with a refused form = %v with %d saves; want ErrUnexpected and none\n%s", function, err,
+					saves, output)
+			}
+		})
+	}
+}
+
 func TestTimeChecksTheZoneAndSaves(t *testing.T) {
 	t.Parallel()
 
 	fake, server := newFakeSwitch(t, "Current1")
 	cfg, catalog := setupSecurity(t, hostOf(server), thisHost)
 
-	output, err := run(t, cfg, catalog, "time", action.NewArgs())
+	output, err := run(t, cfg, catalog, timeName, action.NewArgs())
 	if _, saves, _ := fake.state(); err != nil || saves != 1 {
 		t.Fatalf("time = %v with %d saves\n%s", err, saves, output)
 	}

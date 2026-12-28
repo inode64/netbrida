@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/device/switches"
 	"github.com/inode64/netbrida/internal/secret"
 	"github.com/inode64/netbrida/internal/transport/web"
@@ -67,7 +68,13 @@ func login(ctx context.Context, browser *web.Session, user, password string) (sw
 
 	response, err := browser.Post(ctx, "/LoginNamePass", web.Values("username", user, "password", password),
 		web.Referer(browser.URL("/login.asp")))
+	session := &Session{web: browser}
+
 	if err != nil {
+		if session.Token() != "" {
+			err = action.Logout(ctx, err, session.Logout) // The switch opened it before the rest was cut.
+		}
+
 		return nil, err
 	}
 
@@ -75,7 +82,7 @@ func login(ctx context.Context, browser *web.Session, user, password string) (sw
 		return nil, switches.ErrLogin
 	}
 
-	return &Session{web: browser}, nil
+	return session, nil
 }
 
 // Token is the session cookie.

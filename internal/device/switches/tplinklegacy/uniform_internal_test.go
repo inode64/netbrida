@@ -48,6 +48,7 @@ func testPage(name string) string {
 func (f *fakeSwitch) applyClock(query url.Values) {
 	if query.Has("txt_ntp_1") {
 		f.zone = map[bool]string{true: "100", false: "-1"}[query.Get("slct_time_zone") == "100"]
+		f.ntp = map[bool]string{true: switchtest.Server, false: otherServer}[query.Get("txt_ntp_1") == switchtest.Server]
 	}
 
 	if query.Get("t_submit") == applyButton {
@@ -64,7 +65,7 @@ func (f *fakeSwitch) settingPages() map[string]string {
 		// As the T2600G writes them: year first, the zone after the weekday and a comma before the bracket.
 		return map[string]string{
 			timePage: "<script>var timeMode=1;var dateTimeInfo = [2026,\n12,\n6,\n18,\n10,\n37,\n0,\n" + f.zone +
-				",\n\"192.0.2.1\",\n\"192.0.2.1\",\n12,\n]</script>",
+				",\n\"" + f.ntp + "\",\n\"" + f.ntp + "\",\n12,\n]</script>",
 			summerPage: "<script>var dstCfgInfo = [\n" + strings.ReplaceAll(f.summer, ",", ",\n") +
 				",\n60,\n5,\n0,\n]</script>",
 		}
@@ -74,7 +75,7 @@ func (f *fakeSwitch) settingPages() map[string]string {
 		communityPage: f.communityPage(),
 		timePage: `<input name="txt_ntp_1"><select name="slct_time_zone"></select><script>var sIndex=1;` +
 			"var dateTimeInfo = new Array(\r\n12,\r\n6,\r\n2026,\r\n18,\r\n10,\r\n37,\r\n" + f.zone +
-			",\r\n\"192.0.2.1\",\r\n\"192.0.2.1\",\r\n12,\r\n0,0,0 );</script>",
+			",\r\n\"" + f.ntp + "\",\r\n\"" + f.ntp + "\",\r\n12,\r\n0,0,0 );</script>",
 		summerPage: "<script>var dstCfgInfo = new Array(\r\n" + strings.ReplaceAll(f.summer, ",", ",\r\n") +
 			",\r\n60,\r\n0,0 );</script><select name=\"sl_dst_status\"></select>" +
 			`<input name="dst_pre_mode" type="checkbox" id="check3" value="3">` +

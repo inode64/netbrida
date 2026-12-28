@@ -240,6 +240,22 @@ func (s *Session) submit(
 	return s.web.Post(ctx, "/iss/specific/"+strings.ReplaceAll(handler, "GAMBIT", gambit), form, options...)
 }
 
+// apply is post for a form whose refusal nothing else would tell: the data scripts read after it do not say it.
+func (s *Session) apply(ctx context.Context, req *action.Request, what, page, handler string, fields web.Form) error {
+	response, err := s.post(ctx, page, handler, fields)
+	if err != nil {
+		return err
+	}
+
+	req.Printf("%s: %s -> HTTP %d", req.Name, what, response.Status)
+
+	if !response.Success() {
+		return fmt.Errorf("%w: HTTP %d to %s, not saved", switches.ErrUnexpected, response.Status, what)
+	}
+
+	return nil
+}
+
 // data reads a data script the pages load, without carriage returns.
 func (s *Session) data(ctx context.Context, script string) (string, error) {
 	response, err := s.web.Get(ctx, "/iss/specific/"+script+gambitQuery+s.gambit)
