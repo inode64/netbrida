@@ -201,3 +201,36 @@ func TestBackupTakesEveryBackupAndListsTheFailures(t *testing.T) {
 		t.Fatalf("backup of the switch alone error = %v; want none", err)
 	}
 }
+
+// The copies already saved are files on this host: a run that ends early still tells which.
+func TestBackupThatIsCancelledTellsWhatItSaved(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	specs := []*action.Spec{
+		uniform.BackupSpec(config.KindSwitch, []string{famX}, "", func(_ context.Context, req *action.Request) error {
+			req.Printf("%s: backup in sw-a.cfg", req.Name)
+
+			return nil
+		}),
+		uniform.BackupSpec(config.KindUPS, []string{apcNMC}, "", func(ctx context.Context, _ *action.Request) error {
+			cancel()
+
+			return ctx.Err()
+		}),
+	}
+
+	output, err := runInFleetIn(ctx, t, new(functions), specs, "backup", config.LevelBackup,
+		map[string]any{paramParallel: 1}, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("backup that is cancelled error = %v", err)
+	}
+
+	matchLines(t, output, []string{
+		`^sw-a: backup in sw-a.cfg$`,
+		`^4 devices: 1 backed up, 3 failed, 0 without a backup function$`,
+		`^  bmc-a: .*needs a family$`,
+		`^  ups-a: context canceled$`,
+		`^  ups-b: not started`,
+	})
+}

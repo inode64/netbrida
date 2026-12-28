@@ -37,6 +37,9 @@ func undone(function string, failed, count int) error {
 	return fmt.Errorf("%s: %w: %d of %d failed", function, errUndone, failed, count)
 }
 
+// errNotStarted is the outcome of a device whose turn did not come before the run ended.
+var errNotStarted = errors.New("not started: the run ended before its turn")
+
 // outcome is what the run of a function on one device wrote, and how it ended.
 type outcome struct {
 	err    error
@@ -47,7 +50,7 @@ type outcome struct {
 func runEach(
 	ctx context.Context, req *action.Request, members []member, workers int, function string, args action.Args,
 ) []outcome {
-	outcomes := make([]outcome, len(members))
+	outcomes := slices.Repeat([]outcome{{err: errNotStarted, output: ""}}, len(members))
 
 	var finished atomic.Int64
 
@@ -91,9 +94,6 @@ func (*functions) backup(ctx context.Context, req *action.Request) error {
 	}
 
 	outcomes := runEach(ctx, req, members, workers, uniform.Backup, action.NewArgs())
-	if ctx.Err() != nil {
-		return fmt.Errorf("backup: %w", ctx.Err())
-	}
 
 	var failed, without []string
 
@@ -122,6 +122,10 @@ func (*functions) backup(ctx context.Context, req *action.Request) error {
 
 	if len(without) > 0 {
 		req.Printf("  no backup function: %s", strings.Join(without, ", "))
+	}
+
+	if ctx.Err() != nil {
+		return fmt.Errorf("backup: %w", ctx.Err())
 	}
 
 	return undone("backup", len(failed), len(members))

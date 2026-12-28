@@ -97,6 +97,14 @@ func runInFleet(t *testing.T, tested *functions, extra []*action.Spec, function 
 ) (string, error) {
 	t.Helper()
 
+	return runInFleetIn(t.Context(), t, tested, extra, function, limit, args, progress)
+}
+
+func runInFleetIn(ctx context.Context, t *testing.T, tested *functions, extra []*action.Spec, function string,
+	limit config.Level, args map[string]any, progress func(string),
+) (string, error) {
+	t.Helper()
+
 	cfg, err := config.Parse([]byte(fleetConfig))
 	if err != nil {
 		t.Fatal(err)
@@ -105,7 +113,7 @@ func runInFleet(t *testing.T, tested *functions, extra []*action.Spec, function 
 	cfg.Global.DNS.Disabled = true
 	cfg.Global.DHCP.Type = config.DHCPNone
 
-	return invoke(t, []action.Kind{
+	return invokeIn(ctx, t, []action.Kind{
 		{Resolve: fixedFamily(famX), Kind: config.KindSwitch, Families: []string{famX}},
 		{Resolve: fixedFamily(apcNMC), Kind: config.KindUPS, Families: []string{apcNMC}},
 		{Resolve: nil, Kind: config.KindBMC, Families: []string{testBMCFamily}},

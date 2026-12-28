@@ -384,6 +384,15 @@ func answering(agents map[string]*snmpfake.Agent) func(string, *snmpclient.Optio
 func invoke(t *testing.T, kinds []action.Kind, specs []*action.Spec, call *action.Invocation) (string, error) {
 	t.Helper()
 
+	return invokeIn(t.Context(), t, kinds, specs, call)
+}
+
+// invokeIn is invoke with a context the test may end.
+func invokeIn(
+	ctx context.Context, t *testing.T, kinds []action.Kind, specs []*action.Spec, call *action.Invocation,
+) (string, error) {
+	t.Helper()
+
 	catalog, err := action.NewCatalog(kinds, specs)
 	if err != nil {
 		t.Fatal(err)
@@ -393,7 +402,7 @@ func invoke(t *testing.T, kinds []action.Kind, specs []*action.Spec, call *actio
 
 	call.Out = &out
 
-	err = catalog.Run(t.Context(), call)
+	err = catalog.Run(ctx, call)
 
 	return out.String(), err
 }
