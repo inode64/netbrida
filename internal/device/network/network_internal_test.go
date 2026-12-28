@@ -517,6 +517,20 @@ func TestWalkSavesSnmprecOnce(t *testing.T) {
 	}
 }
 
+// The lines go to a file or to snmpsim as they are: a summary among them is one more line that is no object.
+func TestWalkPrintsOnlySnmprecLines(t *testing.T) {
+	t.Parallel()
+
+	req, out := request(t, map[string]any{
+		paramHost: walkedHost, paramOIDs: []string{"1.3.6.1.2.1.1"}, paramPrint: true,
+	})
+
+	output, err := run(t, req, out, fake().walk)
+	if err != nil || output != "1.3.6.1.2.1.1.5.0|4|sw-b\n" {
+		t.Fatalf("walk --print = %q, %v", output, err)
+	}
+}
+
 func TestWalkTargetValidation(t *testing.T) {
 	t.Parallel()
 

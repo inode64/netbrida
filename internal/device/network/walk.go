@@ -100,7 +100,7 @@ func (f *functions) walk(ctx context.Context, req *action.Request) error {
 	})
 
 	read := func() (map[string]string, error) {
-		return walkRoots(ctx, req, client, roots, req.Args.Bool(paramBulk))
+		return walkRoots(ctx, req, client, roots)
 	}
 
 	if !req.Args.Bool(paramPrint) {
@@ -153,10 +153,16 @@ func walkInto(req *action.Request, read func() (map[string]string, error)) error
 }
 
 // walkRoots walks each subtree in turn. A subtree that fails is reported and the walk goes on, as a part
-// of a walk is still useful; only a walk that got nothing fails.
-func walkRoots(ctx context.Context, req *action.Request, client snmpclient.Agent, roots []string, bulk bool) (
+// of a walk is still useful; only a walk that got nothing fails. With print, the output is the snmprec: only a
+// subtree that failed adds a line to it.
+func walkRoots(ctx context.Context, req *action.Request, client snmpclient.Agent, roots []string) (
 	map[string]string, error,
 ) {
+	bulk, walked := req.Args.Bool(paramBulk), req.Printf
+	if req.Args.Bool(paramPrint) {
+		walked = req.Statusf
+	}
+
 	lines := map[string]string{}
 
 	var failure error
@@ -189,7 +195,7 @@ func walkRoots(ctx context.Context, req *action.Request, client snmpclient.Agent
 			continue
 		}
 
-		req.Printf("%s: %d OIDs in %s", root, count, time.Since(start).Round(time.Second))
+		walked("%s: %d OIDs in %s", root, count, time.Since(start).Round(time.Second))
 	}
 
 	if len(lines) == 0 && failure != nil {
