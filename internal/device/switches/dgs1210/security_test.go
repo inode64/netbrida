@@ -28,6 +28,8 @@ const (
 	ddpHandler       = "/iss/specific/Ddp.js"
 	stormHandler     = "/iss/specific/BroadcastStorm.js"
 	trustHandler     = "/iss/specific/TrustHost.js"
+	systemHandler    = "/iss/specific/Sys.js"
+	zoneHandler      = "/iss/specific/SNTPTimeZone.js"
 	// Fields and values of the forms security posts.
 	fieldFormName  = "FormName"
 	fieldCommunity = "COMMUNITY_INDEX"
@@ -36,12 +38,14 @@ const (
 	readOnly       = "ReadOnly"
 	readWrite      = "ReadWrite"
 	deleteAction   = "Delete"
+	// securityName is the function these tests run.
+	securityName = "security"
 )
 
 // securityState is what security reads and changes on the fake: the SNMP communities as name and view, DDP,
-// broadcast storm control and Trusted Host.
+// broadcast storm control and Trusted Host. The name of the switch and its time zone go through the same forms.
 type securityState struct {
-	ddp, storm string
+	ddp, storm, name, zone string
 	// ignore names a handler whose forms the fake drops, as a switch that refuses one without saying so.
 	ignore      string
 	communities [][2]string
@@ -52,9 +56,9 @@ type securityState struct {
 // newSecurityState is a switch as it leaves the factory: two communities, DDP on and Trusted Host off.
 func newSecurityState() securityState {
 	return securityState{
-		ddp: "1", storm: "'0','0','Multicast & Broadcast','Broadcast Only'", ignore: "",
-		communities: [][2]string{{"public", readOnly}, {"private", readWrite}},
-		trusted:     nil, trustOn: false,
+		ddp: "1", storm: "'0','0','Multicast & Broadcast','Broadcast Only'", ignore: "", name: "sw-test",
+		zone: "", communities: [][2]string{{"public", readOnly}, {"private", readWrite}},
+		trusted: nil, trustOn: false,
 	}
 }
 
@@ -69,6 +73,8 @@ func (s *securityState) script(name string) string {
 		}
 
 		return "var SNMP_Community = [" + strings.Join(rows, ",") + "];\n"
+	case "SNTPTimeZone.js":
+		return s.zone
 	case "Ddp.js":
 		return "var DDP_Status_Enable = '" + s.ddp + "';\n"
 	case "BroadcastStorm.js":
@@ -106,6 +112,10 @@ func (s *securityState) post(request *http.Request) {
 		} else {
 			s.communities = append(s.communities, row)
 		}
+	case systemHandler:
+		s.name = form.Get("sys")
+	case zoneHandler:
+		s.zone = "var TimeZone_Setting = [2,60,1,1,0];\nvar TimeZoneRpt_Table_Setting = [3,0,0,2,0,10,0,0,3,0];\n"
 	case ddpHandler:
 		s.ddp = form.Get("ddp_setting")
 	case stormHandler:
@@ -157,7 +167,7 @@ func TestSecurityKeepsOnlyOurCommunityAndTrustsTheManagers(t *testing.T) {
 	fake, server := newFakeSwitch(t, "Current1")
 	cfg, catalog := setupSecurity(t, hostOf(server), thisHost, managerHost)
 
-	output, err := run(t, cfg, catalog, "security", action.NewArgs())
+	output, err := run(t, cfg, catalog, securityName, action.NewArgs())
 	if err != nil {
 		t.Fatalf("security: %v\n%s", err, output)
 	}
@@ -211,7 +221,7 @@ func TestSecurityStopsWhenThisHostIsNotTrusted(t *testing.T) {
 
 	cfg, catalog := setupSecurity(t, hostOf(server), thisHost, managerHost)
 
-	_, err := run(t, cfg, catalog, "security", action.NewArgs())
+	_, err := run(t, cfg, catalog, securityName, action.NewArgs())
 	if !errors.Is(err, switches.ErrUnexpected) {
 		t.Fatalf("security with Trusted Host refusing this host error = %v; want ErrUnexpected", err)
 	}
@@ -251,7 +261,7 @@ func TestSecurityTrustsThisHostWhenCancelled(t *testing.T) {
 
 	err := catalog.Run(ctx, &action.Invocation{
 		Progress: nil, Access: nil, Config: cfg, Out: io.Discard, Args: action.NewArgs(), Device: "sw1",
-		Function: "security", Limit: config.LevelAdmin,
+		Function: securityName, Limit: config.LevelAdmin,
 	})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled security error = %v; want context.Canceled", err)
@@ -296,7 +306,7 @@ func TestSecurityTrustsThisHostWhenAnAnswerIsLost(t *testing.T) {
 
 			fake, server := newForgetfulSwitch(t, lost)
 			cfg, catalog := setupSecurity(t, hostOf(server), thisHost, managerHost)
-			_, err := run(t, cfg, catalog, "security", action.NewArgs())
+			_, err := run(t, cfg, catalog, securityName, action.NewArgs())
 			_, saves, _ := fake.state()
 
 			if lost == 0 && (!errors.Is(err, io.EOF) || saves != 0) || lost > 0 && (err != nil || saves != 1) {
@@ -319,7 +329,7 @@ func TestSecurityKeepsTheCommunitiesWhenOursIsNotAdded(t *testing.T) {
 
 	cfg, catalog := setupSecurity(t, hostOf(server), thisHost, managerHost)
 
-	_, err := run(t, cfg, catalog, "security", action.NewArgs())
+	_, err := run(t, cfg, catalog, securityName, action.NewArgs())
 	if !errors.Is(err, switches.ErrUnexpected) {
 		t.Fatalf("security with the community refused error = %v; want ErrUnexpected", err)
 	}
@@ -355,7 +365,7 @@ func TestSecurityNeedsThisHostFirstInManagement(t *testing.T) {
 
 			cfg, catalog := setupSecurity(t, hostOf(server), management...)
 
-			_, err := run(t, cfg, catalog, "security", action.NewArgs())
+			_, err := run(t, cfg, catalog, securityName, action.NewArgs())
 			if !errors.Is(err, action.ErrArguments) || requests.Load() != 0 {
 				t.Fatalf("security with management %v error = %v after %d requests; want ErrArguments and none",
 					management, err, requests.Load())
@@ -382,7 +392,7 @@ func TestConfigureNamesTheSwitchAndSendsSyslogHere(t *testing.T) {
 		t.Fatalf("configure: %v\n%s", err, output)
 	}
 
-	system := fake.posted("/iss/specific/Sys.js")
+	system := fake.posted(systemHandler)
 	if len(system) != 1 {
 		t.Fatalf("system forms %v; want one", system)
 	}
@@ -426,7 +436,7 @@ func TestSecurityTellsWhatTheSwitchKept(t *testing.T) {
 			test.prepare(fake)
 
 			cfg, catalog := setupSecurity(t, hostOf(server), thisHost, managerHost)
-			output, err := run(t, cfg, catalog, "security", action.NewArgs())
+			output, err := run(t, cfg, catalog, securityName, action.NewArgs())
 
 			_, saves, _ := fake.state()
 			if err == nil || !errors.Is(err, switches.ErrUnexpected) || !strings.Contains(err.Error(), test.want) ||
@@ -454,8 +464,59 @@ func TestSecurityTellsACommunityItCouldNotDelete(t *testing.T) {
 
 	cfg, catalog := setupSecurity(t, hostOf(server), thisHost, managerHost)
 
-	output, err := run(t, cfg, catalog, "security", action.NewArgs())
+	output, err := run(t, cfg, catalog, securityName, action.NewArgs())
 	if !errors.Is(err, switches.ErrUnexpected) {
 		t.Fatalf("security = %v and leaves %v; output:\n%s", err, fake.securityNow().communities, output)
+	}
+}
+
+// A switch answers 200 to a form it drops, so what it has afterwards tells: nothing is saved when it is not what was
+// asked for.
+func TestNothingIsSavedWhenTheSwitchKeepsItsValues(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		function, ignored, want string
+	}{
+		{function: "configure", ignored: systemHandler, want: "did not take the name sw-lab"},
+		{function: "time", ignored: systemHandler, want: "did not take the name sw-lab"},
+		{function: "time", ignored: zoneHandler, want: "did not take the time zone"},
+		{function: securityName, ignored: trustHandler, want: "Trusted Host is still off"},
+	} {
+		t.Run(test.function+" "+test.ignored, func(t *testing.T) {
+			t.Parallel()
+
+			fake, server := newFakeSwitch(t, "Current1")
+			fake.security.trusted = []string{thisHost, managerHost}
+			fake.ignoring(test.ignored)
+
+			cfg, catalog := setupSecurity(t, hostOf(server), thisHost, managerHost)
+
+			args := action.NewArgs()
+			if test.function != securityName {
+				args.Set(switches.ParamName, "sw-lab")
+			}
+
+			output, err := run(t, cfg, catalog, test.function, args)
+			if err == nil || !errors.Is(err, switches.ErrUnexpected) || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("%s = %v; want %q\n%s", test.function, err, test.want, output)
+			}
+
+			if _, saves, _ := fake.state(); saves != 0 {
+				t.Fatalf("%d saves of a refused change", saves)
+			}
+		})
+	}
+}
+
+func TestTimeChecksTheZoneAndSaves(t *testing.T) {
+	t.Parallel()
+
+	fake, server := newFakeSwitch(t, "Current1")
+	cfg, catalog := setupSecurity(t, hostOf(server), thisHost)
+
+	output, err := run(t, cfg, catalog, "time", action.NewArgs())
+	if _, saves, _ := fake.state(); err != nil || saves != 1 {
+		t.Fatalf("time = %v with %d saves\n%s", err, saves, output)
 	}
 }

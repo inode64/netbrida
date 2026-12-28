@@ -1,6 +1,9 @@
 package tplinklegacy
 
 import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -106,5 +109,41 @@ func TestSummerTimeIsLeftAloneOnAnUnknownPage(t *testing.T) {
 	if europeanPage(`<select name="sl_dst_status"></select><span id="t_dst_pre_mode3">USA</span>` +
 		`var dstCfgInfo = new Array(0,0,0)`) {
 		t.Fatal("a page whose third rule is not Europe's was taken as the expected one")
+	}
+}
+
+// The switch answers its pages with what it had: nothing is saved.
+func TestNothingIsSavedWhenTheSwitchKeepsItsValues(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct{ function, page, want string }{
+		{function: "configure", page: descriptionPage, want: "did not take the name SW-NEW"},
+		{function: "time", page: descriptionPage, want: "did not take the name SW-NEW"},
+		{function: "time", page: timePage, want: "slct_time_zone is 800, not 100"},
+	} {
+		t.Run(test.function+" "+test.page, func(t *testing.T) {
+			t.Parallel()
+
+			fake, _ := newFakeSwitch(t, flatUsers)
+			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				if request.URL.Path == test.page {
+					request.URL.RawQuery = "_tid_=" + testTID
+				}
+
+				fake.ServeHTTP(writer, request)
+			}))
+			t.Cleanup(server.Close)
+
+			args := action.NewArgs()
+			args.Set("name", "SW-NEW")
+			req, out := switchtest.Request(t, switches.TPLinkLegacy, strings.TrimPrefix(server.URL, "http://"),
+				t.TempDir(), args)
+
+			err := switchtest.Run(t, Specs(), req, test.function)
+			if err == nil || !errors.Is(err, switches.ErrUnexpected) || !strings.Contains(err.Error(), test.want) ||
+				strings.Contains(out.String(), "configuration saved") {
+				t.Fatalf("%s = %v; want %q and no save\n%s", test.function, err, test.want, out)
+			}
+		})
 	}
 }

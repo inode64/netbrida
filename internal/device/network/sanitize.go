@@ -12,10 +12,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/inode64/netbrida/internal/backups"
-	"github.com/inode64/netbrida/internal/transport/snmpclient"
-
 	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/backups"
 )
 
 // ErrPrivate reports a sanitized walk that still matches a forbidden expression.
@@ -50,6 +48,20 @@ func parseRules(data []byte) (*rules, error) {
 	for _, pair := range parsed.Replace {
 		if len(pair) != 2 { //nolint:mnd // A pair.
 			return nil, fmt.Errorf("%w: rules: each replace entry is [old, new]", action.ErrArguments)
+		}
+
+		if strings.TrimPrefix(pair[0], hexPrefix) == "" {
+			return nil, fmt.Errorf("%w: rules: a replace entry has nothing to replace", action.ErrArguments)
+		}
+	}
+
+	for _, value := range slices.Concat(slices.Collect(maps.Values(parsed.Set)), slices.Concat(parsed.Replace...)) {
+		digits, raw := strings.CutPrefix(value, hexPrefix)
+
+		_, hexErr := hex.DecodeString(digits)
+		if raw && hexErr != nil {
+			return nil, fmt.Errorf("%w: rules: %q is not hex: and pairs of digits without separators",
+				action.ErrArguments, value)
 		}
 	}
 
@@ -159,6 +171,8 @@ func sanitize(lines []string, rules *rules) (string, int, error) {
 
 		oid = strings.TrimPrefix(oid, ".")
 		tag, value := fields[1], fields[2]
+		// 4x, and 68x for an opaque value.
+		isHex := strings.HasSuffix(tag, "x")
 
 		if (len(rules.Keep) > 0 && !under(oid, rules.Keep)) || under(oid, rules.Drop) {
 			continue
@@ -170,8 +184,8 @@ func sanitize(lines []string, rules *rules) (string, int, error) {
 
 		switch {
 		case !isSet:
-			fixed = rules.replace(value, tag == snmpclient.TagHexString)
-		case tag == snmpclient.TagHexString:
+			fixed = rules.replace(value, isHex)
+		case isHex:
 			fixed = hexDigits(fixed)
 		}
 
@@ -179,7 +193,7 @@ func sanitize(lines []string, rules *rules) (string, int, error) {
 		delete(decoded, oid)
 
 		raw, err := hex.DecodeString(fixed)
-		if tag == snmpclient.TagHexString && err == nil {
+		if isHex && err == nil {
 			decoded[oid] = string(raw)
 		}
 	}

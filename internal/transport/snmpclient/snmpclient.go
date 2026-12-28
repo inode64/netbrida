@@ -119,6 +119,9 @@ func New(host string, options *Options) *Client {
 		host = name
 	}
 
+	// An IPv6 address may come in brackets without a port too.
+	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+
 	return &Client{host: host, options: *options}
 }
 

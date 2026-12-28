@@ -374,7 +374,8 @@ func (r *redfish) rename(ctx context.Context, req *action.Request, newName strin
 		withETag = " (with ETag)"
 	}
 
-	req.Printf("%s: PATCH HTTP %d%s %s", req.Name, response.Status, withETag, brief(response.Text(), briefLength))
+	req.Printf("%s: PATCH HTTP %d%s %s", req.Name, response.Status, withETag,
+		brief(req.Masker.Mask(response.Text()), briefLength))
 
 	if !response.Success() {
 		return fmt.Errorf("%w: the name was not accepted (HTTP %d)", errUnexpected, response.Status)

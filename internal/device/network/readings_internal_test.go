@@ -138,8 +138,10 @@ func TestARPMACKeepsWhatTheWalkGave(t *testing.T) {
 		agent := cutWalk{
 			Agent: snmpfake.With(map[string]string{table: "0x00005e005302"}), root: ipNetToPhysicalPhysAddress, rows: 1,
 		}
-		if mac := arpMAC(t.Context(), agent, netip.MustParseAddr("192.0.2.51")); mac != resolveMAC {
-			t.Errorf("%s: arpMAC = %q; want %s", name, mac, resolveMAC)
+
+		mac, err := arpMAC(t.Context(), agent, netip.MustParseAddr("192.0.2.51"))
+		if err != nil || mac != resolveMAC {
+			t.Errorf("%s: arpMAC = %q, %v; want %s", name, mac, err, resolveMAC)
 		}
 	}
 }
@@ -158,12 +160,12 @@ func TestFleetTellsThePortsItCouldNotRead(t *testing.T) {
 
 	agent := snmpfake.With(values)
 
-	text, down := ports(t.Context(), agent)
+	text, down, _ := ports(t.Context(), agent)
 	if down != getChunk/2 || strings.Contains(text, "not read") {
 		t.Fatalf("ports = %q, %d", text, down)
 	}
 
-	text, down = ports(t.Context(), smallAgent{Agent: agent, most: getChunk / 2})
+	text, down, _ = ports(t.Context(), smallAgent{Agent: agent, most: getChunk / 2})
 	if down != getChunk/2 || text != "ports 0/10 up; the descriptions of 10 more ports down were not read" {
 		t.Fatalf("ports not read = %q, %d", text, down)
 	}
@@ -288,5 +290,180 @@ func TestARPAuditCountsAnARPTableNotReadAsUnanswered(t *testing.T) {
 				report.Unanswered,
 			)
 		}
+	}
+}
+
+func always() bool { return true }
+
+// deafTo runs function where the agent of sw-a does not answer walks of root.
+func (a *audit) deafTo(root, function string, args map[string]any) (string, error) {
+	a.t.Helper()
+
+	tested := a.functions()
+	tested.connect = func(host string, options *snmpclient.Options) snmpclient.Agent {
+		on := func() bool { return host == testSwitchAddress }
+
+		return deafAgent{Agent: a.agent(host, options), on: on, root: root, part: ""}
+	}
+
+	return invoke(a.t, nil, tested.specs(), &action.Invocation{
+		Config: a.cfg, Out: nil, Progress: nil, Access: nil, Args: testArgs(args), Device: "", Function: function,
+		Limit: config.LevelRead,
+	})
+}
+
+// Without the names the switch has, its ports seem to be others than those the configuration names.
+func TestASwitchThatDoesNotTellItsNamesIsNotRead(t *testing.T) {
+	t.Parallel()
+
+	audit := newAudit(t, strings.Replace(loopConfig, "  user: admin\n", "  user: admin\n  lan:\n    hosts:\n"+
+		"      - {ip: 192.0.2.50, mac: '00:00:5e:00:53:01', switch: sw-a, port: gi1}\n", 1))
+	audit.agents = map[string]*snmpfake.Agent{testSwitchAddress: loopSwitchA()}
+	audit.table("192.0.2.50 00:00:5e:00:53:01 eth0")
+
+	var report arpReport
+
+	audit.deaf("arp-audit", always, ifName, "", &report)
+
+	if len(report.Findings) != 0 || !slices.Equal(report.Unanswered, []string{testSwitchA}) {
+		t.Fatalf("findings %q, unanswered %q", problemsOf(report.Findings), report.Unanswered)
+	}
+}
+
+// What the forwarding table of the switch tells does not wait for its ARP table, nor for the members of its
+// aggregations when no neighbor hides behind one.
+func TestATableNotReadDoesNotHideWhatTheOthersTell(t *testing.T) {
+	t.Parallel()
+
+	for _, root := range []string{ipNetToPhysicalPhysAddress, ipNetToMediaPhysAddress, tplinkPortLAG} {
+		audit := newAudit(t, portsConfig)
+		audit.agents = map[string]*snmpfake.Agent{testSwitchAddress: accessSwitch(floodMACs)}
+		audit.table("192.0.2.50 00:00:5e:00:53:01 eth0")
+
+		var report arpReport
+
+		audit.deaf("arp-audit", always, root, "", &report)
+
+		lost := root != tplinkPortLAG
+		if !slices.Contains(problemsOf(report.Findings), "alert mac-flood|sw-a gi3") ||
+			slices.Contains(report.Unanswered, testSwitchA) != lost {
+			t.Errorf("%s: findings %q, unanswered %q, notes %q", root, problemsOf(report.Findings), report.Unanswered,
+				report.Notes)
+		}
+	}
+}
+
+// The newer ARP table stops after a row; the older one is whole.
+func TestARPEntriesTakesTheTableThatIsWhole(t *testing.T) {
+	t.Parallel()
+
+	agent := cutWalk{Agent: snmpfake.With(map[string]string{
+		ipNetToPhysicalPhysAddress + ".2.1.4.192.0.2.51": "0x00005e005302",
+		ipNetToPhysicalPhysAddress + ".2.1.4.192.0.2.52": "0x00005e005303",
+		ipNetToMediaPhysAddress + ".2.192.0.2.51":        "0x00005e005302",
+		ipNetToMediaPhysAddress + ".2.192.0.2.52":        "0x00005e005303",
+	}), root: ipNetToPhysicalPhysAddress, rows: 1}
+
+	entries, err := arpEntries(t.Context(), agent)
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("arpEntries = %v, %v; want both rows", entries, err)
+	}
+}
+
+// The neighbors were read, and none is on an aggregation the switch did not tell the members of.
+func TestLocateTellsTheNeighborsWithoutTheAggregations(t *testing.T) {
+	t.Parallel()
+
+	audit := newAudit(t, locateConfig)
+	audit.agents = locateAgents()
+	audit.table()
+
+	args := map[string]any{paramMAC: resolveMAC, paramDevices: []string{testSwitchA}}
+
+	whole, err := audit.deafTo("", "locate", args)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	output, err := audit.deafTo(ifStackStatus, "locate", args)
+	if err != nil || output != whole || !strings.Contains(output, "sw-b") {
+		t.Fatalf("locate without the aggregations = %v\n%s\nwant\n%s", err, output, whole)
+	}
+}
+
+// The switches hold no such address, or did not tell it: they are not the same.
+func TestLocateTellsTheARPTablesItCouldNotRead(t *testing.T) {
+	t.Parallel()
+
+	audit := newAudit(t, locateConfig)
+	audit.agents = locateAgents()
+	audit.table()
+
+	output, err := audit.deafTo(ipNetToMediaPhysAddress, "locate", map[string]any{paramIP: testMovedAddress})
+	if !strings.Contains(output, "sw-a: its ARP table was not read whole") {
+		t.Fatalf("locate = %v\n%s", err, output)
+	}
+}
+
+// A device that answers its uptime and not its ports or alarms is no healthy device.
+func TestFleetTellsWhatItCouldNotRead(t *testing.T) {
+	t.Parallel()
+
+	switchAgent := snmpfake.With(map[string]string{
+		ifType + ".1": "6", ifAdminStatus + ".1": "1", ifOperStatus + ".1": "2", ifName + ".1": firstPortName,
+		ifAlias + ".1": `"server"`,
+	})
+
+	for _, root := range []string{ifType, ifAdminStatus, ifOperStatus} {
+		text, down, unread := ports(t.Context(), deafAgent{Agent: switchAgent, on: always, root: root, part: ""})
+		if !unread || down != 0 || !strings.HasPrefix(text, "ports not read: ") {
+			t.Errorf("ports without %s = %q, %d, %t", root, text, down, unread)
+		}
+	}
+
+	card := snmpfake.With(map[string]string{apcBattery: "3", apcReplace: "2", apcOutput: "2", upsAlarmsPresent: "0"})
+
+	text, alarm, unread := upsAlarm(t.Context(), card)
+	if !alarm || unread {
+		t.Errorf("a UPS with an alarm = %q, %t, %t", text, alarm, unread)
+	}
+
+	part := strings.TrimPrefix(apcReplace, ".1.3.6.1.4.1")
+
+	text, alarm, unread = upsAlarm(t.Context(), deafAgent{Agent: card, on: always, root: "", part: part})
+	if alarm || !unread || !strings.HasPrefix(text, "UPS alarms not read: ") {
+		t.Errorf("a UPS whose card did not answer = %q, %t, %t", text, alarm, unread)
+	}
+}
+
+// refusedCounters is an agent without the counters of ifXTable.
+type refusedCounters struct{ snmpclient.Agent }
+
+func (r refusedCounters) Get(ctx context.Context, oids ...string) ([]snmpclient.Variable, error) {
+	if slices.ContainsFunc(oids, func(oid string) bool { return strings.HasPrefix(oid, ifHCInBroadcastPkts) }) {
+		return nil, snmpclient.ErrAgent
+	}
+
+	return r.Agent.Get(ctx, oids...)
+}
+
+func TestLoopAuditTellsThatItCannotSeeStorms(t *testing.T) {
+	t.Parallel()
+
+	audit, agent := newLoopAudit(t)
+	audit.between = func() { agent.Set(sysUpTime, "2000") }
+
+	tested := audit.functions()
+	tested.connect = func(host string, options *snmpclient.Options) snmpclient.Agent {
+		return refusedCounters{Agent: audit.agent(host, options)}
+	}
+
+	output, err := invoke(t, nil, tested.specs(), &action.Invocation{
+		Config: audit.cfg, Out: nil, Progress: nil, Access: nil,
+		Args: testArgs(map[string]any{paramDevices: []string{testSwitchA}}), Device: "", Function: "loop-audit",
+		Limit: config.LevelRead,
+	})
+	if err != nil || !strings.Contains(output, "sw-a: no broadcast and multicast counters") {
+		t.Fatalf("loop-audit = %v\n%s", err, output)
 	}
 }

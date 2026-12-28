@@ -72,11 +72,12 @@ func ipQuery(ctx context.Context, req *action.Request, value string) (netip.Addr
 	return addr.Unmap(), nil
 }
 
-// walkNeighborTable leaves partial results with the caller if the agent stops mid-walk.
+// walkNeighborTable leaves partial results with the caller if the agent stops mid-walk. Some agents, such as a
+// TP-Link SG2210MP, give the rows out of order, where an ordered walk stops.
 func walkNeighborTable(ctx context.Context, client snmpclient.Agent, root string, visit func(index, mac string)) error {
 	prefix := strings.TrimPrefix(root, ".") + "."
 
-	return client.Walk(ctx, root, false, func(variable snmpclient.Variable) error {
+	return snmpclient.Unordered(client).Walk(ctx, root, false, func(variable snmpclient.Variable) error {
 		index, under := strings.CutPrefix(strings.TrimPrefix(variable.OID, "."), prefix)
 		if !under {
 			return nil
@@ -138,9 +139,11 @@ func neighborIndex(index string, physical bool) (netip.Addr, string) {
 	return addr, strconv.FormatUint(iface, 10)
 }
 
-// arpMAC finds addr in the ARP tables of an agent; empty when they do not hold it. Some agents, such as a TP-Link
-// SG2210MP, walk a table out of order, where the walk stops: what it gave before counts, and else the other table.
-func arpMAC(ctx context.Context, client snmpclient.Agent, addr netip.Addr) string {
+// arpMAC finds addr in the ARP tables of an agent; empty when they do not hold it, with the error of a table that may,
+// as it was not read whole.
+func arpMAC(ctx context.Context, client snmpclient.Agent, addr netip.Addr) (string, error) {
+	var missing error
+
 	addr = addr.WithZone("")
 	for _, root := range []string{ipNetToPhysicalPhysAddress, ipNetToMediaPhysAddress} {
 		if root == ipNetToMediaPhysAddress && !addr.Is4() {
@@ -149,8 +152,7 @@ func arpMAC(ctx context.Context, client snmpclient.Agent, addr netip.Addr) strin
 
 		var found string
 
-		//nolint:errcheck // See above.
-		_ = walkNeighborTable(ctx, client, root, func(index, mac string) {
+		err := walkNeighborTable(ctx, client, root, func(index, mac string) {
 			if found != "" {
 				return
 			}
@@ -162,11 +164,13 @@ func arpMAC(ctx context.Context, client snmpclient.Agent, addr netip.Addr) strin
 		})
 
 		if found != "" {
-			return found
+			return found, nil
 		}
+
+		missing = firstError(missing, err)
 	}
 
-	return ""
+	return "", missing
 }
 
 // macValue reads a MAC address from an octet string, which the agent gives as text when its bytes happen to

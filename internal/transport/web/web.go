@@ -34,6 +34,7 @@ const (
 	maxBody        = 64 << 20
 	connectTimeout = 10 * time.Second
 	userAgent      = "Mozilla/5.0"
+	compression    = "gzip"
 	formType       = "application/x-www-form-urlencoded"
 	jsonType       = "application/json"
 	httpsScheme    = "https"
@@ -561,6 +562,11 @@ func (s *Session) send(
 	request.Header = set.header.Clone()
 	request.Header.Set("User-Agent", userAgent)
 
+	// Asked by net/http itself, it would decode the answer and drop its length, and one cut short would pass for whole.
+	if method != http.MethodHead {
+		request.Header.Set("Accept-Encoding", compression)
+	}
+
 	if set.referer != "" {
 		request.Header.Set("Referer", set.referer)
 	}
@@ -588,7 +594,7 @@ func (s *Session) send(
 		return nil, fmt.Errorf("%s %s: %w", method, target, err)
 	}
 
-	data, err = gunzip(data)
+	data, err = gunzip(data, response.Header.Get("Content-Encoding") == compression)
 	if err != nil {
 		return nil, fmt.Errorf("%s %s: %w", method, target, err)
 	}
@@ -598,20 +604,30 @@ func (s *Session) send(
 	}, nil
 }
 
-// gunzip decodes a body that arrives compressed without saying so; one that is no such body stays as it is.
-func gunzip(data []byte) ([]byte, error) {
+// gunzip decodes a compressed body. Some devices do not say that theirs is, so without declared one that does not
+// decode stays as it is.
+func gunzip(data []byte, declared bool) ([]byte, error) {
 	if len(data) < 2 || data[0] != 0x1f || data[1] != 0x8b {
 		return data, nil
 	}
 
+	plain, err := inflate(data)
+	if err != nil && !declared && !errors.Is(err, errLong) {
+		return data, nil // The device sent it so.
+	}
+
+	return plain, err
+}
+
+func inflate(data []byte) ([]byte, error) {
 	reader, err := gzip.NewReader(bytes.NewReader(data))
 	if err != nil {
-		return data, nil //nolint:nilerr // Two bytes alike do not make it compressed.
+		return nil, fmt.Errorf("decode the answer: %w", err)
 	}
 
 	plain, err := io.ReadAll(io.LimitReader(reader, maxBody+1))
 	if err != nil {
-		return data, nil //nolint:nilerr // The device sent it so.
+		return nil, fmt.Errorf("decode the answer: %w", err)
 	}
 
 	if len(plain) > maxBody {

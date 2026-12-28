@@ -146,7 +146,7 @@ func (f *functions) arpAudit(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	report := &arpReport{Frames: nil, Stations: stations, lanReport: f.settle("arp-audit", found, view.unanswered)}
+	report := &arpReport{Frames: nil, Stations: stations, lanReport: f.settle("arp-audit", found, view.unread())}
 
 	return report.finish(ctx, req, notes)
 }
@@ -231,18 +231,24 @@ type switchView struct {
 	arp   map[netip.Addr][]arpSighting
 	// names are the interfaces SNMP names on the bridge ports of each switch.
 	names map[string][]string
+	// learned are the MAC addresses in the forwarding tables, those behind an LLDP neighbor too.
+	learned map[string]bool
 	// asked are the switches this run asked, unanswered those that did not answer all, and blind those that
 	// answered without a forwarding table to trust: the MAC addresses behind them are not told, or only on the
 	// port of another switch toward them.
 	asked      map[string]bool
 	unanswered []string
 	blind      []string
+	// partial are those that told their ports but not their whole ARP table.
+	partial []string
 }
 
 // edge is a switch port without an LLDP neighbor where a MAC address was learned, with how many addresses
 // that port holds: the fewer, the nearer the device. Place is the switch name and the port name; named tells
-// that the port name is the one SNMP gives its interface, not its number.
+// that the port name is the one SNMP gives its interface, not its number. Rival is a port of another switch with as
+// many addresses, which may be the one the device hangs from all the same.
 type edge struct {
+	rival               *edge
 	place, device, port string
 	number, count       int
 	named               bool
@@ -259,7 +265,7 @@ func (f *functions) readSwitches(
 ) (*switchView, error) {
 	view := &switchView{
 		where: map[string]edge{}, arp: map[netip.Addr][]arpSighting{}, names: map[string][]string{},
-		asked: map[string]bool{}, unanswered: nil, blind: nil,
+		asked: map[string]bool{}, unanswered: nil, blind: nil, partial: nil, learned: map[string]bool{},
 	}
 
 	// Switches are optional unless some were asked for.
@@ -326,18 +332,21 @@ func readableSwitch(req *action.Request) bool {
 	})
 }
 
-// missing records that the ARP table of a switch was not read whole: what the rest of it tells is not known, so the
-// run must not count as one that saw no problem there.
+// missing records that the ARP table of a switch was not read whole. Its ports are told all the same.
 func (v *switchView) missing(name string, err error, notes *noter) {
-	if err == nil {
-		return
-	}
+	if err != nil {
+		notes.notef("%s: its ARP table was not read whole: %v", name, err)
 
-	notes.notef("%s: its ARP table was not read whole: %v", name, err)
-
-	if !slices.Contains(v.unanswered, name) {
-		v.unanswered = append(v.unanswered, name)
+		v.partial = append(v.partial, name)
 	}
+}
+
+// unread are the switches that did not tell all this run asked: it must not count as one that saw no problem there.
+func (v *switchView) unread() []string {
+	names := slices.Concat(v.unanswered, v.partial)
+	slices.Sort(names)
+
+	return slices.Compact(names)
 }
 
 // add records what one switch told.
@@ -367,26 +376,42 @@ func (v *switchView) add(name string, found *bridge, table map[netip.Addr]string
 	v.names[name] = slices.Sorted(maps.Values(found.ports))
 
 	for _, seen := range found.macs {
+		v.learned[seen.mac] = true
+
 		if len(peersOn(found, seen.port, seen.mac)) > 0 {
 			continue
 		}
 
-		known, ok := v.where[seen.mac]
-		// The table comes in no order: of two ports of a switch with as many addresses it is always the first.
-		tied := known.device == name && counts[seen.port] == known.count && seen.port < known.number
-
-		if !ok || counts[seen.port] < known.count || tied {
-			port := portName(found.ports, seen.port)
-			v.where[seen.mac] = edge{
-				place: name + " " + port, device: name, port: port, number: seen.port, count: counts[seen.port],
-				// readBridge names a port SNMP gives no name by its number.
-				named: port != "" && port != "port "+strconv.Itoa(seen.port) && port != strconv.Itoa(seen.port),
-			}
-		}
+		v.hangs(name, found, &seen, counts[seen.port])
 	}
 
 	for addr, mac := range table {
 		v.arp[addr] = append(v.arp[addr], arpSighting{mac: mac, device: name})
+	}
+}
+
+// hangs records that a switch learned a MAC address on a port without an LLDP neighbor that holds count of them,
+// unless another port holds fewer.
+func (v *switchView) hangs(name string, found *bridge, seen *sighting, count int) {
+	port := portName(found.ports, seen.port)
+	here := edge{
+		place: name + " " + port, device: name, port: port, number: seen.port, count: count, rival: nil,
+		// readBridge names a port SNMP gives no name by its number.
+		named: port != "" && port != "port "+strconv.Itoa(seen.port) && port != strconv.Itoa(seen.port),
+	}
+	known, ok := v.where[seen.mac]
+
+	switch {
+	case !ok || count < known.count:
+		v.where[seen.mac] = here
+	case count > known.count:
+	case known.device != name:
+		known.rival = &here
+		v.where[seen.mac] = known
+	case seen.port < known.number:
+		// The table comes in no order: of two ports of a switch with as many addresses it is always the first.
+		here.rival = known.rival
+		v.where[seen.mac] = here
 	}
 }
 
@@ -462,20 +487,25 @@ func multiAddress(batch []observation, scope *lanScope, now time.Time) []finding
 }
 
 // arpEntries reads the IPv4 entries of the ARP tables of an agent, ipNetToPhysical else ipNetToMedia. With an
-// error they are those it gave until then.
+// error neither was whole, and they are those both gave until then.
 func arpEntries(ctx context.Context, client snmpclient.Agent) (map[netip.Addr]string, error) {
 	entries := map[netip.Addr]string{}
 
 	var missing error
 
 	for _, root := range []string{ipNetToPhysicalPhysAddress, ipNetToMediaPhysAddress} {
-		err := walkNeighborTable(ctx, snmpclient.Unordered(client), root, func(index, mac string) {
+		table := map[netip.Addr]string{}
+
+		err := walkNeighborTable(ctx, client, root, func(index, mac string) {
 			if addr, isIPv4 := arpIndex(index, root == ipNetToPhysicalPhysAddress); isIPv4 {
-				entries[addr] = mac
+				table[addr] = mac
 			}
 		})
-		if len(entries) > 0 {
-			return entries, err
+
+		maps.Copy(entries, table)
+
+		if err == nil && len(table) > 0 {
+			return entries, nil
 		}
 
 		missing = firstError(missing, err)

@@ -291,13 +291,13 @@ func (w *hostWatch) offline(
 	host *config.Host, addrs []netip.Addr, view *switchView, state *lanState, now time.Time,
 ) []finding {
 	mac := host.HardwareAddr()
-	_, learned := view.where[mac]
 
-	if !host.Watches(config.WatchOffline) || len(addrs) > 0 || learned {
+	if !host.Watches(config.WatchOffline) || len(addrs) > 0 || view.learned[mac] {
 		return nil
 	}
 
-	if w.blind || !w.scope.local(host.Addr()) && (len(view.where) == 0 || !view.tells(host)) {
+	elsewhere := !w.scope.local(host.Addr())
+	if w.blind || elsewhere && (len(view.where) == 0 || len(view.partial) > 0 || !view.tells(host)) {
 		return nil
 	}
 
@@ -345,9 +345,11 @@ func hostPort(host *config.Host, view *switchView, now time.Time) []finding {
 }
 
 // tells whether every switch that may know the port of host told it: all answered, and the one lan.hosts gives
-// host has a forwarding table, or, when it gives none, each of them has.
+// host was asked and has a forwarding table, or, when it gives none, each of them has.
 func (v *switchView) tells(host *config.Host) bool {
-	return len(v.unanswered) == 0 && !slices.ContainsFunc(v.blind, func(name string) bool {
-		return host.Switch == "" || host.Switch == name
-	})
+	if len(v.unanswered) > 0 || host.Switch != "" && !v.asked[host.Switch] {
+		return false
+	}
+
+	return !slices.ContainsFunc(v.blind, func(name string) bool { return host.Switch == "" || host.Switch == name })
 }

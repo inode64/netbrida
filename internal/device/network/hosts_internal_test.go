@@ -15,6 +15,7 @@ import (
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
+	"github.com/inode64/netbrida/internal/transport/snmpclient/snmpfake"
 )
 
 // The printer must hold its address with its MAC address, and the camera, which is not there, be online.
@@ -282,5 +283,81 @@ func TestArpAuditChecksHostsBeyondItsNetworksWithTheSwitches(t *testing.T) {
 	want := []string{"host-ip|00:00:5e:00:53:20", "host-mac|198.51.100.10"}
 	if got := decodeReport(t, output).problems(); !slices.Equal(got, want) || len(audit.knocked) != 0 {
 		t.Errorf("problems = %q, asked %v; want %q\n%s", got, audit.knocked, want, output)
+	}
+}
+
+// The state of the network where a host hangs from a switch nobody asked is not known.
+func TestArpAuditDoesNotTellThePortOfAHostWhoseSwitchWasNotAsked(t *testing.T) {
+	t.Parallel()
+
+	audit := newAudit(t, strings.Replace(loopConfig, "  user: admin\n", "  user: admin\n  lan:\n    hosts:\n"+
+		"      - {ip: 192.0.2.51, mac: '00:00:5e:00:53:02', switch: sw-b, port: gi2}\n", 1))
+
+	// LLDP does not tell that gi24 of sw-a leads to sw-b.
+	agent := audit.agents[testSwitchAddress]
+	if agent == nil {
+		t.Fatal("no agent of " + testSwitchA)
+	}
+
+	agent.Variables = slices.DeleteFunc(agent.Variables, func(found snmpclient.Variable) bool {
+		return strings.HasPrefix("."+found.OID, lldpRemEntry)
+	})
+
+	audit.table("192.0.2.51 00:00:5e:00:53:02 eth0")
+
+	output, err := audit.run(map[string]any{paramDevices: []string{testSwitchA}})
+	if err != nil || strings.Contains(output, kindHostPort) {
+		t.Fatalf("arp-audit of the other switch = %v\n%s", err, output)
+	}
+}
+
+// A host of another network is seen by the forwarding tables, also on the port of an LLDP neighbor, such as a virtual
+// machine behind its server.
+func TestArpAuditSeesAHostBehindANeighbor(t *testing.T) {
+	t.Parallel()
+
+	const machine = dot1qTpFdbPort + ".1.0.0.94.0.83.48"
+
+	aggregation := aggregatedSwitch("server-1")
+	aggregation[machine] = "32769"
+
+	single := loopValuesA()
+	single[machine] = "24"
+
+	gone := loopValuesA()
+
+	for name, values := range map[string]map[string]string{"aggregation": aggregation, "link": single, "gone": gone} {
+		audit := newAudit(t, strings.Replace(loopConfig, "  user: admin\n", "  user: admin\n  lan:\n    hosts:\n"+
+			"      - {ip: 198.51.100.30, mac: '00:00:5e:00:53:30'}\n", 1))
+		delete(audit.cfg.Devices, resolveSwitchB)
+		audit.agents = map[string]*snmpfake.Agent{testSwitchAddress: snmpfake.With(values)}
+		audit.table()
+
+		output, err := audit.run(nil)
+		if err != nil || strings.Contains(output, kindHostOffline) != (name == "gone") {
+			t.Errorf("%s = %v\n%s", name, err, output)
+		}
+	}
+}
+
+// The configuration places a host on a switch the caller may not read.
+func TestArpAuditDoesNotNameThePlaceOfAHostTheCallerMayNotRead(t *testing.T) {
+	t.Parallel()
+
+	audit := newAudit(t, strings.NewReplacer("global:\n", "global:\n  mcp: {access: read}\n  lan:\n    hosts:\n"+
+		"      - {ip: 192.0.2.50, mac: '00:00:5e:00:53:01', switch: sw-b, port: gi2}\n",
+		"address: 192.0.2.25\n", "address: 192.0.2.25\n    mcp: {access: none}\n").Replace(loopConfig))
+	audit.agents = map[string]*snmpfake.Agent{testSwitchAddress: loopSwitchA()}
+	audit.table("192.0.2.50 00:00:5e:00:53:01 eth0")
+
+	for _, asJSON := range []bool{false, true} {
+		output, err := invoke(t, nil, audit.functions().specs(), &action.Invocation{
+			Config: audit.cfg, Out: nil, Progress: nil, Access: audit.cfg.Access,
+			Args: testArgs(map[string]any{paramJSON: asJSON}), Device: "", Function: auditName,
+			Limit: config.LevelRead,
+		})
+		if err != nil || strings.Contains(output, resolveSwitchB) {
+			t.Errorf("JSON %t = %v\n%s", asJSON, err, output)
+		}
 	}
 }

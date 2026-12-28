@@ -188,6 +188,10 @@ func (s *Session) rpc(ctx context.Context, call rpcCall, options ...web.Option) 
 		return "", err
 	}
 
+	if !response.Success() {
+		return "", fmt.Errorf("%w: rpc.js answers HTTP %d", switches.ErrUnexpected, response.Status)
+	}
+
 	return response.Text(), nil
 }
 

@@ -683,3 +683,44 @@ func TestSweepShowsANameWithAnAccent(t *testing.T) {
 		t.Fatalf("sweep = %q, %v; want the name %s", output, err, name)
 	}
 }
+
+func TestSanitizeRefusesRulesThatReplaceNothing(t *testing.T) {
+	t.Parallel()
+
+	for _, text := range []string{
+		`{"replace": [["", ""]]}`, `{"replace": [["hex:", "hex:00"]]}`, `{"replace": [["hex:00:00:5e", "hex:000000"]]}`,
+		`{"replace": [["hex:00005e", "hex:00000"]]}`, `{"set": {"1.3.6.1.2.1.1.5.0": "hex:zz"}}`,
+	} {
+		_, err := parseRules([]byte(text))
+		if !errors.Is(err, action.ErrArguments) {
+			t.Errorf("parseRules(%s) = %v; want ErrArguments", text, err)
+		}
+	}
+}
+
+// 68x is an opaque value in hexadecimal, as 4x is a text.
+func TestSanitizeReadsEveryHexadecimalValue(t *testing.T) {
+	t.Parallel()
+
+	line := "1.3.6.1.2.1.2.2.1.6.2|68x|" + hex.EncodeToString([]byte("private"))
+
+	parsed, err := parseRules([]byte(`{"forbid": ["private"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, _, err = sanitize([]string{line}, parsed)
+	if !errors.Is(err, ErrPrivate) {
+		t.Errorf("sanitize() with a name in an opaque value = %v; want ErrPrivate", err)
+	}
+
+	parsed, err = parseRules([]byte(`{"replace": [["private", "public"]], "forbid": ["private"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	text, _, err := sanitize([]string{line}, parsed)
+	if err != nil || !strings.HasSuffix(text, "|68x|"+hex.EncodeToString([]byte("public"))+"\n") {
+		t.Errorf("sanitize() = %q, %v", text, err)
+	}
+}

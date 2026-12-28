@@ -109,6 +109,12 @@ type Finding struct {
 	Problem   string    `json:"problem"`
 }
 
+// Rewrite changes with change the texts that may name a device.
+func (f *Finding) Rewrite(change func(text string) string) {
+	f.Previous, f.Where = change(f.Previous), change(f.Where)
+	f.Detail, f.Problem = change(f.Detail), change(f.Problem)
+}
+
 // Event is something the monitor did with a problem, or that happened to an audit or a channel.
 type Event struct {
 	At     time.Time `json:"at"`

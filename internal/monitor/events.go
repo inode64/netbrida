@@ -251,9 +251,6 @@ func (v *view) events(all []event, asked *query, now time.Time) {
 // hideUnread takes out the names of the devices the caller may not read: the monitor reads them all.
 func (v *view) hideUnread(req *action.Request) {
 	hide := req.HideUnread()
-	hideFinding := func(found *finding) {
-		found.Where, found.Detail, found.Problem = hide(found.Where), hide(found.Detail), hide(found.Problem)
-	}
 
 	for _, last := range v.Runs {
 		last.Error = hide(last.Error)
@@ -267,7 +264,7 @@ func (v *view) hideUnread(req *action.Request) {
 
 	for _, open := range v.Open {
 		open.Problem = hide(open.Problem)
-		hideFinding(&open.Finding)
+		open.Finding.Rewrite(hide)
 	}
 
 	for index := range v.Events {
@@ -275,7 +272,7 @@ func (v *view) hideUnread(req *action.Request) {
 		item.Problem, item.Detail = hide(item.Problem), hide(item.Detail)
 
 		if item.Finding != nil {
-			hideFinding(item.Finding)
+			item.Finding.Rewrite(hide)
 		}
 	}
 }

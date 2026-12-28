@@ -64,7 +64,10 @@ func portControls() string {
 	return `{"id":0,"error":{"code":0},"result":[` + strings.Join(rows, ",") + `]}`
 }
 
-const copperMedium = "copper"
+const (
+	copperMedium = "copper"
+	portEntry    = "portCtrlEntry"
+)
 
 func TestPortsJoinControlsAndDescriptions(t *testing.T) {
 	t.Parallel()
@@ -91,6 +94,11 @@ func TestPortsJoinControlsAndDescriptions(t *testing.T) {
 	_, err = dgs2000.Ports(`{"error":{"code":-1,"message":"CallService failed."}}`, portDescriptions)
 	if !errors.Is(err, switches.ErrUnexpected) || !strings.Contains(err.Error(), "CallService failed.") {
 		t.Fatalf("Ports() of a refused read = %v; want ErrUnexpected with the error", err)
+	}
+
+	_, err = dgs2000.Ports(portControls(), `{"error":{"code":-32600}}`)
+	if !errors.Is(err, switches.ErrUnexpected) {
+		t.Fatalf("Ports() without the descriptions = %v; want ErrUnexpected", err)
 	}
 }
 
@@ -202,7 +210,7 @@ func TestReadFunctionsUseCommonGet(t *testing.T) {
 
 	device := newFake(t)
 	device.templates = map[string]string{
-		"portCtrlEntry": portControls(), "portDescriptionEntry": portDescriptions, "sysDevInfo": deviceInfo,
+		portEntry: portControls(), "portDescriptionEntry": portDescriptions, "sysDevInfo": deviceInfo,
 		"system": systemClock, "companySNMP": snmpEnabled,
 	}
 	host := device.start(t)
@@ -403,9 +411,9 @@ func TestRPCGetShowsTheWholeAnswer(t *testing.T) {
 	t.Parallel()
 
 	device := newFake(t)
-	device.templates["portCtrlEntry"] = portControls()
+	device.templates[portEntry] = portControls()
 	args := action.NewArgs()
-	args.Set("templates", []string{"portCtrlEntry"})
+	args.Set("templates", []string{portEntry})
 	req, out := switchtest.Request(t, switches.DGS2000, device.start(t), t.TempDir(), args)
 
 	err := errors.Join(switchtest.Run(t, dgs2000.Specs(), req, "rpc-get"), req.Masker.Flush())
@@ -461,6 +469,8 @@ func TestTimeTellsTheCommandsTheConsoleRefused(t *testing.T) {
 
 	for output, want := range map[string]error{
 		transcript: nil,
+		// The console asks for the login again and again: it took no command.
+		"UserName:admin\nPassWord:****\n\nUserName:enable sntp\nPassWord:****\n": switches.ErrUnexpected,
 		transcript + "DGS-2000-28:5#config sntp\nAvailable commands:\n":          switches.ErrUnexpected,
 		transcript + "DGS-2000-28:5#config sntp\nNext possible completions:\n":   switches.ErrUnexpected,
 		transcript + "DGS-2000-28:5#config snmp system_name Error-3\nSuccess.\n": nil,
@@ -469,5 +479,38 @@ func TestTimeTellsTheCommandsTheConsoleRefused(t *testing.T) {
 		if !errors.Is(err, want) {
 			t.Errorf("console error %v; want %v for\n%s", err, want, output)
 		}
+	}
+}
+
+// With its session ended the switch answers rpc.js with 401: that is no empty answer.
+func TestRPCGetOfAnEndedSessionIsAnError(t *testing.T) {
+	t.Parallel()
+
+	target, err := url.Parse("http://" + newFake(t).start(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	proxy := new(httputil.ReverseProxy)
+	proxy.Rewrite = func(request *httputil.ProxyRequest) { request.SetURL(target) }
+
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if strings.HasSuffix(request.URL.Path, "/rpc.js") {
+			writer.WriteHeader(http.StatusUnauthorized)
+
+			return
+		}
+
+		proxy.ServeHTTP(writer, request)
+	}))
+	t.Cleanup(server.Close)
+
+	args := action.NewArgs()
+	args.Set("templates", []string{portEntry})
+	req, out := switchtest.Request(t, switches.DGS2000, strings.TrimPrefix(server.URL, "http://"), t.TempDir(), args)
+
+	err = switchtest.Run(t, dgs2000.Specs(), req, "rpc-get")
+	if err == nil || !errors.Is(err, switches.ErrUnexpected) || !strings.Contains(err.Error(), "HTTP 401") {
+		t.Fatalf("rpc-get = %v; want the status\n%s", err, out)
 	}
 }

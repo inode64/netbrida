@@ -339,9 +339,25 @@ func TestTimeCommands(t *testing.T) {
 	}
 }
 
-// The switch gives the session in the redirect of the login; the page after it fails.
+// The switch gives the session in the redirect of the login; the page after it fails. The logout names the session as
+// every other request does, by its cookie.
 func TestALoginCutAfterItsSessionLogsOutAndHidesTheToken(t *testing.T) {
 	t.Parallel()
+
+	for name, page := range map[string]func(writer http.ResponseWriter){
+		"cut":    func(http.ResponseWriter) { panic(http.ErrAbortHandler) },
+		"failed": func(writer http.ResponseWriter) { writer.WriteHeader(http.StatusInternalServerError) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			loginFailingAfterIt(t, page)
+		})
+	}
+}
+
+func loginFailingAfterIt(t *testing.T, page func(writer http.ResponseWriter)) {
+	t.Helper()
 
 	const token = "5f0d3c1b7a"
 
@@ -358,16 +374,20 @@ func TestALoginCutAfterItsSessionLogsOutAndHidesTheToken(t *testing.T) {
 			writer.Header().Set("Location", "/html/acctReplyMsg.html?RpWebID="+token)
 			writer.WriteHeader(http.StatusFound)
 		case "/html/acctReplyMsg.html":
-			panic(http.ErrAbortHandler)
+			page(writer)
 		case "/form/Logout":
-			logouts.Add(1)
+			cookie, err := request.Cookie("RpWebID")
+			if err == nil && cookie.Value == token {
+				logouts.Add(1)
+			}
 		}
 	}))
 	t.Cleanup(server.Close)
 
 	_, err := dgs1510.Family().
 		Login(t.Context(), web.New(strings.TrimPrefix(server.URL, "http://")), "admin", "Secret1")
-	if !errors.Is(err, switches.ErrUnexpected) || strings.Contains(err.Error(), token) || logouts.Load() != 1 {
+	if err == nil || !errors.Is(err, switches.ErrUnexpected) || errors.Is(err, switches.ErrLogin) ||
+		strings.Contains(err.Error(), token) || logouts.Load() != 1 {
 		t.Fatalf("Login() = %v with %d logouts; want an error without the token and one logout", err, logouts.Load())
 	}
 }

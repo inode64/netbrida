@@ -62,7 +62,7 @@ func setTime(ctx context.Context, req *action.Request) error {
 	}
 
 	current, err := switches.Transcript(ctx, req, []string{"show sntp", logout}, "", readPause)
-	if err != nil && current == "" {
+	if err != nil {
 		return err
 	}
 

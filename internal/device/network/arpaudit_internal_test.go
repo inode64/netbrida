@@ -34,6 +34,7 @@ const (
 	testInterface   = "eth0"
 	otherInterface  = "eth1"
 	learnName       = "arp-learn"
+	auditName       = "arp-audit"
 	// testSwitchBAddress is the address of sw-b, and firstPortName the ifName of the first port of a switch.
 	testSwitchBAddress = "192.0.2.25"
 	firstPortName      = `"gi1"`
@@ -620,7 +621,7 @@ func TestAuditsDoNotNameASwitchOfTheStateTheCallerMayNotRead(t *testing.T) {
 	audit.clock = audit.clock.Add(time.Minute)
 	audit.table("192.0.2.77 00:00:5e:00:53:78 eth0")
 
-	for function, args := range map[string]map[string]any{learnName: {paramList: true}, "arp-audit": {}} {
+	for function, args := range map[string]map[string]any{learnName: {paramList: true}, auditName: {}} {
 		output, err := invoke(t, nil, audit.functions().specs(), &action.Invocation{
 			Config: audit.cfg, Out: nil, Progress: nil, Access: audit.cfg.Access, Args: testArgs(args), Device: "",
 			Function: function, Limit: config.LevelRead,
@@ -671,6 +672,7 @@ func TestSwitchViewTakesTheSamePortOfTwoAlike(t *testing.T) {
 		found := readBridge(t.Context(), reader, addrList(testPrinter)[0])
 		view := &switchView{
 			where: map[string]edge{}, arp: nil, names: map[string][]string{}, asked: nil, unanswered: nil, blind: nil,
+			partial: nil, learned: map[string]bool{},
 		}
 		view.add(testSwitchA, &found, nil, &noter{req: nil, notes: nil})
 

@@ -215,7 +215,7 @@ func TestWhatTheMonitorKeepsDoesNotNameASwitchTheCallerMayNotRead(t *testing.T) 
 		"  "+hidden+": {address: 192.0.2.9, type: switch, mcp: {access: none}}\n"+
 		"  "+hidden+"2: {address: 192.0.2.10, type: switch}\n")
 	open := finding{
-		At: test.clock, Severity: config.SeverityAlert, Kind: "reflection", IP: "", MAC: "", Previous: "",
+		At: test.clock, Severity: config.SeverityAlert, Kind: "reflection", IP: "", MAC: "", Previous: hidden + " 5",
 		Interface: "", Where: hidden + " port 3", Detail: "as on " + hidden + "2, not " + hidden + ".",
 		Problem: "reflection|" + hidden + " port 3",
 	}
@@ -288,6 +288,47 @@ func TestResolvedNoticeTellsWhenTheProblemWasLastSeen(t *testing.T) {
 		notice := test.slack.sent[len(test.slack.sent)-1].Body
 		if want := "last seen " + uniform.LocalTime(seen) + ")"; !strings.Contains(notice, want) {
 			t.Errorf("a finding %s: resolved notice %q; want %q", name, notice, want)
+		}
+	}
+}
+
+// The filter by place must not tell which names are in the entries it finds.
+func TestTheHistoryDoesNotConfirmANameTheCallerMayNotRead(t *testing.T) {
+	t.Parallel()
+
+	const hidden, open = "hidden-sw", "open-sw"
+
+	test := newMonitorTest(t, "global:\n  user: admin\n  mcp: {access: read}\ndevices:\n"+
+		"  "+hidden+": {address: 192.0.2.9, type: switch, mcp: {access: none}}\n"+
+		"  "+open+": {address: 192.0.2.10, type: switch}\n")
+
+	kept := make([]finding, 0, 2)
+
+	for _, name := range []string{hidden, open} {
+		kept = append(kept, finding{
+			At: test.clock, Severity: config.SeverityAlert, Kind: "changed", IP: "192.0.2.45", MAC: "", Previous: "",
+			Interface: "", Where: name + " port 9", Detail: "", Problem: "changed|" + name,
+		})
+	}
+
+	err := historydb.Keep(t.Context(), test.daemon.cfg, auditARPAudit, kept, test.clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for where, found := range map[string]bool{hidden: false, "hidden-s": false, open: true, "port 9": true} {
+		given := action.NewArgs()
+		given.Set("where", where)
+		given.Set(paramSince, "8760h")
+
+		var out bytes.Buffer
+
+		err = test.daemon.catalog.Run(t.Context(), &action.Invocation{
+			Config: test.daemon.cfg, Out: &out, Progress: nil, Access: test.daemon.cfg.Access, Args: given,
+			Device: "", Function: "history", Limit: config.LevelRead,
+		})
+		if err != nil || strings.Contains(out.String(), "192.0.2.45") != found {
+			t.Errorf("history of %s = %v\n%s", where, err, out.String())
 		}
 	}
 }

@@ -85,7 +85,7 @@ func Run(ctx context.Context, args []string, streams IO) error {
 	flags := flag.NewFlagSet("netbrida", flag.ContinueOnError)
 	flags.SetOutput(streams.Stderr)
 	flags.Usage = func() {
-		_, _ = fmt.Fprint(streams.Stderr, usageText) //nolint:errcheck // Usage is best effort.
+		_, _ = fmt.Fprint(flags.Output(), usageText) //nolint:errcheck // Usage is best effort.
 
 		flags.PrintDefaults()
 	}

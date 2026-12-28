@@ -746,3 +746,53 @@ func TestMonitorOnceCutShortIsNoSuccess(t *testing.T) {
 		t.Fatalf("serve = %v; want the signal that cut the audits short", err)
 	}
 }
+
+// What is wrong may be another file the configuration names, whose mode does not change the one of the configuration.
+func TestMonitorReloadTriesAgainAConfigurationItRefused(t *testing.T) {
+	t.Parallel()
+
+	test := newMonitorTest(t, monitorConfig)
+	dir := t.TempDir()
+	path, secret := filepath.Join(dir, "netbrida.yaml"), filepath.Join(dir, "webhook")
+	text := monitorConfig + "  state: " + test.daemon.dir + "\n"
+
+	write := func(name, content string, mode os.FileMode) {
+		t.Helper()
+
+		err := os.WriteFile(name, []byte(content), mode)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	write(path, text, 0o600)
+
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	test.daemon.cfg, test.daemon.stamp, test.daemon.senders = cfg, config.StampOf(path), channels
+
+	write(secret, "https://192.0.2.1/hook\n", 0o644)
+	write(path, text+"  monitor: {slack: {webhook_file: "+secret+"}}\n", 0o600)
+
+	for range 3 {
+		if test.daemon.reload(test.plan) != test.plan {
+			t.Fatal("a webhook others can read is in use")
+		}
+	}
+
+	if told := strings.Count(test.log.String(), "configuration not reloaded"); told != 1 {
+		t.Fatalf("the refusal is told %d times\n%s", told, test.log)
+	}
+
+	err = os.Chmod(secret, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if next := test.daemon.reload(test.plan); len(next.senders) != 1 {
+		t.Fatalf("the fixed configuration has %d channels\n%s", len(next.senders), test.log)
+	}
+}

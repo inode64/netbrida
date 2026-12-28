@@ -64,12 +64,13 @@ func (c *cgi) login(ctx context.Context, req *action.Request) error {
 
 	response, err := c.web.Post(ctx, "/cgi/login.cgi", web.Values("name", req.User(), "pwd", password),
 		web.Timeout(loginTimeout))
-	if err != nil {
-		return err
-	}
 
 	sid := c.web.Cookie("SID")
 	if sid == "" {
+		if err != nil {
+			return err
+		}
+
 		// Seen on firmware 3.78.04: after four logins within about 20 minutes, logged out or not, it
 		// refuses further logins the same way it refuses a wrong password.
 		return fmt.Errorf("%w: web login (HTTP %d): wrong credentials, or no free web session; "+
@@ -82,6 +83,11 @@ func (c *cgi) login(ctx context.Context, req *action.Request) error {
 	// SID for /cgi and sends it before the real one, which makes every page answer as a timed-out session.
 	c.web.ResetCookies()
 	c.web.SetCookie("SID", sid)
+
+	// The BMC opened the session even if the rest of its answer did not arrive.
+	if err != nil {
+		return action.Logout(ctx, err, c.logout)
+	}
 
 	menu, err := c.get(ctx, topMenu)
 	if err != nil {

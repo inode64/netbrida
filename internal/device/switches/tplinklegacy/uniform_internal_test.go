@@ -1,6 +1,7 @@
 package tplinklegacy
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -21,6 +22,8 @@ import (
 	"github.com/inode64/netbrida/internal/device/switches"
 	"github.com/inode64/netbrida/internal/device/switches/switchtest"
 	"github.com/inode64/netbrida/internal/device/uniform"
+	"github.com/inode64/netbrida/internal/secret"
+	"github.com/inode64/netbrida/internal/transport/web"
 )
 
 const (
@@ -549,5 +552,50 @@ func TestRestoreTellsTheSwitchRefusedTheFile(t *testing.T) {
 		if !errors.Is(err, switches.ErrUnexpected) {
 			t.Errorf("restore with %s answering HTTP 500 = %v; output:\n%s", refused, err, out)
 		}
+	}
+}
+
+// The page read back may have fewer ports than the one the change was made from.
+func TestDescriptionsReadBackFromAShorterPage(t *testing.T) {
+	t.Parallel()
+
+	req, _ := switchtest.Request(t, switches.TPLinkLegacy, "192.0.2.5", t.TempDir(), action.NewArgs())
+	change := portRow{
+		label: "1/0/1", description: "Printer", state: "", speed: "", flowControl: "", row: 1, inLAG: false,
+	}
+
+	err := checkDescriptions(req, []portRow{change}, nil)
+	if !errors.Is(err, switches.ErrUnexpected) {
+		t.Fatalf("checkDescriptions() = %v; want ErrUnexpected", err)
+	}
+}
+
+// cancelling is an output that ends the run at its first line.
+type cancelling struct{ cancel context.CancelFunc }
+
+func (c cancelling) Write(data []byte) (int, error) {
+	c.cancel()
+
+	return len(data), nil
+}
+
+// The end of a run while the switch reboots does not tell that it did not come back.
+func TestARestoreCancelledWhileTheSwitchRebootsTellsIt(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.NotFoundHandler())
+	host := strings.TrimPrefix(server.URL, "http://")
+	// The switch leaves the network at once.
+	server.Close()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	req, _ := switchtest.Request(t, switches.TPLinkLegacy, host, t.TempDir(), action.NewArgs())
+	req = action.NewRequest(req.Config, req.Name, req.Device, req.Args, secret.NewMasker(cancelling{cancel: cancel}))
+
+	err := (&Session{web: web.New(host), tid: testTID}).applied(ctx, req, time.Second)
+	if err == nil || !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "come back") {
+		t.Fatalf("applied() of a cancelled run = %v; want context canceled alone", err)
 	}
 }

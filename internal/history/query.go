@@ -38,8 +38,10 @@ type Entry struct {
 	Reports   int       `json:"reports"`
 }
 
-// matches is the condition both queries share, on the parameters ?3 to ?8 that arguments gives.
-const matches = `(?3 = '' OR ip = ?3 OR previous = ?3) AND (?4 = '' OR mac = ?4 OR previous = ?4) AND
+// matches is the condition both queries share, on the parameters ?3 to ?8 that arguments gives. A link-local address
+// may be kept with its interface, as in fe80::1%eth0.
+const matches = `(?3 = '' OR ip = ?3 OR previous = ?3 OR instr(ip, ?3 || '%') = 1) AND
+	(?4 = '' OR mac = ?4 OR previous = ?4) AND
 	(?5 = '' OR kind = ?5) AND (?6 = '' OR audit = ?6) AND (?7 = '' OR instr(place, ?7) > 0) AND
 	(CASE severity WHEN 'alert' THEN 2 WHEN 'warning' THEN 1 ELSE 0 END) >= ?8`
 

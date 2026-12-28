@@ -351,3 +351,22 @@ func TestChangeLogsOutOfACancelledRun(t *testing.T) {
 		t.Errorf("Change() = %v with %d logouts that never left", err, device.expired)
 	}
 }
+
+// The device already has the new password when the run is cancelled: the error says so, and the note keeps it.
+func TestChangeCancelledAfterTheDeviceTookIt(t *testing.T) {
+	t.Parallel()
+
+	req, _, _ := setup(t, oldPassword)
+	device := newFake(oldPassword)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	device.changing = cancel
+
+	err := passwd.Change(ctx, req, device)
+	if err == nil || !errors.Is(err, context.Canceled) ||
+		!strings.Contains(err.Error(), "with the new password on the device") {
+		t.Fatalf("Change() = %v; want that the device has the new password", err)
+	}
+}

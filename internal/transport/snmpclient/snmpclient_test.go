@@ -6,6 +6,7 @@ import (
 	"net"
 	"slices"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -594,5 +595,23 @@ func TestAnAddressWithAPortIsAskedAtThatOfTheAgent(t *testing.T) {
 	variables, err := client.Get(t.Context(), ".1.3.6.1.2.1.1.5.0")
 	if err != nil || len(variables) != 1 {
 		t.Fatalf("Get = %v, %v", variables, err)
+	}
+}
+
+// An IPv6 address may come in brackets, with the port of the web or without one.
+func TestAnIPv6AddressMayComeInBrackets(t *testing.T) {
+	t.Parallel()
+
+	for _, host := range []string{"::1", "[::1]", "[::1]:8443"} {
+		client := snmpclient.New(host, &snmpclient.Options{
+			Community: community, Timeout: 50 * time.Millisecond, Retries: 0, Port: 1,
+		})
+
+		// Nothing answers there: what is wrong must not be the address.
+		_, err := client.Get(t.Context(), ".1.3.6.1.2.1.1.5.0")
+		if err == nil || strings.Contains(err.Error(), "lookup") || strings.Contains(err.Error(), "too many colons") ||
+			strings.Contains(err.Error(), "missing port") {
+			t.Errorf("Get of %s = %v", host, err)
+		}
 	}
 }

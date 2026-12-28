@@ -103,7 +103,7 @@ func loginServlet(
 
 	response, err := session.Post(ctx, servletLogin, form)
 	if err != nil {
-		return nil, err
+		return nil, action.Logout(ctx, err, phone.Close)
 	}
 
 	var answer struct {
@@ -112,7 +112,7 @@ func loginServlet(
 
 	err = servletJSON(response, &answer)
 	if err != nil {
-		return nil, err
+		return nil, action.Logout(ctx, err, phone.Close)
 	}
 
 	if answer.Status != servletDone {

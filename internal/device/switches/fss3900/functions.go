@@ -151,7 +151,7 @@ func columns(page string) map[string][]string {
 }
 
 func cell(table map[string][]string, name string, index int) string {
-	if index < len(table[name]) {
+	if index >= 0 && index < len(table[name]) {
 		return table[name][index]
 	}
 
@@ -279,7 +279,11 @@ func (s *Session) describe(ctx context.Context, req *action.Request, changes []c
 	}
 
 	table := columns(page.Text())
+
 	names := table["ifName"]
+	if len(names) == 0 {
+		return fmt.Errorf("%w: no ports in description.asp", switches.ErrUnexpected)
+	}
 
 	wanted := map[string]string{}
 

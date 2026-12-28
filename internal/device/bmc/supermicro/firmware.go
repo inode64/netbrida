@@ -160,6 +160,12 @@ func firmware(ctx context.Context, req *action.Request) error {
 func prepare(ctx context.Context, req *action.Request) error {
 	dir := stateDir(req)
 
+	// The BMC takes few sessions: end the one of an earlier prepare, which it may have dropped already.
+	old, resumeErr := resume(req)
+	if resumeErr == nil {
+		_ = action.Logout(ctx, nil, old.logout) //nolint:errcheck // The BMC expires it.
+	}
+
 	err := os.RemoveAll(dir)
 	if err != nil {
 		return fmt.Errorf("firmware state: %w", err)
@@ -181,7 +187,7 @@ func prepare(ctx context.Context, req *action.Request) error {
 
 	err = session.save(req)
 	if err != nil {
-		return err
+		return action.Logout(ctx, err, session.logout)
 	}
 
 	lock := req.Args.String(paramLock)
@@ -294,7 +300,7 @@ func (c *cgi) flash(ctx context.Context, req *action.Request) error {
 	}
 
 	req.Printf("%s %s: flashing: HTTP %d %s", time.Now().Format(time.TimeOnly), req.Name, response.Status,
-		brief(response.Text(), flashBrief))
+		brief(req.Masker.Mask(response.Text()), flashBrief))
 
 	// A refused Upgrade flashes nothing and the BMC will not reboot; the session stays for another try.
 	if !response.Success() {

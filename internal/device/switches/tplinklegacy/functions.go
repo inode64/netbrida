@@ -151,7 +151,7 @@ func (s *Session) configure(ctx context.Context, req *action.Request, server str
 	}
 
 	if err == nil {
-		err = s.showName(ctx, req)
+		err = s.checkName(ctx, req)
 	}
 
 	if err == nil {
@@ -185,7 +185,8 @@ func (s *Session) setName(ctx context.Context, description, name string) error {
 	return err
 }
 
-func (s *Session) showName(ctx context.Context, req *action.Request) error {
+// checkName shows the name the switch has now, and fails when it is not the one asked for.
+func (s *Session) checkName(ctx context.Context, req *action.Request) error {
 	description, err := s.Get(ctx, descriptionPage, nil)
 	if err != nil {
 		return err
@@ -197,6 +198,10 @@ func (s *Session) showName(ctx context.Context, req *action.Request) error {
 	}
 
 	req.Printf("%s: name: %s", req.Name, name)
+
+	if asked := req.Args.String(switches.ParamName); asked != "" && name != asked {
+		return fmt.Errorf("%w: the switch did not take the name %s, not saved", switches.ErrUnexpected, asked)
+	}
 
 	return nil
 }
@@ -331,11 +336,11 @@ func (s *Session) setTime(ctx context.Context, req *action.Request, server strin
 	}
 
 	if err == nil {
-		err = s.showTimeAfter(ctx, req)
+		err = s.checkTime(ctx, req)
 	}
 
 	if err == nil {
-		err = s.showName(ctx, req)
+		err = s.checkName(ctx, req)
 	}
 
 	if err != nil {
@@ -345,8 +350,9 @@ func (s *Session) setTime(ctx context.Context, req *action.Request, server strin
 	return switches.SaveConfiguration(ctx, req, s)
 }
 
-// showTimeAfter waits for the switch to apply the time and shows the time and summer time pages again.
-func (s *Session) showTimeAfter(ctx context.Context, req *action.Request) error {
+// checkTime waits for the switch to apply the time, shows the time and summer time pages again and fails when the
+// switch kept another zone or rule.
+func (s *Session) checkTime(ctx context.Context, req *action.Request) error {
 	err := sleep.For(ctx, settlePause)
 	if err != nil {
 		return err
@@ -364,7 +370,13 @@ func (s *Session) showTimeAfter(ctx context.Context, req *action.Request) error 
 
 	req.Printf("%s: after: %s%s", req.Name, shownTime(page), shownSummer(summer))
 
-	return nil
+	rule, err := compareRule(page, summer)
+	if err == nil && len(rule.Differs) > 0 {
+		err = fmt.Errorf("%w: the switch did not take the time zone, not saved: %s", switches.ErrUnexpected,
+			strings.Join(rule.Differs, "; "))
+	}
+
+	return err
 }
 
 // setSummerTime applies summerTime when page, the summer time page as it was, is the expected one; a page

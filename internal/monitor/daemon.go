@@ -112,10 +112,18 @@ type daemon struct {
 	watching config.Canary
 	// hits and missed are the connections to the canary its state could not take yet, and told whether the state
 	// tells where the canary listens.
-	hits   []canary.Hit
+	hits []canary.Hit
+	// refused is the configuration the log already told is not in use, and why.
+	refused refusal
+	stamp   config.Stamp
+	missed  int
+	told    bool
+}
+
+// refusal is why the configuration file with stamp could not be put in use.
+type refusal struct {
+	reason string
 	stamp  config.Stamp
-	missed int
-	told   bool
 }
 
 // Run runs the monitor until ctx ends, or once with Options.Once.
@@ -128,7 +136,7 @@ func newDaemon(cfg *config.Config, catalog *action.Catalog, log *slog.Logger) *d
 		catalog: catalog, cfg: cfg, masker: cfg.Masker(), state: nil, log: log, now: time.Now, wait: sleep.For,
 		senders: channels, listen: openCanary, canary: nil, dir: action.StateDir(cfg), host: hostname(), unheard: "",
 		watching: config.Canary{Addresses: nil, Ports: nil}, stamp: config.StampOf(cfg.Path), hits: nil, missed: 0,
-		told: true,
+		told: true, refused: refusal{reason: "", stamp: config.StampOf("")},
 	}
 }
 
@@ -361,7 +369,8 @@ func channels(settings *config.Monitor) ([]sender, error) {
 }
 
 // reload puts the configuration file in use again when it changed. A file that does not load, or that
-// moves the state directory, leaves the one in use, and the log tells.
+// moves the state directory, leaves the one in use, and the log tells once: it is tried again every time, as what is
+// wrong may be another file it names, such as the one of a password.
 func (d *daemon) reload(current *plan) *plan {
 	path := d.cfg.Path
 
@@ -369,8 +378,6 @@ func (d *daemon) reload(current *plan) *plan {
 	if path == "" || stamp == d.stamp {
 		return current
 	}
-
-	d.stamp = stamp
 
 	cfg, err := config.Load(path)
 	if err == nil {
@@ -387,11 +394,18 @@ func (d *daemon) reload(current *plan) *plan {
 	}
 
 	if err != nil {
-		d.log.Error("configuration not reloaded: the previous one stays in use", "path", path,
-			"error", d.masker.Mask(err.Error()))
+		refused := refusal{reason: d.masker.Mask(err.Error()), stamp: stamp}
+		if refused != d.refused {
+			d.log.Error("configuration not reloaded: the previous one stays in use", "path", path,
+				"error", refused.reason)
+		}
+
+		d.refused = refused
 
 		return current
 	}
+
+	d.stamp = stamp
 
 	d.cfg, d.masker = cfg, cfg.Masker()
 	d.log.Info("configuration reloaded", "path", path, "audits", next.names())

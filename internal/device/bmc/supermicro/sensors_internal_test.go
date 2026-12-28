@@ -129,3 +129,39 @@ func TestBootNeedsAdminAccessToChange(t *testing.T) {
 
 	t.Fatal("no boot function")
 }
+
+// A BMC may list its sensors without a reading while the server is off, or answer no list at all.
+func TestSensorsWithoutAnyReadingAreNotOK(t *testing.T) {
+	t.Parallel()
+
+	for name, pages := range map[string][2]string{
+		"no list": {`{}`, `{}`},
+		"no reading": {
+			`{"Temperatures": [{"Name": "CPU Temp", "ReadingCelsius": null, "Status": {"State": "Enabled"}}]}`,
+			`{"Voltages": [{"Name": "12V", "ReadingVolts": null, "Status": {"State": "Enabled"}}]}`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, address, caFile := newFakeBehind(t, func(writer http.ResponseWriter, request *http.Request) bool {
+				switch request.URL.Path {
+				case thermalPath:
+					write(writer, pages[0])
+				case powerPath:
+					write(writer, pages[1])
+				default:
+					return false
+				}
+
+				return true
+			})
+			req, out := request(t, address, caFile, nil)
+
+			output := finish(t, req, out, sensors(t.Context(), req))
+			if strings.Contains(output, "reads OK") || !strings.Contains(output, "no reading of any sensor") {
+				t.Fatalf("sensors shows %q", output)
+			}
+		})
+	}
+}

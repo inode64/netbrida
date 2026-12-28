@@ -73,7 +73,7 @@ func errorColumns() []string {
 }
 
 // interval reads the interval parameter: a duration, or a bare number of seconds. Below a second the time the
-// readings themselves take would weigh on the rates, which divide by the interval alone.
+// readings themselves take would weigh on the rates.
 func interval(value string) (time.Duration, error) {
 	wait, err := time.ParseDuration(value)
 	if err != nil {
@@ -151,7 +151,7 @@ func printGrowth(
 ) error {
 	var rows [][]string
 
-	grew, saturated := 0, 0
+	grew, saturated, untold := 0, 0, 0
 
 	for _, item := range list {
 		key := strconv.Itoa(item.index)
@@ -166,32 +166,21 @@ func printGrowth(
 		row, grown := errorGrowth(before.counters, after.counters, key)
 		row = append([]string{item.name, item.status}, row...)
 
-		// A missing speed is no speed: the traffic shows without its share.
-		speed, _ := strconv.ParseFloat(after.counters[columnSpeed][key].Value, 64) //nolint:errcheck // See above.
-		inbound, inFull := traffic(
-			before.counters[columnIn][key],
-			after.counters[columnIn][key],
-			wait,
-			speed,
-			saturation,
-		)
-		outbound, outFull := traffic(
-			before.counters[columnOut][key],
-			after.counters[columnOut][key],
-			wait,
-			speed,
-			saturation,
-		)
+		inbound, outbound, full := bothWays(before.counters, after.counters, key, wait, saturation)
 
 		if grown {
 			grew++
 		}
 
-		if inFull || outFull {
+		if full {
 			saturated++
 		}
 
-		if grown || inFull || outFull {
+		if inbound == missing || outbound == missing {
+			untold++
+		}
+
+		if grown || full {
 			rows = append(rows, append(row, inbound, outbound, item.alias))
 		}
 	}
@@ -199,11 +188,25 @@ func printGrowth(
 	req.Printf("%s: in %s, %d of %d Ethernet ports grew errors or discards, %d reached %d%% of their speed",
 		req.Name, wait, grew, len(list), saturated, saturation)
 
+	if untold > 0 {
+		req.Printf("%s: the switch did not tell the traffic of %d ports", req.Name, untold)
+	}
+
 	if len(rows) == 0 {
 		return nil
 	}
 
 	return uniform.PrintTable(req, append([][]string{append(errorHeader(), "IN", "OUT", headDescription)}, rows...))
+}
+
+// bothWays is the traffic in and out of the port key, and whether either way reached saturation.
+func bothWays(before, after []table, key string, wait time.Duration, saturation int) (string, string, bool) {
+	// A missing speed is no speed: the traffic shows without its share.
+	speed, _ := strconv.ParseFloat(after[columnSpeed][key].Value, 64) //nolint:errcheck // See above.
+	inbound, inFull := traffic(before[columnIn][key], after[columnIn][key], wait, speed, saturation)
+	outbound, outFull := traffic(before[columnOut][key], after[columnOut][key], wait, speed, saturation)
+
+	return inbound, outbound, inFull || outFull
 }
 
 // errorGrowth shows how much each error counter of the port key grew, and whether any did.

@@ -3,6 +3,7 @@ package network
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -145,8 +146,9 @@ type summary struct {
 	state, family, uptime, detail string
 	// portsDown counts the ports of a switch with a description that are down while enabled.
 	portsDown int
-	// alarm marks a UPS with an alarm, down a device that answers neither SNMP nor its web.
-	alarm, down bool
+	// alarm marks a UPS with an alarm, down a device that answers neither SNMP nor its web, and unread one whose
+	// ports or alarms were asked and not told.
+	alarm, down, unread bool
 }
 
 func (f *functions) fleet(ctx context.Context, req *action.Request) error {
@@ -237,7 +239,9 @@ func (f *functions) summarize(
 	}
 
 	host, port := item.device.HostPort("")
-	result := summary{state: "", family: "-", uptime: "-", detail: "", portsDown: 0, alarm: false, down: false}
+	result := summary{
+		state: "", family: "-", uptime: "-", detail: "", portsDown: 0, alarm: false, down: false, unread: false,
+	}
 
 	var client snmpclient.Agent
 
@@ -274,9 +278,9 @@ func (f *functions) summarize(
 
 	switch item.device.Type {
 	case config.KindSwitch:
-		result.detail, result.portsDown = ports(ctx, client)
+		result.detail, result.portsDown, result.unread = ports(ctx, client)
 	case config.KindUPS:
-		result.detail, result.alarm = upsAlarm(ctx, client)
+		result.detail, result.alarm, result.unread = upsAlarm(ctx, client)
 	case config.KindBMC, config.KindRadio, config.KindCamera, config.KindPrinter, config.KindNAS,
 		config.KindPhone, config.KindNetwork:
 	}
@@ -290,7 +294,7 @@ func (f *functions) summarizePhone(ctx context.Context, req *action.Request, ite
 	host, port := item.device.HostPort("")
 	result := summary{
 		state: "up (sip)", family: cmp.Or(item.device.Family, noValue), uptime: "-", detail: "", portsDown: 0,
-		alarm: false, down: false,
+		alarm: false, down: false, unread: false,
 	}
 
 	answer, err := f.sip(ctx, host, sipclient.PortOr(item.device.SIP.Port))
@@ -369,18 +373,16 @@ func compact(value time.Duration) string {
 }
 
 // ports counts the Ethernet ports up and names those with a description that are down while enabled:
-// a port someone labelled is one that should carry something. It also returns how many those are.
-func ports(ctx context.Context, client snmpclient.Agent) (string, int) {
-	types, err := column(ctx, client, ifType)
-	if err != nil {
-		return "ports: " + err.Error(), 0
-	}
-
+// a port someone labelled is one that should carry something. It also returns how many those are, and whether the
+// agent did not tell the state of the ports.
+func ports(ctx context.Context, client snmpclient.Agent) (string, int, bool) {
+	types, typeErr := column(ctx, client, ifType)
 	admin, adminErr := column(ctx, client, ifAdminStatus)
 	oper, operErr := column(ctx, client, ifOperStatus)
 
-	if adminErr != nil || operErr != nil {
-		return "ports: no ifAdminStatus or ifOperStatus", 0
+	err := firstError(typeErr, adminErr, operErr)
+	if err != nil {
+		return "ports not read: " + err.Error(), 0, true
 	}
 
 	var ethernet, running int
@@ -404,7 +406,7 @@ func ports(ctx context.Context, client snmpclient.Agent) (string, int) {
 	}
 
 	if ethernet == 0 {
-		return "ports: no Ethernet ports", 0
+		return "ports: no Ethernet ports", 0, false
 	}
 
 	text := fmt.Sprintf("ports %d/%d up", running, ethernet)
@@ -421,7 +423,7 @@ func ports(ctx context.Context, client snmpclient.Agent) (string, int) {
 		text += fmt.Sprintf("; the descriptions of %d more ports down were not read", unread)
 	}
 
-	return text, len(labelled) + unread
+	return text, len(labelled) + unread, false
 }
 
 // column walks one column of a table into values by index.
@@ -490,8 +492,8 @@ func described(ctx context.Context, client snmpclient.Agent, numbers []int) ([]s
 }
 
 // upsAlarm reads the alarms of a UPS card: PowerNet-MIB on APC cards, UPS-MIB on the rest and on APC cards
-// that offer it too.
-func upsAlarm(ctx context.Context, client snmpclient.Agent) (string, bool) {
+// that offer it too. It also returns whether there is one, and whether the card did not tell all of them.
+func upsAlarm(ctx context.Context, client snmpclient.Agent) (string, bool, bool) {
 	var problems, notes []string
 
 	answered := false
@@ -502,8 +504,8 @@ func upsAlarm(ctx context.Context, client snmpclient.Agent) (string, bool) {
 		problems, notes = apcAlarms(variables)
 	}
 
-	present, err := client.Get(ctx, upsAlarmsPresent)
-	if err == nil && len(present) > 0 {
+	present, presentErr := client.Get(ctx, upsAlarmsPresent)
+	if presentErr == nil && len(present) > 0 {
 		answered = true
 
 		if present[0].Value != "0" {
@@ -512,16 +514,21 @@ func upsAlarm(ctx context.Context, client snmpclient.Agent) (string, bool) {
 	}
 
 	problems = compactList(problems)
+	// An agent that refuses an object does not have it.
+	unread := err != nil && !errors.Is(err, snmpclient.ErrAgent) ||
+		presentErr != nil && !errors.Is(presentErr, snmpclient.ErrAgent)
 
 	switch {
 	case len(problems) > 0:
-		return "UPS ALARM: " + strings.Join(append(problems, notes...), "; "), true
+		return "UPS ALARM: " + strings.Join(append(problems, notes...), "; "), true, unread
+	case unread:
+		return "UPS alarms not read: " + firstError(err, presentErr).Error(), false, true
 	case !answered:
-		return "UPS: no PowerNet-MIB or UPS-MIB alarm data", false
+		return "UPS: no PowerNet-MIB or UPS-MIB alarm data", false, false
 	case len(notes) > 0:
-		return "UPS ok: " + strings.Join(notes, "; "), false
+		return "UPS ok: " + strings.Join(notes, "; "), false, false
 	default:
-		return "UPS ok", false
+		return "UPS ok", false, false
 	}
 }
 
@@ -611,6 +618,7 @@ type fleetDevice struct {
 	PortsDown int    `json:"ports_down"`
 	Down      bool   `json:"down"`
 	Alarm     bool   `json:"alarm"`
+	Unread    bool   `json:"unread"`
 }
 
 // fleetReport is the JSON summary of the fleet.
@@ -621,12 +629,13 @@ type fleetReport struct {
 	Down      int           `json:"down"`
 	Alarms    int           `json:"ups_alarms"`
 	PortsDown int           `json:"ports_down"`
+	Unread    int           `json:"unread"`
 }
 
 func printFleet(req *action.Request, notes *noter, members []member, summaries []summary) error {
 	report := fleetReport{
 		Notes: notes.notes, Devices: make([]fleetDevice, 0, len(members)), Answer: 0, Down: 0, Alarms: 0,
-		PortsDown: 0,
+		PortsDown: 0, Unread: 0,
 	}
 	rows := make([][]string, 0, len(members))
 
@@ -643,11 +652,15 @@ func printFleet(req *action.Request, notes *noter, members []member, summaries [
 			report.Alarms++
 		}
 
+		if result.unread {
+			report.Unread++
+		}
+
 		report.PortsDown += result.portsDown
 		report.Devices = append(report.Devices, fleetDevice{
 			Name: item.name, Type: string(item.device.Type), Family: result.family, State: result.state,
 			Uptime: result.uptime, Detail: result.detail, PortsDown: result.portsDown, Down: result.down,
-			Alarm: result.alarm,
+			Alarm: result.alarm, Unread: result.unread,
 		})
 		rows = append(rows, []string{
 			item.name, string(item.device.Type), result.family, result.state, result.uptime, result.detail,
@@ -664,9 +677,9 @@ func printFleet(req *action.Request, notes *noter, members []member, summaries [
 			report.Alarms)
 	}
 
-	return findings(req, report.Down+report.Alarms+report.PortsDown, fmt.Sprintf(
-		"problems: %d devices down, %d UPS alarms, %d described ports down", report.Down, report.Alarms,
-		report.PortsDown,
+	return findings(req, report.Down+report.Alarms+report.PortsDown+report.Unread, fmt.Sprintf(
+		"problems: %d devices down, %d UPS alarms, %d described ports down, %d devices not read whole", report.Down,
+		report.Alarms, report.PortsDown, report.Unread,
 	))
 }
 

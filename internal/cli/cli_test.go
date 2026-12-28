@@ -297,3 +297,12 @@ func TestAMissingParameterIsAUsageError(t *testing.T) {
 		}
 	}
 }
+
+func TestHelpAskedForGoesToTheOutput(t *testing.T) {
+	t.Parallel()
+
+	stdout, stderr, err := run(t, "", "help")
+	if err != nil || stderr != "" || !strings.Contains(stdout, "DEVICE FUNCTION") {
+		t.Fatalf("Run(help) = %v, stdout %q, stderr %q; want the usage on stdout", err, stdout, stderr)
+	}
+}

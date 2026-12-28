@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/inode64/netbrida/internal/action"
@@ -393,5 +395,45 @@ func TestClockLineIsTheCurrentTimeOfShowVersion(t *testing.T) {
 	_, err = fss3900.ClockLine(version + "sw-test#exit\r\n")
 	if !errors.Is(err, uniform.ErrNoClock) {
 		t.Fatalf("ClockLine() without the current time error = %v; want ErrNoClock", err)
+	}
+}
+
+// With its session ended the switch answers any page with the login.
+func TestPortsOfAnEndedSession(t *testing.T) {
+	t.Parallel()
+
+	for name, ended := range map[string]int32{"from the start": 1, "when read back": 2} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			device := newFake("0")
+			device.saveOK = true
+			handler := device.handler()
+
+			var pages atomic.Int32
+
+			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				if request.URL.Path != "/description.asp" || pages.Add(1) < ended {
+					handler.ServeHTTP(writer, request)
+
+					return
+				}
+
+				_, err := io.WriteString(writer, `<form name="UsernamePassword" action="login.asp"></form>`)
+				if err != nil {
+					t.Error(err)
+				}
+			}))
+			t.Cleanup(server.Close)
+
+			cfg, catalog := setup(t, strings.TrimPrefix(server.URL, "http://"))
+			args := action.NewArgs()
+			args.Set("descriptions", []string{"g0/2|Printer 2"})
+
+			output, err := run(t, cfg, catalog, "ports", args)
+			if !errors.Is(err, switches.ErrUnexpected) || errors.Is(err, action.ErrArguments) || device.saves != 0 {
+				t.Fatalf("ports = %v with %d saves; want ErrUnexpected and none\n%s", err, device.saves, output)
+			}
+		})
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -514,3 +516,36 @@ func TestALongBodyIsNotCut(t *testing.T) {
 type nopCloser struct{ io.Writer }
 
 func (nopCloser) Close() error { return nil }
+
+// A compressed answer cut short is no answer either, and net/http does not tell once it decodes it by itself.
+func TestACompressedAnswerCutHalfwayIsAnError(t *testing.T) {
+	t.Parallel()
+
+	var packed bytes.Buffer
+
+	writer := gzip.NewWriter(&packed)
+
+	for line := range 2000 {
+		_, _ = fmt.Fprintf(writer, "line %d %x\n", line, line*7919) //nolint:errcheck // Writes to memory.
+	}
+
+	_ = writer.Close() //nolint:errcheck // Writes to memory.
+
+	whole := packed.String()
+	heading := "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\n"
+
+	for name, answer := range map[string]string{
+		"with its length":    heading + "Content-Length: " + strconv.Itoa(len(whole)) + "\r\n\r\n" + whole[:len(whole)/2],
+		"without its length": heading + "Connection: close\r\n\r\n" + whole[:len(whole)/2],
+	} {
+		response, err := web.New(serveRaw(t, false, answer)).Get(t.Context(), "/config")
+		if err == nil {
+			t.Errorf("%s: %d bytes are taken as whole", name, len(response.Body))
+		}
+	}
+
+	response, err := web.New(serveRaw(t, false, heading+"Connection: close\r\n\r\n"+whole)).Get(t.Context(), "/config")
+	if err != nil || strings.Count(response.Text(), "\n") != 2000 {
+		t.Fatalf("a whole compressed answer = %v", err)
+	}
+}

@@ -499,7 +499,11 @@ func checkDescriptions(req *action.Request, changes, rows []portRow) error {
 	var wrong []string
 
 	for _, change := range changes {
-		shown := rows[change.row-1].description
+		shown := ""
+		if change.row <= len(rows) {
+			shown = rows[change.row-1].description
+		}
+
 		req.Printf("%s: %s: %q", req.Name, change.label, shown)
 
 		if shown != change.description {
@@ -591,29 +595,14 @@ func restoreWaiting(ctx context.Context, req *action.Request, down time.Duration
 // applied waits up to down for the switch to reboot with the restored file and then to come back; one that keeps
 // answering applied it without, and the session ends here.
 func (s *Session) applied(ctx context.Context, req *action.Request, down time.Duration) error {
-	host, port := req.Device.HostPort(webPort)
-
-	gone, err := reach.Down(ctx, host, port, down)
-	if errors.Is(err, reach.ErrTimeout) {
+	err := reach.Bounce(ctx, req, webPort, down, switches.RebootUp)
+	if errors.Is(err, reach.ErrNotDown) && errors.Is(err, reach.ErrTimeout) {
 		req.Printf("%s: still answering after %s: the switch applied the file without rebooting", req.Name, down)
 
 		return s.Logout(ctx)
 	}
 
-	if err != nil {
-		return fmt.Errorf("%s: %w", req.Name, err)
-	}
-
-	req.Printf("%s: rebooting to apply the file: off the network after %s", req.Name, gone.Round(time.Second))
-
-	back, err := reach.Up(ctx, host, port, switches.RebootUp)
-	if err != nil {
-		return fmt.Errorf("%s did not come back: %w", req.Name, err)
-	}
-
-	req.Printf("%s: back after %s", req.Name, (gone + back).Round(time.Second))
-
-	return nil
+	return err
 }
 
 func (s *Session) restore(ctx context.Context, req *action.Request, name string, data []byte) error {

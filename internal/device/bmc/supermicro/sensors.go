@@ -173,6 +173,13 @@ func sensors(ctx context.Context, req *action.Request) error {
 
 	alarms = printTrailer(req, &power, &sensor, alarms)
 
+	// The first row is the heading.
+	if len(alarms) == 0 && len(rows) == 1 {
+		req.Printf("%s: the BMC gives no reading of any sensor", req.Name)
+
+		return nil
+	}
+
 	if len(alarms) == 0 {
 		req.Printf("%s: every sensor reads OK", req.Name)
 

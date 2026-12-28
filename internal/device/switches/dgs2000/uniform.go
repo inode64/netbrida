@@ -102,7 +102,7 @@ func Ports(controls, descriptions string) ([]uniform.Port, error) {
 	}
 
 	err = json.Unmarshal([]byte(descriptions), &descriptionReply)
-	if err != nil {
+	if err != nil || descriptionReply.Result == nil {
 		return nil, fmt.Errorf("%w: portDescriptionEntry answers %s", switches.ErrUnexpected,
 			outcome(descriptions))
 	}
@@ -362,7 +362,7 @@ func change(ctx context.Context, req *action.Request, commands []string) error {
 // the error of the console session when there was one.
 func accepted(output string, count int, err error) error {
 	answers := switches.Answers(output)
-	if strings.Count(answers, "Success") >= count && !rejected.MatchString(answers) {
+	if strings.Count(answers, success) >= count && !rejected.MatchString(answers) {
 		return nil
 	}
 

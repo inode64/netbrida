@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/device/passwd"
+	"github.com/inode64/netbrida/internal/device/reach"
 	"github.com/inode64/netbrida/internal/device/uniform"
 	"github.com/inode64/netbrida/internal/secret"
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
@@ -432,7 +434,7 @@ func TestBackupRefusesUnknownPagesAndAnswers(t *testing.T) {
 	for _, body := range []string{
 		"<!DOCTYPE html><html>SessionTimeout</html>", "<!--<!DOCTYPE html>-->\r\n<html>login</html>", "",
 	} {
-		_, err = configFile(&web.Response{Header: nil, Location: "", Body: []byte(body), Status: 200})
+		_, err = configFile(req, &web.Response{Header: nil, Location: "", Body: []byte(body), Status: 200})
 		if !errors.Is(err, errUnexpected) {
 			t.Fatalf("configFile(%q) error = %v; want errUnexpected", body, err)
 		}
@@ -550,5 +552,68 @@ func TestRestoreRefusesBadFiles(t *testing.T) {
 	err = restoreConfig(t.Context(), req, wait)
 	if !errors.Is(err, errUnsupported) || waited {
 		t.Fatalf("page without reload form: error %v", err)
+	}
+}
+
+// The BMC answers the file with another page and does not restart: its session is still open.
+func TestARestoreTheBMCIgnoresLogsOut(t *testing.T) {
+	t.Parallel()
+
+	fake, address, caFile := newFakeBehind(t, func(writer http.ResponseWriter, request *http.Request) bool {
+		if request.URL.Path != configReload {
+			return false
+		}
+
+		write(writer, "<html>upload again</html>")
+
+		return true
+	})
+	fake.savePage = linkPage
+
+	req, _ := restoreRequest(t, address, caFile, "bmc1.bin", configData)
+
+	err := restoreConfig(t.Context(), req, func(context.Context) error {
+		return fmt.Errorf("bmc1 %w", reach.ErrNotDown)
+	})
+
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+
+	if !errors.Is(err, reach.ErrNotDown) || fake.logouts != 1 {
+		t.Fatalf("a restore the BMC ignored = %v, %d logouts; want 1", err, fake.logouts)
+	}
+}
+
+// A page in place of the file shows no part of the token of the session, wherever the message cuts it.
+func TestAPageInPlaceOfTheBackupHidesTheToken(t *testing.T) {
+	t.Parallel()
+
+	const (
+		start  = "<html>"
+		before = `<script>SmcCsrfInsert ("CSRF_TOKEN", "`
+	)
+
+	fake, address, caFile := newFakeBehind(t, func(writer http.ResponseWriter, request *http.Request) bool {
+		if request.URL.Query().Get("url_name") != "save_config.bin" {
+			return false
+		}
+
+		// The message ends three letters before the token does.
+		padding := strings.Repeat("x", briefLength-len(start+before+testCSRF)+3)
+		write(writer, start+padding+before+testCSRF+`");</script>`)
+
+		return true
+	})
+	fake.savePage = linkPage
+
+	req, _ := request(t, address, caFile, nil)
+
+	err := backup(t.Context(), req)
+	if err == nil {
+		t.Fatal("backup saved a page")
+	}
+
+	if shown := req.Masker.Mask(err.Error()); strings.Contains(shown, testCSRF[:8]) {
+		t.Fatalf("the error shows part of the token: %q", shown)
 	}
 }

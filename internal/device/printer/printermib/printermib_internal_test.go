@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"errors"
+	"regexp"
 	"slices"
 	"testing"
 
@@ -163,5 +164,17 @@ func TestDetectedNamesErrorBits(t *testing.T) {
 
 	if got := detected(nil); got != nil {
 		t.Fatalf("detected(nil) = %q", got)
+	}
+}
+
+// Without hrPrinterTable the agent tells nothing of errors, which is not the same as having none.
+func TestStatusWithoutThePrinterTable(t *testing.T) {
+	t.Parallel()
+
+	output, err := runStatus(t, testCommunity, snmpfake.With(map[string]string{
+		hrDeviceDescr + ".1": "'Printer'", prtMarker + ".3.1.1": "7", prtMarker + ".4.1.1": "100",
+	}))
+	if err != nil || !regexp.MustCompile(`(?m)errors: +-$`).MatchString(output) {
+		t.Fatalf("status = %v\n%s", err, output)
 	}
 }

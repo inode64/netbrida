@@ -9,7 +9,9 @@ import (
 	"math"
 	"net/netip"
 	"os"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/inode64/netbrida/internal/action"
@@ -122,8 +124,25 @@ func (r *reader) run(ctx context.Context, req *action.Request) error {
 	}
 
 	found.hideUnread(req)
+	found.only(asked.Where)
 
 	return printReport(req, found)
+}
+
+// only leaves out what the filter by place found by the name of a device the caller may not read: the entry would tell
+// that the text asked for is in that name.
+func (r *report) only(where string) {
+	if r.Findings != nil {
+		*r.Findings = slices.DeleteFunc(*r.Findings, func(item Entry) bool {
+			return !strings.Contains(item.Where, where)
+		})
+	}
+
+	if r.Events != nil {
+		*r.Events = slices.DeleteFunc(*r.Events, func(item Event) bool {
+			return !strings.Contains(item.found().Where, where)
+		})
+	}
 }
 
 // hideUnread takes out the names of the devices the caller may not read, which runs with more access recorded.
@@ -133,7 +152,8 @@ func (r *report) hideUnread(req *action.Request) {
 	if r.Findings != nil {
 		for index := range *r.Findings {
 			item := &(*r.Findings)[index]
-			item.Where, item.Detail, item.Problem = hide(item.Where), hide(item.Detail), hide(item.Problem)
+			item.Previous, item.Where = hide(item.Previous), hide(item.Where)
+			item.Detail, item.Problem = hide(item.Detail), hide(item.Problem)
 		}
 	}
 
@@ -142,8 +162,8 @@ func (r *report) hideUnread(req *action.Request) {
 			item := &(*r.Events)[index]
 			item.Problem, item.Detail = hide(item.Problem), hide(item.Detail)
 
-			if found := item.Finding; found != nil {
-				found.Where, found.Detail, found.Problem = hide(found.Where), hide(found.Detail), hide(found.Problem)
+			if item.Finding != nil {
+				item.Finding.Rewrite(hide)
 			}
 		}
 	}

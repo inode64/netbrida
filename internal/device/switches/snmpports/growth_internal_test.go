@@ -140,7 +140,7 @@ func TestErrorsWithIntervalShowsOnlyThePortsThatGrow(t *testing.T) {
 		`^Gi1/0/2 +up +\+4 +\+4 +\+0 +\+0 +\+0 +0% 0\.0 Mbit/s +0% 0\.0 Mbit/s +AP hall$`,
 	})
 
-	// Below a second the time the readings take outweighs the interval the rates are divided by.
+	// Below a second the time the readings take would weigh on the rates.
 	for _, refused := range []string{"1h", "0.5", "500ms"} {
 		args.Set("interval", refused)
 
@@ -320,4 +320,20 @@ func TestErrorsRatesTakeTheTimeOfTheReadings(t *testing.T) {
 			t.Errorf("errors of a port at 40 of 100 Mbit/s = %v:\n%s", err, output)
 		}
 	})
+}
+
+// Without the counters of ifXTable nothing tells how busy a port is.
+func TestErrorsWithIntervalTellsTheTrafficItCouldNotRead(t *testing.T) {
+	t.Parallel()
+
+	agent := snmpfake.Lines(ifType+".1 6", ifName+`.1 "Gi1/0/1"`, ifOperStatus+".1 1", sysUpTime+" 10000",
+		fcsErrors+".1 5", ifInErrors+".1 0", ifOutErrors+".1 0")
+	args := action.NewArgs()
+	args.Set("interval", "10s")
+
+	output, err := runWith(t, agent, testCommunity, "errors", args,
+		func(context.Context, time.Duration) error { return nil })
+	if err != nil || !strings.Contains(output, "did not tell the traffic of 1 ports") {
+		t.Fatalf("errors = %v\n%s", err, output)
+	}
 }

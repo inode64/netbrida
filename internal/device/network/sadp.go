@@ -222,12 +222,21 @@ func discover(ctx context.Context, local localInterface, wait time.Duration, dev
 		return fmt.Errorf("sadp on %s: %w", local.address, err)
 	}
 
+	stop := context.AfterFunc(ctx, func() {
+		_ = conn.SetReadDeadline(time.Now()) //nolint:errcheck // The wait then lasts what was asked.
+	})
+	defer stop()
+
 	buffer := make([]byte, readBuffer)
 
 	for ctx.Err() == nil {
 		size, source, readErr := conn.ReadFromUDP(buffer)
-		if errors.Is(readErr, os.ErrDeadlineExceeded) {
+		if errors.Is(readErr, os.ErrDeadlineExceeded) && !errors.Is(ctx.Err(), context.Canceled) {
 			return nil
+		}
+
+		if ctx.Err() != nil {
+			break
 		}
 
 		if readErr != nil {

@@ -18,6 +18,8 @@ const (
 	showTime     = "show time"
 	consolePause = 4 * time.Second
 	answerLength = 500
+	// success is what the console answers to each change it takes.
+	success = "Success"
 	// summerOffset is the summer time shift in minutes.
 	summerOffset = 60
 )
@@ -87,9 +89,11 @@ func setTime(ctx context.Context, req *action.Request) error {
 	return errors.Join(refused(output, consoleErr), err)
 }
 
-// refused is the failure of a console session that answered output and ended with err; nil when there was none.
+// refused is the failure of a console session that answered output and ended with err; nil when there was none. One
+// without any Success took no command.
 func refused(output string, err error) error {
-	if err == nil && rejected.MatchString(switches.Answers(output)) {
+	answers := switches.Answers(output)
+	if err == nil && (rejected.MatchString(answers) || !strings.Contains(answers, success)) {
 		err = errConsole
 	}
 

@@ -58,9 +58,9 @@ func attach(fd int, program []Instruction) error {
 }
 
 // Read returns the next frame that came in, with when it came, or ErrTimeout when none came within
-// ReadTimeout. The frames this host sends and those of a VLAN are left out.
+// ReadTimeout. The frames this host sends and those of a VLAN are left out, however many come.
 func (l *Listener) Read() ([]byte, time.Time, error) {
-	for {
+	for start := time.Now(); time.Since(start) < ReadTimeout; {
 		size, from, err := syscall.Recvfrom(l.fd, l.buffer, 0)
 
 		switch {
@@ -79,6 +79,8 @@ func (l *Listener) Read() ([]byte, time.Time, error) {
 			return slices.Clone(frame), time.Now(), nil
 		}
 	}
+
+	return nil, time.Time{}, ErrTimeout
 }
 
 // ofVLAN tells whether a frame that came in as kind on the interface with mac belongs to a VLAN with no interface of

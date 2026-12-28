@@ -219,3 +219,25 @@ func TestMomentTakesDurationsAndLocalDates(t *testing.T) {
 		t.Errorf("RFC 3339 = %v, %v", got, err)
 	}
 }
+
+// canary-audit keeps a link-local source with its interface.
+func TestHistoryFindsALinkLocalAddressWithItsInterface(t *testing.T) {
+	t.Parallel()
+
+	cfg := testConfig(t)
+	found := changed(testStart(), config.SeverityAlert)
+	found.IP = "fe80::5%eth0"
+
+	other := found
+	other.IP, other.Problem = "fe80::55%eth0", "another"
+
+	err := Keep(t.Context(), cfg, "canary-audit", []Finding{found, other}, testStart())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	shown := historyJSON(t, cfg, map[string]any{paramIP: "fe80::5"})
+	if shown.Findings == nil || len(*shown.Findings) != 1 || (*shown.Findings)[0].IP != found.IP {
+		t.Fatalf("history of fe80::5 = %+v", shown)
+	}
+}

@@ -100,11 +100,13 @@ func withSession(ctx context.Context, req *action.Request, work func(login *sess
 		return err
 	}
 
-	return action.Logout(ctx, work(login), func(ctx context.Context) error {
-		_, err := login.web.Get(ctx, logoutPage)
+	return action.Logout(ctx, work(login), login.logout)
+}
 
-		return err
-	})
+func (s *session) logout(ctx context.Context) error {
+	_, err := s.web.Get(ctx, logoutPage)
+
+	return err
 }
 
 // login sends the login form as the page does, over HTTPS only since it carries the password: the names of
@@ -134,7 +136,7 @@ func (s *session) login(ctx context.Context) error {
 
 	response, err := s.web.Post(ctx, loginPage, form, web.Referer(s.web.URL(loginPage)))
 	if err != nil {
-		return err
+		return action.Logout(ctx, err, s.logout)
 	}
 
 	// The printer sends an accepted login on to the main page and shows a refused one the form again.

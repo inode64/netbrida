@@ -16,6 +16,7 @@ import (
 	"log"
 	"maps"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -1575,7 +1576,10 @@ func TestARunCutAfterTheLoginLogsOut(t *testing.T) {
 					answerOK(writer, nil)
 				case logged.Load() && strings.HasPrefix(target, test.first):
 					cancel()
-					http.Error(writer, "cut", http.StatusInternalServerError)
+					// An answer could still arrive before the client sees the end of its run. The server only
+					// notices that the client left once it has read the request.
+					_, _ = io.Copy(io.Discard, request.Body) //nolint:errcheck // See above.
+					<-request.Context().Done()
 				default:
 					test.phone.ServeHTTP(writer, request)
 					logged.Store(logged.Load() || request.FormValue("username") == webUser)
@@ -1679,5 +1683,112 @@ func TestDNSOfTheAPINeedsTheAddressMode(t *testing.T) {
 	output, err := newRig(t, Yealink, phone, true).run("dns", nil)
 	if !errors.Is(err, errAnswer) {
 		t.Errorf("dns without %s: %v, output %q; want %v", yealinkWanType, err, output, errAnswer)
+	}
+}
+
+// The phone opens the session with the login, even if its answer does not arrive whole.
+func TestALoginCutShortLogsOut(t *testing.T) {
+	t.Parallel()
+
+	recent := newServletPhone(t)
+	recent.rsaOnly = true
+
+	for _, test := range []struct {
+		phone         http.Handler
+		name          string
+		login, logout string
+		secure        bool
+	}{
+		{name: "API", phone: newAPIPhone(t), login: apiLogin, logout: apiLogout, secure: true},
+		{name: "servlet", phone: newServletPhone(t), login: servletLogin, logout: servletLogout, secure: false},
+		{name: "servlet 69.86", phone: recent, login: servletLogin, logout: servletLogout, secure: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			var logouts atomic.Int32
+
+			tested := newRig(t, Yealink, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				switch target := request.URL.RequestURI(); {
+				case target == test.login:
+					writer.Header().Set("Content-Length", "4096")
+				case strings.HasPrefix(target, test.logout):
+					logouts.Add(1)
+				}
+
+				test.phone.ServeHTTP(writer, request)
+			}), test.secure)
+
+			_, err := tested.run("status", nil)
+			if err == nil || logouts.Load() != 1 {
+				t.Fatalf("a login cut short = %v with %d logouts; want 1", err, logouts.Load())
+			}
+		})
+	}
+}
+
+// clearListener keeps what arrives at a port before its TLS.
+type clearListener struct {
+	net.Listener
+
+	seen bytes.Buffer
+	mu   sync.Mutex
+}
+
+type clearConn struct {
+	net.Conn
+
+	to *clearListener
+}
+
+func (c *clearListener) Accept() (net.Conn, error) {
+	conn, err := c.Listener.Accept()
+	if err != nil {
+		return nil, fmt.Errorf("accept: %w", err)
+	}
+
+	return &clearConn{Conn: conn, to: c}, nil
+}
+
+func (c *clearConn) Read(data []byte) (int, error) {
+	size, err := c.Conn.Read(data)
+
+	c.to.mu.Lock()
+	defer c.to.mu.Unlock()
+
+	_, _ = c.to.seen.Write(data[:size]) //nolint:errcheck // A bytes.Buffer always takes it.
+
+	return size, err //nolint:wrapcheck // The TLS server looks for io.EOF.
+}
+
+// An address may name the port of the HTTPS web, as behind a port forward: HTTP gets an error there, and the password
+// must not follow it.
+func TestGrandstreamAtAnHTTPSPort(t *testing.T) {
+	t.Parallel()
+
+	for _, recent := range []bool{false, true} {
+		t.Run(fmt.Sprintf("recent %t", recent), func(t *testing.T) {
+			t.Parallel()
+
+			tested := newRig(t, Grandstream, newGrandstreamAdapter(recent), false)
+			tested.server.Close()
+
+			server := httptest.NewUnstartedServer(newGrandstreamAdapter(recent))
+			wire := &clearListener{Listener: server.Listener, seen: bytes.Buffer{}, mu: sync.Mutex{}}
+			server.Listener = wire
+			server.Config.ErrorLog = log.New(io.Discard, "", 0)
+			server.StartTLS()
+			t.Cleanup(server.Close)
+
+			tested.server = server
+			output, err := tested.run("status", nil)
+
+			wire.mu.Lock()
+			defer wire.mu.Unlock()
+
+			if err != nil || strings.Contains(wire.seen.String(), "P2=") {
+				t.Fatalf("status = %v\n%s\nin the clear: %q", err, output, wire.seen.String())
+			}
+		})
 	}
 }

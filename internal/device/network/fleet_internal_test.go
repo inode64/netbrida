@@ -304,9 +304,10 @@ func TestUPSAlarmReadsEitherMIB(t *testing.T) {
 			variable(apcOutput, snmpclient.TagInteger, "2"), variable(upsAlarmsPresent, snmpclient.TagInteger, "0"),
 		}, want: "UPS ok", alarm: false},
 	} {
-		text, alarm := upsAlarm(t.Context(), &snmpfake.Agent{Variables: test.variables})
-		if text != test.want || alarm != test.alarm {
-			t.Fatalf("%s: upsAlarm = %q, %t; want %q, %t", test.name, text, alarm, test.want, test.alarm)
+		text, alarm, unread := upsAlarm(t.Context(), &snmpfake.Agent{Variables: test.variables})
+		if text != test.want || alarm != test.alarm || unread {
+			t.Fatalf("%s: upsAlarm = %q, %t, %t; want %q, %t, false", test.name, text, alarm, unread, test.want,
+				test.alarm)
 		}
 	}
 }

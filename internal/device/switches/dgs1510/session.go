@@ -110,6 +110,13 @@ func login(ctx context.Context, browser *web.Session, user, password string) (sw
 
 	reply, err := browser.Get(ctx, "/html/acctReplyMsg.html?RpWebID="+webID,
 		web.Referer(browser.URL("/www/main.html?RpWebID="+webID)))
+	// The logout of a login that fails here needs it too.
+	browser.SetCookie(cookieName, webID)
+
+	if err == nil && reply.Status != http.StatusOK {
+		err = fmt.Errorf("HTTP %d", reply.Status) //nolint:err113 // Wrapped below.
+	}
+
 	if err != nil {
 		// The error has the URL, and the output only hides the token of a login that ended well.
 		err = fmt.Errorf("%w: the page after the login: %s", switches.ErrUnexpected,
@@ -117,12 +124,6 @@ func login(ctx context.Context, browser *web.Session, user, password string) (sw
 
 		return nil, action.Logout(ctx, err, session.Logout)
 	}
-
-	if reply.Status != http.StatusOK {
-		return nil, switches.ErrLogin
-	}
-
-	browser.SetCookie(cookieName, webID)
 
 	return session, nil
 }

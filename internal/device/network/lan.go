@@ -124,9 +124,10 @@ func (r *lanReport) record(ctx context.Context, req *action.Request, notes *note
 	for _, item := range r.Findings {
 		kept = append(kept, history.Finding{
 			At: item.At, Severity: item.Severity, Kind: item.Kind, IP: item.IP, MAC: item.MAC,
-			Previous: req.Masker.Mask(item.Previous), Interface: item.Interface, Where: req.Masker.Mask(item.Where),
-			Detail: req.Masker.Mask(item.Detail), Problem: req.Masker.Mask(item.Problem),
+			Previous: item.Previous, Interface: item.Interface, Where: item.Where, Detail: item.Detail,
+			Problem: item.Problem,
 		})
+		kept[len(kept)-1].Rewrite(req.Masker.Mask)
 	}
 
 	err := history.Keep(ctx, req.Config, r.audit, kept, r.at)
@@ -142,7 +143,8 @@ func (r *lanReport) hideUnread(req *action.Request) {
 
 	for index := range r.Findings {
 		item := &r.Findings[index]
-		item.Where, item.Detail, item.Problem = hide(item.Where), hide(item.Detail), hide(item.Problem)
+		item.Previous, item.Where = hide(item.Previous), hide(item.Where)
+		item.Detail, item.Problem = hide(item.Detail), hide(item.Problem)
 	}
 }
 

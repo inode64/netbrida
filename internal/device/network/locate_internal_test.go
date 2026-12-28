@@ -293,6 +293,7 @@ func TestLocateCountsAddressesNotEntries(t *testing.T) {
 	found := &bridge{
 		err:        nil,
 		lldpErr:    nil,
+		arpErr:     nil,
 		ports:      map[int]string{3: "gi3"},
 		interfaces: map[int]int{3: 3},
 		members:    nil,
@@ -402,5 +403,27 @@ func TestLocateTellsWhyATableIsNotUsed(t *testing.T) {
 			!strings.Contains(output, testSwitchA+": gi1 -> printer-café eth0") {
 			t.Errorf("locate %v does not tell once why %s has no table:\n%s", args, testSwitchA, output)
 		}
+	}
+}
+
+// A NAS that speaks LLDP on both links of its aggregation is the neighbor, not something behind it.
+func TestLocateFindsADeviceOnItsAggregation(t *testing.T) {
+	t.Parallel()
+
+	const own = "00:00:5e:00:53:77"
+
+	values := aggregatedSwitch("nas-1")
+	for _, port := range []string{"27", "28"} {
+		values[lldpRemChassisID+".0."+port+".1"] = "0x00005e005377"
+	}
+
+	values[dot1qTpFdbPort+".1.0.0.94.0.83.119"] = "32769"
+	audit := newAudit(t, loopConfig)
+	audit.agents = map[string]*snmpfake.Agent{testSwitchAddress: snmpfake.With(values)}
+	audit.table()
+
+	output, err := audit.function("locate", map[string]any{paramMAC: own, paramDevices: []string{testSwitchA}})
+	if err != nil || !strings.Contains(output, "LLDP: nas-1 gi27") {
+		t.Fatalf("locate = %v\n%s", err, output)
 	}
 }

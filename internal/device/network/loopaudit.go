@@ -375,8 +375,13 @@ func (s *loopSwitch) readTree(ctx context.Context, client snmpclient.Agent) erro
 	var membersErr error
 
 	for port := range s.stp {
-		if s.found.members == nil && s.up[s.found.interfaces[port]] && s.stpOff(port) {
-			s.found.members, membersErr = aggregated(ctx, client, &s.found)
+		if s.up[s.found.interfaces[port]] && s.stpOff(port) {
+			var members map[int]int
+
+			members, membersErr = aggregated(ctx, client, &s.found, []string{ifStackStatus})
+			if membersErr == nil {
+				s.found.members = members
+			}
 
 			break
 		}
@@ -465,6 +470,11 @@ func (s *loopSwitch) check(settings *loopSettings, notes *noter, now time.Time) 
 		port := s.port(number, elapsed, restarted)
 		ports = append(ports, port)
 		found = append(found, rateFindings(&port, settings, now)...)
+	}
+
+	measured := slices.ContainsFunc(ports, func(port loopPort) bool { return port.Rates })
+	if len(ports) > 0 && !measured && !restarted && s.missing == nil && !s.lost() {
+		notes.notef("%s: no broadcast and multicast counters: storms and reflections are not checked", s.name)
 	}
 
 	found = append(found, s.flaps(settings, notes, now)...)
@@ -784,8 +794,9 @@ func (s *loopSwitch) aggregateRuns(port int) bool {
 }
 
 // aggregated maps the bridge ports that belong to a link aggregation to the bridge port of the aggregation,
-// by ifStackTable, else by the LAG column of TP-Link. Without either it is empty.
-func aggregated(ctx context.Context, client snmpclient.Agent, found *bridge) (map[int]int, error) {
+// by ifStackTable, else by the LAG column of TP-Link. Without either it is empty. Roots are the subtrees of
+// ifStackStatus to read: the whole column, or that of each interface that may be an aggregation.
+func aggregated(ctx context.Context, client snmpclient.Agent, found *bridge, roots []string) (map[int]int, error) {
 	agent := snmpclient.Unordered(client)
 	byIndex := map[int]int{}
 
@@ -793,13 +804,27 @@ func aggregated(ctx context.Context, client snmpclient.Agent, found *bridge) (ma
 		byIndex[ifIndex] = port
 	}
 
-	stack, err := column(ctx, agent, ifStackStatus)
-	if err != nil {
-		return nil, err
+	stack := map[string]string{}
+
+	for _, root := range roots {
+		rows, err := column(ctx, agent, root)
+		if err != nil {
+			return nil, err
+		}
+
+		higher := strings.TrimPrefix(strings.TrimPrefix(root, ifStackStatus), ".")
+		for index, status := range rows {
+			stack[strings.TrimPrefix(higher+"."+index, ".")] = status
+		}
 	}
 
 	if members := stacked(stack, byIndex); len(members) > 0 {
 		return members, nil
+	}
+
+	channels := portChannels(found.ports)
+	if len(channels) == 0 {
+		return map[int]int{}, nil
 	}
 
 	lags, err := column(ctx, agent, tplinkPortLAG)
@@ -807,7 +832,20 @@ func aggregated(ctx context.Context, client snmpclient.Agent, found *bridge) (ma
 		return nil, err
 	}
 
-	return labelled(lags, found.ports, byIndex), nil
+	return labelled(lags, channels, byIndex), nil
+}
+
+// portChannels are the bridge ports named as a link aggregation of TP-Link, "port-channel 1", by their number.
+func portChannels(ports map[int]string) map[string]int {
+	channels := map[string]int{}
+
+	for port, name := range ports {
+		if number, channel := strings.CutPrefix(strings.ToLower(name), "port-channel"); channel {
+			channels[strings.TrimSpace(number)] = port
+		}
+	}
+
+	return channels
 }
 
 // stacked reads the members of each aggregation from ifStackStatus, by higher and lower ifIndex, where both
@@ -831,16 +869,8 @@ func stacked(stack map[string]string, byIndex map[int]int) map[int]int {
 }
 
 // labelled reads the members of each aggregation from the LAG column of TP-Link, by ifIndex, which names
-// "LAG1" the aggregation of the port named "port-channel 1".
-func labelled(lags map[string]string, ports map[int]string, byIndex map[int]int) map[int]int {
-	channels := map[string]int{}
-
-	for port, name := range ports {
-		if number, channel := strings.CutPrefix(strings.ToLower(name), "port-channel"); channel {
-			channels[strings.TrimSpace(number)] = port
-		}
-	}
-
+// "LAG1" the aggregation of port-channel 1.
+func labelled(lags map[string]string, channels map[string]int, byIndex map[int]int) map[int]int {
 	members := map[int]int{}
 
 	for index, lag := range lags {

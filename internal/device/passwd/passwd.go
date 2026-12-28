@@ -111,11 +111,15 @@ func Change(ctx context.Context, req *action.Request, device Device) error {
 	}
 
 	err = sleep.For(ctx, retryPause)
-	if err != nil {
-		return err
+	if err == nil {
+		session, err = device.Login(ctx, next)
 	}
 
-	session, err = device.Login(ctx, next)
+	if err != nil && ctx.Err() != nil {
+		return fmt.Errorf("%s: cancelled with the new password on the device, neither checked nor recorded; the "+
+			"attempt stays in %s%s: %w", req.Name, file, pendingSuffix, err)
+	}
+
 	if err != nil {
 		return fmt.Errorf("%s: the new password does not log in; the configuration file and the device "+
 			"configuration are untouched and the attempt stays in %s%s: %w", req.Name, file, pendingSuffix, err)

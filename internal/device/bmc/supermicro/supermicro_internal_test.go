@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -30,6 +31,7 @@ import (
 const (
 	testSID         = "SIDa1b2c3d4e5"
 	testCSRF        = "TOKf6e5d4c3b2a1"
+	menuPage        = "topmenu"
 	testPassword    = "Secret123"
 	phase           = "phase"
 	oemSNMPPath     = "/redfish/v1/Managers/1/SNMP"
@@ -116,7 +118,7 @@ func (f *fakeBMC) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 
 func (f *fakeBMC) cgi(writer http.ResponseWriter, request *http.Request) {
 	page := request.URL.Query().Get("url_name")
-	if request.URL.Path == "/cgi/url_redirect.cgi" && page == "topmenu" {
+	if request.URL.Path == "/cgi/url_redirect.cgi" && page == menuPage {
 		write(writer, `<script>SmcCsrfInsert ("CSRF_TOKEN", "`+testCSRF+`");</script><a href="/cgi/fw.cgi">`)
 
 		return
@@ -889,7 +891,7 @@ func TestLoginLogsOutWhenTheMenuFails(t *testing.T) {
 	t.Parallel()
 
 	fake, address, caFile := newFakeBehind(t, func(_ http.ResponseWriter, request *http.Request) bool {
-		if request.URL.Query().Get("url_name") != "topmenu" {
+		if request.URL.Query().Get("url_name") != menuPage {
 			return false
 		}
 
@@ -901,5 +903,85 @@ func TestLoginLogsOutWhenTheMenuFails(t *testing.T) {
 	err := withCGI(t.Context(), req, func(*cgi) error { return nil })
 	if err == nil || fake.logouts != 1 {
 		t.Fatalf("login with a lost menu = %v after %d logouts", err, fake.logouts)
+	}
+}
+
+// sessionsBMC gives each login a session of its own, as a BMC does, and forgets those that log out.
+type sessionsBMC struct {
+	open   map[string]bool
+	logins int
+	mu     sync.Mutex
+	// cut makes the answer of the login end before its page does.
+	cut bool
+}
+
+func (s *sessionsBMC) serve(writer http.ResponseWriter, request *http.Request) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	switch {
+	case request.URL.Path == "/cgi/login.cgi":
+		s.logins++
+		sid := "SID" + strconv.Itoa(s.logins)
+		s.open[sid] = true
+		writer.Header().Add("Set-Cookie", "SID="+sid+"; path=/ ; ;Secure; HttpOnly")
+
+		if s.cut {
+			writer.Header().Set("Content-Length", "100")
+			write(writer, "<html>")
+		}
+	case request.URL.Path == "/cgi/logout.cgi":
+		cookie, err := request.Cookie("SID")
+		if err == nil {
+			delete(s.open, cookie.Value)
+		}
+	case request.URL.Query().Get("url_name") == menuPage:
+		write(writer, `<script>SmcCsrfInsert ("CSRF_TOKEN", "`+testCSRF+`");</script>`)
+	case request.URL.Path == "/cgi/ipmi.cgi":
+		write(writer, `<LOCK_FW_UPLOAD RES="0"/>`)
+	default:
+		return false
+	}
+
+	return true
+}
+
+// left is how many sessions the BMC still has.
+func (s *sessionsBMC) left() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return len(s.open)
+}
+
+func TestASecondPrepareEndsTheSessionOfTheFirst(t *testing.T) {
+	t.Parallel()
+
+	sessions := &sessionsBMC{open: map[string]bool{}, logins: 0, mu: sync.Mutex{}, cut: false}
+	_, address, caFile := newFakeBehind(t, sessions.serve)
+
+	req, _ := request(t, address, caFile, map[string]any{phase: phasePrepare})
+	for range 2 {
+		err := firmware(t.Context(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if left := sessions.left(); left != 1 {
+		t.Fatalf("%d sessions open on the BMC after two prepares; want the last one", left)
+	}
+}
+
+func TestALoginCutAfterItsSessionLogsOut(t *testing.T) {
+	t.Parallel()
+
+	sessions := &sessionsBMC{open: map[string]bool{}, logins: 0, mu: sync.Mutex{}, cut: true}
+	_, address, caFile := newFakeBehind(t, sessions.serve)
+	req, _ := request(t, address, caFile, nil)
+
+	err := withCGI(t.Context(), req, func(*cgi) error { return nil })
+	if err == nil || sessions.left() != 0 {
+		t.Fatalf("a login cut short = %v with %d sessions left on the BMC; want none", err, sessions.left())
 	}
 }

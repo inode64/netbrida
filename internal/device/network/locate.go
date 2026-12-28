@@ -117,9 +117,11 @@ type neighbor struct {
 // bridge is what locate read from one switch.
 type bridge struct {
 	err error
-	// lldpErr tells why neighbors is empty when the switch did not tell them all: a port may lead to another
-	// switch then.
+	// lldpErr tells why the switch did not tell all its neighbors, or which aggregation they are on: a port may
+	// lead to another switch then.
 	lldpErr error
+	// arpErr tells why arp may be empty though the switch knows the address.
+	arpErr error
 	// ports names the bridge ports by the ifName of their interface, and interfaces gives that ifIndex.
 	ports      map[int]string
 	interfaces map[int]int
@@ -227,6 +229,12 @@ func (f *functions) resolve(req *action.Request, addr netip.Addr, switches []mem
 	}
 
 	if mac == "" {
+		for index := range bridges {
+			if bridges[index].arpErr != nil {
+				req.Printf("%s: its ARP table was not read whole: %v", switches[index].name, bridges[index].arpErr)
+			}
+		}
+
 		req.Printf("no ARP table of this host or of the switches holds %s: the device may be silent or on "+
 			"a network they do not route; ping it from a host of its network and try again", addr)
 
@@ -271,7 +279,7 @@ func readBridge(ctx context.Context, reader *switchReader, addr netip.Addr) brid
 	client := reader.agent
 	result := bridge{
 		err: nil, ports: map[int]string{}, interfaces: map[int]int{}, arp: "", aggregate: "", macs: nil, neighbors: nil,
-		lldpErr: nil, members: nil,
+		lldpErr: nil, arpErr: nil, members: nil,
 	}
 
 	bases, err := column(ctx, client, dot1dBasePortIfIndex)
@@ -281,8 +289,14 @@ func readBridge(ctx context.Context, reader *switchReader, addr netip.Addr) brid
 		return result
 	}
 
-	// Without names the ports keep their numbers.
-	names, _ := column(ctx, client, ifName) //nolint:errcheck // See above.
+	// The ports of an agent without names keep their numbers. With an error the agent has them: a port would seem to
+	// be another than the one the configuration names.
+	names, err := column(ctx, client, ifName)
+	if err != nil {
+		result.err = err
+
+		return result
+	}
 
 	result.interfaces = bridgeInterfaces(bases, names)
 
@@ -301,14 +315,46 @@ func readBridge(ctx context.Context, reader *switchReader, addr netip.Addr) brid
 	}
 
 	if result.lldpErr == nil && len(result.neighbors) > 0 {
-		result.members, result.lldpErr = aggregated(ctx, client, &result)
+		result.readMembers(ctx, client)
 	}
 
 	if result.err == nil && addr.IsValid() {
-		result.arp = arpMAC(ctx, client, addr)
+		result.arp, result.arpErr = arpMAC(ctx, client, addr)
 	}
 
 	return result
+}
+
+// readMembers reads the members of the link aggregations addresses were learned on, those a neighbor may be behind:
+// asking for the ports without one spares the whole ifStackTable, long on some switches. A failure only counts when
+// the forwarding table does not name the port of a neighbor, which may then be a member.
+func (b *bridge) readMembers(ctx context.Context, client snmpclient.Agent) {
+	learned, linked := map[int]bool{}, map[int]bool{}
+	for _, seen := range b.macs {
+		learned[seen.port] = true
+	}
+
+	hidden := false
+
+	for index := range b.neighbors {
+		linked[b.neighbors[index].local] = true
+		hidden = hidden || !learned[b.neighbors[index].local]
+	}
+
+	roots := []string{}
+
+	for _, port := range slices.Sorted(maps.Keys(learned)) {
+		if ifIndex := b.interfaces[port]; ifIndex > 0 && !linked[port] {
+			roots = append(roots, ifStackStatus+"."+strconv.Itoa(ifIndex))
+		}
+	}
+
+	members, err := aggregated(ctx, client, b, roots)
+	b.members = members
+
+	if hidden {
+		b.lldpErr = err
+	}
 }
 
 // bridgeInterfaces maps each bridge port to its ifIndex, from dot1dBasePortIfIndex.
@@ -576,7 +622,7 @@ func sightingRows(query string, switchIndex int, name string, found *bridge) []r
 
 		// A camera or an access point may speak LLDP itself: then it is the neighbor, not something behind.
 		itself := slices.IndexFunc(found.neighbors, func(peer neighbor) bool {
-			return peer.local == seen.port && peer.chassis == seen.mac
+			return found.on(seen.port, peer.local) && peer.chassis == seen.mac
 		})
 
 		if peers := peersOn(found, seen.port, seen.mac); len(peers) > 0 {
@@ -679,14 +725,20 @@ func portName(ports map[int]string, port int) string {
 	return cmp.Or(ports[port], strconv.Itoa(port))
 }
 
+// on tells whether the bridge port local is port, or a member of the link aggregation port is.
+func (b *bridge) on(port, local int) bool {
+	aggregate, member := b.members[local]
+
+	return local == port || member && aggregate == port
+}
+
 // peersOn names the neighbors LLDP learned on a bridge port, or on the members of the link aggregation it is, but
 // the device whose MAC address is mac.
 func peersOn(found *bridge, port int, mac string) []string {
 	var peers []string
 
 	for _, peer := range found.neighbors {
-		aggregate, member := found.members[peer.local]
-		if (peer.local == port || member && aggregate == port) && (mac == "" || peer.chassis != mac) {
+		if found.on(port, peer.local) && (mac == "" || peer.chassis != mac) {
 			peers = append(peers, peer.system+" "+peer.port)
 		}
 	}
@@ -722,9 +774,12 @@ func printNeighbors(req *action.Request, counted bool, switches []member, bridge
 			heading += fmt.Sprintf(" (%d addresses)", total)
 		}
 
+		// With neighbors, what failed is which link aggregation they are on.
 		if found.lldpErr != nil {
 			req.Printf("  %s: not read, so a port above may lead to another switch: %v", heading, found.lldpErr)
+		}
 
+		if len(found.neighbors) == 0 && found.lldpErr != nil {
 			continue
 		}
 

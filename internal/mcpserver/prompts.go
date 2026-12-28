@@ -84,9 +84,9 @@ func upsReview() prompt {
 				"1. network_fleet with devices %[1]s: PowerNet-MIB and UPS-MIB alarms, on battery or on "+
 				"line, battery to replace.\n"+
 				"2. ups_info on %[1]s: card name, uptime and firmware versions.\n"+
-				"3. With backup access, ups_download on %[1]s of event.txt, then read it at "+
-				"backup://%[1]s/latest: the last power failures, self-tests and their result, battery "+
-				"replacement and card restarts.\n"+
+				"3. With backup access, ups_download on %[1]s of event.txt, which no tool shows: tell the user "+
+				"the file it created in the backups directory of the host that runs netbrida, and ask for the "+
+				"last power failures, self-tests and their result, battery replacement and card restarts in it.\n"+
 				"4. ups_clock on %[1]s: whether the times of those events can be trusted.\n"+
 				"End with the state of the battery, the events that matter and what to do.",
 				arguments["device"])

@@ -480,3 +480,55 @@ func TestContainRefusesTheMACAddressOfTheLeaseOfADevice(t *testing.T) {
 	_, err = test.contain(config.LevelWrite, map[string]any{paramMAC: testPrinterMAC, paramConfirm: containPlace})
 	test.wantRefused(err, "bmc-a, a device of the configuration, by its DHCP lease")
 }
+
+// A device configured by its address and silent in every ARP table is still known by its lease.
+func TestContainRefusesTheLeaseOfADeviceConfiguredByAddress(t *testing.T) {
+	t.Parallel()
+
+	leases := filepath.Join(t.TempDir(), "leases")
+
+	// 2026-01-05 11:00:00 UTC, an hour after the clock of the test.
+	err := os.WriteFile(leases, []byte("1767610800 "+testPrinterMAC+" "+testCamera+" cam *\n"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	test := newContainmentOf(t, "  dhcp: {type: dnsmasq, db: "+leases+"}\n  dns: {disabled: true}\n",
+		"  cam-1: {address: "+testCamera+", type: camera}\n")
+
+	_, err = test.contain(config.LevelRead, map[string]any{paramMAC: testPrinterMAC})
+	test.wantRefused(err, "is cam-1, a device of the configuration, by its DHCP lease")
+}
+
+// Two switches whose link LLDP does not tell, each with as many addresses on the port: one of them is the link.
+func TestContainRefusesATieBetweenTwoSwitches(t *testing.T) {
+	t.Parallel()
+
+	tied := func(lan string) *containment {
+		test := newContainment(t, lan)
+
+		agent := test.agents[testSwitchAddress]
+		if agent == nil {
+			t.Fatal("no agent of " + testSwitchA)
+		}
+
+		agent.Variables = slices.DeleteFunc(agent.Variables, func(found snmpclient.Variable) bool {
+			return strings.HasPrefix("."+found.OID, lldpRemEntry)
+		})
+
+		return test
+	}
+
+	test := tied("")
+	_, err := test.contain(config.LevelRead, map[string]any{paramMAC: resolveMAC})
+	test.wantRefused(err, "which hold as many MAC addresses")
+
+	test = tied("  lan: {uplinks: [{switch: sw-a, port: gi24}]}\n")
+
+	// The other address of the port is told, as turning it off cuts that one too.
+	output, err := test.contain(config.LevelRead, map[string]any{paramMAC: resolveMAC})
+	if err != nil || !strings.Contains(output, resolveSwitchB+" "+containPortB) ||
+		!strings.Contains(output, containThird) {
+		t.Fatalf("contain with the link in uplinks = %v\n%s", err, output)
+	}
+}

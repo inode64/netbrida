@@ -17,6 +17,7 @@ import (
 	"github.com/inode64/netbrida/internal/device/switches/snmpports"
 	"github.com/inode64/netbrida/internal/device/uniform"
 	"github.com/inode64/netbrida/internal/hostlookup"
+	"github.com/inode64/netbrida/internal/leases"
 )
 
 const paramConfirm = "confirm"
@@ -155,7 +156,7 @@ func (f *functions) containTarget(
 
 	target := &contained{
 		addrs: nil, tables: map[netip.Addr][]string{}, others: nil, mac: mac, native: "", status: "",
-		at: edge{place: "", device: "", port: "", number: 0, count: 0, named: false},
+		at: edge{place: "", device: "", port: "", number: 0, count: 0, named: false, rival: nil},
 	}
 
 	if addr.IsValid() {
@@ -234,7 +235,7 @@ func (f *functions) protected(ctx context.Context, req *action.Request, target *
 		}
 	}
 
-	err = configuredDevice(ctx, req, target)
+	err = f.configuredDevice(ctx, req, target)
 	if err != nil {
 		return err
 	}
@@ -279,7 +280,13 @@ func (f *functions) protected(ctx context.Context, req *action.Request, target *
 
 // configuredDevice refuses a device of the configuration, known by its address. One the caller may not read is
 // refused too, but neither named nor told by the address it is configured with.
-func configuredDevice(ctx context.Context, req *action.Request, target *contained) error {
+func (f *functions) configuredDevice(ctx context.Context, req *action.Request, target *contained) error {
+	leased, err := f.leasedTo(req, target.mac)
+	if err != nil {
+		req.Printf("the DHCP leases were not read, so make sure that %s is not a device of the configuration: %v",
+			target.mac, err)
+	}
+
 	for _, name := range req.Config.Names() {
 		device, deviceErr := req.Config.Device(name)
 		if deviceErr != nil {
@@ -307,12 +314,32 @@ func configuredDevice(ctx context.Context, req *action.Request, target *containe
 				target.mac, name, held.IP, listed(tables))
 		}
 
-		if held.MAC == target.mac {
+		if held.MAC == target.mac || leased[held.IP] {
 			return refuse("%s is %s, a device of the configuration, by its DHCP lease", target.mac, name)
 		}
 	}
 
 	return nil
+}
+
+// leasedTo are the addresses the DHCP server of this host leases to mac now: a device configured by its address and
+// not by a name is known by them when no ARP table holds it.
+func (f *functions) leasedTo(req *action.Request, mac string) (map[netip.Addr]bool, error) {
+	held := map[netip.Addr]bool{}
+	entries, _, err := leases.Read(req.Config.Global.DHCP, f.leaseFiles, f.now())
+
+	for _, entry := range entries {
+		addr, parseErr := netip.ParseAddr(entry.IP)
+		if parseErr == nil && entry.MAC == mac && entry.Status == leases.Active {
+			held[addr.Unmap()] = true
+		}
+	}
+
+	if err != nil {
+		return held, fmt.Errorf("contain: %w", err)
+	}
+
+	return held, nil
 }
 
 // place finds the access port the device hangs from, and refuses the ports that are not of a single host.
@@ -334,6 +361,11 @@ func (c *contained) place(req *action.Request, view *switchView) error {
 	lan := &req.Config.Global.LAN
 	most := portLimit(lan)
 
+	// Of two ports with as many addresses, the one that leads to the other switch is not where the device hangs.
+	if where.rival != nil && listedPort(lan.Uplinks, where.device, where.port, where.number) {
+		where = *where.rival
+	}
+
 	switch {
 	case listedPort(lan.Uplinks, where.device, where.port, where.number):
 		return refuse("%s hangs from %s, a port of global.lan.uplinks: the way toward this host", c.mac, where.place)
@@ -344,19 +376,30 @@ func (c *contained) place(req *action.Request, view *switchView) error {
 		return refuse("%s hangs from %s, which holds %d MAC addresses, more than global.lan.max_port_macs (%d) "+
 			"takes for an access port: it may lead to a switch that is not read; find the device behind it",
 			c.mac, where.place, where.count, most)
+	case where.rival != nil &&
+		!listedPort(lan.Uplinks, where.rival.device, where.rival.port, where.rival.number):
+		return refuse("%s hangs from %s or from %s, which hold as many MAC addresses: one of them leads to the other "+
+			"switch; list that one in global.lan.uplinks", c.mac, where.place, where.rival.place)
 	}
 
-	c.at = where
+	c.at, c.others = where, view.alongside(c.mac, where.place)
 
-	for mac, other := range view.where {
-		if other.place == where.place && mac != c.mac {
-			c.others = append(c.others, mac)
+	return nil
+}
+
+// alongside are the other MAC addresses that hang from place, in order.
+func (v *switchView) alongside(mac, place string) []string {
+	var others []string
+
+	for other, at := range v.where {
+		if other != mac && (at.place == place || at.rival != nil && at.rival.place == place) {
+			others = append(others, other)
 		}
 	}
 
-	slices.Sort(c.others)
+	slices.Sort(others)
 
-	return nil
+	return others
 }
 
 // name asks the switch how its port functions name the port: SNMP and the web or the console of a switch

@@ -109,12 +109,12 @@ func loginAPI(ctx context.Context, req *action.Request, session *web.Session, pa
 
 	response, err := session.Post(ctx, apiLogin, web.Values("username", req.User(), "pwd", secret))
 	if err != nil {
-		return nil, err
+		return nil, action.Logout(ctx, err, phone.Close)
 	}
 
 	login, err := decodeAnswer(response)
 	if err != nil {
-		return nil, err
+		return nil, action.Logout(ctx, err, phone.Close)
 	}
 
 	if login.Ret != apiOK {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -329,5 +330,41 @@ func TestCancellationStillLogsOut(t *testing.T) {
 	})
 	if !errors.Is(err, context.Canceled) || fake.count("GET "+logoutPage) != 1 || fake.session != "" {
 		t.Fatalf("withSession = %v, administrator session %q left open; requests %v", err, fake.session, fake.requests)
+	}
+}
+
+// The printer opens the session with the login, even if its answer does not arrive whole or the run ends meanwhile.
+func TestALoginWithoutItsAnswerLogsOut(t *testing.T) {
+	t.Parallel()
+
+	for _, cancelled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("cancelled %t", cancelled), func(t *testing.T) {
+			t.Parallel()
+
+			fake, req, _ := userRequest(t, nil)
+			inner := fake.server.Config.Handler
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			fake.server.Config.Handler = http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				login := request.Method == http.MethodPost && request.URL.RequestURI() == loginPage
+				if login {
+					writer.Header().Set("Content-Length", "4096")
+				}
+
+				inner.ServeHTTP(writer, request)
+
+				if login && cancelled {
+					cancel()
+					<-request.Context().Done()
+				}
+			})
+
+			err := withSession(ctx, req, func(*session) error { return nil })
+			if err == nil || fake.count("GET "+logoutPage) != 1 {
+				t.Fatalf("withSession() = %v with the session %q open; requests %v", err, fake.session, fake.requests)
+			}
+		})
 	}
 }

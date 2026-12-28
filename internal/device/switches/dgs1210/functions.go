@@ -195,6 +195,16 @@ func (s *Session) setName(ctx context.Context, req *action.Request, name string)
 
 	req.Printf("%s: name -> HTTP %d", req.Name, response.Status)
 
+	system, err = s.data(ctx, "Sys.js")
+	if err != nil {
+		return err
+	}
+
+	const position = 2
+	if values = sysInfoValues(system); len(values) <= position || values[position] != name {
+		return fmt.Errorf("%w: the switch did not take the name %s, not saved", switches.ErrUnexpected, name)
+	}
+
 	return nil
 }
 
@@ -284,12 +294,31 @@ func setTime(ctx context.Context, req *action.Request) error {
 			err = session.showTime(ctx, req, "after")
 		}
 
+		if err == nil {
+			err = session.checkZone(ctx)
+		}
+
 		if err != nil {
 			return err
 		}
 
 		return switches.SaveConfiguration(ctx, req, session)
 	})
+}
+
+// checkZone fails when the switch kept another time zone or summer time than those setTime posts.
+func (s *Session) checkZone(ctx context.Context) error {
+	text, err := s.data(ctx, "SNTPTimeZone.js")
+	if err != nil {
+		return err
+	}
+
+	if rule := compareZone(text); len(rule.Differs) > 0 {
+		return fmt.Errorf("%w: the switch did not take the time zone, not saved: %s", switches.ErrUnexpected,
+			strings.Join(rule.Differs, "; "))
+	}
+
+	return nil
 }
 
 // zoneForm is the time zone form setTime posts: recurring summer time of 60 minutes, UTC+01:00, from the last
@@ -1014,6 +1043,10 @@ func (s *Session) trustedHosts(ctx context.Context, req *action.Request, manager
 	}
 
 	req.Printf("%s: Trusted Host after: %s", req.Name, state)
+
+	if strings.Contains(trustEnabled.FindString(state), "'0'") {
+		return fmt.Errorf("%w: Trusted Host is still off, not saved", switches.ErrUnexpected)
+	}
 
 	return nil
 }

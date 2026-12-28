@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/device/reach"
 	"github.com/inode64/netbrida/internal/device/uniform"
 	"github.com/inode64/netbrida/internal/transport/web"
 )
@@ -43,7 +44,7 @@ func backup(ctx context.Context, req *action.Request) error {
 	err := withCGI(ctx, req, func(session *cgi) error {
 		var err error
 
-		data, err = session.saveConfig(ctx)
+		data, err = session.saveConfig(ctx, req)
 
 		return err
 	})
@@ -64,7 +65,7 @@ func backup(ctx context.Context, req *action.Request) error {
 	return nil
 }
 
-func (c *cgi) saveConfig(ctx context.Context) ([]byte, error) {
+func (c *cgi) saveConfig(ctx context.Context, req *action.Request) ([]byte, error) {
 	page, err := c.get(ctx, configPage)
 	if err != nil {
 		return nil, err
@@ -99,7 +100,7 @@ func (c *cgi) saveConfig(ctx context.Context) ([]byte, error) {
 		return nil, err
 	}
 
-	return configFile(response)
+	return configFile(req, response)
 }
 
 // saveConfigRequest returns the request the page sends to make the BMC write its configuration file. Only
@@ -118,14 +119,14 @@ func saveConfigRequest(page string) (string, string, error) {
 	return "", "", fmt.Errorf("%w: the IPMI configuration page has no known save request", errUnsupported)
 }
 
-func configFile(response *web.Response) ([]byte, error) {
+func configFile(req *action.Request, response *web.Response) ([]byte, error) {
 	switch {
 	case !response.Success():
 		return nil, fmt.Errorf("%w: the configuration download answered HTTP %d %s", errUnexpected, response.Status,
-			brief(response.Text(), briefLength))
+			brief(req.Masker.Mask(response.Text()), briefLength))
 	case htmlStart.Match(response.Body):
 		return nil, fmt.Errorf("%w: the configuration download is a page: %s", errUnexpected,
-			brief(response.Text(), briefLength))
+			brief(req.Masker.Mask(response.Text()), briefLength))
 	case len(response.Body) == 0 || len(response.Body) > configLimit:
 		return nil, fmt.Errorf("%w: the configuration download has %d bytes", errUnexpected, len(response.Body))
 	}
@@ -177,7 +178,13 @@ func restoreConfig(ctx context.Context, req *action.Request, wait func(context.C
 		return action.Logout(ctx, err, session.logout)
 	}
 
-	return wait(ctx)
+	err = wait(ctx)
+	// A BMC that did not restart keeps the session.
+	if errors.Is(err, reach.ErrNotDown) {
+		return action.Logout(ctx, err, session.logout)
+	}
+
+	return err
 }
 
 func (c *cgi) reloadConfig(ctx context.Context, req *action.Request, name string, data []byte) error {
@@ -214,7 +221,7 @@ func (c *cgi) reloadConfig(ctx context.Context, req *action.Request, name string
 	switch {
 	case answer == nil:
 		req.Printf("%s: the BMC did not confirm the file (HTTP %d %s); waiting for a restart anyway", req.Name,
-			response.Status, brief(response.Text(), briefLength))
+			response.Status, brief(req.Masker.Mask(response.Text()), briefLength))
 	case answer[1] == "0":
 		return fmt.Errorf("%w: the BMC finds %s damaged", errUnexpected, name)
 	default:

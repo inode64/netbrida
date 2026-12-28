@@ -171,11 +171,17 @@ func read(ctx context.Context, client snmpclient.Agent) (*reading, error) {
 		return nil, errNoPrinterMIB
 	}
 
+	faults := detected(printers[device][colPrinterErrors].Bytes())
+	if len(printers) == 0 {
+		// Without hrPrinterTable nothing tells whether there is one.
+		faults = []string{missing}
+	}
+
 	return &reading{
 		model: values[hrDeviceDescr+"."+device], serial: values[prtSerial+"."+device],
 		state:    printerState(printers.Text(device, colPrinterStatus), values[hrDeviceStatus+"."+device]),
 		display:  strings.Join(tables.column(prtDisplay, device, colDisplayText), " / "),
-		counters: tables.counters(device), errors: detected(printers[device][colPrinterErrors].Bytes()),
+		counters: tables.counters(device), errors: faults,
 		alerts: tables.alerts(device), supplies: tables.supplies(device),
 	}, nil
 }

@@ -30,7 +30,7 @@ func TestLANAuditsRecordTheirFindingsInTheHistory(t *testing.T) {
 	})
 	if err != nil || len(entries) != 3 || !slices.ContainsFunc(entries, func(entry history.Entry) bool {
 		return entry.MAC == newHostMAC && entry.Where == testPrinterAt && entry.IP == testNewHostIP &&
-			entry.Audit == "arp-audit" && entry.Problem == "new-station|"+newHostMAC && entry.Reports == 1
+			entry.Audit == auditName && entry.Problem == "new-station|"+newHostMAC && entry.Reports == 1
 	}) {
 		t.Fatalf("new stations in the history = %+v, %v", entries, err)
 	}
