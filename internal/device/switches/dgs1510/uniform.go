@@ -2,12 +2,10 @@ package dgs1510
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/device/switches"
@@ -48,9 +46,9 @@ var (
 // interfaces lists the ethernet ports of show interfaces description, with the speed of show interfaces
 // status, through the telnet console.
 func interfaces(ctx context.Context, req *action.Request) error {
-	output, err := console(ctx, req, []string{
+	output, err := switches.Transcript(ctx, req, []string{
 		pagingOff, "show interfaces status", "show interfaces description", logout,
-	}, readPause)
+	}, "", readPause)
 
 	ports, err := listed(output, err)
 	if err != nil {
@@ -146,9 +144,9 @@ func speed(text string) string {
 // uptime shows the name, model, firmware and time running from show version, show unit and show
 // snmp-server, through the telnet console.
 func uptime(ctx context.Context, req *action.Request) error {
-	output, err := console(ctx, req, []string{
+	output, err := switches.Transcript(ctx, req, []string{
 		pagingOff, "show version", "show unit", showSNMP, logout,
-	}, readPause)
+	}, "", readPause)
 	if err != nil {
 		return err
 	}
@@ -200,7 +198,7 @@ func snmp(ctx context.Context, req *action.Request) error {
 		pause = configPause
 	}
 
-	output, err := console(ctx, req, SNMPCommands(state), pause)
+	output, err := switches.Transcript(ctx, req, SNMPCommands(state), "", pause)
 
 	if state != uniform.StateShow {
 		show(req, output, changeLines)
@@ -264,7 +262,7 @@ func ports(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	output, err := console(ctx, req, commands, configPause)
+	output, err := switches.Transcript(ctx, req, commands, "", configPause)
 
 	show(req, output, changeLines)
 
@@ -379,33 +377,11 @@ func restore(ctx context.Context, req *action.Request) error {
 	})
 }
 
-// reboot restarts without saving, as Reboot System with No does, and waits until the web answers again. The
-// session is not closed: it ends with the reboot.
+// reboot restarts without saving, as Reboot System does.
 func reboot(ctx context.Context, req *action.Request) error {
-	var answer string
-
-	err := switches.Ending(ctx, req, Family(), func(session *Session) error {
-		var err error
-
-		answer, err = session.Reboot(ctx)
-		if errors.Is(err, switches.ErrUnexpected) {
-			return err
-		}
-
-		if err != nil {
-			// The switch may close the connection as it goes down; waiting tells.
-			answer = err.Error()
-		}
-
-		return nil
+	return switches.RebootNow(ctx, req, Family(), webPort, func(session *Session) (string, error) {
+		return session.Reboot(ctx)
 	})
-	if err != nil {
-		return err
-	}
-
-	req.Printf("%s: reboot without saving (%s): %s", req.Name, time.Now().Format(time.TimeOnly), answer)
-
-	return switches.WaitBack(ctx, req, webPort)
 }
 
 // with opens a web session, runs work and logs out.

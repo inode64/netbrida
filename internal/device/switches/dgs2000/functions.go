@@ -11,17 +11,13 @@ import (
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
 	"github.com/inode64/netbrida/internal/device/switches"
-	"github.com/inode64/netbrida/internal/device/uniform"
 )
 
 const (
 	// showTime shows the clock on the classic D-Link console, with Boot Time and Current Time lines.
 	showTime     = "show time"
-	loginWait    = 3 * time.Second
 	consolePause = 4 * time.Second
-	// sessionMargin covers the login and the close of a console session.
-	sessionMargin = 30 * time.Second
-	answerLength  = 500
+	answerLength = 500
 	// summerOffset is the summer time shift in minutes.
 	summerOffset = 60
 )
@@ -37,7 +33,7 @@ func Specs() []*action.Spec {
 		switches.TimeSpec(switches.DGS2000, setTime),
 		switches.ClockSpec(switches.DGS2000, func(ctx context.Context, req *action.Request) error {
 			return switches.ConsoleClock(ctx, req, showTime, func(ctx context.Context) (string, error) {
-				return console(ctx, req, []string{showTime, logoutCommand})
+				return switches.Transcript(ctx, req, []string{showTime, logoutCommand}, "", consolePause)
 			})
 		}),
 		switches.InterfacesSpec(switches.DGS2000, interfaces),
@@ -80,7 +76,7 @@ func setTime(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	output, consoleErr := console(ctx, req, Commands(server, name))
+	output, consoleErr := switches.Transcript(ctx, req, Commands(server, name), "", consolePause)
 
 	printAnswers(req, output)
 
@@ -123,14 +119,14 @@ func (s *Session) summerTime(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	req.Printf("%s: summer time: %s", req.Name, cut(answer, answerLength))
+	req.Printf("%s: summer time: %s", req.Name, switches.Brief(answer, answerLength))
 
 	now, err := s.Read(ctx, "sysSNTPSettingGroup")
 	if err != nil {
 		return err
 	}
 
-	req.Printf("%s: now: %s", req.Name, cut(now, answerLength))
+	req.Printf("%s: now: %s", req.Name, switches.Brief(now, answerLength))
 
 	err = switches.SaveConfiguration(ctx, req, s)
 	if err != nil {
@@ -158,14 +154,6 @@ func Commands(server, name string) []string {
 	}
 
 	return append(commands, logoutCommand)
-}
-
-// console sends commands with a pause after each and returns the transcript without terminal control codes.
-func console(ctx context.Context, req *action.Request, commands []string) (string, error) {
-	return uniform.Console(ctx, req, commands, &uniform.ConsoleOptions{
-		Via: uniform.ViaTelnet, EOL: switches.EOL(req), LoginWait: loginWait, Pause: consolePause,
-		Timeout: sessionMargin + time.Duration(len(commands))*consolePause,
-	})
 }
 
 // rpcGet reads each template with CommonGet.

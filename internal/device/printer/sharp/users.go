@@ -528,7 +528,7 @@ func (s *session) prepareEdit(ctx context.Context, target account, like string) 
 // login name stays masked and the passwords empty, as the browser sends them when only other fields change.
 func fillEdit(controls []formControl, target account, model []formControl) error {
 	name := slices.IndexFunc(controls, func(c formControl) bool { return c.name == userNameField })
-	if name < 0 || strings.Join(strings.Fields(controls[name].value), " ") != target.name {
+	if name < 0 || listed(controls[name].value) != target.name {
 		return fmt.Errorf("%w: the form of user %s is not the one of %q", errUnexpected, target.id, target.name)
 	}
 
@@ -772,12 +772,17 @@ func (s *session) press(ctx context.Context, list listing, page, button string) 
 
 // userForm reads the form of user id.
 func (s *session) userForm(ctx context.Context, id string) ([]formControl, error) {
-	page, err := s.page(ctx, userEntryPage+id)
+	return s.form(ctx, userEntryPage+id, userEntryForm)
+}
+
+// form reads the controls of the form called name of the page at path.
+func (s *session) form(ctx context.Context, path, name string) ([]formControl, error) {
+	page, err := s.page(ctx, path)
 	if err != nil {
 		return nil, err
 	}
 
-	return formControls(page, userEntryForm)
+	return formControls(page, name)
 }
 
 // details adds to user the email and the authority group of its form.

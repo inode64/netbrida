@@ -306,13 +306,7 @@ func pick(value string, names map[string]string) string {
 	return value
 }
 
-func valueOr(value string) string {
-	if value == "" {
-		return missing
-	}
-
-	return value
-}
+func valueOr(value string) string { return cmp.Or(value, missing) }
 
 // scaled divides an integer by divisor, as watts from tenths or milliwatts.
 func scaled(value string, divisor int) string {

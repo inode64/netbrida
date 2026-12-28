@@ -149,7 +149,7 @@ func wakeTarget(ctx context.Context, req *action.Request) (netip.Addr, net.Hardw
 		return addr, nil, nil
 	}
 
-	for _, name := range []string{paramLocalOnly, paramDevices, paramTag, "parallel"} {
+	for _, name := range []string{paramLocalOnly, paramDevices, paramTag, paramParallel} {
 		if args.Has(name) {
 			return netip.Addr{}, nil, fmt.Errorf("%w: %s is only used with ip", action.ErrArguments, name)
 		}

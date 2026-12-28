@@ -4,12 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/json/jsontext"
-	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/device/switches"
@@ -352,7 +350,7 @@ func PortCommands(lines []string) ([]string, error) {
 // change sends commands that each answer Success to the console, shows the commands and answers, and fails
 // unless every one succeeded; nothing is saved then.
 func change(ctx context.Context, req *action.Request, commands []string) error {
-	output, err := console(ctx, req, commands)
+	output, err := switches.Transcript(ctx, req, commands, "", consolePause)
 
 	printAnswers(req, output)
 
@@ -416,31 +414,9 @@ func restore(ctx context.Context, req *action.Request) error {
 	})
 }
 
-// reboot restarts as Reboot System does, without saving, and waits until the web answers again. The session
-// is not closed: it ends with the reboot.
+// reboot restarts without saving, as Reboot System does.
 func reboot(ctx context.Context, req *action.Request) error {
-	var answer string
-
-	err := switches.Ending(ctx, req, Family(), func(session *Session) error {
-		var err error
-
-		answer, err = session.Reboot(ctx)
-		if errors.Is(err, switches.ErrUnexpected) {
-			return err
-		}
-
-		if err != nil {
-			// The switch may close the connection as it goes down; waiting tells.
-			answer = err.Error()
-		}
-
-		return nil
+	return switches.RebootNow(ctx, req, Family(), webPort, func(session *Session) (string, error) {
+		return session.Reboot(ctx)
 	})
-	if err != nil {
-		return err
-	}
-
-	req.Printf("%s: reboot (%s): %s", req.Name, time.Now().Format(time.TimeOnly), switches.Brief(answer, briefLength))
-
-	return switches.WaitBack(ctx, req, webPort)
 }

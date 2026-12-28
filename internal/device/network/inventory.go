@@ -48,7 +48,6 @@ const (
 	// inventoryWidth cuts a sysDescr that serves as the model.
 	inventoryWidth = 40
 	backupLayout   = "2006-01-02 15:04"
-	missing        = "-"
 )
 
 // trailingVersion is a firmware version at the end of a sysDescr, as "WS6-DGS-1210-28P/F1 6.33.004".
@@ -132,8 +131,8 @@ func (f *functions) inventory(ctx context.Context, req *action.Request) error {
 		}
 
 		rows = append(rows, []string{
-			item.Name, item.Type, cmp.Or(model, missing), cmp.Or(item.Serial, missing),
-			cmp.Or(item.Firmware, missing), item.Backup,
+			item.Name, item.Type, cmp.Or(model, noValue), cmp.Or(item.Serial, noValue),
+			cmp.Or(item.Firmware, noValue), item.Backup,
 		})
 	}
 
@@ -184,7 +183,7 @@ func identifyByLogin(ctx context.Context, req *action.Request, members []member,
 // latestBackup is the time of the newest backup of the device, for a caller with backup access.
 func latestBackup(req *action.Request, item member) string {
 	if !req.Allows(item.device, config.LevelBackup) {
-		return missing
+		return noValue
 	}
 
 	files, stamp, err := backups.Latest(req.Backups(), item.name)

@@ -345,7 +345,7 @@ func (f *functions) firstReading(ctx context.Context, reader *switchReader, name
 
 	item.instances, item.mstp, mstpErr = mstpRoots(ctx, client)
 	item.first, countErr = f.sample(ctx, client, item.found.interfaces)
-	item.missing = cmp.Or(treeErr, mstpErr, countErr)
+	item.missing = firstError(treeErr, mstpErr, countErr)
 
 	return item
 }

@@ -1,6 +1,7 @@
 package network
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -88,7 +89,7 @@ func (f *functions) check(ctx context.Context, req *action.Request) error {
 }
 
 func (f *functions) verify(ctx context.Context, req *action.Request, item member, options *snmpclient.Options) verdict {
-	result := verdict{family: configured(item.device.Family), web: "", console: "-", snmp: "-", failures: nil}
+	result := verdict{family: cmp.Or(item.device.Family, noValue), web: "", console: "-", snmp: "-", failures: nil}
 	host, port := item.device.HostPort("")
 
 	if options.Community != "" {

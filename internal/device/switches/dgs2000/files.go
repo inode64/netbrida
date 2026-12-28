@@ -119,7 +119,7 @@ func (s *Session) Reboot(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("%w: the reboot answers %s", switches.ErrUnexpected, outcome(answer))
 	}
 
-	return answer, nil
+	return switches.Brief(answer, briefLength), nil
 }
 
 // selectConfig is httpOperIdSet of the page: cfgInfoConfig with the configuration id as text.

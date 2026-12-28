@@ -71,6 +71,28 @@ func CheckVia(req *action.Request, fallback string) (string, error) {
 	}
 }
 
+// CheckLogin is the check of a family netbrida logs in to by via alone: login does it, and the other channel is
+// refused.
+func CheckLogin(ctx context.Context, req *action.Request, via string, login func(ctx context.Context) error) error {
+	asked, err := CheckVia(req, via)
+	if err != nil {
+		return err
+	}
+
+	if asked != via {
+		return NoCheck(req, asked)
+	}
+
+	err = login(ctx)
+	if err != nil {
+		return err
+	}
+
+	req.Printf("%s (%s): %s login as %s accepted", req.Name, req.Family, via, req.User())
+
+	return nil
+}
+
 // NoCheck reports a channel the family of req has no login check for.
 func NoCheck(req *action.Request, via string) error {
 	return fmt.Errorf("%w: no %s login check for %s (%s)", action.ErrUnsupported, via, req.Name, req.Family)

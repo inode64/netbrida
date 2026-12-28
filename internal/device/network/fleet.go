@@ -1,6 +1,7 @@
 package network
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -257,7 +258,7 @@ func (f *functions) summarize(
 	}
 
 	if result.down {
-		result.family = configured(item.device.Family)
+		result.family = cmp.Or(item.device.Family, noValue)
 
 		return result
 	}
@@ -288,7 +289,7 @@ func (f *functions) summarize(
 func (f *functions) summarizePhone(ctx context.Context, req *action.Request, item member) summary {
 	host, port := item.device.HostPort("")
 	result := summary{
-		state: "up (sip)", family: configured(item.device.Family), uptime: "-", detail: "", portsDown: 0,
+		state: "up (sip)", family: cmp.Or(item.device.Family, noValue), uptime: "-", detail: "", portsDown: 0,
 		alarm: false, down: false,
 	}
 
@@ -311,14 +312,6 @@ func (f *functions) summarizePhone(ctx context.Context, req *action.Request, ite
 	}
 
 	return result
-}
-
-func configured(family string) string {
-	if family == "" {
-		return "-"
-	}
-
-	return family
 }
 
 // reachWeb probes the web port of a device that does not answer SNMP.

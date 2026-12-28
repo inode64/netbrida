@@ -130,23 +130,7 @@ func with(run func(ctx context.Context, req *action.Request, camera api) error) 
 }
 
 func check(ctx context.Context, req *action.Request, camera api) error {
-	via, err := uniform.CheckVia(req, uniform.ViaWeb)
-	if err != nil {
-		return err
-	}
-
-	if via != uniform.ViaWeb {
-		return uniform.NoCheck(req, via)
-	}
-
-	err = camera.check(ctx)
-	if err != nil {
-		return err
-	}
-
-	req.Printf("%s (%s): web login as %s accepted", req.Name, req.Family, req.User())
-
-	return nil
+	return uniform.CheckLogin(ctx, req, uniform.ViaWeb, camera.check)
 }
 
 func uptime(ctx context.Context, req *action.Request, camera api) error {

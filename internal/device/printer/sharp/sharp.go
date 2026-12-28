@@ -177,7 +177,7 @@ func fillLogin(page, user, password string) (web.Form, error) {
 
 	setValue(controls, actionField, loginButton)
 	// The page sends how far it was scrolled.
-	setValue(controls, "ordinate", "0")
+	setValue(controls, ordinateField, "0")
 
 	return submission(controls), nil
 }
@@ -304,23 +304,9 @@ func (s *session) identity(ctx context.Context, main string) (identity, error) {
 }
 
 func check(ctx context.Context, req *action.Request) error {
-	via, err := uniform.CheckVia(req, uniform.ViaWeb)
-	if err != nil {
-		return err
-	}
-
-	if via != uniform.ViaWeb {
-		return uniform.NoCheck(req, via)
-	}
-
-	err = withSession(ctx, req, func(*session) error { return nil })
-	if err != nil {
-		return err
-	}
-
-	req.Printf("%s (%s): web login as %s accepted", req.Name, req.Family, req.User())
-
-	return nil
+	return uniform.CheckLogin(ctx, req, uniform.ViaWeb, func(ctx context.Context) error {
+		return withSession(ctx, req, func(*session) error { return nil })
+	})
 }
 
 func uptime(ctx context.Context, req *action.Request) error {

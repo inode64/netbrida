@@ -23,10 +23,10 @@ func portState(ctx context.Context, req *action.Request) error {
 			command = "no shutdown"
 		}
 
-		output, err := console(ctx, req, []string{
+		output, err := switches.Transcript(ctx, req, []string{
 			configure, "interface ethernet " + strings.TrimPrefix(name, "eth"),
 			command, "end", logout,
-		}, configPause)
+		}, "", configPause)
 		if failedLines.MatchString(switches.Answers(output)) {
 			return fmt.Errorf("%w: console refused the port change", switches.ErrUnexpected)
 		}
@@ -40,12 +40,8 @@ func portState(ctx context.Context, req *action.Request) error {
 }
 
 func readPortState(ctx context.Context, req *action.Request, name string) (bool, error) {
-	output, err := console(
-		ctx,
-		req,
-		[]string{pagingOff, "show interfaces description", logout},
-		readPause,
-	)
+	output, err := switches.Transcript(ctx, req, []string{pagingOff, "show interfaces description", logout}, "",
+		readPause)
 
 	return enabled(output, err, name)
 }

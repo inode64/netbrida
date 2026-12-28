@@ -10,16 +10,12 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/device/switches"
-	"github.com/inode64/netbrida/internal/device/uniform"
 )
 
 const (
-	loginWait = 3 * time.Second
 	readPause = 3 * time.Second
 	// configPause gives each command time; saving takes about 10 s, which the empty lines after it wait for.
 	configPause = 5 * time.Second
-	// sessionMargin covers the login and the close of a console session.
-	sessionMargin = 30 * time.Second
 )
 
 var (
@@ -37,7 +33,7 @@ func Specs() []*action.Spec {
 		switches.TimeSpec(switches.DGS1510, setTime),
 		switches.ClockSpec(switches.DGS1510, func(ctx context.Context, req *action.Request) error {
 			return switches.ConsoleClock(ctx, req, showClock, func(ctx context.Context) (string, error) {
-				return console(ctx, req, []string{showClock, logout}, readPause)
+				return switches.Transcript(ctx, req, []string{showClock, logout}, "", readPause)
 			})
 		}),
 		switches.InterfacesSpec(switches.DGS1510, interfaces),
@@ -65,12 +61,12 @@ func setTime(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	current, err := console(ctx, req, []string{"show sntp", logout}, readPause)
+	current, err := switches.Transcript(ctx, req, []string{"show sntp", logout}, "", readPause)
 	if err != nil && current == "" {
 		return err
 	}
 
-	output, err := console(ctx, req, Commands(SNTPServers(current), server, name), configPause)
+	output, err := switches.Transcript(ctx, req, Commands(SNTPServers(current), server, name), "", configPause)
 
 	show(req, output, shownLines)
 
@@ -115,12 +111,4 @@ func Commands(current []string, server, name string) []string {
 
 	return append(commands, "end", saveCommand, "y", "", "",
 		"show sntp", showClock, logout)
-}
-
-// console sends commands with pause after each and returns the transcript without terminal control codes.
-func console(ctx context.Context, req *action.Request, commands []string, pause time.Duration) (string, error) {
-	return uniform.Console(ctx, req, commands, &uniform.ConsoleOptions{
-		Via: uniform.ViaTelnet, EOL: switches.EOL(req), LoginWait: loginWait, Pause: pause,
-		Timeout: sessionMargin + time.Duration(len(commands))*pause,
-	})
 }

@@ -10,7 +10,6 @@ import (
 	jsonv2 "encoding/json/v2"
 	"fmt"
 	"regexp"
-	"strings"
 	"time"
 
 	"github.com/inode64/netbrida/internal/action"
@@ -210,16 +209,6 @@ func outcome(answer string) string {
 // with opens a session, runs work and logs out.
 func with(ctx context.Context, req *action.Request, work func(*Session) error) error {
 	return switches.WithSession(ctx, req, Family(), work)
-}
-
-// cut returns at most limit bytes of text on one line, as the script showed RPC answers.
-func cut(text string, limit int) string {
-	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r", ""), "\n", "")
-	if len(text) > limit {
-		return text[:limit]
-	}
-
-	return text
 }
 
 // authorized carries the token of the session, as every request after the login does.

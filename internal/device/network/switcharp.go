@@ -154,8 +154,7 @@ func (s *lanState) observeTable(index map[string][]int, key string, addr netip.A
 func (s *lanState) pruneTables(now time.Time) {
 	s.Tables = slices.DeleteFunc(s.Tables, func(item tablePair) bool { return now.Sub(item.LastSeen) > pairRetention })
 
-	slices.SortStableFunc(s.Tables, func(left, right tablePair) int { return right.LastSeen.Compare(left.LastSeen) })
-	s.Tables = s.Tables[:min(len(s.Tables), mostPairs)]
+	s.Tables = newest(s.Tables, mostPairs, func(item tablePair) time.Time { return item.LastSeen })
 
 	slices.SortStableFunc(s.Tables, func(left, right tablePair) int {
 		if order := strings.Compare(left.Switch, right.Switch); order != 0 {

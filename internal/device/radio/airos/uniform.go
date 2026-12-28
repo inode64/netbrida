@@ -28,6 +28,8 @@ const (
 	// saveOr saves to the flash, or runs what comes next up to saveFailed.
 	saveOr     = `cfgmtd -w -p /etc/ >/dev/null 2>&1 && echo "saved to flash" || { `
 	saveFailed = `echo "cfgmtd failed"; exit 1; }` + "\n"
+	// saveOrRestore saves to the flash or puts the running configuration copyLine kept back.
+	saveOrRestore = saveOr + "cat $f.antes > $f; " + saveFailed
 	// applyLine applies the configuration as the Apply button of the web does, in the background because
 	// rc.softrestart restarts the services the SSH session runs under.
 	applyLine = "( sleep 2; /usr/etc/rc.d/rc.softrestart save >/dev/null 2>&1 ) &\necho applying\n"
@@ -386,8 +388,7 @@ func restoreScript(data []byte) string {
 		fmt.Sprintf("[ $(wc -c < $f.new) -eq %d ] || { echo \"the file arrived incomplete\"; rm -f $f.new; "+
 			"exit 1; }\n", len(text)) +
 		copyLine + "cat $f.new > $f && rm -f $f.new || exit 1\n" +
-		`cfgmtd -w -p /etc/ >/dev/null 2>&1 && echo "saved to flash" || { cat $f.antes > $f; echo "cfgmtd failed"; ` +
-		"exit 1; }\n" + rebootLine
+		saveOrRestore + rebootLine
 }
 
 func (h *host) reboot(ctx context.Context) error {
@@ -498,8 +499,8 @@ func (h *host) snmp(ctx context.Context) error {
 // the next run would find the status there and never save it.
 func snmpScript(status string) string {
 	return fileLine + "grep -q '^snmp\\.status=" + status + "$' $f && { echo \"snmp.status is already " +
-		status + "\"; exit 0; }\n" + copyLine + setLine("snmp.status", status) + "diff $f.antes $f\n" + saveOr +
-		"cat $f.antes > $f; " + saveFailed + applyLine
+		status + "\"; exit 0; }\n" + copyLine + setLine("snmp.status", status) + "diff $f.antes $f\n" +
+		saveOrRestore + applyLine
 }
 
 // radioDevice changes the password of the configured user in system.cfg and /etc/passwd, which dropbear

@@ -70,23 +70,11 @@ func uniformSpecs() []*action.Spec {
 
 // check logs in to the console and out; the web of the card is not one netbrida manages.
 func (c *card) check(ctx context.Context) error {
-	via, err := uniform.CheckVia(c.req, uniform.ViaConsole)
-	if err != nil {
+	return uniform.CheckLogin(ctx, c.req, uniform.ViaConsole, func(ctx context.Context) error {
+		_, err := c.run(ctx)
+
 		return err
-	}
-
-	if via != uniform.ViaConsole {
-		return uniform.NoCheck(c.req, via)
-	}
-
-	_, err = c.run(ctx)
-	if err != nil {
-		return err
-	}
-
-	c.req.Printf("%s (%s): console login as %s accepted", c.req.Name, c.req.Family, c.req.User())
-
-	return nil
+	})
 }
 
 func (c *card) run(ctx context.Context, commands ...string) (string, error) {

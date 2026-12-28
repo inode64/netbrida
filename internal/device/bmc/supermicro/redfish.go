@@ -271,28 +271,14 @@ func info(ctx context.Context, req *action.Request) error {
 }
 
 func check(ctx context.Context, req *action.Request) error {
-	via, err := uniform.CheckVia(req, uniform.ViaWeb)
-	if err != nil {
+	return uniform.CheckLogin(ctx, req, uniform.ViaWeb, func(ctx context.Context) error {
+		client, err := newRedfish(req)
+		if err == nil {
+			_, err = client.firmware(ctx)
+		}
+
 		return err
-	}
-
-	if via != uniform.ViaWeb {
-		return uniform.NoCheck(req, via)
-	}
-
-	client, err := newRedfish(req)
-	if err != nil {
-		return err
-	}
-
-	_, err = client.firmware(ctx)
-	if err != nil {
-		return err
-	}
-
-	req.Printf("%s (%s): web login as %s accepted", req.Name, req.Family, req.User())
-
-	return nil
+	})
 }
 
 func name(ctx context.Context, req *action.Request) error {

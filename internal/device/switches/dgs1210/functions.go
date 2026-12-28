@@ -590,22 +590,10 @@ func firmware(ctx context.Context, req *action.Request) error {
 
 	image := req.Args.String(switches.ParamImage)
 
-	rebooted := false
-
 	err = switches.Ending(ctx, req, Family(), func(session *Session) error {
-		rebooted, err = session.firmware(ctx, req, image, version)
-		if err != nil || rebooted {
-			return err
-		}
-
-		err = session.Logout(ctx)
-		if err != nil {
-			return fmt.Errorf("logout: %w", err)
-		}
-
-		return nil
+		return session.firmware(ctx, req, image, version)
 	})
-	if err != nil || !rebooted {
+	if err != nil {
 		return err
 	}
 
@@ -618,17 +606,17 @@ func firmware(ctx context.Context, req *action.Request) error {
 	return err
 }
 
-func (s *Session) firmware(ctx context.Context, req *action.Request, image, version string) (bool, error) {
+func (s *Session) firmware(ctx context.Context, req *action.Request, image, version string) error {
 	before, err := s.Images(ctx)
 	if err != nil {
-		return false, err
+		return err
 	}
 
 	req.Printf("%s: before:", req.Name)
 	printImages(req, before)
 
 	if before.BootImage == "" || !strings.Contains(before.Flags[0]+before.Flags[1], "c") {
-		return false, fmt.Errorf("%w: the image table does not tell which image is in use; not writing any",
+		return fmt.Errorf("%w: the image table does not tell which image is in use; not writing any",
 			switches.ErrUnexpected)
 	}
 
@@ -638,7 +626,7 @@ func (s *Session) firmware(ctx context.Context, req *action.Request, image, vers
 	}
 
 	if target == before.BootImage {
-		return false, fmt.Errorf("%w: the free image (%s) is the boot image", switches.ErrUnexpected, target)
+		return fmt.Errorf("%w: the free image (%s) is the boot image", switches.ErrUnexpected, target)
 	}
 
 	index, _ := strconv.Atoi(target) //nolint:errcheck // target is 1 or 2.
@@ -647,13 +635,13 @@ func (s *Session) firmware(ctx context.Context, req *action.Request, image, vers
 	} else {
 		err = s.upload(ctx, req, image, target)
 		if err != nil {
-			return false, err
+			return err
 		}
 	}
 
 	after, err := s.Images(ctx)
 	if err != nil {
-		return false, err
+		return err
 	}
 
 	req.Printf("%s: after writing:", req.Name)
@@ -744,42 +732,41 @@ func (s *Session) follow(ctx context.Context, req *action.Request, gambit string
 	}
 }
 
-// boot checks where the version went, makes the new image the boot one and reboots; it reports whether the
-// reboot was ordered.
+// boot checks where the version went, makes the new image the boot one and reboots.
 func (s *Session) boot(
 	ctx context.Context, req *action.Request, after *Images, running, target, version string,
-) (bool, error) {
+) error {
 	index, _ := strconv.Atoi(target)  //nolint:errcheck // target is 1 or 2.
 	inUse, _ := strconv.Atoi(running) //nolint:errcheck // Checked below.
 
 	if after.Versions[index-1] != version {
 		if inUse >= 1 && inUse <= 2 && after.Versions[inUse-1] == version {
-			return false, fmt.Errorf("%w: %s went to image %s, which boots, not to the free %s; not rebooting "+
+			return fmt.Errorf("%w: %s went to image %s, which boots, not to the free %s; not rebooting "+
 				"by software: power cycle the switch to boot it", ErrColdBoot, version, running, target)
 		}
 
-		return false, fmt.Errorf("%w: image %s has %q, not %s; boot image unchanged", switches.ErrUnexpected,
+		return fmt.Errorf("%w: image %s has %q, not %s; boot image unchanged", switches.ErrUnexpected,
 			target, after.Versions[index-1], version)
 	}
 
 	response, err := s.post(ctx, "Firmware_Information.htm", "Multi_Image.js", web.Values("BootUPImageID", target))
 	if err != nil {
-		return false, err
+		return err
 	}
 
 	req.Printf("%s: boot image -> %s: HTTP %d", req.Name, target, response.Status)
 
 	images, err := s.Images(ctx)
 	if err != nil {
-		return false, err
+		return err
 	}
 
 	if images.BootImage != target {
-		return false, fmt.Errorf("%w: the boot image is still %s; not rebooting", switches.ErrUnexpected,
+		return fmt.Errorf("%w: the boot image is still %s; not rebooting", switches.ErrUnexpected,
 			images.BootImage)
 	}
 
-	return true, s.reboot(ctx, req)
+	return s.reboot(ctx, req)
 }
 
 // security hardens the switch: only our read-only community (factory ones include private, read-write), DDP

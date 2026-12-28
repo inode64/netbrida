@@ -290,7 +290,7 @@ func ruleOf(output string) string {
 
 	switch {
 	case !known:
-		return missing
+		return noValue
 	case differs:
 		return ruleWrong
 	default:

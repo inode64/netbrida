@@ -406,33 +406,17 @@ func restore(ctx context.Context, req *action.Request) error {
 	})
 }
 
-// reboot submits Reboot (restart.asp), which does not save, and waits for the web to leave and come back.
-// The session dies with the switch, so there is no logout.
+// reboot submits Reboot (restart.asp), which does not save.
 func reboot(ctx context.Context, req *action.Request) error {
-	err := switches.Ending(ctx, req, Family(), func(session *Session) error {
+	return switches.RebootNow(ctx, req, Family(), webPort, func(session *Session) (string, error) {
 		response, err := session.web.Post(ctx, "/goform/RebootDevice", web.Values("Kerry", "GC"),
 			web.Referer(session.web.URL("/restart.asp")), web.Timeout(rebootTimeout))
 		if err != nil {
-			// The switch may close the connection as it goes down; waiting tells.
-			req.Printf("%s: reboot (%s): %v", req.Name, time.Now().Format(time.TimeOnly), err)
-
-			return nil
+			return "", err
 		}
 
-		err = outcome(response)
-		if err != nil {
-			return err
-		}
-
-		req.Printf("%s: reboot (%s): HTTP %d", req.Name, time.Now().Format(time.TimeOnly), response.Status)
-
-		return nil
+		return fmt.Sprintf("HTTP %d", response.Status), outcome(response)
 	})
-	if err != nil {
-		return err
-	}
-
-	return switches.WaitBack(ctx, req, webPort)
 }
 
 // with opens a session, runs work and logs out.

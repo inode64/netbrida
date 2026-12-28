@@ -152,10 +152,10 @@ func (h *heardServers) serverFindings(
 ) []finding {
 	var found []finding
 
-	names := slices.Sorted(maps.Keys(h.heard6))
-	names = slices.Compact(slices.Sorted(slices.Values(slices.Concat(names, slices.Collect(maps.Keys(h.offers))))))
+	names := slices.Concat(slices.Collect(maps.Keys(h.heard6)), slices.Collect(maps.Keys(h.offers)))
+	slices.Sort(names)
 
-	for _, name := range names {
+	for _, name := range slices.Compact(names) {
 		heard := &heardAnswers{offers: nil, ipv6: nil}
 
 		for _, offer := range h.offers[name] {

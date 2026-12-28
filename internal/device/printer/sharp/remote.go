@@ -95,12 +95,7 @@ func remotePanel(ctx context.Context, req *action.Request) error {
 // operationControls reads the form of the operation settings and checks that its remote operation fields are
 // the ones this package knows, since the web numbers its fields and another model could number them otherwise.
 func (s *session) operationControls(ctx context.Context) ([]formControl, error) {
-	page, err := s.page(ctx, operationPage)
-	if err != nil {
-		return nil, err
-	}
-
-	controls, err := formControls(page, operationForm)
+	controls, err := s.form(ctx, operationPage, operationForm)
 	if err != nil {
 		return nil, err
 	}

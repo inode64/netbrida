@@ -87,12 +87,7 @@ func (s *session) contactForm(ctx context.Context) ([]formControl, printer.Conta
 		"max_length counts UTF-16 code units, as in the printer's web form",
 	}}
 
-	page, err := s.page(ctx, contactEntryPage)
-	if err != nil {
-		return nil, fields, err
-	}
-
-	controls, err := formControls(page, contactEntryForm)
+	controls, err := s.form(ctx, contactEntryPage, contactEntryForm)
 	if err != nil {
 		return nil, fields, err
 	}
@@ -219,12 +214,7 @@ func addContact(ctx context.Context, req *action.Request) error {
 
 // checkFrequent reads the form of the contact just added, since the list does not tell the frequently used ones.
 func (s *session) checkFrequent(ctx context.Context, added contact) error {
-	page, err := s.page(ctx, contactFormPage+added.ID)
-	if err != nil {
-		return fmt.Errorf("contact %s was added; check its frequent use: %w", added.ID, err)
-	}
-
-	controls, err := formControls(page, contactEntryForm)
+	controls, err := s.form(ctx, contactFormPage+added.ID, contactEntryForm)
 	if err != nil {
 		return fmt.Errorf("contact %s was added; check its frequent use: %w", added.ID, err)
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/json/jsontext"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -36,6 +37,33 @@ const (
 // WaitBack waits for the switch of req to leave the network after a reboot and answer again on port.
 func WaitBack(ctx context.Context, req *action.Request, port string) error {
 	return reach.Bounce(ctx, req, port, RebootDown, RebootUp)
+}
+
+// RebootNow reboots the switch of req with order, which saves nothing, and waits until it answers again on port. The
+// session is not closed: it ends with the reboot.
+func RebootNow[S Session](ctx context.Context, req *action.Request, family *Family, port string,
+	order func(S) (string, error),
+) error {
+	err := Ending(ctx, req, family, func(session S) error {
+		answer, err := order(session)
+		if errors.Is(err, ErrUnexpected) {
+			return err
+		}
+
+		if err != nil {
+			// The switch may close the connection as it goes down; waiting tells.
+			answer = err.Error()
+		}
+
+		req.Printf("%s: reboot without saving (%s): %s", req.Name, time.Now().Format(time.TimeOnly), answer)
+
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+
+	return WaitBack(ctx, req, port)
 }
 
 // The functions below are implemented by several families. Each family builds its spec with these

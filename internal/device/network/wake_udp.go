@@ -108,7 +108,7 @@ func (w *wakeFunctions) destination(target netip.Addr, explicit string) (netip.A
 
 	for _, prefix := range prefixes {
 		// /31 and /32 have no subnet broadcast. Never guess a /24 from the host address.
-		if prefix.Addr().Is4() && prefix.Bits() <= 30 && prefix.Contains(target) &&
+		if prefix.Addr().Is4() && prefix.Bits() < pointToPoint && prefix.Contains(target) &&
 			(!chosen.IsValid() || prefix.Bits() > chosen.Bits()) {
 			chosen = prefix
 		}

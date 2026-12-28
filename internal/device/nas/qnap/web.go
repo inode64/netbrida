@@ -240,23 +240,9 @@ func (a *api) sysinfo(ctx context.Context) (*answer, error) {
 
 // check logs in and out, read only.
 func check(ctx context.Context, req *action.Request) error {
-	via, err := uniform.CheckVia(req, uniform.ViaWeb)
-	if err != nil {
-		return err
-	}
-
-	if via != uniform.ViaWeb {
-		return uniform.NoCheck(req, via)
-	}
-
-	err = withAPI(ctx, req, func(*api) error { return nil })
-	if err != nil {
-		return err
-	}
-
-	req.Printf("%s (%s): web login as %s accepted", req.Name, req.Family, req.User())
-
-	return nil
+	return uniform.CheckLogin(ctx, req, uniform.ViaWeb, func(ctx context.Context) error {
+		return withAPI(ctx, req, func(*api) error { return nil })
+	})
 }
 
 func uptime(ctx context.Context, req *action.Request) error {
