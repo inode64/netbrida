@@ -117,8 +117,8 @@ clients:
   phone that does not answer SIP on 5060, and the `open_services` of `closed_services` it may keep open.
   Printers and NAS are read by SNMP with the community, and phones by SIP, without a user; a Sharp printer or a
   QNAP NAS whose entry has a `password` or `password_file` of its own is read through its web instead, and the
-  web functions of a phone need one too. The global password, meant for the other types, is never tried on their
-  web.
+  address book of a Kyocera printer and the web functions of a phone need one too. The global password, meant
+  for the other types, is never tried on their web.
 - **`clients`** names the MCP clients that `mcp --client NAME` serves, such as the SSH key of one
   person: its `access`, when set, is the level of the client on every device and on the network
   functions, in place of the global and device levels, and its `log`, when set, replaces the global call
@@ -430,16 +430,15 @@ Every result carries its text and, in `structuredContent`, a JSON object: `list_
 that object; and any other gives its output as `{"text": "…"}`. A call that failed adds the reason under
 `error`.
 
-Within one `netbrida mcp` process, a call on a device reuses the session the previous call left on it
-instead of logging in again. This covers the web of every switch family, the TP-Link console, the
-Supermicro web that `backup` uses and the airOS SSH connection. A session waits two minutes for the next
-call and lives ten minutes at most; it is logged out when it expires and when the server ends, and at
-most one session per device is kept. Functions at admin level log in on their own and keep nothing, as
-they end sessions; `check` logs out the kept session and logs in again, as it must test the password,
-and keeps the new one as a read does. A read that fails with a kept session is tried once more with a
-new login; a change is not. The APC console, which allows a single session that an operator may need,
-and the DGS-1510 and IES3110 consoles still log in and out on every call. The command line always logs
-out.
+Within one `netbrida mcp` process, a call on a device reuses the session the previous call left on it instead of
+logging in again. This covers the web of every switch family, the TP-Link console, the Supermicro web that
+`backup` uses, the web of the phones and the airOS SSH connection. A session waits two minutes for the next call
+and lives ten minutes at most; it is logged out when it expires and when the server ends, and at most one
+session per device is kept. Functions at admin level log in on their own and keep nothing, as they end sessions;
+`check` logs out the kept session and logs in again, as it must test the password, and keeps the new one as a
+read does. A read that fails with a kept session is tried once more with a new login; a change is not. The APC
+console, which allows a single session that an operator may need, and the consoles of the other switch families
+still log in and out on every call. The command line always logs out.
 
 The server also offers resources and prompts. `device://NAME` is the `list_devices` entry of a device, with
 `backup` access also the name of its latest backup, and `backup://NAME/latest` is that backup: the newest
@@ -863,11 +862,11 @@ base64, and each change the session's token. Panasonic phones and other makers h
   values, which do not, and shows the port states as the page writes them. A hook state other than On Hook, or
   Conectado in Spanish, counts as a call.
 - `dns` shows whether the phone takes its address from DHCP and which DNS servers it uses. With
-  `--servers 192.0.2.53,192.0.2.54` it sets them, replacing those of DHCP when the phone takes its address
-  by DHCP, and reads the setting back; `--servers dhcp` goes back to those of DHCP. Yealink takes two
-  servers, a Grandstream adapter four with DHCP and two with a static address. Yealink T4xU applies the
-  change at once; T2xG and Grandstream apply it at their next start, which the output says. On Grandstream
-  the function posts the DNS fields alone and fails if any other setting changed.
+  `--servers 192.0.2.53,192.0.2.54` it sets them, replacing those of DHCP when the phone takes its address by DHCP, and
+  reads the setting back; `--servers dhcp` goes back to those of DHCP. Yealink takes two servers, a Grandstream
+  adapter four with DHCP and two with a static address. A Yealink T4xU whose web is version 86 or later applies
+  the change at once; an older one, T2xG and Grandstream apply it at their next start, which the output says. On
+  Grandstream the function posts the DNS fields alone and fails if any other setting changed.
 - `firmware --image FILE` installs a firmware file of this host (a `.rom` of the model for Yealink, a
   `.bin` for Grandstream) as the upgrade page does: in chunks when a T4xU asks for them. It waits for the
   phone to restart and fails if it comes back with the same version.
@@ -897,23 +896,23 @@ and `inventory`, and `--devices` and `--tag` the switches of `locate`, `resolve`
 device must carry every tag given. Through MCP they take only the devices the client
 may read.
 
-`fleet` summarizes the configured devices in one line each without logging in to any: whether they answer
-SNMP, or else TCP 443 or 80 (never the console port, as TP-Link switches count bare telnet connections as
-failed logins), family, uptime, on switches the Ethernet ports up and the enabled ports with a description
-that are down, saying of how many the description was not read, and on UPS cards the PowerNet-MIB and UPS-MIB
-alarms. Phones are asked by SIP OPTIONS instead, and show the model and firmware they name: one that does not
-answer SIP is down even if its web answers, since it cannot ring. `--devices` picks devices and `--parallel`
-sets how many are asked at once (8 by default, at most 32). Through MCP it shows only the devices the client
-may read.
+`fleet` summarizes the configured devices in one line each without logging in to any: whether they answer SNMP,
+or else TCP 443 or 80 (never the console port, as TP-Link switches count bare telnet connections as failed
+logins), family, uptime, on switches the Ethernet ports up and the enabled ports with a description that are
+down, saying of how many the description was not read, and on UPS cards the PowerNet-MIB and UPS-MIB alarms. A
+switch that answers and does not tell its ports, or a card its alarms, is `unread` in the JSON object. Phones
+are asked by SIP OPTIONS instead, and show the model and firmware they name: one that does not answer SIP is
+down even if its web answers, since it cannot ring. `--devices` picks devices and `--parallel` sets how many are
+asked at once (8 by default, at most 32). Through MCP it shows only the devices the client may read.
 
 `check` runs the `check` of every configured device through the web and through the console, and asks its SNMP
-agent for `sysName` with the configured community; it prints one line per device and then the failures, such
-as a refused password or a closed console port. A web without a login check is only probed by TCP, and a
-console without one is left alone; a device with no login to check that answers neither by web nor by SNMP,
-nor by SIP when it is a phone, is a failure too. Each device takes one or two logins: `--parallel` is 4 by
-default, at most 16. `fleet` and `check` take `--json`, which prints one JSON object instead of the table, and
-`--strict`, which ends with status 3 when the summary finds a problem (a device that does not answer, a port
-down, a UPS alarm, a failed login), for monitoring.
+agent for `sysName` with the configured community; it prints one line per device and then the failures, such as
+a refused password or a closed console port. A web without a login check is only probed by TCP, and a console
+without one is left alone; a device with no login to check that answers neither by web nor by SNMP, nor by SIP
+when it is a phone, is a failure too. Each device takes one or two logins: `--parallel` is 4 by default, at most
+16. `fleet` and `check` take `--json`, which prints one JSON object instead of the table, and `--strict`, which
+ends with status 3 when the summary finds a problem (a device that does not answer, or not everything it is
+asked, a port down, a UPS alarm, a failed login), for monitoring.
 
 `clock` reads the clock of every device with its own `clock` function and lists them by their drift from this
 host's, those beyond `--max-drift` (5s by default) first; its RULE column tells whether their time zone and
@@ -1479,15 +1478,16 @@ picks among the five, by default all of them:
   web, console and SNMP agent. Where the configuration names the addresses themselves, one
   `global.management` does not list, a prefix or a range is `management-wide`.
 
-It reads the configuration languages of five families, which it recognizes by how each names its ports:
-`tplink` (`tplink-legacy` and `tplink-new` write the same one), `dlink-dgs1510`, `dlink-dgs2000`, `fs-s3900`
-and `fs-ies3110`. A protection set port by port counts as on when some port has it, and the table tells on how
-many ports of the configuration, trunks and uplinks included: no finding says that some access port lacks
-it. On a `dlink-dgs1510` or `fs-s3900`, whose management limit is an access list, the addresses are not
-compared. A switch with no backup, one you have no `backup` access to, and one whose backup is not such a
-configuration, as the binary one of a `dlink-dgs1210` or a page the switch sent instead of it, is listed as
-not read, in `unanswered`, with a note. The audit knows what the backup held when it was taken, shown in the
-`BACKUP` column: take new ones first. `--strict` fails on alerts, and these are warnings: add `--warnings`.
+It reads the configuration languages of five families, which it recognizes by how each names its ports: `tplink`
+(`tplink-legacy` and `tplink-new` write the same one), `dlink-dgs1510`, `dlink-dgs2000`, `fs-s3900` and
+`fs-ies3110`. A protection set port by port counts as on when some port has it, and the table tells on how many
+ports of the configuration, trunks and uplinks included: no finding says that some access port lacks it. On a
+`dlink-dgs1510` or `fs-s3900`, whose management limit is an access list, the addresses are not compared, and one
+on the web, the consoles or SNMP alone counts as on. A switch with no backup, one you have no `backup` access
+to, and one whose backup is not such a configuration, as the binary one of a `dlink-dgs1210` or a page the
+switch sent instead of it, is listed as not read, in `unanswered`, with a note. The audit knows what the backup
+held when it was taken, shown in the `BACKUP` column: take new ones first. `--strict` fails on alerts, and these
+are warnings: add `--warnings`.
 
 ```sh
 netbrida net backup --type switch
@@ -1521,11 +1521,13 @@ tells why:
 - a port of `global.lan.uplinks` or `shared_ports`, and one that holds more MAC addresses than
   `global.lan.max_port_macs` (4 by default), which may lead to a switch netbrida does not read. The other MAC
   addresses of a port it does propose are listed, since they lose the network too;
-- this host, a device of the configuration whose address the ARP table of this host or of a switch gives that
-  MAC address, and a server or a router that `dhcp_servers`, `dns_servers`, `gateways`, `ipv6_routers` or
-  `dhcpv6_servers` of `global.lan` allow, by MAC address or by such an address. The refusal names the table: a
-  host that answers for the address of a router looks the same there. A device configured by a name that does
-  not resolve only gets a warning;
+- a port that holds as many MAC addresses as one of another switch that learned the device too: one of the two
+  leads to the other switch, and `global.lan.uplinks` tells which;
+- this host, a device of the configuration whose address the ARP table of this host or of a switch, or a lease
+  of its DHCP server, gives that MAC address, and a server or a router that `dhcp_servers`, `dns_servers`,
+  `gateways`, `ipv6_routers` or `dhcpv6_servers` of `global.lan` allow, by MAC address or by such an address.
+  The refusal names the table: a host that answers for the address of a router looks the same there. A device
+  configured by a name that does not resolve only gets a warning;
 - an address two MAC addresses hold, which is what a host that answers for another leaves: give `--mac`;
 - a search where a switch did not answer, since the device may hang behind it; a MAC address no switch
   learned on a port without an LLDP neighbor; and a port whose name it cannot tell for sure. A switch that
@@ -1663,9 +1665,7 @@ when their versions change.
 The native [Go fuzz targets](https://go.dev/doc/security/fuzz/) cover console transcripts, device clocks, SNMP
 octets/walk conversion, sanitizing, captured ARP frames and IP packets, and secret masking across writes. Seed
 cases run with `make test`; `make fuzz-smoke FUZZ_TIME=5s` discovers and fuzzes every target separately. For a
-longer run:
-`make fuzz FUZZ_PACKAGE=./internal/secret FUZZ_TARGET=FuzzMaskerWrites FUZZ_TIME=5m`.
-Session expiry
+longer run: `make fuzz FUZZ_PACKAGE=./internal/secret FUZZ_TARGET=FuzzMaskerWrites FUZZ_TIME=5m`. Session expiry
 and periodic MCP notifications use [synctest](https://pkg.go.dev/testing/synctest) with simulated time. The
 ordinary suite also builds the executable and checks MCP over stdio. It also checks both READMEs: their
 configurations must load, their commands and the table of the families must match the function catalog, and the

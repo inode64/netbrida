@@ -17,7 +17,7 @@ import (
 // ErrAmbiguous prevents an operational command from choosing between different destinations.
 var ErrAmbiguous = errors.New("ambiguous destination")
 
-// Target is a unique destination; MAC is present only when a current DHCP assignment supplies it.
+// Target is a unique destination; MAC is present only when a DHCP lease supplies it, active or else expired.
 type Target struct {
 	IP  netip.Addr
 	MAC string

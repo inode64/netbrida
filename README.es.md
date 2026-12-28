@@ -117,8 +117,9 @@ clients:
   necesitan, el `sip.port` de un teléfono que no contesta SIP en el 5060 y los `open_services` de
   `closed_services` que puede dejar abiertos. Las impresoras y los NAS se leen por SNMP con la comunidad, y los
   teléfonos por SIP, sin usuario; una impresora Sharp o un NAS QNAP cuya entrada tiene `password` o
-  `password_file` propios se lee en su lugar por su web, y las funciones web de un teléfono también los
-  necesitan. La contraseña global, pensada para los demás tipos, nunca se prueba en su web.
+  `password_file` propios se lee en su lugar por su web, y la libreta de direcciones de una Kyocera y las
+  funciones web de un teléfono también los necesitan. La contraseña global, pensada para los demás tipos, nunca
+  se prueba en su web.
 - **`clients`** nombra los clientes MCP que sirve `mcp --client NOMBRE`, como la clave SSH de una
   persona: su `access`, si lo tiene, es el nivel del cliente en todos los equipos y en las funciones de
   red, en lugar del global y del de cada equipo, y su `log`, si lo tiene, sustituye al registro de
@@ -438,15 +439,15 @@ Todo resultado lleva su texto y, en `structuredContent`, un objeto JSON: `list_d
 motivo en `error`.
 
 Dentro de un mismo proceso `netbrida mcp`, una llamada a un equipo reutiliza la sesión que dejó en él la
-anterior en vez de volver a entrar. Vale para la web de todas las familias de switch, la consola
-TP-Link, la web de Supermicro que usa `backup` y la conexión SSH de airOS. Una sesión espera dos minutos
-la siguiente llamada y vive diez como mucho; se cierra al caducar y al terminar el servidor, y se guarda
-como mucho una por equipo. Las funciones de nivel admin entran por su cuenta y no guardan nada, porque
-cierran sesiones; `check` cierra la sesión guardada y entra de nuevo, porque debe probar la contraseña,
-y guarda la nueva como una lectura. Una lectura que falla con una sesión guardada se repite una vez con
-un login nuevo; un cambio no. La consola de APC, que admite una sola sesión que puede necesitar un
-operador, y las consolas de DGS-1510 e IES3110 siguen entrando y saliendo en cada llamada. La línea de
-órdenes siempre cierra la sesión.
+anterior en vez de volver a entrar. Vale para la web de todas las familias de switch, la consola TP-Link, la web
+de Supermicro que usa `backup`, la web de los teléfonos y la conexión SSH de airOS. Una sesión espera dos
+minutos la siguiente llamada y vive diez como mucho; se cierra al caducar y al terminar el servidor, y se guarda
+como mucho una por equipo. Las funciones de nivel admin entran por su cuenta y no guardan nada, porque cierran
+sesiones; `check` cierra la sesión guardada y entra de nuevo, porque debe probar la contraseña, y guarda la
+nueva como una lectura. Una lectura que falla con una sesión guardada se repite una vez con un login nuevo; un
+cambio no. La consola de APC, que admite una sola sesión que puede necesitar un operador, y las consolas de las
+demás familias de switch siguen entrando y saliendo en cada llamada. La línea de órdenes siempre cierra la
+sesión.
 
 El servidor ofrece también resources y prompts. `device://NOMBRE` es la entrada de `list_devices` de un equipo,
 con acceso `backup` también el nombre de su última copia, y `backup://NOMBRE/latest` es esa copia: los ficheros
@@ -886,11 +887,12 @@ Panasonic y los de otros fabricantes no tienen funciones web.
   adaptador: netbrida lee sus valores, que no lo siguen, y muestra el estado de los puertos como lo escribe la
   página. Un estado del gancho distinto de On Hook, o de Conectado en español, cuenta como llamada.
 - `dns` muestra si el teléfono toma su dirección por DHCP y qué servidores DNS usa. Con
-  `--servers 192.0.2.53,192.0.2.54` los fija, en lugar de los del DHCP cuando el teléfono toma su dirección
-  por DHCP, y relee el ajuste; `--servers dhcp` vuelve a los del DHCP. Yealink admite dos servidores, y un
-  adaptador Grandstream cuatro con DHCP y dos con dirección estática. El Yealink T4xU aplica el cambio en
-  el acto; el T2xG y el Grandstream, en su siguiente arranque, y la salida lo dice. En Grandstream la
-  función envía solo los campos de DNS y falla si cambió cualquier otro ajuste.
+  `--servers 192.0.2.53,192.0.2.54` los fija, en lugar de los del DHCP cuando el teléfono toma su dirección por DHCP, y
+  relee el ajuste; `--servers dhcp` vuelve a los del DHCP. Yealink admite dos servidores, y un adaptador
+  Grandstream cuatro con DHCP y dos con dirección estática. Un Yealink T4xU cuya web es la versión 86 o
+  posterior aplica el cambio en el acto; uno anterior, el T2xG y el Grandstream, en su siguiente arranque, y la
+  salida lo dice. En Grandstream la función envía solo los campos de DNS y falla si cambió cualquier otro
+  ajuste.
 - `firmware --image FICHERO` instala un firmware de este equipo (un `.rom` del modelo en Yealink, un `.bin`
   en Grandstream) como lo hace su página de actualización: por trozos cuando un T4xU los pide. Espera a que
   el teléfono reinicie y falla si vuelve con la misma versión.
@@ -921,23 +923,24 @@ comparan, leyendo y escribiendo solo en el directorio de copias.
 llevar todas las etiquetas dadas. Por MCP solo toman los equipos que el
 cliente puede leer.
 
-`fleet` resume los equipos configurados en una línea cada uno sin entrar en ninguno: si responden por SNMP, o
-si no por TCP 443 u 80 (nunca el puerto de consola, porque los switches TP-Link cuentan las conexiones telnet
-sin login como intentos fallidos), familia, uptime, en los switches los puertos Ethernet activos y los puertos
+`fleet` resume los equipos configurados en una línea cada uno sin entrar en ninguno: si responden por SNMP, o si
+no por TCP 443 u 80 (nunca el puerto de consola, porque los switches TP-Link cuentan las conexiones telnet sin
+login como intentos fallidos), familia, uptime, en los switches los puertos Ethernet activos y los puertos
 habilitados con descripción que están caídos, diciendo de cuántos no se leyó la descripción, y en los SAI las
-alarmas de PowerNet-MIB y UPS-MIB. A los teléfonos se les pregunta en su lugar por SIP OPTIONS, y muestran el
-modelo y el firmware que dan: uno que no contesta SIP sale caído aunque responda su web, porque no puede
-sonar. `--devices` elige equipos y `--parallel` cuántos se consultan a la vez (8 por defecto, 32 como mucho).
-Por MCP muestra solo los equipos que el cliente puede leer.
+alarmas de PowerNet-MIB y UPS-MIB. Un switch que responde y no da sus puertos, o una tarjeta sus alarmas, es
+`unread` en el objeto JSON. A los teléfonos se les pregunta en su lugar por SIP OPTIONS, y muestran el modelo y
+el firmware que dan: uno que no contesta SIP sale caído aunque responda su web, porque no puede sonar.
+`--devices` elige equipos y `--parallel` cuántos se consultan a la vez (8 por defecto, 32 como mucho). Por MCP
+muestra solo los equipos que el cliente puede leer.
 
-`check` ejecuta el `check` de cada equipo configurado por la web y por la consola, y pide `sysName` a su
-agente SNMP con la comunidad de la configuración; imprime una línea por equipo y después los fallos, como una
-contraseña rechazada o un puerto de consola cerrado. Una web sin comprobación de login solo se sondea por TCP,
-y una consola sin ella no se toca; un equipo sin login que comprobar que no responde ni por la web ni por
-SNMP, ni por SIP si es un teléfono, también es un fallo. Cada equipo cuesta uno o dos logins: `--parallel` es
-4 por defecto, 16 como mucho. `fleet` y `check` admiten `--json`, que imprime un objeto JSON en vez de la
-tabla, y `--strict`, que termina con estado 3 cuando el resumen encuentra un problema (un equipo que no
-responde, un puerto caído, una alarma de SAI, un login fallido), para la monitorización.
+`check` ejecuta el `check` de cada equipo configurado por la web y por la consola, y pide `sysName` a su agente
+SNMP con la comunidad de la configuración; imprime una línea por equipo y después los fallos, como una
+contraseña rechazada o un puerto de consola cerrado. Una web sin comprobación de login solo se sondea por TCP, y
+una consola sin ella no se toca; un equipo sin login que comprobar que no responde ni por la web ni por SNMP, ni
+por SIP si es un teléfono, también es un fallo. Cada equipo cuesta uno o dos logins: `--parallel` es 4 por
+defecto, 16 como mucho. `fleet` y `check` admiten `--json`, que imprime un objeto JSON en vez de la tabla, y
+`--strict`, que termina con estado 3 cuando el resumen encuentra un problema (un equipo que no responde, o no a
+todo lo que se le pide, un puerto caído, una alarma de SAI, un login fallido), para la monitorización.
 
 `clock` lee el reloj de cada equipo con su propia función `clock` y los ordena por su deriva respecto a este
 servidor, primero los que pasan de `--max-drift` (5s por defecto); su columna RULE dice si su zona horaria y
@@ -1532,11 +1535,12 @@ Lee los lenguajes de configuración de cinco familias, que reconoce por cómo no
 `fs-ies3110`. Una protección que se pone puerto a puerto cuenta como encendida cuando la tiene algún puerto, y
 la tabla dice en cuántos de los de la configuración, troncales y enlaces incluidos: ningún hallazgo dice que a
 algún puerto de acceso le falte. En un `dlink-dgs1510` o un `fs-s3900`, cuyo límite de gestión es una lista de
-acceso, las direcciones no se comparan. Un switch sin copia, uno sobre el que no tienes acceso `backup` y uno
-cuya copia no es una configuración de esas, como la binaria de un `dlink-dgs1210` o una página que el switch
-mandó en su lugar, sale como no leído, en `unanswered`, con una nota. La auditoría sabe lo que tenía la copia
-cuando se hizo, que muestra la columna `BACKUP`: haz antes copias nuevas. `--strict` falla con alertas, y estos
-son avisos: añade `--warnings`.
+acceso, las direcciones no se comparan, y una que solo está en la web, en las consolas o en SNMP cuenta como
+encendida. Un switch sin copia, uno sobre el que no tienes acceso `backup` y uno cuya copia no es una
+configuración de esas, como la binaria de un `dlink-dgs1210` o una página que el switch mandó en su lugar, sale
+como no leído, en `unanswered`, con una nota. La auditoría sabe lo que tenía la copia cuando se hizo, que
+muestra la columna `BACKUP`: haz antes copias nuevas. `--strict` falla con alertas, y estos son avisos: añade
+`--warnings`.
 
 ```sh
 netbrida net backup --type switch
@@ -1568,11 +1572,13 @@ formas distintas (`gigabitEthernet 1/0/5` y `Gi1/0/5`, `Slot0/5` y `5`), así qu
 - un puerto de `global.lan.uplinks` o de `shared_ports`, y uno con más MAC que `global.lan.max_port_macs`
   (4 por defecto), que puede llevar a un switch que netbrida no lee. Las demás MAC de un puerto que sí
   propone se listan, porque también se quedan sin red;
+- un puerto con tantas MAC como el de otro switch que también aprendió el equipo: uno de los dos lleva al otro
+  switch, y `global.lan.uplinks` dice cuál;
 - este servidor, un equipo de la configuración cuya dirección tiene esa MAC en la tabla ARP de este servidor o
-  de un switch, y un servidor o un router que permiten `dhcp_servers`, `dns_servers`, `gateways`,
-  `ipv6_routers` o `dhcpv6_servers` de `global.lan`, por su MAC o por una dirección así. El rechazo nombra la
-  tabla: un equipo que responde por la dirección de un router se ve ahí igual. Un equipo configurado por un
-  nombre que no resuelve solo da un aviso;
+  de un switch, o en una concesión de su servidor DHCP, y un servidor o un router que permiten `dhcp_servers`,
+  `dns_servers`, `gateways`, `ipv6_routers` o `dhcpv6_servers` de `global.lan`, por su MAC o por una dirección
+  así. El rechazo nombra la tabla: un equipo que responde por la dirección de un router se ve ahí igual. Un
+  equipo configurado por un nombre que no resuelve solo da un aviso;
 - una dirección que tienen dos MAC, que es lo que deja un equipo que responde por otro: indica `--mac`;
 - una búsqueda en la que un switch no respondió, porque el equipo puede colgar detrás de él; una MAC que
   ningún switch aprendió en un puerto sin vecino LLDP; y un puerto cuyo nombre no puede dar con certeza. Un

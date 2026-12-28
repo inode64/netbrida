@@ -181,8 +181,8 @@ func (p *phones) webSpecs() []*action.Spec {
 			}},
 			Summary: "Show how the phone finds its DNS servers, from DHCP or set by hand, and the ones in use; " +
 				"with servers, set them, replacing those of DHCP when it takes its address by DHCP, and read " +
-				"the setting back. Refuses a phone in a call. Yealink T2xG and Grandstream apply the change " +
-				"at their next start, which the output says; reboot then." + note,
+				"the setting back. Refuses a phone in a call. Yealink T2xG, a T4xU with a web before 86 " +
+				"and Grandstream apply the change at their next start, which the output says; reboot then." + note,
 		},
 		uniform.BackupSpec(config.KindPhone, families, " Yealink: the encrypted config.bin of its "+
 			"configuration page; Grandstream: the text configuration of P values, SIP passwords included."+note,

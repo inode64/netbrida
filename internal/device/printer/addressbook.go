@@ -64,8 +64,8 @@ func AddressBookSpecs(families []string, book AddressBook) []*action.Spec {
 		{
 			Run: book.List, Kind: config.KindPrinter, Name: "address-book", Families: families,
 			Level: config.LevelRead, Change: nil, Params: nil,
-			Summary: "List every machine address book contact and group, including email and SMB destinations, " +
-				"as JSON: the destinations the panel offers to scan to. Through the printer's web over HTTPS " +
+			Summary: "List every machine address book contact as JSON, with its email and, on Kyocera, its SMB " +
+				"destination and the groups: the destinations the panel offers to scan to. Through the printer's web over HTTPS " +
 				"with its own credentials; passwords are never listed.",
 		},
 		{
