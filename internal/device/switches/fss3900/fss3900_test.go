@@ -32,6 +32,7 @@ type fake struct {
 	descriptions []string
 	uploaded     []byte
 	saveOK       bool
+	ended        bool
 	saves        int
 	mu           sync.Mutex
 }
@@ -123,6 +124,12 @@ func (f *fake) save(writer http.ResponseWriter, request *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
+	if f.ended {
+		http.Redirect(writer, request, "/login.asp", http.StatusFound)
+
+		return
+	}
+
 	if f.saveOK {
 		f.saves++
 
@@ -144,6 +151,7 @@ func newFake(failures string) *fake {
 		descriptions: []string{"Uplink    ", "Printer    ", ""},
 		uploaded:     nil,
 		saveOK:       false,
+		ended:        false,
 		saves:        0,
 		mu:           sync.Mutex{},
 	}
@@ -185,6 +193,25 @@ func TestLoginChangeSaveLogout(t *testing.T) {
 	err = session.Logout(t.Context())
 	if err != nil || device.form("/goform/LogoutForm") == nil {
 		t.Fatalf("Logout() error = %v", err)
+	}
+}
+
+// An S3900-24F4S-R sends what it is asked without a session, or with one that ended, to its login page.
+func TestSaveFailsWhenTheSessionEnded(t *testing.T) {
+	t.Parallel()
+
+	device := newFake("0")
+	device.saveOK, device.ended = true, true
+	host := device.start(t)
+
+	session, err := fss3900.Family().Login(t.Context(), web.New(host), "admin", "Secret123")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = session.Save(t.Context())
+	if !errors.Is(err, switches.ErrUnexpected) || device.saves != 0 {
+		t.Fatalf("Save() error = %v with %d saves; want the session that ended", err, device.saves)
 	}
 }
 

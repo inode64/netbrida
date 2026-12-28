@@ -21,6 +21,7 @@ const (
 	// maxFailures is when the switch locks the login.
 	maxFailures = 5
 	saveTimeout = 180 * time.Second
+	loginPage   = "/login.asp"
 	logoPage    = "/logo.asp"
 	cookieName  = "token"
 )
@@ -46,7 +47,7 @@ type Session struct {
 //
 //nolint:ireturn // Family.Login hides each family behind switches.Session.
 func login(ctx context.Context, browser *web.Session, user, password string) (switches.Session, error) {
-	page, err := browser.Get(ctx, "/login.asp", web.Follow(3)) //nolint:mnd // As curl -L would.
+	page, err := browser.Get(ctx, loginPage, web.Follow(3)) //nolint:mnd // As curl -L would.
 	if err != nil {
 		return nil, err
 	}
@@ -67,7 +68,7 @@ func login(ctx context.Context, browser *web.Session, user, password string) (sw
 	}
 
 	response, err := browser.Post(ctx, "/LoginNamePass", web.Values("username", user, "password", password),
-		web.Referer(browser.URL("/login.asp")))
+		web.Referer(browser.URL(loginPage)))
 	session := &Session{web: browser}
 
 	if err != nil {
@@ -123,7 +124,7 @@ func (s *Session) Save(ctx context.Context) error {
 		return err
 	}
 
-	return outcome(response)
+	return applied(response)
 }
 
 // Logout ends the session.
@@ -159,6 +160,16 @@ func Groups(page, user string) ([3]string, error) {
 	}
 
 	return groups, nil
+}
+
+// applied is outcome for what nothing reads back. The switch sends a request whose session ended to its login page,
+// and does nothing of it.
+func applied(response *web.Response) error {
+	if strings.HasSuffix(response.Location, loginPage) {
+		return fmt.Errorf("%w: the session ended before the switch did it", switches.ErrUnexpected)
+	}
+
+	return outcome(response)
 }
 
 // outcome accepts a 2xx or 3xx answer; otherwise the error carries the alerts of the page.

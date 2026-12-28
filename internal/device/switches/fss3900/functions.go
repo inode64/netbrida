@@ -398,7 +398,7 @@ func restore(ctx context.Context, req *action.Request) error {
 			return err
 		}
 
-		err = outcome(response)
+		err = applied(response)
 		if err != nil {
 			return err
 		}
