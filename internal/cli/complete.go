@@ -210,7 +210,7 @@ func values(cfg *config.Config, name string) []string {
 	switch name {
 	case paramType:
 		return kindNames()
-	case action.ParamDevices, "device":
+	case action.ParamDevices:
 		return deviceNames(cfg)
 	case paramClient:
 		if cfg == nil {
