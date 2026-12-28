@@ -2,6 +2,7 @@ package network
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/transport/snmpclient"
 	"github.com/inode64/netbrida/internal/transport/snmpclient/snmpfake"
 )
 
@@ -58,7 +60,7 @@ func loopValuesA() map[string]string {
 	}
 
 	values[lldpRemSysName+".0.24.1"] = `"sw-b"`
-	values[lldpRemPortDesc+".0.24.1"] = `"gi1"`
+	values[lldpRemPortDesc+".0.24.1"] = firstPortName
 	values[fdbPrinter], values[fdbLaptop], values[fdbOwn] = "1", "2", "24"
 
 	return values
@@ -496,8 +498,8 @@ func checkBridgeOnAccessPort(t *testing.T, remote, local, unknown string) {
 	agent := snmpfake.With(values)
 	audit.agents = map[string]*snmpfake.Agent{
 		testSwitchAddress: agent,
-		"192.0.2.25": snmpfake.With(map[string]string{
-			sysUpTime: "1000", dot1dBasePortIfIndex + ".1": "1", ifName + ".1": `"gi1"`,
+		testSwitchBAddress: snmpfake.With(map[string]string{
+			sysUpTime: "1000", dot1dBasePortIfIndex + ".1": "1", ifName + ".1": firstPortName,
 			dot1qTpFdbPort + ".1.0.0.94.0.83.1": "1", lldpLocChassisID: local,
 		}),
 	}
@@ -577,5 +579,103 @@ func TestLoopAuditDoesNotNameASwitchTheCallerMayNotRead(t *testing.T) {
 	if err != nil || !strings.Contains(output, "bridge gi1 advertises itself") || strings.Contains(output, "sw-b") ||
 		!strings.Contains(output, "the root of MSTP instance 2 is not checked") {
 		t.Fatalf("loop-audit without access to sw-b = %v\n%s", err, output)
+	}
+}
+
+// aggregatedSwitch is a switch whose port-channel 1 leads to the switch name, which LLDP tells on its members.
+func aggregatedSwitch(name string) map[string]string {
+	values := aggregationValues(map[string]string{
+		ifStackStatus + ".32769.27": "1", ifStackStatus + ".32769.28": "1",
+	}, false)
+
+	for _, port := range []string{"27", "28"} {
+		values[lldpRemSysName+".0."+port+".1"] = `"` + name + `"`
+		values[lldpRemPortDesc+".0."+port+".1"] = `"gi` + port + `"`
+	}
+
+	return values
+}
+
+func TestLoopAuditTakesAnAggregationTowardASwitchForAnUplink(t *testing.T) {
+	t.Parallel()
+
+	agent := snmpfake.With(aggregatedSwitch(resolveSwitchB))
+	audit := newAudit(t, loopConfig)
+	audit.agents = map[string]*snmpfake.Agent{testSwitchAddress: agent}
+	audit.between = func() {
+		agent.Set(sysUpTime, "2000")
+		agent.Set(ifHCInBroadcastPkts+".32769", "1260")
+		agent.Set(ifHCOutBroadcastPkts+".32769", "1270")
+	}
+
+	output, err := audit.loops(map[string]any{paramPorts: true, paramDevices: []string{testSwitchA}})
+	if err != nil || strings.Contains(output, kindReflection) || !strings.Contains(output, "sw-b gi27, sw-b gi28") {
+		t.Errorf("a balanced uplink = %v\n%s", err, output)
+	}
+}
+
+// The switch behind the aggregation is not read: with a single link its port would be no access port either.
+func TestARPAuditTakesAnAggregationTowardASwitchForAnUplink(t *testing.T) {
+	t.Parallel()
+
+	for _, count := range []int{6, 300} {
+		values := aggregatedSwitch("core")
+		for index := range count {
+			values[fmt.Sprintf("%s.1.0.0.94.0.%d.%d", dot1qTpFdbPort, 84+index/200, index%200)] = "32769"
+		}
+
+		audit := newAudit(t, loopConfig)
+		audit.agents = map[string]*snmpfake.Agent{testSwitchAddress: snmpfake.With(values)}
+		audit.table()
+
+		output, err := audit.run(map[string]any{paramDevices: []string{testSwitchA}})
+		if err != nil || strings.Contains(output, "port-channel 1") {
+			t.Errorf("%d addresses behind the uplink = %v\n%s", count, err, output)
+		}
+	}
+}
+
+// A switch that is read may give a chassis ID that is no MAC address.
+func TestLoopAuditKnowsASwitchByAChassisIDThatIsNoMACAddress(t *testing.T) {
+	t.Parallel()
+
+	audit, agent := newLoopAudit(t)
+	audit.between = func() { agent.Set(sysUpTime, "2000") }
+
+	values := loopValuesA()
+	values[lldpRemChassisID+".0.24.1"], values[lldpRemEntry+".12.0.24.1"] = `"sw-b-chassis"`, "0x28"
+	agent.Variables = snmpfake.With(values).Variables
+	audit.agents[testSwitchBAddress] = snmpfake.With(map[string]string{
+		sysUpTime: "1000", dot1dBasePortIfIndex + ".1": "1", ifName + ".1": firstPortName,
+		dot1qTpFdbPort + ".1.0.0.94.0.83.1": "1", lldpLocChassisID: `"sw-b-chassis"`,
+		baseBridgeAddress: "0x00005e0053b0",
+	})
+
+	output, err := audit.loops(nil)
+	if err != nil || strings.Contains(output, kindLLDPBridge) {
+		t.Errorf("a neighbor that was read = %v\n%s", err, output)
+	}
+}
+
+func TestLoopAuditTakesNoRestartForATopologyChange(t *testing.T) {
+	t.Parallel()
+
+	audit, agent := newLoopAudit(t)
+
+	for index := range agent.Variables {
+		if "."+agent.Variables[index].OID == stpTopChanges {
+			agent.Variables[index].Type = snmpclient.TagCounter32
+		}
+	}
+
+	// From 3 to 0, a counter that did not restart went around.
+	audit.between = func() {
+		agent.Set(sysUpTime, "10")
+		agent.Set(stpTopChanges, "0")
+	}
+
+	output, err := audit.loops(map[string]any{paramDevices: []string{testSwitchA}})
+	if err != nil || strings.Contains(output, "changed during the interval") {
+		t.Errorf("an agent that restarted = %v\n%s", err, output)
 	}
 }

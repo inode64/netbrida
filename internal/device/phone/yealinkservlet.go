@@ -46,8 +46,6 @@ const (
 	servletReady = "0"
 	// keyBytes is the size of the AES key and iv the login sends, encrypted with RSA.
 	keyBytes = 16
-	// pageHead is how much of an answer tells a page from a file.
-	pageHead = 512
 )
 
 var (
@@ -124,9 +122,7 @@ func loginServlet(
 	// Every POST needs the token of the pages.
 	_, err = phone.page(ctx, servletStatus)
 	if err != nil {
-		_ = phone.Close(ctx) //nolint:errcheck // The page error tells more.
-
-		return nil, err
+		return nil, action.Logout(ctx, err, phone.Close)
 	}
 
 	// Firmware 69.86 sets the session only with the login.
@@ -475,11 +471,7 @@ func (y *yealinkServlet) dns(ctx context.Context) (*dnsSetting, error) {
 		return nil, err
 	}
 
-	if _, found := values[yealinkWanType]; !found {
-		return nil, fmt.Errorf("%w: the network page has no %s", errAnswer, yealinkWanType)
-	}
-
-	return yealinkDNS(values), nil
+	return yealinkDNS(values)
 }
 
 func (y *yealinkServlet) setDNS(ctx context.Context, setting *dnsSetting) error {
@@ -519,8 +511,7 @@ func (y *yealinkServlet) backup(ctx context.Context) ([]byte, error) {
 		return nil, err
 	}
 
-	if response.Status != http.StatusOK ||
-		bytes.Contains(bytes.ToLower(response.Body[:min(len(response.Body), pageHead)]), []byte("<html")) {
+	if response.Status != http.StatusOK || isPage(response.Body) {
 		return nil, fmt.Errorf("%w: HTTP %d instead of config.bin", errAnswer, response.Status)
 	}
 
@@ -538,6 +529,6 @@ func (y *yealinkServlet) traits() traits {
 	}
 
 	return traits{
-		port: port, backup: yealinkBackup, image: yealinkImage, servers: yealinkServers, dnsReboot: true,
+		port: port, servers: yealinkServers, dnsReboot: true,
 	}
 }

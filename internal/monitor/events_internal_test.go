@@ -10,6 +10,8 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/device/uniform"
+	historydb "github.com/inode64/netbrida/internal/history"
 )
 
 // events runs monitor-events with args, as the command line would, and returns its output.
@@ -199,6 +201,93 @@ func TestMonitorEventsRefusesWrongArguments(t *testing.T) {
 		_, err := test.events(args)
 		if !errors.Is(err, action.ErrArguments) {
 			t.Errorf("monitor-events %v = %v; want ErrArguments", args, err)
+		}
+	}
+}
+
+// An MCP client that may not read a switch asks what the monitor, which reads them all, and the history keep.
+func TestWhatTheMonitorKeepsDoesNotNameASwitchTheCallerMayNotRead(t *testing.T) {
+	t.Parallel()
+
+	const hidden, year = "hidden-sw", "8760h"
+
+	test := newMonitorTest(t, "global:\n  user: admin\n  mcp: {access: read}\ndevices:\n"+
+		"  "+hidden+": {address: 192.0.2.9, type: switch, mcp: {access: none}}\n"+
+		"  "+hidden+"2: {address: 192.0.2.10, type: switch}\n")
+	open := finding{
+		At: test.clock, Severity: config.SeverityAlert, Kind: "reflection", IP: "", MAC: "", Previous: "",
+		Interface: "", Where: hidden + " port 3", Detail: "as on " + hidden + "2, not " + hidden + ".",
+		Problem: "reflection|" + hidden + " port 3",
+	}
+
+	test.report(auditLoopAudit, []string{hidden}, open)
+	test.cycle()
+
+	err := historydb.Keep(t.Context(), test.daemon.cfg, auditLoopAudit, []finding{open}, test.clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for name, args := range map[string]map[string]any{
+		"monitor-events": {paramSince: year}, "history": {paramSince: year},
+		"history of events": {paramSince: year, "events": true},
+	} {
+		for _, asJSON := range []bool{false, true} {
+			given := action.NewArgs()
+			given.Set(paramJSON, asJSON)
+
+			for param, value := range args {
+				given.Set(param, value)
+			}
+
+			var out bytes.Buffer
+
+			err = test.daemon.catalog.Run(t.Context(), &action.Invocation{
+				Config: test.daemon.cfg, Out: &out, Progress: nil, Access: test.daemon.cfg.Access, Args: given,
+				Device: "", Function: strings.TrimSuffix(name, " of events"), Limit: config.LevelRead,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if shown := out.String(); strings.Contains(strings.ReplaceAll(shown, hidden+"2", ""), hidden) ||
+				!strings.Contains(shown, hidden+"2") || !strings.Contains(shown, "you may not read) port 3") {
+				t.Errorf("%s, JSON %t:\n%s", name, asJSON, shown)
+			}
+		}
+	}
+}
+
+// management-audit gives its findings no time, and canary-audit that of the start of the problem.
+func TestResolvedNoticeTellsWhenTheProblemWasLastSeen(t *testing.T) {
+	t.Parallel()
+
+	for name, started := range map[string]func(test *monitorTest) time.Time{
+		"without a time": func(*monitorTest) time.Time { return time.Time{} },
+		"of the start":   func(test *monitorTest) time.Time { return test.clock },
+	} {
+		test := newMonitorTest(t, monitorConfig)
+
+		test.report(auditLoopAudit, nil, finding{
+			At: started(test), Severity: config.SeverityAlert, Kind: "canary", IP: "192.0.2.1", MAC: "", Previous: "",
+			Interface: "", Where: "", Detail: "connected", Problem: "canary|192.0.2.1",
+		})
+
+		for range 5 {
+			test.cycle()
+		}
+
+		seen := test.daemon.state.Open[0].LastSeen
+
+		test.report(auditLoopAudit, nil)
+
+		for range 3 {
+			test.cycle()
+		}
+
+		notice := test.slack.sent[len(test.slack.sent)-1].Body
+		if want := "last seen " + uniform.LocalTime(seen) + ")"; !strings.Contains(notice, want) {
+			t.Errorf("a finding %s: resolved notice %q; want %q", name, notice, want)
 		}
 	}
 }

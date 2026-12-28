@@ -306,6 +306,10 @@ func configuredDevice(ctx context.Context, req *action.Request, target *containe
 			return refuse("%s is %s, a device of the configuration, by its address %s in the ARP table of %s",
 				target.mac, name, held.IP, listed(tables))
 		}
+
+		if held.MAC == target.mac {
+			return refuse("%s is %s, a device of the configuration, by its DHCP lease", target.mac, name)
+		}
 	}
 
 	return nil

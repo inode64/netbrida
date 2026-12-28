@@ -168,3 +168,125 @@ func TestFleetTellsThePortsItCouldNotRead(t *testing.T) {
 		t.Fatalf("ports not read = %q, %d", text, down)
 	}
 }
+
+// deafAgent is an agent that, while on tells so, does not answer the walks of root nor the GETs of an object that
+// ends in part.
+type deafAgent struct {
+	snmpclient.Agent
+
+	on         func() bool
+	root, part string
+}
+
+func (d deafAgent) Get(ctx context.Context, oids ...string) ([]snmpclient.Variable, error) {
+	if d.on() && d.part != "" && slices.ContainsFunc(oids, func(oid string) bool {
+		return strings.HasSuffix(oid, d.part)
+	}) {
+		return nil, errCut
+	}
+
+	return d.Agent.Get(ctx, oids...)
+}
+
+func (d deafAgent) Walk(ctx context.Context, root string, bulk bool, each func(snmpclient.Variable) error) error {
+	if d.on() && root == d.root {
+		return errCut
+	}
+
+	return d.Agent.Walk(ctx, root, bulk, each)
+}
+
+// deaf runs function on sw-a, whose agent does not answer walks of root nor GETs that end in part, and reads its
+// report into report.
+func (a *audit) deaf(function string, on func() bool, root, part string, report any) {
+	a.t.Helper()
+
+	tested := a.functions()
+	tested.connect = func(host string, options *snmpclient.Options) snmpclient.Agent {
+		return deafAgent{Agent: a.agent(host, options), on: on, root: root, part: part}
+	}
+
+	output, err := invoke(a.t, nil, tested.specs(), &action.Invocation{
+		Config: a.cfg, Out: nil, Progress: nil, Access: nil,
+		Args: testArgs(map[string]any{paramJSON: true, paramDevices: []string{testSwitchA}}), Device: "",
+		Function: function, Limit: config.LevelRead,
+	})
+	if err != nil {
+		a.t.Fatalf("%s = %v\n%s", function, err, output)
+	}
+
+	decode(a.t, output, report)
+}
+
+// A switch that answers the uptime and not a table does not tell the problems of that table: the run must not pass
+// for one that saw none, or the monitor would resolve them.
+func TestLoopAuditCountsAPartialReadingAsUnanswered(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct{ root, part, note string }{
+		{root: ifOperStatus, part: "", note: "no IEEE8021-MSTP-MIB"},
+		{root: stpPortState, part: "", note: "no spanning tree by SNMP"},
+		{root: mstpDesignatedRoot, part: "", note: "no IEEE8021-MSTP-MIB"},
+		{root: "", part: ifHCInBroadcastPkts + ".24", note: ""},
+		{root: "", part: ifHCOutMulticastPkts + ".24", note: ""},
+		{root: dot1qTpFdbPort, part: "", note: "no forwarding table by SNMP"},
+	} {
+		for _, second := range []bool{false, true} {
+			// Without its forwarding table the first reading is no answer at all.
+			if test.root == dot1qTpFdbPort && !second {
+				continue
+			}
+
+			audit, agent := newLoopAudit(t)
+			reading := false
+			audit.between = func() {
+				reading = true
+
+				agent.Set(sysUpTime, "2000")
+			}
+
+			var report loopReport
+
+			audit.deaf("loop-audit", func() bool { return reading == second }, test.root, test.part, &report)
+
+			// The second reading walks only the forwarding table.
+			lost := !second || test.part != "" || test.root == dot1qTpFdbPort
+			if slices.Contains(report.Unanswered, testSwitchA) != lost {
+				t.Errorf("%s%s, second reading %t: unanswered %q, notes %q", test.root, test.part, second,
+					report.Unanswered, report.Notes)
+			}
+
+			if test.note != "" && test.root != ifOperStatus && lost &&
+				strings.Contains(strings.Join(report.Notes, "\n"), test.note) {
+				t.Errorf("%s, second reading %t: a false note in %q", test.root, second, report.Notes)
+			}
+		}
+	}
+}
+
+// The ARP table of a switch gives the address of this host another MAC address, until it is not read.
+func TestARPAuditCountsAnARPTableNotReadAsUnanswered(t *testing.T) {
+	t.Parallel()
+
+	for _, cut := range []bool{false, true} {
+		values := loopValuesA()
+		values[ipNetToMediaPhysAddress+".2.192.0.2.1"] = "0x00005e0053ee"
+		audit := newAudit(t, loopConfig)
+		audit.agents = map[string]*snmpfake.Agent{testSwitchAddress: snmpfake.With(values)}
+		audit.table()
+
+		var report arpReport
+
+		audit.deaf("arp-audit", func() bool { return cut }, ipNetToMediaPhysAddress, "", &report)
+
+		if claimed := len(report.Findings) == 1 && report.Findings[0].Kind == kindGateway; claimed == cut ||
+			slices.Contains(report.Unanswered, testSwitchA) != cut {
+			t.Errorf(
+				"table not read %t: findings %q, unanswered %q",
+				cut,
+				problemsOf(report.Findings),
+				report.Unanswered,
+			)
+		}
+	}
+}

@@ -126,11 +126,14 @@ func updateAddressHistory(dir string, entries []resolvedAddress) ([]resolvedAddr
 		return history, fmt.Errorf("encode address history: %w", err)
 	}
 
-	if len(data) > stateLimit {
-		return history, fmt.Errorf("%w: address history exceeds %d bytes", errState, stateLimit)
+	data = append(data, '\n')
+
+	// What it reads back at most: a larger file would stop every later update.
+	if len(data) > leases.MaxFileSize {
+		return history, fmt.Errorf("%w: address history exceeds %d bytes", errState, leases.MaxFileSize)
 	}
 
-	return history, filelock.Replace(path, append(data, '\n'))
+	return history, filelock.Replace(path, data)
 }
 
 func readAddressHistory(path string) ([]resolvedAddress, error) {

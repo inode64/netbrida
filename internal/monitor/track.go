@@ -319,6 +319,11 @@ func (s *state) retire(running []string, rules *policy, now time.Time) {
 func (i *issue) event(kind string, now time.Time) *event {
 	latest := i.Finding
 
+	// An audit may give a finding no time, or that of the start of the problem.
+	if kind == eventResolved {
+		latest.At = i.LastSeen
+	}
+
 	return &event{
 		At: now, Type: kind, Audit: i.Audit, Channel: "", Problem: i.Problem, Detail: "", Finding: &latest,
 		Opened: i.Opened,

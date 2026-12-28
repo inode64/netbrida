@@ -57,6 +57,10 @@ func PortStateSpec(family string, run Run) *action.Spec {
 // from whether the cable has a link.
 func PortEnabled(states map[string]string, name, enabledValue, disabledValue string) (bool, error) {
 	value, found := states[name]
+	if !found && len(states) == 0 {
+		return false, fmt.Errorf("%w: it lists no port", ErrUnexpected)
+	}
+
 	if !found {
 		return false, fmt.Errorf("%w: port %q is not one interfaces lists", action.ErrArguments, name)
 	}

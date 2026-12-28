@@ -27,9 +27,20 @@ const oldPassword = "Old1"
 type fake struct {
 	saveErr  error
 	password string
+	// changing runs when the device is asked for the change.
+	changing func()
 	logins   []string
 	saves    int
-	mu       sync.Mutex
+	// expired counts the logouts that got a context already ended.
+	expired int
+	mu      sync.Mutex
+}
+
+// newFake is a device with password and nothing else to tell.
+func newFake(password string) *fake {
+	return &fake{
+		saveErr: nil, password: password, changing: nil, logins: nil, saves: 0, expired: 0, mu: sync.Mutex{},
+	}
 }
 
 //nolint:ireturn // The interface passwd.Change works with.
@@ -54,6 +65,10 @@ func (s *fakeSession) Change(_ context.Context, _, current, next string) error {
 	s.device.mu.Lock()
 	defer s.device.mu.Unlock()
 
+	if s.device.changing != nil {
+		s.device.changing()
+	}
+
 	if current != s.device.password {
 		return errRefused
 	}
@@ -72,7 +87,16 @@ func (s *fakeSession) Save(context.Context) error {
 	return s.device.saveErr
 }
 
-func (*fakeSession) Close(context.Context) error { return nil }
+func (s *fakeSession) Close(ctx context.Context) error {
+	s.device.mu.Lock()
+	defer s.device.mu.Unlock()
+
+	if ctx.Err() != nil {
+		s.device.expired++
+	}
+
+	return nil
+}
 
 func setup(t *testing.T, password string) (*action.Request, *bytes.Buffer, string) {
 	t.Helper()
@@ -112,7 +136,7 @@ func TestChangeGeneratesChecksAndRecords(t *testing.T) {
 	t.Parallel()
 
 	req, out, newFile := setup(t, oldPassword)
-	device := &fake{saveErr: nil, password: oldPassword, logins: nil, saves: 0, mu: sync.Mutex{}}
+	device := newFake(oldPassword)
 
 	err := passwd.Change(t.Context(), req, device)
 	if err != nil {
@@ -178,7 +202,8 @@ func checkSaveRetry(t *testing.T, password string) {
 		t.Fatal(err)
 	}
 
-	device := &fake{saveErr: errRefused, password: password, logins: nil, saves: 0, mu: sync.Mutex{}}
+	device := newFake(password)
+	device.saveErr = errRefused
 
 	err = passwd.Change(t.Context(), req, device)
 	if !errors.Is(err, errRefused) {
@@ -220,7 +245,7 @@ func TestChangeRecordsAnEarlierUnrecordedChange(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	device := &fake{saveErr: nil, password: "New2xyz", logins: nil, saves: 0, mu: sync.Mutex{}}
+	device := newFake("New2xyz")
 
 	err = passwd.Change(t.Context(), req, device)
 	if err != nil {
@@ -242,7 +267,7 @@ func TestChangeRefusesAnOpenNewPasswordFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	device := &fake{saveErr: nil, password: oldPassword, logins: nil, saves: 0, mu: sync.Mutex{}}
+	device := newFake(oldPassword)
 
 	err = passwd.Change(t.Context(), req, device)
 	if !errors.Is(err, config.ErrInvalid) || len(device.logins) != 0 {
@@ -283,7 +308,7 @@ func TestConcurrentChangesShareTheGeneratedPassword(t *testing.T) {
 	var group sync.WaitGroup
 
 	for index := range devices {
-		fakes[index] = &fake{saveErr: nil, password: oldPassword, logins: nil, saves: 0, mu: sync.Mutex{}}
+		fakes[index] = newFake(oldPassword)
 		name := fmt.Sprintf("ups%d", index)
 		args := action.NewArgs()
 		args.Set(passwd.ParamFile, newFile)
@@ -308,5 +333,21 @@ func TestConcurrentChangesShareTheGeneratedPassword(t *testing.T) {
 		if device.password != strings.TrimSpace(string(data)) {
 			t.Errorf("ups%d has a password the file does not hold", index)
 		}
+	}
+}
+
+// With the context of a cancelled run, no logout would leave this host.
+func TestChangeLogsOutOfACancelledRun(t *testing.T) {
+	t.Parallel()
+
+	req, _, _ := setup(t, oldPassword)
+	ctx, cancel := context.WithCancel(t.Context())
+
+	device := newFake(oldPassword)
+	device.changing = cancel
+
+	err := passwd.Change(ctx, req, device)
+	if !errors.Is(err, context.Canceled) || device.expired != 0 {
+		t.Errorf("Change() = %v with %d logouts that never left", err, device.expired)
 	}
 }

@@ -1,6 +1,7 @@
 package phone
 
 import (
+	"bytes"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -205,11 +206,23 @@ func yealinkState(code string) string {
 	}
 }
 
+// isPage tells a page of the web, such as the login the phone may answer instead of a file, from the file.
+func isPage(body []byte) bool {
+	// pageHead is how much of an answer tells a page from a file.
+	const pageHead = 512
+
+	return bytes.Contains(bytes.ToLower(body[:min(len(body), pageHead)]), []byte("<html"))
+}
+
 // yealinkDNS reads the DNS setting out of the network page's values.
-func yealinkDNS(values map[string]string) *dnsSetting {
+func yealinkDNS(values map[string]string) (*dnsSetting, error) {
+	if _, found := values[yealinkWanType]; !found {
+		return nil, fmt.Errorf("%w: the network page has no %s", errAnswer, yealinkWanType)
+	}
+
 	setting := &dnsSetting{servers: nil, dhcp: values[yealinkWanType] == yealinkDHCP}
 	if setting.dhcp && values[yealinkStaticDNS] != enabled {
-		return setting
+		return setting, nil
 	}
 
 	for _, name := range []string{yealinkPrimaryDNS, yealinkSecondaryDNS} {
@@ -218,7 +231,7 @@ func yealinkDNS(values map[string]string) *dnsSetting {
 		}
 	}
 
-	return setting
+	return setting, nil
 }
 
 // yealinkDNSValues are the network page's values that set setting.

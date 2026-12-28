@@ -169,7 +169,8 @@ func (c *Canary) validate() error {
 
 func (e *Email) validate() error {
 	if e.Server == "" {
-		if e.Credentials.User != "" || e.From != "" || len(e.To) > 0 || e.Security != "" {
+		if e.Credentials != (Credentials{User: "", Password: "", PasswordFile: ""}) || e.From != "" || len(e.To) > 0 ||
+			e.Security != "" {
 			return fmt.Errorf("%w: server is missing", ErrInvalid)
 		}
 

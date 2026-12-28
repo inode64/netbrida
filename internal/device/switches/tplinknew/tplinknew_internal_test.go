@@ -279,3 +279,20 @@ func TestDialogFunctionsCheckTheirArguments(t *testing.T) {
 		}
 	}
 }
+
+// A dialog goes on to its end, and saves, after a command the console refuses.
+func TestRefusalFindsTheCommandTheConsoleRefused(t *testing.T) {
+	t.Parallel()
+
+	const taken = "SG2210(config)#system-time ntp UTC+01:00 192.0.2.10 192.0.2.10 12\r\n"
+
+	err := refusal(taken + "SG2210(config)#end\r\n")
+	if err != nil {
+		t.Errorf("refusal() of a command the console took = %v", err)
+	}
+
+	err = refusal(taken + "Error: Invalid parameter.\r\nSG2210(config)#end\r\n")
+	if err == nil || !errors.Is(err, switches.ErrUnexpected) || !strings.Contains(err.Error(), "Invalid parameter.") {
+		t.Errorf("refusal() = %v; want ErrUnexpected with the answer", err)
+	}
+}

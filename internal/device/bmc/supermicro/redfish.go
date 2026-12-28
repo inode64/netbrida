@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/inode64/netbrida/internal/action"
@@ -29,8 +30,7 @@ const (
 	interfacePath = "/redfish/v1/Managers/1/EthernetInterfaces/1"
 	redfishTime   = 15 * time.Second
 	patchTime     = 30 * time.Second
-	settlePause   = 10 * time.Second
-	redfishRetry  = 10 * time.Second
+	renamePause   = 10 * time.Second
 	renameLimit   = 4 * time.Minute
 	staticOrigin  = "Static"
 	briefLength   = 200
@@ -312,34 +312,38 @@ func name(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	err = sleep.For(ctx, settlePause)
-	if err != nil {
-		return err
-	}
+	return client.waitName(ctx, req, newName, renamePause, renameLimit)
+}
 
+// waitName reads the name every pause until it is newName: the BMC may stop answering for a while, and one that
+// accepts the change without doing it keeps the old one.
+func (r *redfish) waitName(
+	ctx context.Context, req *action.Request, newName string, pause, limit time.Duration,
+) error {
 	start := time.Now()
 
 	for {
-		current, readErr := client.ethernet(ctx)
-		if readErr == nil {
-			req.Printf(
-				"%s: after: %s (%s later)",
-				req.Name,
-				current,
-				(time.Since(start) + settlePause).Round(time.Second),
-			)
+		err := sleep.For(ctx, pause)
+		if err != nil {
+			return err
+		}
+
+		current, readErr := r.ethernet(ctx)
+		if readErr == nil && strings.EqualFold(current.HostName, newName) {
+			req.Printf("%s: after: %s (%s later)", req.Name, current, time.Since(start).Round(time.Second))
 
 			return nil
 		}
 
-		if time.Since(start) > renameLimit {
-			return fmt.Errorf("%s does not answer by Redfish after %s: %w", req.Name, renameLimit, readErr)
+		if time.Since(start) <= limit {
+			continue
 		}
 
-		err = sleep.For(ctx, redfishRetry)
-		if err != nil {
-			return err
+		if readErr != nil {
+			return fmt.Errorf("%s does not answer by Redfish after %s: %w", req.Name, limit, readErr)
 		}
+
+		return fmt.Errorf("%w: the BMC took the change but kept the name %s", errUnexpected, current.HostName)
 	}
 }
 
@@ -365,7 +369,7 @@ func (r *redfish) rename(ctx context.Context, req *action.Request, newName strin
 		return err
 	}
 
-	body, err := renameBody(raw, current, req.Address(), newName, nameOnly)
+	body, err := renameBody(raw, current, req.Host(), newName, nameOnly)
 	if err != nil {
 		return err
 	}

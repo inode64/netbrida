@@ -32,7 +32,7 @@ func (a *audit) learn(args map[string]any) (learnReport, error) {
 
 	output, err := invoke(a.t, nil, a.functions().specs(), &action.Invocation{
 		Config: a.cfg, Out: nil, Progress: nil, Access: nil, Args: testArgs(args), Device: "",
-		Function: "arp-learn", Limit: config.LevelWrite,
+		Function: learnName, Limit: config.LevelWrite,
 	})
 
 	var report learnReport
@@ -224,7 +224,7 @@ func TestArpLearnRefusesMixedArgumentsAndNeedsWriteAccess(t *testing.T) {
 	}
 
 	learn := slices.IndexFunc(audit.functions().specs(), func(item *action.Spec) bool {
-		return item.Name == "arp-learn"
+		return item.Name == learnName
 	})
 	if learn < 0 {
 		t.Fatal("no arp-learn")
@@ -237,7 +237,7 @@ func TestArpLearnRefusesMixedArgumentsAndNeedsWriteAccess(t *testing.T) {
 		t.Error("arp-learn must need write access but to list")
 	}
 
-	_, err := audit.function("arp-learn", map[string]any{})
+	_, err := audit.function(learnName, map[string]any{})
 	if err == nil {
 		t.Error("arp-learn with read access learned")
 	}
@@ -276,7 +276,7 @@ func (a *audit) listUnchanged() (string, error) {
 		a.t.Fatal(err)
 	}
 
-	output, err := a.function("arp-learn", map[string]any{paramList: true})
+	output, err := a.function(learnName, map[string]any{paramList: true})
 
 	after, statErr := os.Stat(path)
 	if statErr != nil || !os.SameFile(before, after) {

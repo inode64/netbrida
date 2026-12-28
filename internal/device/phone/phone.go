@@ -107,9 +107,7 @@ func familyOf(agent string) string {
 }
 
 func (p *phones) uptime(ctx context.Context, req *action.Request) error {
-	host, _ := req.Device.HostPort("")
-
-	answer, err := p.options(ctx, host, sipclient.PortOr(req.Device.SIP.Port))
+	answer, err := p.options(ctx, req.Host(), sipclient.PortOr(req.Device.SIP.Port))
 	if err != nil {
 		return err
 	}
@@ -172,9 +170,7 @@ func (p *phones) sipOptions(ctx context.Context, req *action.Request) error {
 		port = strconv.Itoa(number)
 	}
 
-	host, _ := req.Device.HostPort("")
-
-	answer, err := p.options(ctx, host, port)
+	answer, err := p.options(ctx, req.Host(), port)
 	if err != nil {
 		return err
 	}

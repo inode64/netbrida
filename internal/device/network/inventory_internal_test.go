@@ -198,3 +198,18 @@ func TestInventoryTakesTheFirstLineOfTheDescription(t *testing.T) {
 		}
 	}
 }
+
+func TestInventoryReadsAChassisWithAnAccent(t *testing.T) {
+	t.Parallel()
+
+	const model = "Conmutador básico"
+
+	agent := &snmpfake.Agent{Variables: []snmpclient.Variable{
+		variable(entClass+".1", snmpclient.TagInteger, entChassis),
+		variable(entPhysical+"."+entModel+".1", snmpclient.TagHexString, hex.EncodeToString([]byte(model))),
+	}}
+
+	if got := entityChassis(t.Context(), agent)[entModel]; got != model {
+		t.Errorf("model = %q; want %q", got, model)
+	}
+}

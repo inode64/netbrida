@@ -74,10 +74,10 @@ func parseBridgeID(variable snmpclient.Variable) (bridgeID, bool) {
 
 // mstpRoots reads the root of each MSTP instance but the common spanning tree, which dot1dStpDesignatedRoot
 // gives; false when the switch gives no IEEE8021-MSTP-MIB.
-func mstpRoots(ctx context.Context, client snmpclient.Agent) (map[int]bridgeID, bool) {
+func mstpRoots(ctx context.Context, client snmpclient.Agent) (map[int]bridgeID, bool, error) {
 	roots, given := map[int]bridgeID{}, false
 
-	err := client.Walk(ctx, mstpDesignatedRoot, false, func(variable snmpclient.Variable) error {
+	err := snmpclient.Unordered(client).Walk(ctx, mstpDesignatedRoot, false, func(variable snmpclient.Variable) error {
 		given = true
 		index := strings.TrimPrefix(variable.OID, strings.TrimPrefix(mstpDesignatedRoot, ".")+".")
 		_, instance, indexed := strings.Cut(index, ".")
@@ -89,8 +89,11 @@ func mstpRoots(ctx context.Context, client snmpclient.Agent) (map[int]bridgeID, 
 
 		return nil
 	})
+	if err != nil {
+		return roots, given, fmt.Errorf("MSTP roots: %w", err)
+	}
 
-	return roots, err == nil && given
+	return roots, given, nil
 }
 
 // rootFindings tells the spanning tree roots the switches report: a note each, and an alert for each that is
@@ -155,6 +158,7 @@ func instanceRootFindings(read []loopSwitch, lan *config.LAN, notes *noter, now 
 
 		switch {
 		case !item.runsSTP():
+		case !item.mstp && item.missing != nil:
 		case !item.mstp:
 			without = append(without, item.name)
 		default:

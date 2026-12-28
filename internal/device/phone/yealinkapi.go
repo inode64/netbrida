@@ -123,9 +123,7 @@ func loginAPI(ctx context.Context, req *action.Request, session *web.Session, pa
 
 	err = phone.readToken(ctx)
 	if err != nil {
-		_ = phone.Close(ctx) //nolint:errcheck // The token error tells more.
-
-		return nil, err
+		return nil, action.Logout(ctx, err, phone.Close)
 	}
 
 	req.Masker.Add(phone.token, "<TOKEN>")
@@ -438,7 +436,7 @@ func (y *yealinkAPI) dns(ctx context.Context) (*dnsSetting, error) {
 		return nil, err
 	}
 
-	return yealinkDNS(form.FormData), nil
+	return yealinkDNS(form.FormData)
 }
 
 func (y *yealinkAPI) setDNS(ctx context.Context, setting *dnsSetting) error {
@@ -459,7 +457,8 @@ func (y *yealinkAPI) backup(ctx context.Context) ([]byte, error) {
 		return nil, err
 	}
 
-	if response.Status != http.StatusOK || bytes.HasPrefix(bytes.TrimSpace(response.Body), []byte("{")) {
+	if response.Status != http.StatusOK || isPage(response.Body) ||
+		bytes.HasPrefix(bytes.TrimSpace(response.Body), []byte("{")) {
 		return nil, fmt.Errorf("%w: HTTP %d instead of config.bin", errAnswer, response.Status)
 	}
 
@@ -476,6 +475,10 @@ func (y *yealinkAPI) restore(ctx context.Context, data []byte) error {
 	// The phone may restart before answering in JSON, which the wait that follows tells; a failed answer
 	// is a file it cannot decrypt.
 	answer, err := decodeAnswer(response)
+	if err != nil && !response.Success() {
+		return err
+	}
+
 	if err == nil && answer.Ret != apiOK {
 		return fmt.Errorf("%w: the phone refused the configuration: %s", errAnswer,
 			strings.TrimSpace(string(answer.Error)))
@@ -488,7 +491,7 @@ func (y *yealinkAPI) restore(ctx context.Context, data []byte) error {
 
 func (y *yealinkAPI) traits() traits {
 	return traits{
-		port: apiPort, backup: yealinkBackup, image: yealinkImage, servers: yealinkServers,
+		port: apiPort, servers: yealinkServers,
 		dnsReboot: !y.cached,
 	}
 }

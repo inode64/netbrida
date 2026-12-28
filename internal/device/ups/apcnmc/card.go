@@ -83,16 +83,46 @@ func newCard(req *action.Request) *card {
 	return c
 }
 
+// consoleCard is newCard with the console the via argument selects.
+func consoleCard(req *action.Request) (*card, error) {
+	nmc := newCard(req)
+
+	switch via := req.Args.String(paramVia); via {
+	case "", uniform.ViaTelnet:
+		nmc.console = nmc.telnetConsole
+	case uniform.ViaSSH:
+		nmc.console = nmc.sshConsole
+	default:
+		return nil, fmt.Errorf("%w: via must be telnet or ssh, not %q", action.ErrArguments, via)
+	}
+
+	return nmc, nil
+}
+
+// systemPage is what the console shows for the system command.
+func (c *card) systemPage(ctx context.Context) (string, error) {
+	password, err := c.req.Password()
+	if err != nil {
+		return "", err
+	}
+
+	return c.console(ctx, password, []string{commandSystem})
+}
+
 // realConsole uses SSH when the card offers it, else telnet.
 func (c *card) realConsole(ctx context.Context, password string, commands []string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, consoleTimeout)
-	defer cancel()
-
-	if reach.ProbeWithin(ctx, c.req.Address(), sshPort, probeTimeout) {
+	if reach.ProbeWithin(ctx, c.req.Host(), sshPort, probeTimeout) {
 		return c.sshConsole(ctx, password, commands)
 	}
 
-	conn, err := telnet.Dial(ctx, c.req.Address(), telnet.EOL(c.req.Device.Telnet.EOL, "\r"))
+	return c.telnetConsole(ctx, password, commands)
+}
+
+func (c *card) telnetConsole(ctx context.Context, password string, commands []string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, consoleTimeout)
+	defer cancel()
+
+	conn, err := telnet.Dial(ctx, c.req.Host(), telnet.EOL(c.req.Device.Telnet.EOL, "\r"))
 	if err != nil {
 		return "", err
 	}
@@ -101,6 +131,9 @@ func (c *card) realConsole(ctx context.Context, password string, commands []stri
 }
 
 func (c *card) sshConsole(ctx context.Context, password string, commands []string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, consoleTimeout)
+	defer cancel()
+
 	transcript, err := uniform.Shell(ctx, c.req, password, slices.Concat(commands, []string{commandExit}), loginWait,
 		defaultPause)
 	if errors.Is(err, sshclient.ErrAuth) {
@@ -117,7 +150,7 @@ func (c *card) sshConsole(ctx context.Context, password string, commands []strin
 // realFiles uses FTP when the card offers it, else SCP, as NMC3 cards often only do.
 func (c *card) realFiles(ctx context.Context) (transfer, error) { //nolint:ireturn // The tests replace it.
 	via := viaSCP
-	if reach.ProbeWithin(ctx, c.req.Address(), ftpPort, probeTimeout) {
+	if reach.ProbeWithin(ctx, c.req.Host(), ftpPort, probeTimeout) {
 		via = viaFTP
 	}
 

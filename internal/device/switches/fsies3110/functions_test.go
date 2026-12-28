@@ -3,6 +3,7 @@ package fsies3110_test
 import (
 	"bytes"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -240,5 +241,29 @@ func TestBackupDownloadsTheStartupConfiguration(t *testing.T) {
 	_, err = runBackup(t, catalog, cfg, config.LevelBackup)
 	if !errors.Is(err, switches.ErrUnexpected) || !strings.Contains(err.Error(), "whole") {
 		t.Fatalf("backup of a cut configuration error = %v", err)
+	}
+}
+
+// Only a console that took the command may drop because the switch goes down.
+func TestReloadErrorTellsAReloadThatWasNeverSent(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		err, want  error
+		transcript string
+	}{
+		"taken":             {transcript: "switch# reload cold\n% Cold reload in progress\n", err: nil, want: nil},
+		"dropped after it":  {transcript: "switch# reload cold\n", err: io.ErrUnexpectedEOF, want: nil},
+		"no console":        {transcript: "", err: io.ErrUnexpectedEOF, want: io.ErrUnexpectedEOF},
+		"dropped before it": {transcript: "Username: admin\n", err: io.ErrUnexpectedEOF, want: io.ErrUnexpectedEOF},
+		"refused": {
+			transcript: "switch# reload cold\n% Invalid word detected\n", err: io.ErrUnexpectedEOF,
+			want: switches.ErrUnexpected,
+		},
+	} {
+		err := fsies3110.ReloadError(test.transcript, test.err)
+		if !errors.Is(err, test.want) {
+			t.Errorf("%s: ReloadError() = %v; want %v", name, err, test.want)
+		}
 	}
 }

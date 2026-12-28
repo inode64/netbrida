@@ -729,6 +729,11 @@ func (s *session) walk(ctx context.Context, list listing, visit func(page string
 	}
 
 	for range maxListPages {
+		// The absence of an entry means nothing in a page without the list, such as a notice.
+		if !hasForm(page, list.form) {
+			return fmt.Errorf("%w: %s answered a page without its list", errUnexpected, list.path)
+		}
+
 		done, err := visit(page)
 		if err != nil || done || !buttonEnabled(page, nextButton) {
 			return err

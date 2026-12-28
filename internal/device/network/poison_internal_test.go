@@ -375,8 +375,6 @@ func TestMatchAnswersNeedsARecordForTheName(t *testing.T) {
 func TestMatchAnswersTakesWpadOnTheInterfaceThatHeardIt(t *testing.T) {
 	t.Parallel()
 
-	const otherInterface = "eth1"
-
 	asked := []askedName{
 		{iface: testInterface, protocol: protocolLLMNR, owner: wpadName, wpad: true},
 		{iface: otherInterface, protocol: protocolLLMNR, owner: wpadName, wpad: true},

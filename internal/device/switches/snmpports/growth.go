@@ -117,6 +117,8 @@ func (f *functions) growth(ctx context.Context, req *action.Request) error {
 
 	columns := []string{ifHCInOctets, ifHCOutOctets, ifHighSpeed}
 
+	started := time.Now()
+
 	before, err := sampleErrors(ctx, client, indexes, columns...)
 	if err != nil {
 		return err
@@ -129,13 +131,15 @@ func (f *functions) growth(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
+	// Between the two readings of a counter there is the interval and what the switch took to give all of them.
+	elapsed := max(time.Since(started).Round(100*time.Millisecond), wait) //nolint:mnd // Enough to read.
+
 	after, err := sampleErrors(ctx, client, indexes, columns...)
 	if err != nil {
 		return err
 	}
 
-	// The interval stands for the time between the readings: each takes a fraction of a second.
-	return printGrowth(req, list, before, after, wait, saturation)
+	return printGrowth(req, list, before, after, elapsed, saturation)
 }
 
 func printGrowth(

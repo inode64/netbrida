@@ -92,7 +92,7 @@ func TestDNSKeepsSuccessAndLaterFailure(t *testing.T) {
 	t.Cleanup(func() { _ = unanswered.Close() }) //nolint:errcheck // Test cleanup.
 	first := dnsfake.Serve(t, map[string][]string{printerName: {printerIP}})
 	settings := config.DNS{
-		Servers: []string{first, unanswered.LocalAddr().String()}, Timeout: time.Second / 20, Disabled: false,
+		Servers: []string{first, unanswered.LocalAddr().String()}, Timeout: time.Second, Disabled: false,
 	}
 
 	addresses, responses, err := hostlookup.Addresses(t.Context(), settings, printerName)

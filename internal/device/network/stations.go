@@ -118,13 +118,14 @@ func stationAddress(seen, kept string) string {
 	return seen
 }
 
-// newStations are the stations of the inventory that were not learned, first seen within recent, but those
-// the configuration knows.
+// newStations are the stations of the inventory that were not learned, first seen within recent on the
+// interfaces this run audits, but those the configuration knows.
 func (s *lanState) newStations(now time.Time, scope *lanScope) []finding {
 	found := []finding{}
 
 	for _, item := range s.Known {
-		if item.Learned || now.Sub(item.FirstSeen) > scope.recent || scope.known(item.IP, item.MAC) {
+		if item.Learned || now.Sub(item.FirstSeen) > scope.recent || scope.known(item.IP, item.MAC) ||
+			item.Interface != "" && !scope.interfaces[item.Interface] {
 			continue
 		}
 
@@ -485,6 +486,12 @@ func listKnown(req *action.Request, report *learnReport, now time.Time) error {
 	state.expireKnown(now)
 	state.trimKnown()
 	report.Stations = state.Known
+
+	hide := req.HideUnread()
+	for index := range report.Stations {
+		report.Stations[index].Where = hide(report.Stations[index].Where)
+	}
+
 	report.Inventory, report.LearnUntil = len(state.Known), state.LearnUntil
 
 	return nil

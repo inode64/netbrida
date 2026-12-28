@@ -46,6 +46,16 @@ func readPortState(ctx context.Context, req *action.Request, name string) (bool,
 		[]string{pagingOff, "show interfaces description", logout},
 		readPause,
 	)
+
+	return enabled(output, err, name)
+}
+
+// enabled is the administrative state of port name in the listing of a session that ended with err.
+func enabled(output string, err error, name string) (bool, error) {
+	if err != nil {
+		return false, err
+	}
+
 	states := map[string]string{}
 
 	for line := range strings.Lines(output) {
@@ -53,10 +63,6 @@ func readPortState(ctx context.Context, req *action.Request, name string) (bool,
 		if len(fields) >= 3 && ethernetPort.MatchString(fields[0]) {
 			states[fields[0]] = fields[2]
 		}
-	}
-	// The console closes at logout; a complete listing can still be followed by EOF.
-	if len(states) == 0 && err != nil {
-		return false, err
 	}
 
 	return switches.PortEnabled(states, name, "enabled", disabledAdmin)

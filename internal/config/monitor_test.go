@@ -23,6 +23,8 @@ func TestMonitorRejectsInvalidSettings(t *testing.T) {
 		"info severity":      "{severity: info}",
 		"two webhooks":       "{slack: {webhook: 'https://hooks.example.net/x', webhook_file: /x}}",
 		"mail without host":  "{email: {from: netbrida@example.net, to: [ops@example.net]}}",
+		"login without host": "{email: {password: Secret123}}",
+		"file without host":  "{email: {password_file: /x}}",
 		"mail without port":  "{email: {server: smtp.example.net, from: a@example.net, to: [b@example.net]}}",
 		"bad sender":         "{email: {server: smtp.example.net:25, from: netbrida, to: [ops@example.net]}}",
 		"no recipient":       "{email: {server: smtp.example.net:25, from: netbrida@example.net}}",

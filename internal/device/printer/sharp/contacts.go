@@ -400,7 +400,7 @@ func (s *session) deleteListedContact(ctx context.Context, target, name string) 
 
 // contacts reads every page of the address book.
 func (s *session) contacts(ctx context.Context) ([]contact, error) {
-	var contacts []contact
+	contacts := []contact{}
 
 	err := s.walk(ctx, contactList(), func(page string) (bool, error) {
 		contacts = append(contacts, listedContacts(page)...)

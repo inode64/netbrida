@@ -3,6 +3,7 @@ package switches
 import (
 	"context"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"regexp"
@@ -20,7 +21,9 @@ const (
 	defaultPause   = 2 * time.Second
 	loginWait      = 3 * time.Second
 	consoleTimeout = 180 * time.Second
-	dialogMaxSize  = 64 << 10
+	// sessionMargin covers the login and the close of a console session, whose commands take a pause each.
+	sessionMargin = 30 * time.Second
+	dialogMaxSize = 64 << 10
 )
 
 // echo is a transcript line that repeats a command: after the prompt, such as "switch(config-if)#description x", or
@@ -79,7 +82,13 @@ func console(ctx context.Context, req *action.Request) error {
 func Transcript(ctx context.Context, req *action.Request, commands []string, via string, pause time.Duration) (
 	string, error,
 ) {
-	return run(ctx, req, commands, via, pause, consoleTimeout)
+	return run(ctx, req, commands, via, pause, sessionLimit(len(commands), pause))
+}
+
+// sessionLimit is the limit of a session of count commands: with a fixed one, a long list of ports would be cut
+// after changing them and before saving.
+func sessionLimit(count int, pause time.Duration) time.Duration {
+	return max(consoleTimeout, sessionMargin+time.Duration(count)*pause)
 }
 
 func run(ctx context.Context, req *action.Request, commands []string, via string, pause, timeout time.Duration) (
@@ -146,14 +155,17 @@ func dialog(ctx context.Context, req *action.Request) error {
 		variables[name] = value
 	}
 
-	return PlayDialog(ctx, req, string(text), variables)
+	_, err = PlayDialog(ctx, req, string(text), variables)
+
+	return err
 }
 
-// PlayDialog fills in the standard variables, which the caller's override, and plays text on the console.
-func PlayDialog(ctx context.Context, req *action.Request, text string, variables map[string]string) error {
+// PlayDialog fills in the standard variables, which the caller's override, plays text on the console and shows
+// what it prints. It also returns that, for the caller to look for a refusal, which ends no dialog.
+func PlayDialog(ctx context.Context, req *action.Request, text string, variables map[string]string) (string, error) {
 	password, err := req.Password()
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	values := map[string]string{"PASSWORD": password, "USER": req.User()}
@@ -161,7 +173,7 @@ func PlayDialog(ctx context.Context, req *action.Request, text string, variables
 	if strings.Contains(text, "@SERVER@") {
 		values["SERVER"], err = req.Server(ctx)
 		if err != nil {
-			return err
+			return "", err
 		}
 	}
 
@@ -169,8 +181,12 @@ func PlayDialog(ctx context.Context, req *action.Request, text string, variables
 
 	steps, err := telnet.ParseDialog(text, values)
 	if err != nil {
-		return err
+		return "", err
 	}
 
-	return telnet.RunDialog(ctx, req.Address(), EOL(req), steps, req)
+	var transcript strings.Builder
+
+	err = telnet.RunDialog(ctx, req.Host(), EOL(req), steps, io.MultiWriter(req, &transcript))
+
+	return transcript.String(), err
 }

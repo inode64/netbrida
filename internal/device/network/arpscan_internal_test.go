@@ -245,3 +245,22 @@ func TestArpWatchLocatesASlowScan(t *testing.T) {
 		}
 	}
 }
+
+// 400 addresses in 27 minutes are 148 in the last ten: the first ones asked for make room for them.
+func TestSlowScanIsFoundWhenRecentIsShorterThanTheRun(t *testing.T) {
+	t.Parallel()
+
+	audit := newAudit(t, locateConfig)
+	for index := range 400 {
+		audit.played[testInterface] = append(audit.played[testInterface], audit.at(index*4, arpcaptest.Request(
+			testIntruderMAC, "192.0.2.66", fmt.Sprintf("192.0.%d.%d", 3+index/200, 1+index%200),
+		)))
+	}
+
+	audit.clock = audit.clock.Add(1600 * time.Second)
+
+	output, err := audit.watch(map[string]any{paramDuration: "30m", paramRecent: "10m"})
+	if err != nil || !strings.Contains(output, kindARPScan) {
+		t.Errorf("arp-watch = %v\n%s", err, output)
+	}
+}

@@ -415,28 +415,9 @@ func boot(ctx context.Context, req *action.Request) error {
 	}
 
 	if target != "" && target != targetShow {
-		value, chosen := current.choose(target)
-		if !chosen {
-			return fmt.Errorf("%w: target must be show, one of %s or a target the BMC lists (%s), not %q",
-				action.ErrArguments, strings.Join(slices.Sorted(maps.Keys(bootTargets())), ", "),
-				joinOrDash(current.allowed), target)
-		}
-
-		before := current
-
-		err = client.setBoot(ctx, req, current, value)
+		current, err = client.changeBoot(ctx, req, current, target)
 		if err != nil {
 			return err
-		}
-
-		current, err = client.bootState(ctx)
-		if err != nil {
-			return err
-		}
-
-		if current.target == before.target && current.enabled == before.enabled && current.target != value {
-			return fmt.Errorf("%w: the BMC took the change but kept the boot override %s", errUnexpected,
-				cmp.Or(current.target, missing))
 		}
 	}
 
@@ -453,6 +434,40 @@ func boot(ctx context.Context, req *action.Request) error {
 	req.Printf("%s", line)
 
 	return nil
+}
+
+// changeBoot sets the override to target and returns the one the BMC has then.
+func (r *redfish) changeBoot(
+	ctx context.Context, req *action.Request, before *bootState, target string,
+) (*bootState, error) {
+	value, chosen := before.choose(target)
+	if !chosen {
+		return nil, fmt.Errorf("%w: target must be show, one of %s or a target the BMC lists (%s), not %q",
+			action.ErrArguments, strings.Join(slices.Sorted(maps.Keys(bootTargets())), ", "),
+			joinOrDash(before.allowed), target)
+	}
+
+	err := r.setBoot(ctx, req, before, value)
+	if err != nil {
+		return nil, err
+	}
+
+	current, err := r.bootState(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	if current.kept(before) && (current.target != value || current.enabled != bootMode(req, value)) {
+		return nil, fmt.Errorf("%w: the BMC took the change but kept the boot override %s, %s", errUnexpected,
+			cmp.Or(current.target, missing), cmp.Or(current.enabled, missing))
+	}
+
+	return current, nil
+}
+
+// kept tells whether the override is the one before a change.
+func (b *bootState) kept(before *bootState) bool {
+	return b.target == before.target && b.enabled == before.enabled
 }
 
 // choose finds the Redfish value of target: the first of its names the BMC lists, else one the BMC lists
@@ -478,18 +493,21 @@ func (b *bootState) choose(target string) (string, bool) {
 }
 
 func (r *redfish) setBoot(ctx context.Context, req *action.Request, current *bootState, value string) error {
-	enabled := bootOnce
+	return r.send(ctx, http.MethodPatch, systemPath, map[string]any{
+		bootField: map[string]string{bootTarget: value, bootEnabled: bootMode(req, value)},
+	}, current.etag)
+}
 
+// bootMode is how long the override to value lasts, as the arguments ask.
+func bootMode(req *action.Request, value string) string {
 	switch {
 	case value == bootNone:
-		enabled = bootDisabled
+		return bootDisabled
 	case req.Args.Bool("persistent"):
-		enabled = bootAlways
+		return bootAlways
+	default:
+		return bootOnce
 	}
-
-	return r.send(ctx, http.MethodPatch, systemPath, map[string]any{
-		bootField: map[string]string{bootTarget: value, bootEnabled: enabled},
-	}, current.etag)
 }
 
 // missing stands for a value the BMC does not give.

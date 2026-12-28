@@ -77,13 +77,20 @@ type dnsSetting struct {
 type traits struct {
 	// port is the port the web answers on, by which a reboot is watched.
 	port string
-	// backup and image end the names of the configuration files and firmware images it takes.
-	backup, image string
 	// servers is how many DNS servers it takes, which on some phones depends on the address mode the last
 	// read of the DNS setting found.
 	servers int
 	// dnsReboot reports a DNS change that waits for the next start.
 	dnsReboot bool
+}
+
+// suffixes are the ends of the names of the configuration files and the firmware images a family takes.
+func suffixes(family string) (string, string) {
+	if family == Grandstream {
+		return gsBackup, gsImage
+	}
+
+	return yealinkBackup, yealinkImage
 }
 
 // managed is the web of one phone with a session logged in. Close logs out, except after a reboot, a
@@ -308,15 +315,15 @@ func (p *phones) firmware(ctx context.Context, req *action.Request) error {
 		return fmt.Errorf("%w: %w", action.ErrArguments, err)
 	}
 
+	_, suffix := suffixes(req.Family)
+	if !strings.EqualFold(filepath.Ext(path), suffix) {
+		return fmt.Errorf("%w: %s takes %s firmware images, not %s", action.ErrArguments, req.Name, suffix,
+			filepath.Base(path))
+	}
+
 	before, port := "", ""
 
 	err = p.with(ctx, req, func(phone managed) error {
-		suffix := phone.traits().image
-		if !strings.EqualFold(filepath.Ext(path), suffix) {
-			return fmt.Errorf("%w: %s takes %s firmware images, not %s", action.ErrArguments, req.Name, suffix,
-				filepath.Base(path))
-		}
-
 		current, busy := idle(ctx, req, phone)
 		if busy != nil {
 			return busy
@@ -355,9 +362,20 @@ func (p *phones) firmware(ctx context.Context, req *action.Request) error {
 }
 
 func (p *phones) dnsServers(ctx context.Context, req *action.Request) error {
+	var wanted []string
+
+	if req.Args.Has(paramServers) {
+		var err error
+
+		wanted, err = parseServers(req.Args.String(paramServers))
+		if err != nil {
+			return err
+		}
+	}
+
 	return p.with(ctx, req, func(phone managed) error {
 		if req.Args.Has(paramServers) {
-			return setServers(ctx, req, phone)
+			return setServers(ctx, req, phone, wanted)
 		}
 
 		setting, err := phone.dns(ctx)
@@ -380,8 +398,8 @@ func (p *phones) dnsServers(ctx context.Context, req *action.Request) error {
 	})
 }
 
-// setServers sets the DNS servers of the servers argument and reads them back.
-func setServers(ctx context.Context, req *action.Request, phone managed) error {
+// setServers sets the DNS servers wanted, none for those of DHCP, and reads them back.
+func setServers(ctx context.Context, req *action.Request, phone managed, wanted []string) error {
 	// Some phones restart their network to apply the change, which would cut a call.
 	_, err := idle(ctx, req, phone)
 	if err != nil {
@@ -393,7 +411,7 @@ func setServers(ctx context.Context, req *action.Request, phone managed) error {
 		return err
 	}
 
-	wanted, err := parseServers(req.Args.String(paramServers), current.dhcp, phone.traits().servers)
+	err = accepts(current.dhcp, phone.traits().servers, wanted)
 	if err != nil {
 		return err
 	}
@@ -433,15 +451,9 @@ func printDNS(req *action.Request, setting *dnsSetting) {
 	}
 }
 
-// parseServers reads the servers argument: IPv4 addresses, as many as the phone takes, or dhcp, which only a
-// phone with its address from DHCP can go back to.
-func parseServers(value string, dhcp bool, most int) ([]string, error) {
+// parseServers reads the servers argument: IPv4 addresses, or dhcp, which is no server.
+func parseServers(value string) ([]string, error) {
 	if strings.EqualFold(strings.TrimSpace(value), dhcpServers) {
-		if !dhcp {
-			return nil, fmt.Errorf("%w: the phone has a static address, so there are no DNS servers of DHCP "+
-				"to go back to", action.ErrArguments)
-		}
-
 		return nil, nil
 	}
 
@@ -460,12 +472,23 @@ func parseServers(value string, dhcp bool, most int) ([]string, error) {
 		servers = append(servers, address.String())
 	}
 
+	return servers, nil
+}
+
+// accepts tells whether a phone that takes most servers can use them: only one with its address from DHCP can go
+// back to the servers of DHCP, which none asks for.
+func accepts(dhcp bool, most int, servers []string) error {
+	if len(servers) == 0 && !dhcp {
+		return fmt.Errorf("%w: the phone has a static address, so there are no DNS servers of DHCP to go back to",
+			action.ErrArguments)
+	}
+
 	if len(servers) > most {
-		return nil, fmt.Errorf("%w: the phone takes %d DNS servers at most, not %d", action.ErrArguments, most,
+		return fmt.Errorf("%w: the phone takes %d DNS servers at most, not %d", action.ErrArguments, most,
 			len(servers))
 	}
 
-	return servers, nil
+	return nil
 }
 
 func (p *phones) backup(ctx context.Context, req *action.Request) error {
@@ -475,7 +498,9 @@ func (p *phones) backup(ctx context.Context, req *action.Request) error {
 			return err
 		}
 
-		path, err := uniform.SaveBackup(req, phone.traits().backup, data)
+		suffix, _ := suffixes(req.Family)
+
+		path, err := uniform.SaveBackup(req, suffix, data)
 		if err != nil {
 			return err
 		}
@@ -492,15 +517,17 @@ func (p *phones) restore(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
+	name := req.Args.String(uniform.ParamFile)
+
+	suffix, _ := suffixes(req.Family)
+	if !strings.EqualFold(filepath.Ext(name), suffix) {
+		return fmt.Errorf("%w: %s takes %s configurations, not %s", action.ErrArguments, req.Name, suffix,
+			filepath.Base(name))
+	}
+
 	port := ""
 
 	err = p.with(ctx, req, func(phone managed) error {
-		name, suffix := req.Args.String(uniform.ParamFile), phone.traits().backup
-		if !strings.EqualFold(filepath.Ext(name), suffix) {
-			return fmt.Errorf("%w: %s takes %s configurations, not %s", action.ErrArguments, req.Name, suffix,
-				filepath.Base(name))
-		}
-
 		_, busy := idle(ctx, req, phone)
 		if busy != nil {
 			return busy

@@ -420,7 +420,7 @@ func TestContainRefusesThePortOfANeighborWithoutAName(t *testing.T) {
 
 	test := newContainment(t, "")
 
-	switchB, found := test.agents["192.0.2.25"]
+	switchB, found := test.agents[testSwitchBAddress]
 	if !found || switchB == nil {
 		t.Fatal("newContainment lost sw-b")
 	}
@@ -459,4 +459,24 @@ func TestContainTellsOfASwitchWithoutAForwardingTable(t *testing.T) {
 	if err != nil || !strings.Contains(output, "sw-c tells no port of any MAC address") {
 		t.Fatalf("contain = %v\n%s", err, output)
 	}
+}
+
+// No ARP table holds the device at that moment, but the lease that gives its address gives its MAC address too.
+func TestContainRefusesTheMACAddressOfTheLeaseOfADevice(t *testing.T) {
+	t.Parallel()
+
+	leaseFile := filepath.Join(t.TempDir(), "dhcpd.leases")
+
+	err := os.WriteFile(leaseFile, []byte("lease "+testPrinter+" {\n  starts 1 2026/01/05 09:00:00;\n  ends never;\n"+
+		"  cltt 1 2026/01/05 09:00:00;\n  binding state active;\n  hardware ethernet "+testPrinterMAC+";\n"+
+		"  client-hostname \"rack-bmc\";\n}\n"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	test := newContainmentOf(t, "  dhcp: {type: isc-dhcpd, db: "+leaseFile+"}\n  dns: {disabled: true}\n",
+		"  bmc-a: {address: rack-bmc, type: bmc}\n")
+
+	_, err = test.contain(config.LevelWrite, map[string]any{paramMAC: testPrinterMAC, paramConfirm: containPlace})
+	test.wantRefused(err, "bmc-a, a device of the configuration, by its DHCP lease")
 }

@@ -97,6 +97,10 @@ func dial(ctx context.Context, address string, options *Options) (*Client, error
 		return nil, err
 	}
 
+	if len(options.HostKeyAlgorithms) == 0 {
+		config.HostKeyAlgorithms = knownFirst(verify, address, conn.RemoteAddr(), config.HostKeyAlgorithms)
+	}
+
 	client, err := handshake(ctx, conn, address, config)
 	// x/crypto/ssh reports a refused login only in the text of its error.
 	if err != nil && strings.Contains(err.Error(), "unable to authenticate") {
@@ -209,6 +213,45 @@ func handshake(ctx context.Context, conn net.Conn, address string, config *ssh.C
 	}
 
 	return ssh.NewClient(clientConn, channels, requests), nil
+}
+
+// noKey is a host key no server has.
+type noKey struct{}
+
+func (noKey) Type() string                        { return "none" }
+func (noKey) Marshal() []byte                     { return nil }
+func (noKey) Verify([]byte, *ssh.Signature) error { return errNoKey }
+
+var errNoKey = errors.New("no key")
+
+// knownFirst puts first the algorithms of the host keys known_hosts has of the server, as ssh does: a server with
+// keys of several types gives the one of the first algorithm asked for, and one that known_hosts does not have
+// would pass for a changed key.
+func knownFirst(verify ssh.HostKeyCallback, address string, remote net.Addr, algorithms []string) []string {
+	var mismatch *knownhosts.KeyError
+	if !errors.As(verify(address, remote, noKey{}), &mismatch) {
+		return algorithms
+	}
+
+	known := map[string]bool{}
+
+	for _, key := range mismatch.Want {
+		known[key.Key.Type()] = true
+	}
+
+	isKnown := func(algorithm string) bool {
+		// An RSA key signs with several algorithms.
+		if algorithm == ssh.KeyAlgoRSASHA256 || algorithm == ssh.KeyAlgoRSASHA512 {
+			algorithm = ssh.KeyAlgoRSA
+		}
+
+		return known[algorithm]
+	}
+	rest := slices.DeleteFunc(slices.Clone(algorithms), isKnown)
+
+	return slices.Concat(slices.DeleteFunc(slices.Clone(algorithms), func(algorithm string) bool {
+		return !isKnown(algorithm)
+	}), rest)
 }
 
 func hostKeyCallback(file string) (ssh.HostKeyCallback, error) {

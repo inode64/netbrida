@@ -4,7 +4,10 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
@@ -45,7 +48,8 @@ type device struct {
 	silent bool
 }
 
-func startDevice(t *testing.T) (*device, string) {
+// startDevice starts a device whose Ed25519 key is in its known_hosts file, with others besides.
+func startDevice(t *testing.T, others ...crypto.Signer) (*device, string) {
 	t.Helper()
 
 	_, key, err := ed25519.GenerateKey(rand.Reader)
@@ -74,6 +78,15 @@ func startDevice(t *testing.T) (*device, string) {
 		return nil, errDenied
 	}
 	config.AddHostKey(signer)
+
+	for _, other := range others {
+		second, otherErr := ssh.NewSignerFromSigner(other)
+		if otherErr != nil {
+			t.Fatal(otherErr)
+		}
+
+		config.AddHostKey(second)
+	}
 
 	var listenConfig net.ListenConfig
 
@@ -656,5 +669,37 @@ func TestShellEndsWithTheRunOnADeviceThatHangsAfterTheLogin(t *testing.T) {
 	_, err = client.Shell(ctx, []string{"show version"}, 0, 0)
 	if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 5*time.Second {
 		t.Fatalf("Shell() on a console that hangs = %v after %s; want the end of the run", err, time.Since(start))
+	}
+}
+
+// known_hosts has the Ed25519 key of a server that also has an ECDSA one, which comes first among the algorithms.
+func TestDialAsksForTheKeyKnownHostsHas(t *testing.T) {
+	t.Parallel()
+
+	other, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fake, address := startDevice(t, other)
+
+	client, err := dial(t, address, testPassword, fake.knownHosts)
+	if err != nil {
+		t.Fatalf("the key in known_hosts is the server's: %v", err)
+	}
+
+	err = client.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The key of another server is still refused.
+	stranger, _ := startDevice(t)
+
+	_, err = dial(t, address, testPassword, writeKnownHosts(t, knownhosts.Line([]string{address}, stranger.key)))
+
+	var mismatch *knownhosts.KeyError
+	if !errors.As(err, &mismatch) || len(mismatch.Want) != 1 {
+		t.Fatalf("a changed key = %v; want a key mismatch", err)
 	}
 }

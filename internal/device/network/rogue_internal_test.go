@@ -179,10 +179,10 @@ func TestRogueAuditListsTheServersWithoutAList(t *testing.T) {
 	// The /16 of another interface is too large to ask every address of.
 	audit := rogueLAN(t, "global:\n  user: admin\n")
 	audit.extra = []ownInterface{{
-		name: "eth1", mac: "00:00:5e:00:53:fd", addrs: addrList("198.51.0.1"),
+		name: otherInterface, mac: "00:00:5e:00:53:fd", addrs: addrList("198.51.0.1"),
 		nets: []netip.Prefix{netip.MustParsePrefix("198.51.0.0/16")},
 	}}
-	audit.ipv6Errs["eth1"] = fmt.Errorf("IPv6 solicit on eth1: %w", dhcpprobe.ErrNoIPv6)
+	audit.ipv6Errs[otherInterface] = fmt.Errorf("IPv6 solicit on eth1: %w", dhcpprobe.ErrNoIPv6)
 
 	output, err := audit.rogue(map[string]any{paramStrict: true, paramWarnings: true})
 	if err != nil || strings.Contains(output, statusRogue) || len(audit.asked) != 254 ||
@@ -393,4 +393,85 @@ func announcingLAN(t *testing.T) *audit {
 	audit.offers[testInterface] = rogueOffers("192.0.3.100")
 
 	return audit
+}
+
+// A home router that shares its address with this host, the DHCP server of the LAN: /proc/net/arp never holds the
+// addresses of the host itself.
+func TestRogueAuditTellsAServerThatTakesTheAddressOfThisHost(t *testing.T) {
+	t.Parallel()
+
+	audit := rogueLAN(t, strings.Replace(serversConfig, "dhcp_servers: [192.0.2.2]",
+		"dhcp_servers: ["+testOwnAddress+"]", 1))
+	own := netip.MustParseAddr(testOwnAddress)
+	offer := func(mac string) dhcpprobe.Offer {
+		return dhcpprobe.Offer{
+			Server: own, Source: own, MAC: mac, Offered: netip.MustParseAddr("192.0.2.200"), Routers: nil, DNS: nil,
+		}
+	}
+	audit.offers[testInterface] = []dhcpprobe.Offer{offer(testOwnMAC), offer(testRogueMAC)}
+
+	output, err := audit.rogue(map[string]any{paramJSON: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var report rogueReport
+
+	decode(t, output, &report)
+
+	var status []string
+
+	for _, item := range report.Servers {
+		if item.Service == serviceDHCP {
+			status = append(status, item.MAC+" "+item.Status)
+		}
+	}
+
+	slices.Sort(status)
+
+	want := []string{testOwnMAC + " " + statusAllowed, testRogueMAC + " " + statusRogue}
+	slices.Sort(want)
+
+	if !slices.Equal(status, want) ||
+		!slices.Contains(problemsOf(report.Findings), "alert rogue-dhcp|"+testOwnAddress+"|"+testRogueMAC+"|eth0|") {
+		t.Errorf("DHCP servers = %q, want %q; findings %q", status, want, problemsOf(report.Findings))
+	}
+}
+
+// arp-watch heard a router giving a route; now it advertises without one, which is a warning of the same problem.
+func TestRogueAuditKeepsTheAlertArpWatchMade(t *testing.T) {
+	t.Parallel()
+
+	audit := rogueLAN(t, serversConfig)
+
+	advertised, known := audit.heard6[testInterface]
+	if !known || len(advertised.Routers) < 2 {
+		t.Fatal("the LAN has no second router")
+	}
+
+	router := advertised.Routers[1]
+
+	lists, err := audit.cfg.Global.LAN.Servers()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	found := func(router dhcpprobe.Router, at time.Time) []finding {
+		_, routers := routerFindings(lists, []heardIPv6{{
+			iface: testInterface, heard: &dhcpprobe.Heard{Routers: []dhcpprobe.Router{router}, Servers: nil},
+		}}, at)
+
+		return routers
+	}
+	heard := found(router, audit.clock.Add(-time.Minute))
+
+	router.Lifetime, router.Prefixes, router.DNS, router.Managed, router.Other = 0, nil, nil, false, false
+
+	report := &rogueReport{lanReport: settled(found(router, audit.clock), nil), Servers: nil}
+	report.withHeard(heard)
+
+	want := []string{"alert rogue-router|" + testRogue6 + "|" + testRogueMAC + "|eth0|"}
+	if got := problemsOf(report.Findings); !slices.Equal(got, want) || report.Alerts != 1 {
+		t.Errorf("findings = %q, %d alerts; want %q", got, report.Alerts, want)
+	}
 }

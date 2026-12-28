@@ -252,9 +252,13 @@ type session struct {
 
 // Change patches the account of user, found by its UserName, with the ETag when the firmware gives one.
 func (s *session) Change(ctx context.Context, user, _, next string) error {
-	if (s.minimum > 0 && len(next) < s.minimum) || (s.maximum > 0 && len(next) > s.maximum) {
-		return fmt.Errorf("%w: the BMC takes passwords of %d to %d characters", action.ErrArguments,
-			s.minimum, s.maximum)
+	// A BMC may give only one of the limits.
+	if s.minimum > 0 && len(next) < s.minimum {
+		return fmt.Errorf("%w: the BMC takes passwords of %d characters or more", action.ErrArguments, s.minimum)
+	}
+
+	if s.maximum > 0 && len(next) > s.maximum {
+		return fmt.Errorf("%w: the BMC takes passwords of up to %d characters", action.ErrArguments, s.maximum)
 	}
 
 	paths, err := s.client.members(ctx, accountsPath)

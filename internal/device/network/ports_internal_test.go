@@ -251,7 +251,7 @@ func TestArpAuditTakesTheBaselineWhenEverySwitchAnswers(t *testing.T) {
 	}
 
 	audit.clock = audit.clock.Add(10 * time.Minute)
-	audit.agents["192.0.2.25"] = accessSwitch(0, fdbEntry(newHostMAC, 1))
+	audit.agents[testSwitchBAddress] = accessSwitch(0, fdbEntry(newHostMAC, 1))
 
 	report = audit.report()
 	if slices.ContainsFunc(report.Findings, func(item reportedFinding) bool { return item.Kind == kindNewDevice }) ||

@@ -3,6 +3,7 @@
 package packetsock
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"net"
@@ -16,6 +17,7 @@ import (
 // Listener receives the frames of one EtherType that come in on one interface, Ethernet header included. It
 // only reads: the socket never sends.
 type Listener struct {
+	mac    net.HardwareAddr
 	buffer []byte
 	fd     int
 }
@@ -35,7 +37,7 @@ func Listen(name string, etherType uint16, size int, program []Instruction) (*Li
 
 	_ = syscall.SetsockoptInt(fd, syscall.SOL_PACKET, packetIgnoreOutgoing, 1) //nolint:errcheck // Optional.
 
-	return &Listener{buffer: make([]byte, size), fd: fd}, nil
+	return &Listener{mac: iface.HardwareAddr, buffer: make([]byte, size), fd: fd}, nil
 }
 
 // attach puts a classic BPF program on the socket.
@@ -56,7 +58,7 @@ func attach(fd int, program []Instruction) error {
 }
 
 // Read returns the next frame that came in, with when it came, or ErrTimeout when none came within
-// ReadTimeout. The frames this host sends are left out.
+// ReadTimeout. The frames this host sends and those of a VLAN are left out.
 func (l *Listener) Read() ([]byte, time.Time, error) {
 	for {
 		size, from, err := syscall.Recvfrom(l.fd, l.buffer, 0)
@@ -70,11 +72,24 @@ func (l *Listener) Read() ([]byte, time.Time, error) {
 			return nil, time.Time{}, fmt.Errorf("read frames: %w", err)
 		}
 
+		frame := l.buffer[:min(size, len(l.buffer))]
+
 		link, linked := from.(*syscall.SockaddrLinklayer)
-		if !linked || link.Pkttype != syscall.PACKET_OUTGOING {
-			return slices.Clone(l.buffer[:min(size, len(l.buffer))]), time.Now(), nil
+		if !linked || link.Pkttype != syscall.PACKET_OUTGOING && !ofVLAN(frame, link.Pkttype, l.mac) {
+			return slices.Clone(frame), time.Now(), nil
 		}
 	}
+}
+
+// ofVLAN tells whether a frame that came in as kind on the interface with mac belongs to a VLAN with no interface of
+// its own, so to another network: on a trunk, a socket bound to an EtherType also gets those. By then the kernel
+// took the tag off, and only left the frame as one for another host, though it is for all of them or for this one.
+// A frame a promiscuous interface takes for another host stays: nothing tells its network.
+func ofVLAN(frame []byte, kind uint8, mac net.HardwareAddr) bool {
+	const group = 1
+
+	return kind == syscall.PACKET_OTHERHOST && len(frame) > len(mac) &&
+		(frame[0]&group != 0 || bytes.Equal(frame[:len(mac)], mac))
 }
 
 // Dropped returns how many frames the kernel dropped since the last call, because the socket buffer was full:

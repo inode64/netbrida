@@ -200,7 +200,7 @@ func TestArpWatchTellsTheSwitchPortArpAuditSaw(t *testing.T) {
 	audit.clock = audit.clock.Add(time.Minute)
 	audit.table("192.0.2.57 00:00:5e:00:53:01 eth0")
 
-	switchB, known := audit.agents["192.0.2.25"]
+	switchB, known := audit.agents[testSwitchBAddress]
 	if !known || switchB == nil {
 		t.Fatal("locateAgents lost sw-b")
 	}
@@ -223,7 +223,7 @@ func TestArpAuditTellsTheSwitchPortsOfAChangeInTheARPTableOfASwitch(t *testing.T
 	audit.table()
 	audit.auditFindings("arp-audit")
 
-	switchB, known := audit.agents["192.0.2.25"]
+	switchB, known := audit.agents[testSwitchBAddress]
 	if !known || switchB == nil {
 		t.Fatal("locateAgents lost sw-b")
 	}

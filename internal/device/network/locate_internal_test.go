@@ -83,7 +83,7 @@ func locateAgents() map[string]*snmpfake.Agent {
 			variable(lldpRemPortID+".0.1.2", text, "eth0"),
 			variable(lldpRemChassisID+".0.1.2", snmpclient.TagHexString, "00005e005301"),
 		}},
-		"192.0.2.25": {Variables: []snmpclient.Variable{
+		testSwitchBAddress: {Variables: []snmpclient.Variable{
 			variable(dot1dBasePortIfIndex+".1", snmpclient.TagInteger, "1"),
 			variable(dot1dBasePortIfIndex+".2", snmpclient.TagInteger, "2"),
 			variable(ifName+".1", text, "gi1"),
@@ -295,6 +295,7 @@ func TestLocateCountsAddressesNotEntries(t *testing.T) {
 		lldpErr:    nil,
 		ports:      map[int]string{3: "gi3"},
 		interfaces: map[int]int{3: 3},
+		members:    nil,
 		arp:        "",
 		aggregate:  "",
 		neighbors:  nil,
@@ -359,6 +360,47 @@ func TestForwardingTakesThePortsOfAnSG3428(t *testing.T) {
 		want := map[string]int{"00:00:5e:00:53:01": test.want, "00:00:5e:00:53:02": 32769, "00:00:5e:00:53:03": 7}
 		if !maps.Equal(got, want) {
 			t.Errorf("ports with bridge ports %v = %v; want %v", test.interfaces, got, want)
+		}
+	}
+}
+
+// A switch whose forwarding table is not used tells why, whether an address was asked for or not.
+func TestLocateTellsWhyATableIsNotUsed(t *testing.T) {
+	t.Parallel()
+
+	agents := locateAgents()
+
+	agent, known := agents[testSwitchAddress]
+	if !known {
+		t.Fatal("no agent of the switch")
+	}
+
+	agent.Variables = append(agent.Variables,
+		variable(dot1dBasePortIfIndex+".40", snmpclient.TagInteger, "40"),
+		variable(ifName+".40", snmpclient.TagString, "port-channel 1"),
+		variable(ifOperStatus+".40", snmpclient.TagInteger, "1"))
+
+	cfg, err := config.Parse([]byte(locateConfig))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tested := fake()
+	tested.connect = answering(agents)
+	_, tested.arp = locateFiles(t)
+
+	for _, args := range []map[string]any{{paramMAC: resolveMAC}, {}} {
+		output, err := invoke(t, nil, tested.specs(), &action.Invocation{
+			Config: cfg, Out: nil, Progress: nil, Access: nil, Args: testArgs(args), Device: "", Function: "locate",
+			Limit: config.LevelRead,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if strings.Count(output, "never names port-channel 1") != 1 || strings.Contains(output, "(0 addresses)") ||
+			!strings.Contains(output, testSwitchA+": gi1 -> printer-café eth0") {
+			t.Errorf("locate %v does not tell once why %s has no table:\n%s", args, testSwitchA, output)
 		}
 	}
 }

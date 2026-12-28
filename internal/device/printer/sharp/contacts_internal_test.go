@@ -499,3 +499,70 @@ func TestAddressBookDeleteRefusals(t *testing.T) {
 		})
 	}
 }
+
+// An empty address book is an empty list, not null.
+func TestAnEmptyAddressBookIsAnEmptyList(t *testing.T) {
+	t.Parallel()
+
+	fake, req, out := contactRequest(t, nil)
+	fake.contacts.contacts, fake.contacts.page = nil, 0
+
+	err := listContacts(t.Context(), req)
+	if err != nil || out.String() != "[]\n" {
+		t.Fatalf("address-book of an empty book = %q, %v; want []", out.String(), err)
+	}
+}
+
+// notice answers the pages of path with a notice, and no list, from the request on that from picks.
+func (f *fakeSharp) notice(path string, from func(form url.Values) bool) {
+	inner, busy := f.server.Config.Handler, false
+
+	f.server.Config.Handler = http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == path {
+			_ = request.ParseForm() //nolint:errcheck // A broken form is no delete.
+
+			busy = busy || from(request.PostForm)
+			if busy {
+				writeText(writer, page("Address Book", `<p class="err">The function cannot be used now.</p>`))
+
+				return
+			}
+		}
+
+		inner.ServeHTTP(writer, request)
+	})
+}
+
+// A page without the list tells nothing about its entries: a delete is not verified by it, and nobody has no
+// contacts or users because of it.
+func TestAPageWithoutTheListIsNoEmptyList(t *testing.T) {
+	t.Parallel()
+
+	always := func(url.Values) bool { return true }
+
+	contacts, contactReq, contactOut := contactRequest(t, nil)
+	contacts.notice(contactListPage, always)
+
+	err := listContacts(t.Context(), contactReq)
+	if !errors.Is(err, errUnexpected) || contactOut.Len() != 0 {
+		t.Errorf("address-book of a notice: %v, output %q; want %v", err, contactOut.String(), errUnexpected)
+	}
+
+	users, userReq, userOut := userRequest(t, nil)
+	users.notice(userListPage, always)
+
+	err = listUsers(t.Context(), userReq)
+	if !errors.Is(err, errUnexpected) || userOut.Len() != 0 {
+		t.Errorf("users of a notice: %v, output %q; want %v", err, userOut.String(), errUnexpected)
+	}
+
+	deleted, deleteReq, deleteOut := contactRequest(t,
+		map[string]string{printer.ContactID: "15", printer.ContactName: roomContact})
+	deleted.notice(contactListPage, func(form url.Values) bool { return form.Get("action") == deleteButton })
+
+	err = deleteContact(t.Context(), deleteReq)
+	if !errors.Is(err, errUnexpected) || deleteOut.Len() != 0 {
+		t.Errorf("address-book-delete answered with a notice: %v, output %q; want %v", err, deleteOut.String(),
+			errUnexpected)
+	}
+}

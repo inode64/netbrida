@@ -145,18 +145,29 @@ func (f *functions) rogueAudit(ctx context.Context, req *action.Request) error {
 }
 
 // withHeard adds the alerts and warnings arp-watch made of the servers it heard within recent, but those the
-// report already tells.
+// report already tells. An alert replaces a warning of the same problem.
 func (r *rogueReport) withHeard(heard []finding) {
 	found := make([]finding, 0, len(r.Findings)+len(heard))
-	known := map[string]bool{}
+	known, alerted := map[string]bool{}, map[string]bool{}
+
+	for _, item := range heard {
+		if item.Severity == severityAlert {
+			alerted[problem(&item)] = true
+		}
+	}
 
 	for _, item := range r.Findings {
+		// A router that gave a route a minute ago and none now is the same problem, still an alert.
+		if item.Severity != severityAlert && alerted[item.Problem] {
+			continue
+		}
+
 		found = append(found, item.finding)
 		known[item.Problem] = true
 	}
 
 	for _, item := range heard {
-		if name := problem(&item); !known[name] {
+		if name := problem(&item); !known[name] && (item.Severity == severityAlert || !alerted[name]) {
 			known[name] = true
 
 			found = append(found, item)
@@ -247,7 +258,7 @@ func (f *functions) servers(
 	}
 
 	now := f.now()
-	dhcpServers, dhcpFound := dhcpFindings(lists, heard.offers, held, now)
+	dhcpServers, dhcpFound := dhcpFindings(lists, heard.offers, scope, held, now)
 	dnsServers, dnsFound := dnsFindings(&lists.DNS, announcedDNS(heard), answers, held, now)
 	gateways, gatewaysFound := gatewayFindings(&lists.Gateways, heard.offers, held, now)
 	routers, routersFound := routerFindings(lists, heard.ipv6, now)
@@ -300,7 +311,7 @@ func dnsTargets(scope *lanScope, notes *noter) []netip.Addr {
 // dhcpFindings lists the DHCP servers that made an offer and reports those lan.dhcp_servers does not allow,
 // those that take the identifier of one it allows by address, and an address offered outside lan.prefixes.
 func dhcpFindings(
-	lists *config.ServerLists, offers []heardOffer, held map[netip.Addr]neighbour, now time.Time,
+	lists *config.ServerLists, offers []heardOffer, scope *lanScope, held map[netip.Addr]neighbour, now time.Time,
 ) ([]server, []finding) {
 	list := &lists.DHCP
 	servers := make([]server, 0, len(offers))
@@ -314,9 +325,8 @@ func dhcpFindings(
 		}
 		why := "not in lan.dhcp_servers: "
 
-		if holder, taken := impostor(list, &heard.offer, held); item.Status == statusAllowed && taken {
-			item.Status = statusRogue
-			why = fmt.Sprintf("the ARP table of this host gives %s to %s: ", item.IP, holder)
+		if holder := impostor(list, &heard.offer, scope, held); item.Status == statusAllowed && holder != "" {
+			item.Status, why = statusRogue, holder+": "
 		}
 
 		servers = append(servers, item)
@@ -351,17 +361,25 @@ func prefixFindings(list *config.Allowed, item *server, verb string, outside []s
 	}}
 }
 
-// impostor tells the MAC address the ARP table of this host gives the server identifier of an offer when
-// another sent the offer, unless list allows that one: the identifier comes from the server itself, so a rogue
-// one may take that of an allowed server, or share its address, as home routers do. An offer a relay brings
-// from another network has an identifier the table does not hold.
-func impostor(list *config.Allowed, offer *dhcpprobe.Offer, held map[netip.Addr]neighbour) (string, bool) {
+// impostor tells who holds the server identifier of an offer, this host or the MAC address its ARP table gives,
+// when another sent the offer, unless list allows that one: the identifier comes from the server itself, so a
+// rogue one may take that of an allowed server, or share its address, as home routers do. An offer a relay
+// brings from another network has an identifier the table does not hold.
+func impostor(
+	list *config.Allowed, offer *dhcpprobe.Offer, scope *lanScope, held map[netip.Addr]neighbour,
+) string {
 	entry, known := held[offer.Server]
-	if !known || entry.mac == offer.MAC || slices.Contains(list.MACs, offer.MAC) {
-		return "", false
-	}
 
-	return entry.mac, true
+	switch {
+	case slices.Contains(list.MACs, offer.MAC):
+		return ""
+	case scope.own[offer.Server] && !scope.ownMACs[offer.MAC]:
+		return offer.Server.String() + " is an address of this host"
+	case known && entry.mac != offer.MAC:
+		return fmt.Sprintf("the ARP table of this host gives %s to %s", offer.Server, entry.mac)
+	default:
+		return ""
+	}
 }
 
 // describeOffer tells what an offer gives a client.

@@ -57,7 +57,7 @@ func TestArpAuditFollowsTheARPTablesOfTheSwitches(t *testing.T) {
 func tableEntry(t *testing.T, audit *audit, mac string) {
 	t.Helper()
 
-	switchB := audit.agents["192.0.2.25"]
+	switchB := audit.agents[testSwitchBAddress]
 	if switchB == nil {
 		t.Fatal("locateAgents lost sw-b")
 	}
@@ -119,7 +119,7 @@ func TestArpAuditTakesNoPortFromASwitchWithoutAForwardingTable(t *testing.T) {
 		})
 	}
 	without(testSwitchAddress, lldpRemEntry)
-	without("192.0.2.25", dot1dTpFdbPort)
+	without(testSwitchBAddress, dot1dTpFdbPort)
 	audit.table(resolveIP + " " + resolveMAC + " eth0")
 
 	for name, want := range map[string]bool{resolveSwitchB: false, testSwitchA: true} {

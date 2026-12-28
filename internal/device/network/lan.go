@@ -135,6 +135,17 @@ func (r *lanReport) record(ctx context.Context, req *action.Request, notes *note
 	}
 }
 
+// hideUnread leaves out the names of the switches the caller may not read, which the state keeps from runs with
+// more access: where an address was, or was before.
+func (r *lanReport) hideUnread(req *action.Request) {
+	hide := req.HideUnread()
+
+	for index := range r.Findings {
+		item := &r.Findings[index]
+		item.Where, item.Detail, item.Problem = hide(item.Where), hide(item.Detail), hide(item.Problem)
+	}
+}
+
 // finish writes whole, the report of an audit that starts with r, with the notes of the run: as JSON, or the
 // tables of the audit, the findings and the totals, which name kept, the state file of the audit, when it keeps
 // one. A strict run that found problems then fails.
@@ -143,6 +154,7 @@ func (r *lanReport) finish(
 ) error {
 	r.record(ctx, req, notes)
 	r.Notes = notes.notes
+	r.hideUnread(req)
 
 	if req.Args.Bool(paramJSON) {
 		err := uniform.PrintJSON(req, whole)

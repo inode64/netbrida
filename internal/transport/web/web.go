@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/cookiejar"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -43,6 +44,9 @@ const (
 
 // ErrRedirects reports a redirect chain longer than allowed.
 var ErrRedirects = errors.New("too many redirects")
+
+// errLong reports a body longer than any a device sends, which would be cut.
+var errLong = errors.New("the answer is longer than the limit")
 
 // ErrCA reports a CA file that contains no usable PEM certificates.
 var ErrCA = errors.New("no CA certificates in PEM file")
@@ -169,7 +173,7 @@ func NewWithTLS(host, caFile string, skipVerify bool) (*Session, error) {
 }
 
 func newSession(host string, roots *x509.CertPool, skipVerify bool) *Session {
-	session := &Session{client: nil, jar: nil, host: host, scheme: httpScheme}
+	session := &Session{client: nil, jar: nil, host: urlHost(host), scheme: httpScheme}
 
 	dialer := new(net.Dialer)
 	dialer.Timeout = connectTimeout
@@ -210,6 +214,16 @@ func newSession(host string, roots *x509.CertPool, skipVerify bool) *Session {
 	session.ResetCookies()
 
 	return session
+}
+
+// urlHost is host as a URL names it: an IPv6 address goes in brackets, and its zone escaped.
+func urlHost(host string) string {
+	address, err := netip.ParseAddr(host)
+	if err != nil || address.Is4() {
+		return host
+	}
+
+	return "[" + strings.Replace(host, "%", "%25", 1) + "]"
 }
 
 // statusStart begins the status line of an HTTP response.
@@ -562,7 +576,11 @@ func (s *Session) send(
 
 	defer response.Body.Close() //nolint:errcheck // The body has been read; a close error loses nothing.
 
-	data, err := io.ReadAll(io.LimitReader(response.Body, maxBody))
+	data, err := io.ReadAll(io.LimitReader(response.Body, maxBody+1))
+	if len(data) > maxBody {
+		return nil, fmt.Errorf("%s %s: %w", method, target, errLong)
+	}
+
 	// Some devices close TLS without notice after a complete answer; keep what arrived, unless the answer told
 	// where it ends or ctx cut it: half a configuration would pass for a whole backup.
 	cut := ctx.Err() != nil || response.ContentLength >= 0 || len(response.TransferEncoding) > 0
@@ -570,27 +588,35 @@ func (s *Session) send(
 		return nil, fmt.Errorf("%s %s: %w", method, target, err)
 	}
 
+	data, err = gunzip(data)
+	if err != nil {
+		return nil, fmt.Errorf("%s %s: %w", method, target, err)
+	}
+
 	return &Response{
-		Header: response.Header, Location: response.Header.Get("Location"), Body: gunzip(data),
-		Status: response.StatusCode,
+		Header: response.Header, Location: response.Header.Get("Location"), Body: data, Status: response.StatusCode,
 	}, nil
 }
 
-// gunzip decodes a body that arrives compressed without saying so.
-func gunzip(data []byte) []byte {
+// gunzip decodes a body that arrives compressed without saying so; one that is no such body stays as it is.
+func gunzip(data []byte) ([]byte, error) {
 	if len(data) < 2 || data[0] != 0x1f || data[1] != 0x8b {
-		return data
+		return data, nil
 	}
 
 	reader, err := gzip.NewReader(bytes.NewReader(data))
 	if err != nil {
-		return data
+		return data, nil //nolint:nilerr // Two bytes alike do not make it compressed.
 	}
 
-	plain, err := io.ReadAll(io.LimitReader(reader, maxBody))
+	plain, err := io.ReadAll(io.LimitReader(reader, maxBody+1))
 	if err != nil {
-		return data
+		return data, nil //nolint:nilerr // The device sent it so.
 	}
 
-	return plain
+	if len(plain) > maxBody {
+		return nil, errLong
+	}
+
+	return plain, nil
 }

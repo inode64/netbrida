@@ -16,6 +16,9 @@ import (
 	"github.com/inode64/netbrida/internal/transport/web"
 )
 
+// The commands that enter and leave the configuration mode.
+const configure, end = "configure terminal", "end"
+
 const startupConfig = "!DGS-1510-20 Configuration\nsnmp-server name core-1\nsnmp-server\nend\n"
 
 var errClosed = errors.New("connection closed")
@@ -141,7 +144,7 @@ func TestSNMPCommandsSaveAChange(t *testing.T) {
 	} {
 		got := dgs1510.SNMPCommands(state)
 		want := []string{
-			"configure terminal", change, "end", "copy running-config startup-config", "y", "", "",
+			configure, change, end, "copy running-config startup-config", "y", "", "",
 			"show snmp-server", logout,
 		}
 
@@ -160,6 +163,8 @@ func TestSNMPCommandsSaveAChange(t *testing.T) {
 	}
 }
 
+// Each port leaves the configuration mode: after a port the switch refuses, the next description would go to the one
+// before it.
 func TestPortCommandsTakeEachPortForm(t *testing.T) {
 	t.Parallel()
 
@@ -169,9 +174,10 @@ func TestPortCommandsTakeEachPortForm(t *testing.T) {
 	}
 
 	want := []string{
-		"configure terminal", "interface ethernet 1/0/16", "description Access point 2",
-		"interface ethernet 1/0/17", "description Uplink to core", "interface ethernet 1/0/5", "no description",
-		"end", "copy running-config startup-config", "y", "", "", logout,
+		configure, "interface ethernet 1/0/16", "description Access point 2", end,
+		configure, "interface ethernet 1/0/17", "description Uplink to core", end,
+		configure, "interface ethernet 1/0/5", "no description", end,
+		"copy running-config startup-config", "y", "", "", logout,
 	}
 
 	if !slices.Equal(got, want) {
@@ -183,6 +189,35 @@ func TestPortCommandsTakeEachPortForm(t *testing.T) {
 		if !errors.Is(err, action.ErrArguments) {
 			t.Fatalf("PortCommands(%q) error = %v; want ErrArguments", bad, err)
 		}
+	}
+}
+
+func TestAListingTheConsoleCutIsNotTheWholeSwitch(t *testing.T) {
+	t.Parallel()
+
+	const listing = " Interface              Status    Administrative  Description\n" +
+		" ---------------------  --------  --------------  -----------\n" +
+		" eth1/0/1               up        enabled         Printer\n"
+
+	ports, err := dgs1510.Listed(listing, nil)
+	if err != nil || len(ports) != 1 {
+		t.Fatalf("Listed() = %v, %v", ports, err)
+	}
+
+	enabled, err := dgs1510.Enabled(listing, nil, "eth1/0/1")
+	if err != nil || !enabled {
+		t.Fatalf("Enabled() = %t, %v", enabled, err)
+	}
+
+	_, err = dgs1510.Listed(listing, errClosed)
+	if !errors.Is(err, errClosed) {
+		t.Errorf("Listed() of a cut listing = %v; want the error of the console", err)
+	}
+
+	// Port 20 is one of the switch, not a wrong argument.
+	_, err = dgs1510.Enabled(listing, errClosed, "eth1/0/20")
+	if !errors.Is(err, errClosed) {
+		t.Errorf("Enabled() of a cut listing = %v; want the error of the console", err)
 	}
 }
 

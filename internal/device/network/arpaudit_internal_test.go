@@ -32,10 +32,15 @@ const (
 	testOwnAddress6 = "2001:db8::fe"
 	testOwnLink     = "fe80::fe"
 	testInterface   = "eth0"
-	testPrinter     = "192.0.2.50"
-	testPrinterMAC  = "00:00:5e:00:53:01"
-	testNetwork     = "192.0.2.0/24"
-	arpHeading      = "IP address       HW type     Flags       HW address            Mask     Device\n"
+	otherInterface  = "eth1"
+	learnName       = "arp-learn"
+	// testSwitchBAddress is the address of sw-b, and firstPortName the ifName of the first port of a switch.
+	testSwitchBAddress = "192.0.2.25"
+	firstPortName      = `"gi1"`
+	testPrinter        = "192.0.2.50"
+	testPrinterMAC     = "00:00:5e:00:53:01"
+	testNetwork        = "192.0.2.0/24"
+	arpHeading         = "IP address       HW type     Flags       HW address            Mask     Device\n"
 )
 
 // audit runs one LAN audit as the command line does, at a time the test sets; the interval of loop-audit
@@ -377,7 +382,7 @@ func TestArpAuditReadsTheSwitchesAndWarnsOnlyWhenAsked(t *testing.T) {
 
 	audit := newAudit(t, locateConfig)
 
-	switchB, found := audit.agents["192.0.2.25"]
+	switchB, found := audit.agents[testSwitchBAddress]
 	if !found || switchB == nil {
 		t.Fatal("locateAgents lost sw-b")
 	}
@@ -504,8 +509,6 @@ func TestArpAuditWithEmptyCommunityFile(t *testing.T) {
 func TestArpAuditFiltersStoredEventsByInterface(t *testing.T) {
 	t.Parallel()
 
-	const otherInterface = "eth1"
-
 	audit := newAudit(t, "global:\n  user: admin\n")
 	audit.extra = []ownInterface{{
 		name: otherInterface, mac: testOtherMAC, addrs: []netip.Addr{netip.MustParseAddr("192.0.2.2")}, nets: nil,
@@ -586,5 +589,93 @@ func TestArpIndexReadsOnlyIPv4(t *testing.T) {
 
 	if addr, ok := arpIndex("7.192.0.2.8", false); !ok || addr.String() != "192.0.2.8" {
 		t.Errorf("arpIndex(ipNetToMedia) = %v, %t", addr, ok)
+	}
+}
+
+// The state keeps where a run that read every switch saw an address, sw-b, which the client may not read.
+func TestAuditsDoNotNameASwitchOfTheStateTheCallerMayNotRead(t *testing.T) {
+	t.Parallel()
+
+	audit := newAudit(t, strings.NewReplacer("global:\n", "global:\n  mcp: {access: read}\n",
+		"address: 192.0.2.25\n", "address: 192.0.2.25\n    mcp: {access: none}\n").Replace(loopConfig))
+	audit.agents = map[string]*snmpfake.Agent{
+		testSwitchAddress: loopSwitchA(),
+		testSwitchBAddress: snmpfake.With(map[string]string{
+			sysUpTime: "1000", dot1dBasePortIfIndex + ".1": "1", ifName + ".1": firstPortName,
+			dot1qTpFdbPort + ".1.0.0.94.0.83.119": "1",
+		}),
+	}
+	audit.table("192.0.2.77 00:00:5e:00:53:77 eth0")
+
+	_, err := audit.learn(map[string]any{paramDuration: "0s"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = audit.run(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	audit.clock = audit.clock.Add(time.Minute)
+	audit.table("192.0.2.77 00:00:5e:00:53:78 eth0")
+
+	for function, args := range map[string]map[string]any{learnName: {paramList: true}, "arp-audit": {}} {
+		output, err := invoke(t, nil, audit.functions().specs(), &action.Invocation{
+			Config: audit.cfg, Out: nil, Progress: nil, Access: audit.cfg.Access, Args: testArgs(args), Device: "",
+			Function: function, Limit: config.LevelRead,
+		})
+		if err != nil || strings.Contains(output, resolveSwitchB) ||
+			!strings.Contains(output, "you may not read) gi1") {
+			t.Errorf("%s = %v\n%s", function, err, output)
+		}
+	}
+}
+
+func TestARPAuditOfAnInterfaceTellsNoStationOfAnother(t *testing.T) {
+	t.Parallel()
+
+	audit := newAudit(t, strings.Split(loopConfig, "devices:")[0]+"devices: {}\n")
+	audit.extra = []ownInterface{{
+		name: otherInterface, mac: testOtherMAC, addrs: addrList("198.51.100.1"), nets: nil,
+	}}
+	audit.table("192.0.2.50 00:00:5e:00:53:01 eth0")
+
+	_, err := audit.learn(map[string]any{paramDuration: "0s"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	audit.clock = audit.clock.Add(time.Minute)
+	audit.table("192.0.2.50 00:00:5e:00:53:01 eth0", "198.51.100.9 00:00:5e:00:53:44 eth1")
+
+	for asked, told := range map[string]bool{otherInterface: true, testInterface: false} {
+		output, err := audit.run(map[string]any{paramInterface: []string{asked}})
+		if err != nil || strings.Contains(output, kindNewStation) != told {
+			t.Errorf("arp-audit of %s = %v\n%s", asked, err, output)
+		}
+	}
+}
+
+// A MAC address two ports of a switch hold, in two VLANs, has the same place on every run.
+func TestSwitchViewTakesTheSamePortOfTwoAlike(t *testing.T) {
+	t.Parallel()
+
+	reader := &switchReader{state: t.TempDir(), host: testSwitchAddress, agent: snmpfake.With(map[string]string{
+		dot1dBasePortIfIndex + ".1": "1", dot1dBasePortIfIndex + ".2": "2", ifName + ".1": firstPortName,
+		ifName + ".2": `"gi2"`, dot1qTpFdbPort + ".1.0.0.94.0.83.1": "1", dot1qTpFdbPort + ".2.0.0.94.0.83.1": "2",
+	})}
+
+	// The order of the readings is that of a map: 30 of them give both.
+	for range 30 {
+		found := readBridge(t.Context(), reader, addrList(testPrinter)[0])
+		view := &switchView{
+			where: map[string]edge{}, arp: nil, names: map[string][]string{}, asked: nil, unanswered: nil, blind: nil,
+		}
+		view.add(testSwitchA, &found, nil, &noter{req: nil, notes: nil})
+
+		if place := view.where["00:00:5e:00:53:01"].place; place != testSwitchA+" gi1" {
+			t.Fatalf("place = %q; want the first port", place)
+		}
 	}
 }

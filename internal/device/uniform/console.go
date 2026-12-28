@@ -62,7 +62,7 @@ func Console(ctx context.Context, req *action.Request, commands []string, option
 
 	switch options.Via {
 	case "", ViaTelnet:
-		transcript, err = telnet.Session(ctx, req.Address(), &telnet.SessionOptions{
+		transcript, err = telnet.Session(ctx, req.Host(), &telnet.SessionOptions{
 			User: req.User(), Password: password, EOL: options.EOL, Commands: commands,
 			LoginWait: options.LoginWait, Pause: options.Pause,
 		})
@@ -80,7 +80,7 @@ func Console(ctx context.Context, req *action.Request, commands []string, option
 func Shell(ctx context.Context, req *action.Request, password string, commands []string, loginWait,
 	pause time.Duration,
 ) (string, error) {
-	client, err := sshclient.Dial(ctx, req.Address(), SSHOptions(req, req.User(), password))
+	client, err := sshclient.Dial(ctx, req.Host(), SSHOptions(req, req.User(), password))
 	if err != nil {
 		return "", err
 	}

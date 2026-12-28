@@ -332,11 +332,12 @@ type Device struct {
 	SIP          SIP      `yaml:"sip"`
 }
 
-// HostPort separates the host of the address from the port of its web, port when the address names none.
+// HostPort separates the host of the address, without the brackets of an IPv6 one, from the port of its web, port
+// when the address names none.
 func (d *Device) HostPort(port string) (string, string) {
 	host, named, err := net.SplitHostPort(d.Address)
 	if err != nil {
-		return d.Address, port
+		return strings.TrimSuffix(strings.TrimPrefix(d.Address, "["), "]"), port
 	}
 
 	return host, named

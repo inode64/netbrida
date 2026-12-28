@@ -51,11 +51,11 @@ const (
 func TestInterfaces(t *testing.T) {
 	t.Parallel()
 
-	_, address, caFile := newFake(t)
+	fake, address, caFile := newFake(t)
 	req, out := request(t, address, caFile, nil)
 
 	output := finish(t, req, out, interfaces(t.Context(), req))
-	if !strings.Contains(output, "1     up      1000M full  MAC 00:00:5e:00:53:01, IPv4 "+address+" (Static)") {
+	if !strings.Contains(output, "1     up      1000M full  MAC 00:00:5e:00:53:01, IPv4 "+fake.address+" (Static)") {
 		t.Fatalf("interfaces output = %q", output)
 	}
 }
@@ -486,6 +486,32 @@ func TestRestoreSendsTheFileAndWaits(t *testing.T) {
 	}
 }
 
+func TestARestoreCutShortLogsOut(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(t.Context())
+
+	fake, address, caFile := newFakeBehind(t, func(_ http.ResponseWriter, request *http.Request) bool {
+		if request.URL.Query().Get("url_name") == "main_saveconf" {
+			cancel()
+		}
+
+		return false
+	})
+	fake.savePage = linkPage
+
+	req, _ := restoreRequest(t, address, caFile, "bmc1.bin", configData)
+
+	err := restoreConfig(ctx, req, func(context.Context) error { return nil })
+
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+
+	if !errors.Is(err, context.Canceled) || fake.logouts != 1 {
+		t.Fatalf("a restore cut short = %v, %d logouts; want 1", err, fake.logouts)
+	}
+}
+
 func TestRestoreRefusesBadFiles(t *testing.T) {
 	t.Parallel()
 
@@ -508,6 +534,7 @@ func TestRestoreRefusesBadFiles(t *testing.T) {
 	for name, data := range map[string]string{
 		"bmc1.cfg": configData,
 		"big.bin":  strings.Repeat("x", configLimit+1),
+		"page.bin": "<html>SessionTimeout</html>",
 	} {
 		req, _ = restoreRequest(t, address, caFile, name, data)
 

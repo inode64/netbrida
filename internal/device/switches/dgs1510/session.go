@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/device/switches"
 	"github.com/inode64/netbrida/internal/secret"
 	"github.com/inode64/netbrida/internal/transport/web"
@@ -105,10 +106,16 @@ func login(ctx context.Context, browser *web.Session, user, password string) (sw
 		return nil, switches.ErrLogin
 	}
 
+	session := &Session{web: browser, id: webID}
+
 	reply, err := browser.Get(ctx, "/html/acctReplyMsg.html?RpWebID="+webID,
 		web.Referer(browser.URL("/www/main.html?RpWebID="+webID)))
 	if err != nil {
-		return nil, err
+		// The error has the URL, and the output only hides the token of a login that ended well.
+		err = fmt.Errorf("%w: the page after the login: %s", switches.ErrUnexpected,
+			strings.ReplaceAll(err.Error(), webID, "<RpWebID>"))
+
+		return nil, action.Logout(ctx, err, session.Logout)
 	}
 
 	if reply.Status != http.StatusOK {
@@ -117,7 +124,7 @@ func login(ctx context.Context, browser *web.Session, user, password string) (sw
 
 	browser.SetCookie(cookieName, webID)
 
-	return &Session{web: browser, id: webID}, nil
+	return session, nil
 }
 
 // sessionID returns the RpWebID of a redirect to acctReplyMsg, empty for any other redirect.

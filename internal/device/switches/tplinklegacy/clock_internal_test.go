@@ -43,3 +43,16 @@ func TestPageClockReadsDateTimeInfo(t *testing.T) {
 		}
 	}
 }
+
+func TestShownTimeTakesBothFormsOfThePage(t *testing.T) {
+	t.Parallel()
+
+	for page, want := range map[string]string{
+		"var sIndex=1;var dateTimeInfo = new Array(12,6,2026,18,10,37,100)": "sIndex=1 12,6,2026,18,10,37,100",
+		"var sIndex=1;var dateTimeInfo = [2026,12,6,18,10,37,0,100]":        "sIndex=1 2026,12,6,18,10,37,0,100",
+	} {
+		if shown := shownTime(page); shown != want {
+			t.Errorf("shownTime(%s) = %q; want %q", page, shown, want)
+		}
+	}
+}

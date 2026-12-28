@@ -5,8 +5,10 @@ import (
 	"errors"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/inode64/netbrida/internal/action"
@@ -275,4 +277,47 @@ func TestVlansReadTheTPLinkTablesWithoutQBridge(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "no VLANs") {
 		t.Fatalf("vlans without VLANs error = %v", err)
 	}
+}
+
+// slowAgent takes a second for each answer, while its port receives 40 Mbit/s of its 100.
+type slowAgent struct {
+	*snmpfake.Agent
+
+	start time.Time
+}
+
+func (a slowAgent) Get(ctx context.Context, oids ...string) ([]snmpclient.Variable, error) {
+	time.Sleep(time.Second)
+	a.Set(ifHCInOctets+".1", strconv.FormatInt(time.Since(a.start).Milliseconds()*5000, 10))
+
+	return a.Agent.Get(ctx, oids...)
+}
+
+func TestErrorsRatesTakeTheTimeOfTheReadings(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		agent := slowAgent{start: time.Now(), Agent: snmpfake.Lines(
+			ifType+".1 6", ifName+`.1 "Gi1"`, ifOperStatus+".1 1", sysUpTime+" 10000", ifHCInOctets+".1 0",
+			ifHCOutOctets+".1 1", ifHighSpeed+".1 100",
+		)}
+		args := action.NewArgs()
+		args.Set("interval", "1s")
+		args.Set("saturation", 30)
+
+		output, err := runWith(
+			t,
+			agent,
+			testCommunity,
+			"errors",
+			args,
+			func(_ context.Context, wait time.Duration) error {
+				time.Sleep(wait)
+
+				return nil
+			},
+		)
+		if err != nil || !strings.Contains(output, " 40% 40.0 Mbit/s") {
+			t.Errorf("errors of a port at 40 of 100 Mbit/s = %v:\n%s", err, output)
+		}
+	})
 }

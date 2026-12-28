@@ -498,7 +498,9 @@ func newFakeBehind(
 	}))
 	t.Cleanup(server.Close)
 
-	fake.address = strings.TrimPrefix(server.URL, "https://")
+	address := strings.TrimPrefix(server.URL, "https://")
+	// The BMC knows nothing of the port of a forward.
+	fake.address, _, _ = strings.Cut(address, ":")
 
 	caFile := filepath.Join(t.TempDir(), "ca.pem")
 	data := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Headers: nil, Bytes: server.Certificate().Raw})
@@ -508,7 +510,7 @@ func newFakeBehind(
 		t.Fatal(err)
 	}
 
-	return fake, fake.address, caFile
+	return fake, address, caFile
 }
 
 func request(t *testing.T, address, caFile string, args map[string]any) (*action.Request, *bytes.Buffer) {
@@ -560,7 +562,7 @@ func TestInfoAndRename(t *testing.T) {
 	req, out := request(t, address, caFile, nil)
 
 	output := finish(t, req, out, info(t.Context(), req))
-	if !strings.Contains(output, "firmware 01.74.11, name bmc-old, IPv4 "+address+" (Static") {
+	if !strings.Contains(output, "firmware 01.74.11, name bmc-old, IPv4 "+fake.address+" (Static") {
 		t.Fatalf("info output = %q", output)
 	}
 
@@ -584,6 +586,28 @@ func TestInfoAndRename(t *testing.T) {
 	err = client.rename(t.Context(), req, "bmc-new", true)
 	if err != nil || fake.patches[1] != `{"HostName":"bmc-new"}` {
 		t.Fatalf("name-only PATCH = %q, %v", fake.patches[1], err)
+	}
+}
+
+func TestRenameTellsANameTheBMCKept(t *testing.T) {
+	t.Parallel()
+
+	_, address, caFile := newFake(t)
+	req, out := request(t, address, caFile, nil)
+
+	client, err := newRedfish(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = client.waitName(t.Context(), req, "BMC-OLD", time.Millisecond, time.Minute)
+	if err != nil {
+		t.Fatalf("the name asked for = %v", err)
+	}
+
+	err = client.waitName(t.Context(), req, "bmc-new", time.Millisecond, 0)
+	if err == nil || !errors.Is(err, errUnexpected) || !strings.Contains(err.Error(), "kept the name bmc-old") {
+		t.Fatalf("a name the BMC kept = %v, output %q", err, out.String())
 	}
 }
 
@@ -813,12 +837,29 @@ func TestAFlashThatNeverStartsKeepsTheSession(t *testing.T) {
 func TestChangesTheBMCIgnoresAreErrors(t *testing.T) {
 	t.Parallel()
 
+	const pxe, fromPXE = "Pxe", "pxe"
+
 	for name, test := range map[string]struct {
-		run  func(context.Context, *action.Request) error
-		args map[string]any
+		run                  func(context.Context, *action.Request) error
+		args                 map[string]any
+		target, enabled, led string
 	}{
-		"boot": {run: boot, args: map[string]any{paramTarget: "pxe"}},
-		"uid":  {run: uid, args: map[string]any{uniform.ParamState: stateBlink}},
+		"boot": {
+			run: boot, args: map[string]any{paramTarget: fromPXE}, target: bootNone, enabled: bootDisabled, led: "",
+		},
+		"boot from a target that is off": {
+			run: boot, args: map[string]any{paramTarget: fromPXE}, target: pxe, enabled: bootDisabled, led: "",
+		},
+		"boot always": {
+			run: boot, args: map[string]any{paramTarget: fromPXE, "persistent": true}, target: pxe, enabled: bootOnce,
+			led: "",
+		},
+		"uid": {
+			run: uid, args: map[string]any{uniform.ParamState: stateBlink}, target: "", enabled: "", led: powerOff,
+		},
+		"uid on": {
+			run: uid, args: map[string]any{uniform.ParamState: stateOn}, target: "", enabled: "", led: lightBlinking,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -832,7 +873,7 @@ func TestChangesTheBMCIgnoresAreErrors(t *testing.T) {
 
 				return true
 			})
-			fake.bootTarget, fake.bootEnabled, fake.led = bootNone, bootDisabled, powerOff
+			fake.bootTarget, fake.bootEnabled, fake.led = test.target, test.enabled, test.led
 
 			req, out := request(t, address, caFile, test.args)
 

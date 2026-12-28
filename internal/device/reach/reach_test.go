@@ -64,6 +64,20 @@ func TestBounceTellsNotRebootedFromNotBack(t *testing.T) {
 	}
 }
 
+// The end of the run says nothing about a device that left, on which the callers would then advise.
+func TestBounceOfARunThatEndsBlamesNoDevice(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+
+	// Nothing listens there: the device is off the network from the start.
+	err := reach.Bounce(ctx, request(t, "127.0.0.1:1"), "", time.Minute, time.Minute)
+	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, reach.ErrNotBack) {
+		t.Errorf("Bounce() of a run that ended = %v; want only its error", err)
+	}
+}
+
 // Once the run ends every probe fails at once, which must not read as the device leaving the network.
 func TestDownFailsWhenTheRunEnds(t *testing.T) {
 	t.Parallel()

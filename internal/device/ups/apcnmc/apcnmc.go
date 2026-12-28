@@ -79,9 +79,18 @@ func consoleRun(ctx context.Context, req *action.Request) error {
 }
 
 func info(ctx context.Context, req *action.Request) error {
-	transcript, err := session(ctx, req, []string{commandSystem, commandExit}, defaultPause, consoleTimeout)
+	nmc, err := consoleCard(req)
+	if err != nil {
+		return err
+	}
 
-	_, writeErr := req.Write([]byte(transcript))
+	return nmc.info(ctx)
+}
+
+func (c *card) info(ctx context.Context) error {
+	transcript, err := c.systemPage(ctx)
+
+	_, writeErr := c.req.Write([]byte(transcript))
 
 	if err != nil {
 		return err
@@ -107,8 +116,8 @@ func session(ctx context.Context, req *action.Request, commands []string, pause,
 var moduleVersion = regexp.MustCompile(`(?m)^\s*(Bootmon|AOS|App):\s+(\S+)`)
 
 // versions reads the module versions from the system page.
-func versions(ctx context.Context, req *action.Request) (map[string]string, error) {
-	transcript, err := session(ctx, req, []string{commandSystem, commandExit}, defaultPause, consoleTimeout)
+func (c *card) versions(ctx context.Context) (map[string]string, error) {
+	transcript, err := c.systemPage(ctx)
 	if err != nil {
 		return nil, err
 	}

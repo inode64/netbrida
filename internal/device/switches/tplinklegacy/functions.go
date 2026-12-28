@@ -203,10 +203,10 @@ func (s *Session) showName(ctx context.Context, req *action.Request) error {
 
 var (
 	timeSource = regexp.MustCompile(`sIndex=\d`)
-	// timeInfo and summerInfo capture the array either way the firmware writes it: new Array(...) or, on the
-	// T2600G, [...].
+	// timeInfo, timeShown and summerInfo take the array either way the firmware writes it: new Array(...) or, on
+	// the T2600G, [...].
 	timeInfo   = regexp.MustCompile(`dateTimeInfo = (?:new Array\(([^)]*)|\[([^\]]*))`)
-	timeShown  = regexp.MustCompile(`sIndex=\d|dateTimeInfo = new Array\([^)]*`)
+	timeShown  = regexp.MustCompile(`sIndex=\d|dateTimeInfo = (?:new Array\([^)]*|\[[^\]]*)`)
 	summerInfo = regexp.MustCompile(`dstCfgInfo = (?:new Array\(([^)]*)|\[([^\]]*))`)
 )
 
@@ -496,8 +496,8 @@ func clockField(text string) int {
 	return number
 }
 
-// shownTime is the time source (sIndex: 0 manual, 1 NTP, 2 PC) and dateTimeInfo: month, day, year, hour,
-// minute, second, zone, NTP 1, NTP 2, interval and weekday.
+// shownTime is the time source (sIndex: 0 manual, 1 NTP, 2 PC) and dateTimeInfo, with the values in the order
+// layoutOf tells.
 func shownTime(page string) string {
 	matches := timeShown.FindAllString(page, -1)
 	parts := make([]string, 0, len(matches))
@@ -505,7 +505,7 @@ func shownTime(page string) string {
 	for _, match := range matches {
 		match = strings.ReplaceAll(match, " ", "")
 		if !timeSource.MatchString(match) {
-			_, match, _ = strings.Cut(match, "(")
+			match = match[strings.IndexAny(match, "([")+1:]
 		}
 
 		parts = append(parts, match)

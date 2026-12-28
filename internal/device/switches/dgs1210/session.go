@@ -227,6 +227,13 @@ func (s *Session) post(
 		return nil, err
 	}
 
+	return s.submit(ctx, gambit, page, handler, fields, options...)
+}
+
+// submit is post with the Gambit of the form of page already read.
+func (s *Session) submit(
+	ctx context.Context, gambit, page, handler string, fields web.Form, options ...web.Option,
+) (*web.Response, error) {
 	form := append(web.Values(gambitName, gambit), fields...)
 	options = append([]web.Option{web.Referer(s.web.URL("/iss/" + page + gambitQuery + gambit))}, options...)
 

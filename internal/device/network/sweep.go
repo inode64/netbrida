@@ -193,7 +193,7 @@ func (f *functions) identify(ctx context.Context, address netip.Addr, options *s
 	values := map[string]string{}
 
 	for _, variable := range variables {
-		value := variable.Display()
+		value := variable.Text()
 		if variable.Type == snmpclient.TagOID {
 			// With a leading dot, as snmpget -On prints it and LibreNMS definitions write sysObjectID.
 			value = "." + value

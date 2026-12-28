@@ -32,6 +32,7 @@ const (
 	forceOff        = "ForceOff"
 	ledField        = "IndicatorLED"
 	locationField   = "LocationIndicatorActive"
+	lightBlinking   = "Blinking"
 	defaultEvents   = 50
 	// pageLimit bounds the pages of a log read, against a collection whose next link never ends.
 	pageLimit = 100
@@ -629,7 +630,7 @@ func uid(ctx context.Context, req *action.Request) error {
 			return err
 		}
 
-		if light.value == before && (light.value == powerOff) != (state == stateOff) {
+		if light.value == before && light.value != light.wanted(state) {
 			return fmt.Errorf("%w: the BMC took the change but kept the UID %s", errUnexpected, light.value)
 		}
 	}
@@ -665,7 +666,7 @@ func (r *redfish) indicator(ctx context.Context) (*indicator, error) {
 		case fields.LocationIndicatorActive != nil:
 			light.field, light.value = locationField, powerOff
 			if *fields.LocationIndicatorActive {
-				light.value = "Blinking"
+				light.value = lightBlinking
 			}
 		default:
 			continue
@@ -678,21 +679,26 @@ func (r *redfish) indicator(ctx context.Context) (*indicator, error) {
 		ledField, locationField)
 }
 
-func (r *redfish) setIndicator(ctx context.Context, req *action.Request, light *indicator, state string) error {
-	var value any
-
+// wanted is the value the light has once in state.
+func (l *indicator) wanted(state string) string {
 	switch {
-	case light.field == locationField:
+	case state == stateOff:
+		return powerOff
+	case state == stateOn && l.field == ledField:
+		return "Lit"
+	default:
+		return lightBlinking
+	}
+}
+
+func (r *redfish) setIndicator(ctx context.Context, req *action.Request, light *indicator, state string) error {
+	var value any = light.wanted(state)
+
+	if light.field == locationField {
 		value = state != stateOff
 		if state == stateOn {
 			req.Printf("%s: this firmware only blinks the light (%s)", req.Name, locationField)
 		}
-	case state == stateBlink:
-		value = "Blinking"
-	case state == stateOn:
-		value = "Lit"
-	default:
-		value = powerOff
 	}
 
 	return r.send(ctx, http.MethodPatch, light.path, map[string]any{light.field: value}, light.etag)

@@ -13,14 +13,15 @@ import (
 )
 
 const (
-	webPort      = "80"
-	consolePause = 3 * time.Second
-	configFile   = "startup-config"
-	pagingOff    = "terminal length 0"
-	showConfig   = "show running-config"
-	showSNMP     = "show snmp"
-	showClock    = "show clock"
-	saveConfig   = "copy running-config startup-config"
+	webPort       = "80"
+	consolePause  = 3 * time.Second
+	configFile    = "startup-config"
+	pagingOff     = "terminal length 0"
+	showConfig    = "show running-config"
+	showSNMP      = "show snmp"
+	showClock     = "show clock"
+	reloadCommand = "reload cold"
+	saveConfig    = "copy running-config startup-config"
 )
 
 var (
@@ -334,20 +335,30 @@ func backup(ctx context.Context, req *action.Request) error {
 
 // reboot sends reload cold, which does not save, and waits for the web to leave and come back.
 func reboot(ctx context.Context, req *action.Request) error {
-	transcript, err := switches.Transcript(ctx, req, []string{"reload cold"}, "", consolePause)
+	transcript, err := switches.Transcript(ctx, req, []string{reloadCommand}, "", consolePause)
+
+	refused := reloadError(transcript, err)
+	if refused != nil {
+		return refused
+	}
+
 	if err != nil {
-		// The console may drop as the switch goes down; waiting tells.
 		req.Printf("%s: reload (%s): %v", req.Name, time.Now().Format(time.TimeOnly), err)
 	} else {
-		err = consoleErrors(transcript)
-		if err != nil {
-			return err
-		}
-
 		req.Printf("%s: reload (%s)", req.Name, time.Now().Format(time.TimeOnly))
 	}
 
 	return switches.WaitBack(ctx, req, webPort)
+}
+
+// reloadError tells why the switch did not take the reload. The console may drop as the switch goes down, so the
+// error of a session that sent it is none: waiting tells.
+func reloadError(transcript string, err error) error {
+	if err != nil && !strings.Contains(transcript, reloadCommand) {
+		return err
+	}
+
+	return consoleErrors(transcript)
 }
 
 // with opens a web session, runs work and logs out.

@@ -262,7 +262,7 @@ func TestArpAuditChecksHostsBeyondItsNetworksWithTheSwitches(t *testing.T) {
 			OfflineAfter: 0,
 		},
 	}
-	switchB := audit.agents["192.0.2.25"]
+	switchB := audit.agents[testSwitchBAddress]
 
 	if switchB == nil {
 		t.Fatal("locateAgents lost sw-b")

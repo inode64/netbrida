@@ -250,14 +250,12 @@ func (s *sessions) expire(ctx context.Context, device string, entry *kept) {
 
 	s.mu.Lock()
 	current := s.entries[device]
-
-	if current == entry {
-		delete(s.entries, device)
-	}
 	s.mu.Unlock()
 
+	// It stays in the store until the device logged it out, for CloseSessions to wait for that too.
 	if current == entry {
 		closeQuietly(ctx, entry.session)
+		s.remove(device)
 	}
 }
 

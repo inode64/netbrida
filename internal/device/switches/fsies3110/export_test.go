@@ -19,3 +19,6 @@ func SNMPCommands(enable bool) []string { return snmpCommands(enable) }
 
 // ConsoleErrors exposes consoleErrors to the tests.
 func ConsoleErrors(transcript string) error { return consoleErrors(transcript) }
+
+// ReloadError exposes reloadError to the tests.
+func ReloadError(transcript string, err error) error { return reloadError(transcript, err) }

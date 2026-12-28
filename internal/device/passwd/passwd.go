@@ -91,9 +91,7 @@ func Change(ctx context.Context, req *action.Request, device Device) error {
 
 	err = pending(file, req, true)
 	if err != nil {
-		_ = session.Close(ctx) //nolint:errcheck // The pending file error is the one to report.
-
-		return err
+		return action.Logout(ctx, err, session.Close)
 	}
 
 	if current == next {
@@ -101,7 +99,7 @@ func Change(ctx context.Context, req *action.Request, device Device) error {
 	}
 
 	err = session.Change(ctx, req.User(), current, next)
-	logoutErr := session.Close(ctx)
+	logoutErr := action.Logout(ctx, nil, session.Close)
 
 	if err != nil {
 		return fmt.Errorf("%s: change refused; the attempt stays in %s%s in case it applied: %w",
@@ -109,7 +107,7 @@ func Change(ctx context.Context, req *action.Request, device Device) error {
 	}
 
 	if logoutErr != nil {
-		req.Printf("%s: logout after the change failed: %v", req.Name, logoutErr)
+		req.Printf("%s: after the change: %v", req.Name, logoutErr)
 	}
 
 	err = sleep.For(ctx, retryPause)
@@ -179,13 +177,12 @@ func loginEither(ctx context.Context, req *action.Request, device Device, curren
 func record(ctx context.Context, req *action.Request, session Session, file, outcome string) error {
 	err := config.SetDevicePasswordFile(req.Config.Path, req.Name, file)
 	if err != nil {
-		_ = session.Close(ctx) //nolint:errcheck // The recording error is the one to report.
-
-		return fmt.Errorf("%s: %s, but recording it failed: %w", req.Name, outcome, err)
+		return action.Logout(ctx, fmt.Errorf("%s: %s, but recording it failed: %w", req.Name, outcome, err),
+			session.Close)
 	}
 
 	saveErr := session.Save(ctx)
-	logoutErr := session.Close(ctx)
+	logoutErr := action.Logout(ctx, nil, session.Close)
 
 	if saveErr != nil {
 		return fmt.Errorf("%s: %s and recorded, but the device configuration was not saved "+
@@ -193,7 +190,7 @@ func record(ctx context.Context, req *action.Request, session Session, file, out
 	}
 
 	if logoutErr != nil {
-		req.Printf("%s: logout failed: %v", req.Name, logoutErr)
+		req.Printf("%s: %v", req.Name, logoutErr)
 	}
 
 	// Recording the credential locally does not make an unsaved device survive a reboot.

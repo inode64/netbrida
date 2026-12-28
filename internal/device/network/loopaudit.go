@@ -187,9 +187,8 @@ type loopSwitch struct {
 	// stp holds dot1dStpPortEnable and dot1dStpPortState by bridge port, and up the interfaces that are up.
 	stp map[int][2]string
 	up  map[int]bool
-	// members maps the bridge ports that belong to a link aggregation to the bridge port of the aggregation,
-	// read only when a port that is up has STP off.
-	members map[int]int
+	// missing is why a table or the counters of a reading were not read whole.
+	missing error
 	// instances are the roots of the MSTP instances, which mstp tells the switch gives.
 	instances     map[int]bridgeID
 	name          string
@@ -249,7 +248,8 @@ func (f *functions) loopAudit(ctx context.Context, req *action.Request) error {
 	var unanswered []string
 
 	for index := range read {
-		if read[index].found.err != nil || read[index].lost() || read[index].found.lldpErr != nil {
+		if read[index].found.err != nil || read[index].found.lldpErr != nil || read[index].missing != nil ||
+			read[index].lost() {
 			unanswered = append(unanswered, read[index].name)
 		}
 
@@ -311,13 +311,7 @@ func (f *functions) readLoops(ctx context.Context, req *action.Request, interval
 
 	forEach(ctx, len(switches), workers, func(index int) {
 		if read[index].found.err == nil {
-			read[index].second = f.sample(ctx, readers[index].agent, read[index].found.interfaces)
-		}
-
-		// A table the first reading did not take, missing or wrong, would only bring wrong ports.
-		if read[index].found.err == nil && len(read[index].found.macs) > 0 {
-			//nolint:errcheck // A note tells it is missing.
-			read[index].later, _ = forwarding(ctx, &readers[index], read[index].found.interfaces)
+			f.secondReading(ctx, &readers[index], &read[index])
 		}
 	})
 
@@ -338,48 +332,80 @@ func (f *functions) firstReading(ctx context.Context, reader *switchReader, name
 
 	item := loopSwitch{
 		first: loopSample{at: time.Time{}, values: nil}, second: loopSample{at: time.Time{}, values: nil},
-		found: readBridge(ctx, reader, netip.Addr{}), stp: map[int][2]string{}, up: map[int]bool{}, members: nil,
+		found: readBridge(ctx, reader, netip.Addr{}), stp: map[int][2]string{}, up: map[int]bool{}, missing: nil,
 		later: nil, name: name, instances: nil, mstp: false,
 	}
 	if item.found.err != nil {
 		return item
 	}
 
-	enable, _ := column(ctx, client, stpPortEnable) //nolint:errcheck // Without it STP is not read.
-	state, _ := column(ctx, client, stpPortState)   //nolint:errcheck // See above.
+	treeErr := item.readTree(ctx, client)
+
+	var mstpErr, countErr error
+
+	item.instances, item.mstp, mstpErr = mstpRoots(ctx, client)
+	item.first, countErr = f.sample(ctx, client, item.found.interfaces)
+	item.missing = cmp.Or(treeErr, mstpErr, countErr)
+
+	return item
+}
+
+// readTree reads the state of the ports in the spanning tree and of the interfaces. An agent that gives none of
+// them answers with empty tables: an error is one that stopped answering, whose ports would seem to be down.
+func (s *loopSwitch) readTree(ctx context.Context, client snmpclient.Agent) error {
+	agent := snmpclient.Unordered(client)
+	enable, enableErr := column(ctx, agent, stpPortEnable)
+	state, stateErr := column(ctx, agent, stpPortState)
+	operational, upErr := column(ctx, agent, ifOperStatus)
 
 	for index, value := range state {
 		port, err := strconv.Atoi(index)
 		if err == nil {
-			item.stp[port] = [2]string{enable[index], value}
+			s.stp[port] = [2]string{enable[index], value}
 		}
 	}
-
-	operational, _ := column(ctx, client, ifOperStatus) //nolint:errcheck // Ports of unknown state count as down.
 
 	for index, value := range operational {
 		ifIndex, err := strconv.Atoi(index)
 		if err == nil {
-			item.up[ifIndex] = value == statusUp
+			s.up[ifIndex] = value == statusUp
 		}
 	}
 
-	for port := range item.stp {
-		if item.up[item.found.interfaces[port]] && item.stpOff(port) {
-			item.members = aggregated(ctx, client, &item.found)
+	var membersErr error
+
+	for port := range s.stp {
+		if s.found.members == nil && s.up[s.found.interfaces[port]] && s.stpOff(port) {
+			s.found.members, membersErr = aggregated(ctx, client, &s.found)
 
 			break
 		}
 	}
 
-	item.instances, item.mstp = mstpRoots(ctx, client)
-	item.first = f.sample(ctx, client, item.found.interfaces)
-
-	return item
+	return firstError(enableErr, stateErr, upErr, membersErr)
 }
 
-// sample reads the uptime, the topology changes and the counters of the interfaces of the bridge ports.
-func (f *functions) sample(ctx context.Context, client snmpclient.Agent, interfaces map[int]int) loopSample {
+// secondReading reads again the counters and the forwarding table, interval after the first reading.
+func (f *functions) secondReading(ctx context.Context, reader *switchReader, item *loopSwitch) {
+	var countErr, tableErr error
+
+	item.second, countErr = f.sample(ctx, reader.agent, item.found.interfaces)
+
+	// A table the first reading did not take, missing or wrong, would only bring wrong ports.
+	if len(item.found.macs) > 0 {
+		item.later, tableErr = forwarding(ctx, reader, item.found.interfaces)
+	}
+
+	item.missing = firstError(item.missing, countErr, tableErr)
+}
+
+// sample reads the uptime, the topology changes and the counters of the interfaces of the bridge ports. The
+// objects an agent does not have, or refuses to give, stay unknown; the error is of one that does not answer.
+func (f *functions) sample(
+	ctx context.Context, client snmpclient.Agent, interfaces map[int]int,
+) (loopSample, error) {
+	var missing error
+
 	result := loopSample{at: f.now(), values: map[string]snmpclient.Variable{}}
 	counters := loopCounters()
 	oids := make([]string, 0, 6+len(interfaces)*len(counters)) //nolint:mnd // The six below.
@@ -393,13 +419,17 @@ func (f *functions) sample(ctx context.Context, client snmpclient.Agent, interfa
 	}
 
 	for chunk := range slices.Chunk(oids, getChunk) {
-		variables, _ := client.Get(ctx, chunk...) //nolint:errcheck // Counters the agent does not give stay unknown.
+		variables, err := client.Get(ctx, chunk...)
+		if err != nil && !errors.Is(err, snmpclient.ErrAgent) {
+			missing = firstError(missing, err)
+		}
+
 		for _, variable := range variables {
 			result.values["."+variable.OID] = variable
 		}
 	}
 
-	return result
+	return result, missing
 }
 
 // check returns the ports of one switch and what they show: storms, reflections, MAC addresses that moved,
@@ -411,9 +441,12 @@ func (s *loopSwitch) check(settings *loopSettings, notes *noter, now time.Time) 
 		return nil, nil
 	}
 
-	if s.lost() {
+	switch {
+	case s.lost():
 		notes.notef("no answer from %s to the second reading: its rates, topology changes and spanning tree root "+
 			"are not read", s.name)
+	case s.missing != nil:
+		notes.notef("%s was not read whole, so a problem of it may be missing: %v", s.name, s.missing)
 	}
 
 	if s.found.lldpErr != nil {
@@ -437,7 +470,7 @@ func (s *loopSwitch) check(settings *loopSettings, notes *noter, now time.Time) 
 	found = append(found, s.flaps(settings, notes, now)...)
 	found = append(found, s.stpFindings(notes, now)...)
 
-	return ports, append(found, s.topology(settings.recent, now)...)
+	return ports, append(found, s.topology(settings.recent, restarted, now)...)
 }
 
 // lost tells whether the switch answered the first reading but not the second, as one a storm overloads
@@ -506,7 +539,7 @@ func (s *loopSwitch) neighbor(number int) string {
 		return "not read"
 	}
 
-	return strings.Join(peersOn(s.found.neighbors, number, ""), ", ")
+	return strings.Join(peersOn(&s.found, number, ""), ", ")
 }
 
 // rateFindings tells a storm and a multicast storm on a port, and a reflection on a port without an LLDP
@@ -561,7 +594,8 @@ func bridgeFindings(read []loopSwitch, unread []string, lan *config.LAN, now tim
 
 		for _, peer := range item.found.neighbors {
 			name := portName(item.found.ports, peer.local)
-			if !forwards(&peer) || known[peer.chassis] || listedPort(allowed, item.name, name, peer.local) {
+			if !forwards(&peer) || known[peer.chassis] || known[peer.chassisID] ||
+				listedPort(allowed, item.name, name, peer.local) {
 				continue
 			}
 
@@ -593,7 +627,8 @@ func unreadSwitches(req *action.Request, read []loopSwitch) []string {
 	})
 }
 
-// knownChassis are the chassis IDs and bridge addresses the switches read give of themselves.
+// knownChassis are the chassis IDs and bridge addresses the switches read give of themselves: the MAC addresses, and
+// the chassis IDs as given, for those that are none.
 func knownChassis(read []loopSwitch) map[string]bool {
 	known := map[string]bool{}
 
@@ -603,6 +638,10 @@ func knownChassis(read []loopSwitch) map[string]bool {
 				if mac, isMAC := chassisMAC(sample.values[oid]); isMAC {
 					known[mac] = true
 				}
+			}
+
+			if id := sample.values[lldpLocChassisID].Value; id != "" {
+				known[id] = true
 			}
 		}
 	}
@@ -628,6 +667,8 @@ func (s *loopSwitch) flaps(settings *loopSettings, notes *noter, now time.Time) 
 	case s.found.aggregate != "":
 		notes.notef("%s: MAC flapping not checked", aggregateNote(s.name, &s.found))
 
+		return found
+	case s.missing != nil && len(s.later) == 0:
 		return found
 	case len(s.found.macs) == 0 || len(s.later) == 0:
 		notes.notef("%s: no forwarding table by SNMP: MAC flapping not checked", s.name)
@@ -671,7 +712,9 @@ func (s *loopSwitch) stpFindings(notes *noter, now time.Time) []finding {
 	found := []finding{}
 
 	if len(s.stp) == 0 {
-		notes.notef("%s: no spanning tree by SNMP", s.name)
+		if s.missing == nil {
+			notes.notef("%s: no spanning tree by SNMP", s.name)
+		}
 
 		return found
 	}
@@ -720,10 +763,21 @@ func (s *loopSwitch) stpOff(port int) bool {
 	return s.stp[port][0] == stpPortDisabled || s.stp[port][1] == stpDisabled
 }
 
+// firstError is the first of several readings that failed, enough to tell why one is not whole.
+func firstError(errs ...error) error {
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
 // aggregateRuns tells whether a bridge port belongs to a link aggregation on which STP runs: there STP
 // covers the members, which agents such as a TP-Link SG3428 read as off.
 func (s *loopSwitch) aggregateRuns(port int) bool {
-	aggregate, member := s.members[port]
+	aggregate, member := s.found.members[port]
 	_, known := s.stp[aggregate]
 
 	return member && known && !s.stpOff(aggregate)
@@ -731,20 +785,29 @@ func (s *loopSwitch) aggregateRuns(port int) bool {
 
 // aggregated maps the bridge ports that belong to a link aggregation to the bridge port of the aggregation,
 // by ifStackTable, else by the LAG column of TP-Link. Without either it is empty.
-func aggregated(ctx context.Context, client snmpclient.Agent, found *bridge) map[int]int {
+func aggregated(ctx context.Context, client snmpclient.Agent, found *bridge) (map[int]int, error) {
+	agent := snmpclient.Unordered(client)
 	byIndex := map[int]int{}
+
 	for port, ifIndex := range found.interfaces {
 		byIndex[ifIndex] = port
 	}
 
-	stack, _ := column(ctx, client, ifStackStatus) //nolint:errcheck // Without it the LAG column is tried.
-	if members := stacked(stack, byIndex); len(members) > 0 {
-		return members
+	stack, err := column(ctx, agent, ifStackStatus)
+	if err != nil {
+		return nil, err
 	}
 
-	lags, _ := column(ctx, client, tplinkPortLAG) //nolint:errcheck // Without it no member is known.
+	if members := stacked(stack, byIndex); len(members) > 0 {
+		return members, nil
+	}
 
-	return labelled(lags, found.ports, byIndex)
+	lags, err := column(ctx, agent, tplinkPortLAG)
+	if err != nil {
+		return nil, err
+	}
+
+	return labelled(lags, found.ports, byIndex), nil
 }
 
 // stacked reads the members of each aggregation from ifStackStatus, by higher and lower ifIndex, where both
@@ -794,15 +857,16 @@ func labelled(lags map[string]string, ports map[int]string, byIndex map[int]int)
 	return members
 }
 
-// topology tells a change of the spanning tree during the interval, and a recent one.
-func (s *loopSwitch) topology(recent time.Duration, now time.Time) []finding {
+// topology tells a change of the spanning tree during the interval, and a recent one. An agent that restarted
+// counts its changes from 0 again.
+func (s *loopSwitch) topology(recent time.Duration, restarted bool, now time.Time) []finding {
 	item := finding{
 		At: now, Severity: severityAlert, Kind: kindTopology, IP: "", MAC: "", Previous: "", Interface: "",
 		Where: s.name, Detail: "the spanning tree changed during the interval",
 	}
 
 	grown, known := snmpclient.Increase(s.first.values[stpTopChanges], s.second.values[stpTopChanges])
-	if known && grown > 0 {
+	if known && grown > 0 && !restarted {
 		return []finding{item}
 	}
 
@@ -887,7 +951,7 @@ func (s *loopSwitch) ownPorts(scope *lanScope, uplinks []config.Uplink) map[stri
 		name := portName(s.found.ports, seen.port)
 		uplink := listedPort(uplinks, s.name, name, seen.port)
 
-		if scope.ownMACs[seen.mac] && !uplink && len(peersOn(s.found.neighbors, seen.port, "")) == 0 &&
+		if scope.ownMACs[seen.mac] && !uplink && len(peersOn(&s.found, seen.port, "")) == 0 &&
 			!slices.Contains(ports[seen.mac], name) {
 			ports[seen.mac] = append(ports[seen.mac], name)
 		}

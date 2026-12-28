@@ -379,7 +379,7 @@ func (c *CLI) check(ctx context.Context) error {
 
 //nolint:ireturn // The tests replace the connection.
 func (c *CLI) telnet(ctx context.Context) (line, error) {
-	conn, err := telnet.Dial(ctx, c.req.Address(), switches.EOL(c.req))
+	conn, err := telnet.Dial(ctx, c.req.Host(), switches.EOL(c.req))
 	if err != nil {
 		return nil, err
 	}
@@ -578,11 +578,21 @@ func (s *session) run(ctx context.Context, command string, timeout time.Duration
 		return output, fmt.Errorf("console %q: %w", command, err)
 	}
 
-	if refusal := consoleError.FindString(output); refusal != "" {
-		return output, fmt.Errorf("%w: console %q: %s", switches.ErrUnexpected, command, strings.TrimSpace(refusal))
+	err = refusal(output)
+	if err != nil {
+		return output, fmt.Errorf("console %q: %w", command, err)
 	}
 
 	return output, nil
+}
+
+// refusal is the error of a command the console refused in output, nil without one.
+func refusal(output string) error {
+	if text := consoleError.FindString(output); text != "" {
+		return fmt.Errorf("%w: %s", switches.ErrUnexpected, strings.TrimSpace(text))
+	}
+
+	return nil
 }
 
 // Lines of show system-time ntp and show system-time dst, as an SG2210MP 4.20 gives them: "Time zone :

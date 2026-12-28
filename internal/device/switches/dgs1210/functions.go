@@ -474,7 +474,15 @@ func reboot(ctx context.Context, req *action.Request) error {
 }
 
 func (s *Session) reboot(ctx context.Context, req *action.Request) error {
-	response, err := s.post(ctx, "Reboot.htm", "Reboot_js.js", web.Values(
+	const page = "Reboot.htm"
+
+	// Without its form the switch gets no order, so there is no reboot to wait for.
+	gambit, err := s.formGambit(ctx, page)
+	if err != nil {
+		return err
+	}
+
+	response, err := s.submit(ctx, gambit, page, "Reboot_js.js", web.Values(
 		"FormName", "reboot", "radsave_flag", "0", "saveornot", "0", "over", "",
 	),
 		web.Timeout(30*time.Second)) //nolint:mnd // The switch may drop the connection while rebooting.

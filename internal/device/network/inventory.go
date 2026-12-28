@@ -279,7 +279,7 @@ func entityChassis(ctx context.Context, client snmpclient.Agent) map[string]stri
 	for _, variable := range variables {
 		for _, name := range columns {
 			if variable.OID == strings.TrimPrefix(entPhysical, ".")+"."+name+"."+index {
-				found[name] = strings.TrimSpace(variable.Display())
+				found[name] = strings.TrimSpace(variable.Text())
 			}
 		}
 	}

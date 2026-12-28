@@ -174,10 +174,10 @@ func Ending[S Session](ctx context.Context, req *action.Request, family *Family,
 	}
 
 	if err != nil {
-		_ = conn.Close(ctx) //nolint:errcheck // The error of work is the one to report.
+		return action.Logout(ctx, err, conn.Close)
 	}
 
-	return err
+	return nil
 }
 
 // Detect recognizes the family of a switch from its web root, switching the session to HTTPS when the

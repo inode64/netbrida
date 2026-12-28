@@ -158,6 +158,10 @@ func restoreConfig(ctx context.Context, req *action.Request, wait func(context.C
 			configLimit)
 	}
 
+	if htmlStart.Match(data) {
+		return fmt.Errorf("%w: %s is a web page, not a configuration", action.ErrArguments, name)
+	}
+
 	session, err := newCGI(req)
 	if err != nil {
 		return err
@@ -170,9 +174,7 @@ func restoreConfig(ctx context.Context, req *action.Request, wait func(context.C
 
 	err = session.reloadConfig(ctx, req, name, data)
 	if err != nil {
-		_ = session.logout(ctx) //nolint:errcheck // The reload error is the one to report.
-
-		return err
+		return action.Logout(ctx, err, session.logout)
 	}
 
 	return wait(ctx)

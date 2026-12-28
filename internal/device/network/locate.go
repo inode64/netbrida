@@ -107,8 +107,8 @@ type sighting struct {
 
 // neighbor is what LLDP learned on a local port.
 type neighbor struct {
-	// chassis is the chassis ID when it is a MAC address, as on most devices.
-	system, port, chassis string
+	// chassis is the chassis ID when it is a MAC address, as on most devices, and chassisID as the switch gives it.
+	system, port, chassis, chassisID string
 	// capabilities are those the neighbor turned on, such as bridge or router.
 	capabilities []string
 	local        int
@@ -123,6 +123,9 @@ type bridge struct {
 	// ports names the bridge ports by the ifName of their interface, and interfaces gives that ifIndex.
 	ports      map[int]string
 	interfaces map[int]int
+	// members maps the bridge ports that belong to a link aggregation to the bridge port of the aggregation. The
+	// neighbors are on the members, and the addresses behind them on the aggregation.
+	members map[int]int
 	// arp is the MAC address the ARP table of the switch gives for the IP address asked for.
 	arp string
 	// aggregate is a link aggregation the forwarding table never names; macs is then empty, since the table
@@ -268,7 +271,7 @@ func readBridge(ctx context.Context, reader *switchReader, addr netip.Addr) brid
 	client := reader.agent
 	result := bridge{
 		err: nil, ports: map[int]string{}, interfaces: map[int]int{}, arp: "", aggregate: "", macs: nil, neighbors: nil,
-		lldpErr: nil,
+		lldpErr: nil, members: nil,
 	}
 
 	bases, err := column(ctx, client, dot1dBasePortIfIndex)
@@ -295,6 +298,10 @@ func readBridge(ctx context.Context, reader *switchReader, addr netip.Addr) brid
 		}
 
 		result.neighbors, result.lldpErr = neighbors(ctx, client)
+	}
+
+	if result.lldpErr == nil && len(result.neighbors) > 0 {
+		result.members, result.lldpErr = aggregated(ctx, client, &result)
 	}
 
 	if result.err == nil && addr.IsValid() {
@@ -452,7 +459,8 @@ func neighbors(ctx context.Context, client snmpclient.Agent) ([]neighbor, error)
 		found = append(found, neighbor{
 			system:  cmp.Or(row[lldpSysNameColumn].Text(), "?"),
 			port:    cmp.Or(row[lldpPortDescColumn].Text(), row[lldpPortIDColumn].Text(), "?"),
-			chassis: chassis, local: local, capabilities: capabilitiesOf(row[lldpCapEnabledColumn]),
+			chassis: chassis, chassisID: row[lldpChassisColumn].Value, local: local,
+			capabilities: capabilitiesOf(row[lldpCapEnabledColumn]),
 		})
 	}
 
@@ -571,7 +579,7 @@ func sightingRows(query string, switchIndex int, name string, found *bridge) []r
 			return peer.local == seen.port && peer.chassis == seen.mac
 		})
 
-		if peers := peersOn(found.neighbors, seen.port, seen.mac); len(peers) > 0 {
+		if peers := peersOn(found, seen.port, seen.mac); len(peers) > 0 {
 			line.uplink, line.note = true, "uplink to "+strings.Join(peers, ", ")
 		} else if itself >= 0 {
 			line.note = "LLDP: " + found.neighbors[itself].system + " " + found.neighbors[itself].port
@@ -671,12 +679,14 @@ func portName(ports map[int]string, port int) string {
 	return cmp.Or(ports[port], strconv.Itoa(port))
 }
 
-// peersOn names the neighbors LLDP learned on a bridge port, but the device whose MAC address is mac.
-func peersOn(found []neighbor, port int, mac string) []string {
+// peersOn names the neighbors LLDP learned on a bridge port, or on the members of the link aggregation it is, but
+// the device whose MAC address is mac.
+func peersOn(found *bridge, port int, mac string) []string {
 	var peers []string
 
-	for _, peer := range found {
-		if peer.local == port && (mac == "" || peer.chassis != mac) {
+	for _, peer := range found.neighbors {
+		aggregate, member := found.members[peer.local]
+		if (peer.local == port || member && aggregate == port) && (mac == "" || peer.chassis != mac) {
 			peers = append(peers, peer.system+" "+peer.port)
 		}
 	}
@@ -703,7 +713,11 @@ func printNeighbors(req *action.Request, counted bool, switches []member, bridge
 
 		heading := item.name
 
-		if counted {
+		switch {
+		case !counted:
+		case found.aggregate != "":
+			req.Printf("  %s", aggregateNote(item.name, &found))
+		default:
 			total, _ := learned(found.macs)
 			heading += fmt.Sprintf(" (%d addresses)", total)
 		}

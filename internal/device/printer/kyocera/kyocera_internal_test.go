@@ -22,7 +22,10 @@ import (
 	"github.com/inode64/netbrida/internal/secret"
 )
 
-const wrongName = "wrong-name"
+const (
+	duplicate = "duplicate"
+	wrongName = "wrong-name"
+)
 
 const ignoredAdd = "ignored-add"
 
@@ -352,7 +355,7 @@ func TestRefusals(t *testing.T) {
 	scenarios := []string{
 		"login",
 		"pagination",
-		"duplicate",
+		duplicate,
 		wrongName,
 		groupLabel,
 		ignoredAdd,
@@ -376,6 +379,11 @@ func TestRefusals(t *testing.T) {
 				wantWrites = 1
 			}
 
+			asked := slices.Contains([]string{duplicate, wrongName, groupLabel}, scenario)
+			if asked && !errors.Is(err, action.ErrArguments) {
+				t.Fatalf("%s: %v; want %v", scenario, err, action.ErrArguments)
+			}
+
 			if fake.writes != wantWrites || fake.logins > 1 {
 				t.Fatalf("writes=%d logins=%d: %v", fake.writes, fake.logins, err)
 			}
@@ -396,7 +404,7 @@ func configureRefusal(
 	case "global-password":
 		req.Config.Global.Credentials.Password = req.Device.Credentials.Password
 		req.Device.Credentials.Password = ""
-	case "duplicate", ignoredAdd:
+	case duplicate, ignoredAdd:
 		req.Args.Set("name", fake.entries[0].Name)
 		req.Args.Set(emailField, "new@example.invalid")
 
@@ -489,5 +497,39 @@ func TestCancellationStillLogsOut(t *testing.T) {
 	})
 	if !errors.Is(err, context.Canceled) || fake.logouts != 1 || fake.authenticated {
 		t.Fatalf("canceled session was not logged out: %v", err)
+	}
+}
+
+// A run that ends between the login and the page that gives the token still logs out.
+func TestARunCutAfterTheLoginLogsOut(t *testing.T) {
+	t.Parallel()
+
+	fake, req, _ := newPrinter(t)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		fake.mu.Lock()
+		logged := fake.authenticated
+		fake.mu.Unlock()
+
+		if logged && ctx.Err() == nil {
+			cancel()
+			writer.WriteHeader(http.StatusInternalServerError)
+
+			return
+		}
+
+		fake.serve(writer, request)
+	}))
+	t.Cleanup(server.Close)
+
+	req.Device.Address = strings.TrimPrefix(server.URL, "https://")
+
+	err := listContacts(ctx, req)
+	if !errors.Is(err, context.Canceled) || fake.logouts != 1 || fake.authenticated {
+		t.Fatalf("list cut after the login: %v, %d logouts, session open %v; want %v and one logout", err,
+			fake.logouts, fake.authenticated, context.Canceled)
 	}
 }

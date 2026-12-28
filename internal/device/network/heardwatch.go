@@ -147,8 +147,8 @@ func (h *heardServers) starvations() []finding {
 // serverFindings checks what each interface heard from DHCP servers and IPv6 routers as rogue-audit checks
 // what answers it, with the lists of global.lan: a server heard while it listens, between two runs of
 // rogue-audit, is reported too. held is the ARP table of this host.
-func (h *heardServers) serverFindings(lists *config.ServerLists, held map[netip.Addr]neighbour,
-	now time.Time,
+func (h *heardServers) serverFindings(
+	lists *config.ServerLists, scope *lanScope, held map[netip.Addr]neighbour, now time.Time,
 ) []finding {
 	var found []finding
 
@@ -166,7 +166,7 @@ func (h *heardServers) serverFindings(lists *config.ServerLists, held map[netip.
 			heard.ipv6 = []heardIPv6{{heard: h.heard6[name], iface: name}}
 		}
 
-		_, dhcpFound := dhcpFindings(lists, heard.offers, held, now)
+		_, dhcpFound := dhcpFindings(lists, heard.offers, scope, held, now)
 		_, dnsFound := dnsFindings(&lists.DNS, announcedDNS(heard), map[netip.Addr]int{}, held, now)
 		_, gatewaysFound := gatewayFindings(&lists.Gateways, heard.offers, held, now)
 		_, routersFound := routerFindings(lists, heard.ipv6, now)

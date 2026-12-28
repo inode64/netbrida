@@ -73,7 +73,7 @@ var (
 	arpInspection     = regexp.MustCompile(`^ip arp inspection(?: vlan .+)?$`)
 	arpInspectionVLAN = regexp.MustCompile(`^ip arp inspection vlan `)
 	stormControl      = regexp.MustCompile(`^storm-control `)
-	accessClass       = regexp.MustCompile(`\baccess-class \S`)
+	accessClass       = regexp.MustCompile(`^(?:ip https? )?access-class \S`)
 )
 
 // protectionRule tells the lines that turn a protection on: switch for the whole switch, port for the port

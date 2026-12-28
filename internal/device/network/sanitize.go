@@ -97,15 +97,35 @@ func (r *rules) replace(text string, isHex bool) string {
 
 		switch {
 		case isHex:
-			previous, next = hexDigits(previous), hexDigits(next)
-		case strings.HasPrefix(previous, hexPrefix):
-			continue
+			text = replaceBytes(text, hexDigits(previous), hexDigits(next))
+		case !strings.HasPrefix(previous, hexPrefix):
+			text = strings.ReplaceAll(text, previous, next)
 		}
-
-		text = strings.ReplaceAll(text, previous, next)
 	}
 
 	return text
+}
+
+// replaceBytes replaces previous by next in hexadecimal digits, only where a byte starts: the digits of two bytes
+// may hold those of another across them.
+func replaceBytes(text, previous, next string) string {
+	const digitsPerByte = 2
+
+	replaced := make([]byte, 0, len(text))
+
+	for text != "" {
+		rest, found := strings.CutPrefix(text, previous)
+		if found {
+			replaced = append(replaced, next...)
+		} else {
+			size := min(digitsPerByte, len(text))
+			replaced, rest = append(replaced, text[:size]...), text[size:]
+		}
+
+		text = rest
+	}
+
+	return string(replaced)
 }
 
 // hexDigits are the digits of a value of the rules for a hexadecimal value of the walk: those after hex:, else those

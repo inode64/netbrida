@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/device/printer"
 	"github.com/inode64/netbrida/internal/transport/web"
 )
@@ -153,7 +154,7 @@ func (s *session) add(ctx context.Context, wanted contact, password string) (con
 
 	for _, entry := range before {
 		if strings.EqualFold(entry.Name, wanted.Name) {
-			return contact{}, fmt.Errorf("%w: a contact or group already has that name", errModel)
+			return contact{}, fmt.Errorf("%w: a contact or group already has that name", action.ErrArguments)
 		}
 	}
 
@@ -244,7 +245,7 @@ func (s *session) delete(ctx context.Context, identifier, name string) error {
 
 	target, exists := old[identifier]
 	if !exists || target.Name != name || target.Kind != contactLabel {
-		return fmt.Errorf("%w: ID and name must match an existing contact, not a group", errModel)
+		return fmt.Errorf("%w: ID and name must match an existing contact, not a group", action.ErrArguments)
 	}
 
 	form := web.Values("okhtmfile", resultDelete, "failhtmfile", resultError,

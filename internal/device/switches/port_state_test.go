@@ -168,3 +168,13 @@ func TestUnknownAdministrativeStateIsNotEnabled(t *testing.T) {
 		}
 	}
 }
+
+// A page without ports, as the login page after the switch dropped the session, tells nothing about the port asked for.
+func TestNoPortsReadIsNoWrongArgument(t *testing.T) {
+	t.Parallel()
+
+	_, err := switches.PortEnabled(map[string]string{}, "eth1/0/1", "enabled", "disabled")
+	if !errors.Is(err, switches.ErrUnexpected) || errors.Is(err, action.ErrArguments) {
+		t.Errorf("PortEnabled() of a switch that listed no port = %v; want ErrUnexpected", err)
+	}
+}

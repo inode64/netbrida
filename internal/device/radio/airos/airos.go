@@ -169,7 +169,7 @@ type sshSession struct {
 }
 
 func dialSSH(ctx context.Context, req *action.Request, password string) (*sshSession, error) {
-	client, err := sshclient.Dial(ctx, req.Address(), uniform.SSHOptions(req, req.User(), password))
+	client, err := sshclient.Dial(ctx, req.Host(), uniform.SSHOptions(req, req.User(), password))
 	if errors.Is(err, sshclient.ErrAuth) {
 		return nil, fmt.Errorf("%w: %w", errRefused, err)
 	}

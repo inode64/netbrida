@@ -15,6 +15,7 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
+	historydb "github.com/inode64/netbrida/internal/history"
 	"github.com/inode64/netbrida/internal/notify"
 )
 
@@ -139,7 +140,7 @@ func newMonitorTest(t *testing.T, configText string) *monitorTest {
 	catalog, err := action.NewCatalog(nil, []*action.Spec{
 		fake.spec(auditARPWatch), fake.spec(auditARPAudit), fake.spec(auditLoopAudit), fake.spec(auditPoisonAudit),
 		fake.spec(auditRogueAudit), fake.spec(auditManagementAudit), fake.spec(auditCanaryAudit),
-		(&history{now: func() time.Time { return test.clock }}).spec(),
+		(&history{now: func() time.Time { return test.clock }}).spec(), historydb.Spec(),
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -1,12 +1,18 @@
 package switches_test
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
+	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/device/switches"
+	"github.com/inode64/netbrida/internal/device/switches/switchtest"
+	"github.com/inode64/netbrida/internal/secret"
 	"github.com/inode64/netbrida/internal/transport/web"
 )
 
@@ -48,6 +54,57 @@ func TestDetectRecognizesEachLoginPage(t *testing.T) {
 				t.Fatalf("Detect = %q, %v; want %q", family, err, test.want)
 			}
 		})
+	}
+}
+
+// webSession is a session that logs out by the web of the switch.
+type webSession struct{ web *web.Session }
+
+func (*webSession) ChangePassword(context.Context, *secret.Masker, string, string, string) error {
+	return nil
+}
+
+func (*webSession) Save(context.Context) error { return nil }
+
+func (*webSession) Token() string { return "" }
+
+func (s *webSession) Logout(ctx context.Context) error {
+	_, err := s.web.Get(ctx, "/logout")
+
+	return err
+}
+
+// A run cancelled while the switch takes a file frees the web session all the same.
+func TestEndingLogsOutOfACancelledRun(t *testing.T) {
+	t.Parallel()
+
+	var logouts atomic.Int32
+
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/logout" {
+			logouts.Add(1)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	family := &switches.Family{
+		CheckConsole: nil, CloseStale: nil, Name: switches.DGS1210,
+		Login: func(_ context.Context, client *web.Session, _, _ string) (switches.Session, error) {
+			return &webSession{web: client}, nil
+		},
+	}
+	req, _ := switchtest.Request(t, switches.DGS1210, strings.TrimPrefix(server.URL, "http://"), t.TempDir(),
+		action.NewArgs())
+
+	ctx, cancel := context.WithCancel(t.Context())
+
+	err := switches.Ending(ctx, req, family, func(*webSession) error {
+		cancel()
+
+		return ctx.Err()
+	})
+	if !errors.Is(err, context.Canceled) || logouts.Load() != 1 {
+		t.Errorf("Ending() of a cancelled run = %v with %d logouts; want one", err, logouts.Load())
 	}
 }
 

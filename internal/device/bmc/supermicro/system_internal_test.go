@@ -52,13 +52,14 @@ func newFakeAnswering(t *testing.T, answers ...int) (*fakeBMC, string, string) {
 	return fake, address, caFile
 }
 
-// quickWait is a power wait that does not slow the tests down: the fake BMC changes state at once.
+// quickWait is a power wait that does not slow the tests down: the fake BMC changes state at once, or never on a
+// graceful shutdown. The other limits are those of a busy host, which no test reaches.
 func quickWait() powerWait {
 	return powerWait{
 		poll:     time.Millisecond,
-		on:       time.Second,
+		on:       time.Minute,
 		graceful: 20 * time.Millisecond,
-		force:    time.Second,
+		force:    time.Minute,
 		gap:      0,
 	}
 }

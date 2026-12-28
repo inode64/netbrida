@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/inode64/netbrida/internal/device/switches"
@@ -335,5 +336,38 @@ func TestTimeCommands(t *testing.T) {
 
 	if slices.Contains(commands, "sntp server 192.0.2.1") || slices.Contains(commands, "no sntp server 192.0.2.1") {
 		t.Fatalf("Commands() = %q touches the server it keeps", commands)
+	}
+}
+
+// The switch gives the session in the redirect of the login; the page after it fails.
+func TestALoginCutAfterItsSessionLogsOutAndHidesTheToken(t *testing.T) {
+	t.Parallel()
+
+	const token = "5f0d3c1b7a"
+
+	var logouts atomic.Int32
+
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/DataStore/login.js":
+			_, err := io.WriteString(writer, "var sequence='abc';var remote='0';")
+			if err != nil {
+				t.Error(err)
+			}
+		case "/form/Login":
+			writer.Header().Set("Location", "/html/acctReplyMsg.html?RpWebID="+token)
+			writer.WriteHeader(http.StatusFound)
+		case "/html/acctReplyMsg.html":
+			panic(http.ErrAbortHandler)
+		case "/form/Logout":
+			logouts.Add(1)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	_, err := dgs1510.Family().
+		Login(t.Context(), web.New(strings.TrimPrefix(server.URL, "http://")), "admin", "Secret1")
+	if !errors.Is(err, switches.ErrUnexpected) || strings.Contains(err.Error(), token) || logouts.Load() != 1 {
+		t.Fatalf("Login() = %v with %d logouts; want an error without the token and one logout", err, logouts.Load())
 	}
 }

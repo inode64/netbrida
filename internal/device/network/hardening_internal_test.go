@@ -170,7 +170,12 @@ func TestReadPostureTakesNoProtectionFromItsNegation(t *testing.T) {
 		}
 	}
 
-	_, known := readPosture("WebServer Error Report:\nNo such file\n")
+	found, known := readPosture("interface ethernet 1/0/1\n!\nline telnet\n no access-class management\n")
+	if !known || found.on(checkManagement) {
+		t.Errorf("configuration with only no access-class = %+v, %v; want management off", found, known)
+	}
+
+	_, known = readPosture("WebServer Error Report:\nNo such file\n")
 	if known {
 		t.Fatal("an error page is no configuration")
 	}

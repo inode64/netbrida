@@ -75,6 +75,26 @@ func TestStepsOrderModulesAndReadVersions(t *testing.T) {
 	}
 }
 
+// The last image by name would be installed: of an application or a generation the card may not take.
+func TestStepsRefuseTheImagesOfTwoCards(t *testing.T) {
+	t.Parallel()
+
+	for name, others := range map[string][]string{
+		"applications": {"apc_hw05_sy_704.bin"},
+		"generations":  {"apc_hw02_aos_721.bin", "apc_hw02_bootmon_109.bin", "apc_hw02_sumx_721.bin"},
+	} {
+		dir := t.TempDir()
+		for _, file := range append(others, "apc_hw05_aos_708.bin", "apc_hw05_bootmon_108.bin", "apc_hw05_sumx_708.bin") {
+			writePrivate(t, filepath.Join(dir, file), "image")
+		}
+
+		got, err := steps(dir)
+		if !errors.Is(err, action.ErrArguments) {
+			t.Errorf("steps() of two %s = %v, %v; want ErrArguments", name, got, err)
+		}
+	}
+}
+
 func TestModuleVersionsFromTheSystemPage(t *testing.T) {
 	t.Parallel()
 

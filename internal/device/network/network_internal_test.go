@@ -346,10 +346,10 @@ func fake() *functions {
 		"192.0.2.10": {Variables: []snmpclient.Variable{
 			{OID: "1.3.6.1.2.1.1.1.0", Type: snmpclient.TagHexString, Value: "53770a31"},
 			{OID: "1.3.6.1.2.1.1.2.0", Type: snmpclient.TagOID, Value: "1.3.6.1.4.1.99999.1"},
-			{OID: "1.3.6.1.2.1.1.5.0", Type: snmpclient.TagString, Value: testSwitchA},
+			{OID: strings.TrimPrefix(sysName, "."), Type: snmpclient.TagString, Value: testSwitchA},
 		}},
 		walkedHost: {Variables: []snmpclient.Variable{
-			{OID: "1.3.6.1.2.1.1.5.0", Type: snmpclient.TagString, Value: "sw-b"},
+			{OID: strings.TrimPrefix(sysName, "."), Type: snmpclient.TagString, Value: "sw-b"},
 			{OID: "1.3.6.1.2.1.2.2.1.10.1", Type: "65", Value: "5"},
 			{OID: "1.3.6.1.2.1.2.2.1.2.1", Type: snmpclient.TagString, Value: "port 1"},
 		}},
@@ -438,7 +438,7 @@ func run(t *testing.T, req *action.Request, out *bytes.Buffer, function func(con
 func TestSweepShowsAgentsThatAnswer(t *testing.T) {
 	t.Parallel()
 
-	req, out := request(t, map[string]any{"networks": []string{"192.0.2.8/29"}, "concurrency": 3})
+	req, out := request(t, map[string]any{paramNetworks: []string{"192.0.2.8/29"}, "concurrency": 3})
 
 	output, err := run(t, req, out, fake().sweep)
 	if err != nil {
@@ -450,7 +450,7 @@ func TestSweepShowsAgentsThatAnswer(t *testing.T) {
 		t.Fatalf("sweep output = %q; want %q", output, want)
 	}
 
-	req, out = request(t, map[string]any{"networks": []string{"192.0.2.8/29"}})
+	req, out = request(t, map[string]any{paramNetworks: []string{"192.0.2.8/29"}})
 	req.Config.Global.SNMP.Community = ""
 
 	_, err = run(t, req, out, fake().sweep)
@@ -627,5 +627,59 @@ func TestSADPAsksFromEveryAddressGiven(t *testing.T) {
 		if got := pick(own, test.wanted, test.loopback); !slices.Equal(got, test.want) {
 			t.Errorf("pick(%q, loopback %v) = %v; want %v", test.wanted, test.loopback, got, test.want)
 		}
+	}
+}
+
+// The bytes 04 85 10 and 50 00 05 e0 hold the digits of "HQ" and of 00005e across them, not the bytes.
+func TestSanitizeReplacesWholeBytes(t *testing.T) {
+	t.Parallel()
+
+	for value, rule := range map[string]string{"048510": `["HQ", "AB"]`, "500005e001": `["hex:00005e", "hex:000000"]`} {
+		parsed, err := parseRules([]byte(`{"replace": [` + rule + `]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		want := "1.3.6.1.2.1.1.6.0|4x|" + value + "\n"
+
+		text, _, err := sanitize([]string{"1.3.6.1.2.1.1.6.0|4x|" + value}, parsed)
+		if err != nil || text != want {
+			t.Errorf("sanitize() with %s = %q, %v; want %q", rule, text, err, want)
+		}
+	}
+}
+
+// snmpwalk ends with End of MIB, and with -Cp with how many variables it found.
+func TestFromNetSNMPLeavesTheEndOfTheWalkOut(t *testing.T) {
+	t.Parallel()
+
+	for _, end := range []string{"End of MIB", "Variables found: 2"} {
+		for line, want := range map[string]string{
+			`.1.3.6.1.2.1.1.5.0 = STRING: "sw1"`:                      "1.3.6.1.2.1.1.5.0|4|sw1\n",
+			`.1.3.6.1.2.1.1.5.0 = STRING: "a \"sw1\""`:                "1.3.6.1.2.1.1.5.0|4|a \"sw1\"\n",
+			`.1.3.6.1.2.1.2.2.1.6.1 = Hex-STRING: 00 00 5E 00 53 01 `: "1.3.6.1.2.1.2.2.1.6.1|4x|00005e005301\n",
+		} {
+			if got := fromNetSNMP([]string{line, end}); got != want {
+				t.Errorf("fromNetSNMP(%q, %q) = %q; want %q", line, end, got, want)
+			}
+		}
+	}
+}
+
+func TestSweepShowsANameWithAnAccent(t *testing.T) {
+	t.Parallel()
+
+	const name = "almacén"
+
+	tested := fake()
+	tested.connect = answering(map[string]*snmpfake.Agent{walkedHost: {Variables: []snmpclient.Variable{
+		{OID: strings.TrimPrefix(sysName, "."), Type: snmpclient.TagHexString, Value: hex.EncodeToString([]byte(name))},
+	}}})
+
+	req, out := request(t, map[string]any{paramNetworks: []string{walkedHost}})
+
+	output, err := run(t, req, out, tested.sweep)
+	if err != nil || !strings.Contains(output, walkedHost+"||"+name+"|\n") {
+		t.Fatalf("sweep = %q, %v; want the name %s", output, err, name)
 	}
 }

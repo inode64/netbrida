@@ -97,7 +97,7 @@ func setTime(ctx context.Context, req *action.Request) error {
 			action.ErrArguments, req.Family)
 	}
 
-	return switches.PlayDialog(ctx, req, timeDialog, nil)
+	return play(ctx, req, timeDialog, nil)
 }
 
 // firmware plays the TFTP upgrade dialog.
@@ -107,7 +107,17 @@ func firmware(ctx context.Context, req *action.Request) error {
 		return fmt.Errorf("%w: image must be a plain path under the TFTP root", action.ErrArguments)
 	}
 
-	return switches.PlayDialog(ctx, req, firmwareDialog, map[string]string{"IMAGE": image})
+	return play(ctx, req, firmwareDialog, map[string]string{"IMAGE": image})
+}
+
+// play plays a dialog, which goes on to its end when the console refuses one of its commands.
+func play(ctx context.Context, req *action.Request, dialog string, variables map[string]string) error {
+	transcript, err := switches.PlayDialog(ctx, req, dialog, variables)
+	if err != nil {
+		return err
+	}
+
+	return refusal(transcript)
 }
 
 type request struct {

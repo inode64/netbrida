@@ -532,3 +532,35 @@ func TestSpecsFormACatalogWithTheUniformFunctions(t *testing.T) {
 		}
 	}
 }
+
+// The flash that took no change must take it on the next run, not pass for already changed.
+func TestSNMPIsSavedAgainAfterTheFlashFailed(t *testing.T) {
+	t.Parallel()
+
+	fake := newFakeRadio(t)
+
+	// cfgmtd cannot replace a directory.
+	err := os.MkdirAll(filepath.Join(fake.path("flash.cfg"), stateFile), 0o700)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	device, _, _ := testHost(t, fake, map[string]any{uniform.ParamState: uniform.StateDisable})
+
+	err = device.snmp(t.Context())
+	if err == nil || fake.applies != 0 {
+		t.Fatalf("snmp with a flash that fails = %v, %d applies", err, fake.applies)
+	}
+
+	err = os.RemoveAll(fake.path("flash.cfg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	device, req, out := testHost(t, fake, map[string]any{uniform.ParamState: uniform.StateDisable})
+
+	err = device.snmp(t.Context())
+	if keyValues(fake.read("flash.cfg"))["snmp.status"] != "disabled" || fake.applies != 1 {
+		t.Fatalf("snmp again = %v, output %q, flash %q", err, output(t, req, out), fake.read("flash.cfg"))
+	}
+}

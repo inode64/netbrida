@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -426,5 +428,36 @@ func TestLinuxRouteResultsRequireKnownLinks(t *testing.T) {
 	rows, err = reader.routeTo(t.Context(), resolveIP)
 	if len(rows) != 0 || err != nil {
 		t.Fatalf("absent route: %+v, %v", rows, err)
+	}
+}
+
+// The history is bounded by what it reads back, so a run never writes one that stops the next ones.
+func TestAddressHistoryWritesOnlyWhatItReadsBack(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	seen := time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC)
+	entries := make([]resolvedAddress, 0, mostPairs)
+
+	for index := range mostPairs {
+		var entry resolvedAddress
+
+		entry.IP = netip.AddrFrom4([4]byte{198, 18, byte(index >> 8), byte(index)}).String()
+		entry.MAC = fmt.Sprintf("02:00:00:00:%02x:%02x", index>>8, index&0xff)
+		entry.Source, entry.Interface = leases.SourcePrefix+config.DHCPISC, testInterface
+		// JSON writes each < in six bytes.
+		entry.Hostname = strings.Repeat("<", 255)
+		entry.LastSeen, entry.ObservedAt = seen, seen
+		entries = append(entries, entry)
+	}
+
+	_, err := updateAddressHistory(dir, entries)
+	if !errors.Is(err, errState) {
+		t.Fatalf("a history over the limit = %v; want %v", err, errState)
+	}
+
+	_, err = updateAddressHistory(dir, entries[:1])
+	if err != nil {
+		t.Fatalf("the update after it = %v", err)
 	}
 }

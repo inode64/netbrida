@@ -164,6 +164,7 @@ func (h *history) run(_ context.Context, req *action.Request) error {
 	}
 
 	shown := h.choose(kept, asked, path)
+	shown.hideUnread(req)
 
 	if req.Args.Bool(paramJSON) {
 		err = uniform.PrintJSON(req, shown)
@@ -244,6 +245,38 @@ func (v *view) events(all []event, asked *query, now time.Time) {
 	if extra := len(v.Events) - asked.limit; extra > 0 {
 		v.Events = v.Events[:asked.limit]
 		v.Notes = append(v.Notes, plural(extra, "older event")+" left out by limit")
+	}
+}
+
+// hideUnread takes out the names of the devices the caller may not read: the monitor reads them all.
+func (v *view) hideUnread(req *action.Request) {
+	hide := req.HideUnread()
+	hideFinding := func(found *finding) {
+		found.Where, found.Detail, found.Problem = hide(found.Where), hide(found.Detail), hide(found.Problem)
+	}
+
+	for _, last := range v.Runs {
+		last.Error = hide(last.Error)
+
+		for _, texts := range [][]string{last.Notes, last.Unanswered} {
+			for index := range texts {
+				texts[index] = hide(texts[index])
+			}
+		}
+	}
+
+	for _, open := range v.Open {
+		open.Problem = hide(open.Problem)
+		hideFinding(&open.Finding)
+	}
+
+	for index := range v.Events {
+		item := &v.Events[index]
+		item.Problem, item.Detail = hide(item.Problem), hide(item.Detail)
+
+		if item.Finding != nil {
+			hideFinding(item.Finding)
+		}
 	}
 }
 

@@ -217,7 +217,7 @@ func (g *grandstream) traits() traits {
 		port = gsHTTPS
 	}
 
-	return traits{port: port, backup: gsBackup, image: gsImage, servers: len(g.servers()), dnsReboot: true}
+	return traits{port: port, servers: len(g.servers()), dnsReboot: true}
 }
 
 // get loads a page of the session.

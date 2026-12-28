@@ -52,16 +52,27 @@ func interfaces(ctx context.Context, req *action.Request) error {
 		pagingOff, "show interfaces status", "show interfaces description", logout,
 	}, readPause)
 
-	ports := Ports(output)
-	if len(ports) == 0 {
-		if err != nil {
-			return err
-		}
-
-		return fmt.Errorf("%w: no ports in show interfaces description", switches.ErrUnexpected)
+	ports, err := listed(output, err)
+	if err != nil {
+		return err
 	}
 
 	return switches.PrintPorts(ctx, req, ports)
+}
+
+// listed is Ports of a session that ended with err. The close at logout is no error: with one, the listing may be
+// cut.
+func listed(output string, err error) ([]uniform.Port, error) {
+	if err != nil {
+		return nil, err
+	}
+
+	ports := Ports(output)
+	if len(ports) == 0 {
+		return nil, fmt.Errorf("%w: no ports in show interfaces description", switches.ErrUnexpected)
+	}
+
+	return ports, nil
 }
 
 // Ports reads the ethernet ports of show interfaces description, whose Description column starts where its
@@ -138,13 +149,12 @@ func uptime(ctx context.Context, req *action.Request) error {
 	output, err := console(ctx, req, []string{
 		pagingOff, "show version", "show unit", showSNMP, logout,
 	}, readPause)
+	if err != nil {
+		return err
+	}
 
 	system := System(output)
 	if system.Uptime == "" {
-		if err != nil {
-			return err
-		}
-
 		return fmt.Errorf("%w: no Up Time in show unit", switches.ErrUnexpected)
 	}
 
@@ -268,7 +278,7 @@ func PortCommands(lines []string) ([]string, error) {
 		return nil, fmt.Errorf("%w: no PORT|text lines", action.ErrArguments)
 	}
 
-	commands := []string{configure}
+	var commands []string
 
 	for _, line := range lines {
 		name, text, err := switches.Port(line)
@@ -291,16 +301,17 @@ func PortCommands(lines []string) ([]string, error) {
 			unit, slot = "1", "0"
 		}
 
-		commands = append(commands, "interface ethernet "+unit+"/"+slot+"/"+found[3])
-
-		if text == "" {
-			commands = append(commands, "no description")
-		} else {
-			commands = append(commands, "description "+text)
+		set := "no description"
+		if text != "" {
+			set = "description " + text
 		}
+
+		// Each port leaves the configuration mode: the console stays in the port before one it refuses, which would
+		// get its description.
+		commands = append(commands, configure, "interface ethernet "+unit+"/"+slot+"/"+found[3], set, "end")
 	}
 
-	return append(commands, "end", saveCommand, "y", "", "", logout), nil
+	return append(commands, saveCommand, "y", "", "", logout), nil
 }
 
 // saved tells from the answers in a transcript that ends in copy running-config startup-config whether the

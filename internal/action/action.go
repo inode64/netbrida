@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -16,6 +17,9 @@ import (
 	"github.com/inode64/netbrida/internal/hostlookup"
 	"github.com/inode64/netbrida/internal/secret"
 )
+
+// nameLike matches the words of a text that may be the name of a device.
+var nameLike = regexp.MustCompile(`[A-Za-z0-9._-]+`)
 
 // DefaultBackups is where backups go when the configuration names no directory.
 const DefaultBackups = "/var/lib/netbrida/backups"
@@ -149,6 +153,28 @@ func (r *Request) Reads(device *config.Device) bool {
 	return r.Allows(device, config.LevelRead)
 }
 
+// HideUnread is what a function does to a text kept from runs with more access than the caller, such as those of the
+// monitor, before it shows it: it takes out the names of the devices the caller may not read.
+func (r *Request) HideUnread() func(text string) string {
+	hidden := map[string]bool{}
+
+	for _, name := range r.Config.Names() {
+		device, err := r.Config.Device(name)
+		hidden[name] = err == nil && !r.Reads(device)
+	}
+
+	return func(text string) string {
+		return nameLike.ReplaceAllStringFunc(text, func(word string) string {
+			// A name may end in a dot, but one more likely ends the sentence.
+			if name := strings.TrimRight(word, "."); !hidden[word] && !hidden[name] {
+				return word
+			}
+
+			return "(a device you may not read)"
+		})
+	}
+}
+
 // Allows reports whether the caller has at least level on device, such as backup access to see its backups.
 func (r *Request) Allows(device *config.Device, level config.Level) bool {
 	if r.access == nil {
@@ -193,6 +219,14 @@ func (r *Request) Err() error { return r.outErr }
 
 // Address is the device address.
 func (r *Request) Address() string { return r.Device.Address }
+
+// Host is the address without the port of the web it may name, as for a device behind a port forward: what the
+// other services of the device, such as its console, answer on.
+func (r *Request) Host() string {
+	host, _ := r.Device.HostPort("")
+
+	return host
+}
 
 // User is the user for the device.
 func (r *Request) User() string { return r.Config.User(r.Device) }
@@ -270,13 +304,10 @@ func (r *Request) Server(ctx context.Context) (string, error) {
 		return r.Config.Global.Server, nil
 	}
 
-	// An address may name a port, as for a device behind a port forward; the route goes to its host.
-	host, _ := r.Device.HostPort("")
-
 	// Connecting a UDP socket only selects the route; nothing is sent.
 	var dialer net.Dialer
 
-	conn, err := hostlookup.Dial(ctx, &dialer, "udp4", net.JoinHostPort(host, "9"))
+	conn, err := hostlookup.Dial(ctx, &dialer, "udp4", net.JoinHostPort(r.Host(), "9"))
 	if err != nil {
 		return "", fmt.Errorf("route to %s: %w", r.Address(), err)
 	}

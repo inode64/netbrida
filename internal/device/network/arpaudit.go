@@ -293,13 +293,14 @@ func (f *functions) readSwitches(
 	options := &snmpclient.Options{Community: secret, Timeout: fleetTimeout, Retries: 1, Port: 0}
 	bridges := make([]bridge, len(switches))
 	tables := make([]map[netip.Addr]string, len(switches))
+	tableErrs := make([]error, len(switches))
 
 	forEach(ctx, len(switches), workers, func(index int) {
 		reader := f.openSwitch(req, switches[index], options)
 
 		bridges[index] = readBridge(ctx, &reader, netip.Addr{})
 		if bridges[index].err == nil {
-			tables[index] = arpEntries(ctx, reader.agent)
+			tables[index], tableErrs[index] = arpEntries(ctx, reader.agent)
 		}
 	})
 
@@ -310,6 +311,7 @@ func (f *functions) readSwitches(
 	for index := range switches {
 		view.asked[switches[index].name] = true
 		view.add(switches[index].name, &bridges[index], tables[index], notes)
+		view.missing(switches[index].name, tableErrs[index], notes)
 	}
 
 	return view, nil
@@ -322,6 +324,20 @@ func readableSwitch(req *action.Request) bool {
 
 		return err == nil && device.Type == config.KindSwitch && req.Reads(device)
 	})
+}
+
+// missing records that the ARP table of a switch was not read whole: what the rest of it tells is not known, so the
+// run must not count as one that saw no problem there.
+func (v *switchView) missing(name string, err error, notes *noter) {
+	if err == nil {
+		return
+	}
+
+	notes.notef("%s: its ARP table was not read whole: %v", name, err)
+
+	if !slices.Contains(v.unanswered, name) {
+		v.unanswered = append(v.unanswered, name)
+	}
 }
 
 // add records what one switch told.
@@ -351,12 +367,15 @@ func (v *switchView) add(name string, found *bridge, table map[netip.Addr]string
 	v.names[name] = slices.Sorted(maps.Values(found.ports))
 
 	for _, seen := range found.macs {
-		if len(peersOn(found.neighbors, seen.port, seen.mac)) > 0 {
+		if len(peersOn(found, seen.port, seen.mac)) > 0 {
 			continue
 		}
 
 		known, ok := v.where[seen.mac]
-		if !ok || counts[seen.port] < known.count {
+		// The table comes in no order: of two ports of a switch with as many addresses it is always the first.
+		tied := known.device == name && counts[seen.port] == known.count && seen.port < known.number
+
+		if !ok || counts[seen.port] < known.count || tied {
 			port := portName(found.ports, seen.port)
 			v.where[seen.mac] = edge{
 				place: name + " " + port, device: name, port: port, number: seen.port, count: counts[seen.port],
@@ -442,24 +461,27 @@ func multiAddress(batch []observation, scope *lanScope, now time.Time) []finding
 	return found
 }
 
-// arpEntries reads the IPv4 entries of the ARP tables of an agent, ipNetToPhysical else ipNetToMedia. They
-// are a hint: an agent that walks them out of order gives what it gave until then.
-func arpEntries(ctx context.Context, client snmpclient.Agent) map[netip.Addr]string {
+// arpEntries reads the IPv4 entries of the ARP tables of an agent, ipNetToPhysical else ipNetToMedia. With an
+// error they are those it gave until then.
+func arpEntries(ctx context.Context, client snmpclient.Agent) (map[netip.Addr]string, error) {
 	entries := map[netip.Addr]string{}
 
+	var missing error
+
 	for _, root := range []string{ipNetToPhysicalPhysAddress, ipNetToMediaPhysAddress} {
-		_ = walkNeighborTable(ctx, client, root, func(index, mac string) { //nolint:errcheck // See above.
+		err := walkNeighborTable(ctx, snmpclient.Unordered(client), root, func(index, mac string) {
 			if addr, isIPv4 := arpIndex(index, root == ipNetToPhysicalPhysAddress); isIPv4 {
 				entries[addr] = mac
 			}
 		})
-
 		if len(entries) > 0 {
-			break
+			return entries, err
 		}
+
+		missing = firstError(missing, err)
 	}
 
-	return entries
+	return entries, missing
 }
 
 // arpIndex reads the IPv4 address at the end of an index of the ARP tables: ifIndex.1.4.a.b.c.d in

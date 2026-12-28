@@ -3,10 +3,12 @@ package apcnmc
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/inode64/netbrida/internal/action"
@@ -22,8 +24,9 @@ const (
 	backLimit   = 10 * time.Minute
 )
 
-// imageName is the name of a Schneider image: apc_hwNN_MODULE_XYZ.bin carries version vX.Y.Z of MODULE.
-var imageName = regexp.MustCompile(`^apc_hw\d+_(.+)_(\d)(\d)(\d)\.bin$`)
+// imageName is the name of a Schneider image: apc_hwNN_MODULE_XYZ.bin carries version vX.Y.Z of MODULE for the
+// cards of generation NN.
+var imageName = regexp.MustCompile(`^apc_(hw\d+)_(.+)_(\d)(\d)(\d)\.bin$`)
 
 func firmwareSpec() *action.Spec {
 	return &action.Spec{
@@ -53,7 +56,9 @@ type step struct {
 	file, field, version string
 }
 
-// steps finds the bootmon, AOS and application images in dir, the latest of each.
+// steps finds the bootmon, AOS and application images in dir, the latest of each. Images of two generations of
+// cards or of two applications are refused: nothing tells which the card takes, and the order of their names does
+// not.
 func steps(dir string) ([]step, error) {
 	paths, err := filepath.Glob(filepath.Join(dir, "apc_hw*_[0-9][0-9][0-9].bin"))
 	if err != nil {
@@ -63,6 +68,7 @@ func steps(dir string) ([]step, error) {
 	slices.Sort(paths)
 
 	latest := map[string]step{}
+	generations, applications := map[string]bool{}, map[string]bool{}
 
 	for _, path := range paths {
 		match := imageName.FindStringSubmatch(filepath.Base(path))
@@ -70,37 +76,64 @@ func steps(dir string) ([]step, error) {
 			continue
 		}
 
-		field := "App"
-
-		switch match[1] {
-		case "bootmon":
-			field = "Bootmon"
-		case "aos":
-			field = "AOS"
+		image := step{
+			file: path, field: moduleField(match[2]),
+			version: match[2] + ":v" + match[3] + "." + match[4] + "." + match[5],
 		}
+		latest[image.field] = image
+		generations[match[1]] = true
 
-		latest[field] = step{
-			file: path, field: field, version: match[1] + ":v" + match[2] + "." + match[3] + "." + match[4],
+		if image.field == fieldApp {
+			applications[match[2]] = true
 		}
 	}
 
-	ordered := make([]step, 0, len(latest))
+	if len(generations) > 1 || len(applications) > 1 {
+		return nil, fmt.Errorf("%w: %s has images for more than one card (%s; %s)", action.ErrArguments, dir,
+			strings.Join(slices.Sorted(maps.Keys(generations)), ", "),
+			strings.Join(slices.Sorted(maps.Keys(applications)), ", "))
+	}
 
-	for _, field := range []string{"Bootmon", "AOS", "App"} {
-		image, found := latest[field]
+	return ordered(latest, dir)
+}
+
+// The modules of a card, as its console names them.
+const (
+	fieldBootmon = "Bootmon"
+	fieldAOS     = "AOS"
+	fieldApp     = "App"
+)
+
+func moduleField(module string) string {
+	switch module {
+	case "bootmon":
+		return fieldBootmon
+	case "aos":
+		return fieldAOS
+	default:
+		return fieldApp
+	}
+}
+
+// ordered puts the images in the order to install them; each one must be there with something in it.
+func ordered(images map[string]step, dir string) ([]step, error) {
+	list := make([]step, 0, len(images))
+
+	for _, field := range []string{fieldBootmon, fieldAOS, fieldApp} {
+		image, found := images[field]
 		if !found {
 			return nil, fmt.Errorf("%w: no %s image in %s", action.ErrArguments, field, dir)
 		}
 
-		info, statErr := os.Stat(image.file)
-		if statErr != nil || info.Size() == 0 {
+		info, err := os.Stat(image.file)
+		if err != nil || info.Size() == 0 {
 			return nil, fmt.Errorf("%w: %s is empty or unreadable", action.ErrArguments, image.file)
 		}
 
-		ordered = append(ordered, image)
+		list = append(list, image)
 	}
 
-	return ordered, nil
+	return list, nil
 }
 
 func firmware(ctx context.Context, req *action.Request) error {
@@ -109,7 +142,12 @@ func firmware(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	before, err := versions(ctx, req)
+	nmc, err := consoleCard(req)
+	if err != nil {
+		return err
+	}
+
+	before, err := nmc.versions(ctx)
 	if err != nil {
 		return err
 	}
@@ -128,7 +166,7 @@ func firmware(ctx context.Context, req *action.Request) error {
 			return err
 		}
 
-		before, err = versions(ctx, req)
+		before, err = nmc.versions(ctx)
 		if err != nil {
 			return err
 		}
@@ -147,7 +185,7 @@ func firmware(ctx context.Context, req *action.Request) error {
 }
 
 func describe(found map[string]string) string {
-	return fmt.Sprintf("Bootmon %s, AOS %s, App %s", found["Bootmon"], found["AOS"], found["App"])
+	return fmt.Sprintf("Bootmon %s, AOS %s, App %s", found[fieldBootmon], found[fieldAOS], found[fieldApp])
 }
 
 // install uploads one image and waits for the card to come back from the reboot that installs it.
@@ -199,7 +237,7 @@ func probeFTP(ctx context.Context, req *action.Request, password string) bool {
 	ctx, cancel := context.WithTimeout(ctx, ftpProbe)
 	defer cancel()
 
-	client, err := ftpclient.Dial(ctx, req.Address(), req.User(), password)
+	client, err := ftpclient.Dial(ctx, req.Host(), req.User(), password)
 	if err != nil {
 		return false
 	}

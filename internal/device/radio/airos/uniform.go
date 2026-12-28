@@ -24,8 +24,10 @@ const (
 	fileLine  = "f=" + systemCfg + "\n"
 	// copyLine keeps the running configuration aside, in /tmp/system.cfg.antes until the radio reboots.
 	copyLine = "cp $f $f.antes || exit 1\n"
-	saveLine = `cfgmtd -w -p /etc/ >/dev/null 2>&1 && echo "saved to flash" || { echo "cfgmtd failed"; exit 1; }` +
-		"\n"
+	saveLine = saveOr + saveFailed
+	// saveOr saves to the flash, or runs what comes next up to saveFailed.
+	saveOr     = `cfgmtd -w -p /etc/ >/dev/null 2>&1 && echo "saved to flash" || { `
+	saveFailed = `echo "cfgmtd failed"; exit 1; }` + "\n"
 	// applyLine applies the configuration as the Apply button of the web does, in the background because
 	// rc.softrestart restarts the services the SSH session runs under.
 	applyLine = "( sleep 2; /usr/etc/rc.d/rc.softrestart save >/dev/null 2>&1 ) &\necho applying\n"
@@ -492,11 +494,12 @@ func (h *host) snmp(ctx context.Context) error {
 }
 
 // snmpScript sets snmp.status to status, enabled or disabled, then saves and applies; it leaves the flash
-// alone when the status is already that.
+// alone when the status is already that. When the flash takes no change it puts the running configuration back, or
+// the next run would find the status there and never save it.
 func snmpScript(status string) string {
 	return fileLine + "grep -q '^snmp\\.status=" + status + "$' $f && { echo \"snmp.status is already " +
-		status + "\"; exit 0; }\n" + copyLine + setLine("snmp.status", status) + "diff $f.antes $f\n" + saveLine +
-		applyLine
+		status + "\"; exit 0; }\n" + copyLine + setLine("snmp.status", status) + "diff $f.antes $f\n" + saveOr +
+		"cat $f.antes > $f; " + saveFailed + applyLine
 }
 
 // radioDevice changes the password of the configured user in system.cfg and /etc/passwd, which dropbear

@@ -25,6 +25,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -210,8 +211,12 @@ func TestParseServers(t *testing.T) {
 		{value: "", want: nil, dhcp: true, fails: true},
 		{value: "dns.example", want: nil, dhcp: true, fails: true},
 	} {
-		servers, err := parseServers(test.value, test.dhcp, yealinkServers)
-		if test.fails != (err != nil) || !slices.Equal(servers, test.want) {
+		servers, err := parseServers(test.value)
+		if err == nil {
+			err = accepts(test.dhcp, yealinkServers, servers)
+		}
+
+		if test.fails != (err != nil) || !test.fails && !slices.Equal(servers, test.want) {
 			t.Errorf("parseServers(%q, %v) = %q, %v", test.value, test.dhcp, servers, err)
 		}
 
@@ -241,14 +246,20 @@ func TestYealinkDNS(t *testing.T) {
 			setting: dnsSetting{servers: []string{handDNS, firstDNS}, dhcp: false},
 		},
 	} {
-		got := yealinkDNS(test.values)
+		got, err := yealinkDNS(test.values)
+		if err != nil {
+			t.Fatal(err)
+		}
+
 		if got.dhcp != test.setting.dhcp || !slices.Equal(got.servers, test.setting.servers) {
 			t.Errorf("yealinkDNS(%v) = %+v; want %+v", test.values, *got, test.setting)
 		}
 
 		written := yealinkDNSValues(got)
-		if again := yealinkDNS(merge(test.values, written)); !slices.Equal(again.servers, got.servers) {
-			t.Errorf("written back %v reads %q", written, again.servers)
+
+		again, err := yealinkDNS(merge(test.values, written))
+		if err != nil || !slices.Equal(again.servers, got.servers) {
+			t.Errorf("written back %v reads %+v, %v", written, again, err)
 		}
 	}
 
@@ -317,6 +328,13 @@ func (r *rig) run(name string, args map[string]any) (string, error) {
 func (r *rig) runWith(settings, name string, args map[string]any) (string, error) {
 	r.t.Helper()
 
+	return r.runIn(r.t.Context(), settings, name, args)
+}
+
+// runIn is runWith until ctx ends.
+func (r *rig) runIn(ctx context.Context, settings, name string, args map[string]any) (string, error) {
+	r.t.Helper()
+
 	cfg, err := config.Parse([]byte("global:\n  user: admin\n  password: Switches1\n  backups: " + r.backups +
 		"\ndevices:\n  phone1:\n    address: " + r.server.Listener.Addr().String() + "\n    type: phone\n" +
 		"    family: " + r.family + "\n    tls:\n      skip_verify: true\n" + settings))
@@ -338,7 +356,7 @@ func (r *rig) runWith(settings, name string, args map[string]any) (string, error
 
 	for _, spec := range tested.specs() {
 		if spec.Name == name {
-			err = spec.Run(r.t.Context(), req)
+			err = spec.Run(ctx, req)
 
 			return out.String(), err
 		}
@@ -1519,5 +1537,147 @@ func TestGrandstreamRefusesARebootWithoutACallState(t *testing.T) {
 	output, err := tested.run("reboot", nil)
 	if err == nil || adapter.reboots != 0 {
 		t.Fatalf("reboot without a call state = %v after %d reboots, output %q", err, adapter.reboots, output)
+	}
+}
+
+// A run that ends in the first read after the login still logs out: the phone takes few sessions.
+func TestARunCutAfterTheLoginLogsOut(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		phone  http.Handler
+		name   string
+		first  string
+		logout string
+		secure bool
+	}{
+		{
+			name: "API", phone: newAPIPhone(t), first: apiInfo, logout: apiLogout, secure: true,
+		},
+		{
+			name: "servlet", phone: newServletPhone(t), first: servletPage + servletStatus, logout: servletLogout, secure: false,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			var logged, loggedOut atomic.Bool
+
+			tested := newRig(t, Yealink, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				target := request.URL.RequestURI()
+
+				switch {
+				case strings.HasPrefix(target, test.logout):
+					loggedOut.Store(true)
+					answerOK(writer, nil)
+				case logged.Load() && strings.HasPrefix(target, test.first):
+					cancel()
+					http.Error(writer, "cut", http.StatusInternalServerError)
+				default:
+					test.phone.ServeHTTP(writer, request)
+					logged.Store(logged.Load() || request.FormValue("username") == webUser)
+				}
+			}), test.secure)
+
+			_, err := tested.runIn(ctx, "    password: "+webPassword+"\n", "status", nil)
+			if !errors.Is(err, context.Canceled) || !loggedOut.Load() {
+				t.Errorf("status cut after the login: %v, logged out %v; want %v and true", err, loggedOut.Load(),
+					context.Canceled)
+			}
+		})
+	}
+}
+
+// An argument the phone cannot take is refused before the login, which a locked web would count.
+func TestWrongPhoneArgumentsDoNotLogIn(t *testing.T) {
+	t.Parallel()
+
+	phone := newAPIPhone(t)
+	tested := newRig(t, Yealink, phone, true)
+	path := filepath.Join(tested.backups, "phone1-x.cfg")
+
+	err := os.WriteFile(path, []byte("P1=1\n"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for name, args := range map[string]map[string]any{
+		"dns":           {paramServers: "dns.example"},
+		"firmware":      {paramImage: image(t, "T46U.zip")},
+		uniform.Restore: {uniform.ParamFile: filepath.Base(path)},
+	} {
+		_, err := tested.run(name, args)
+		if !errors.Is(err, action.ErrArguments) || phone.logins != 0 {
+			t.Errorf("%s %v: %v after %d logins; want %v and none", name, args, err, phone.logins, action.ErrArguments)
+		}
+	}
+}
+
+// instead answers calls to path with other, and the rest as phone.
+func instead(phone http.Handler, path string, other http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == path {
+			other(writer, request)
+
+			return
+		}
+
+		phone.ServeHTTP(writer, request)
+	})
+}
+
+func TestAPageIsNoBackupOfTheAPI(t *testing.T) {
+	t.Parallel()
+
+	tested := newRig(t, Yealink, instead(newAPIPhone(t), apiConfig,
+		func(writer http.ResponseWriter, _ *http.Request) {
+			write(writer, "<!DOCTYPE html><html><head><title>Login</title></head><body></body></html>")
+		}), true)
+
+	output, err := tested.run(uniform.Backup, nil)
+	if !errors.Is(err, errAnswer) {
+		t.Errorf("backup of a page: %v, output %q; want %v", err, output, errAnswer)
+	}
+
+	files, err := os.ReadDir(tested.backups)
+	if err != nil || len(files) != 0 {
+		t.Errorf("backup of a page saved %v, %v; want nothing", files, err)
+	}
+}
+
+// The API refuses a restore by the status of an answer that is no JSON; it does not restart then.
+func TestARestoreTheAPIRefusesByStatusFails(t *testing.T) {
+	t.Parallel()
+
+	phone := newAPIPhone(t)
+	tested := newRig(t, Yealink, instead(phone, apiConfig, func(writer http.ResponseWriter, _ *http.Request) {
+		http.Error(writer, "forbidden", http.StatusForbidden)
+	}), true)
+
+	err := os.WriteFile(filepath.Join(tested.backups, "phone1-x.bin"), []byte("config"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	output, err := tested.run(uniform.Restore, map[string]any{uniform.ParamFile: "phone1-x.bin"})
+	if !errors.Is(err, errAnswer) || phone.logouts != 1 || len(tested.waits()) != 0 {
+		t.Errorf("restore answered with 403: %v, output %q, %d logouts, waits %q; want %v, a logout and no wait",
+			err, output, phone.logouts, tested.waits(), errAnswer)
+	}
+}
+
+// Without the address mode the DNS setting is unknown, not that of a static address.
+func TestDNSOfTheAPINeedsTheAddressMode(t *testing.T) {
+	t.Parallel()
+
+	phone := newAPIPhone(t)
+	phone.network = map[string]string{}
+
+	output, err := newRig(t, Yealink, phone, true).run("dns", nil)
+	if !errors.Is(err, errAnswer) {
+		t.Errorf("dns without %s: %v, output %q; want %v", yealinkWanType, err, output, errAnswer)
 	}
 }

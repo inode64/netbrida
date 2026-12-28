@@ -26,7 +26,7 @@ const (
 
 // askedBy is what one MAC address asked for by ARP within recent, in this run of arp-watch and those before:
 // each address with when it was last asked for, so a scan slower than a minute adds up. It keeps no more than
-// one address past a scan, which is all it takes to tell one.
+// one address past a scan, the last ones asked for, which is all it takes to tell one.
 type askedBy struct {
 	Last      time.Time            `json:"last"`
 	Asked     map[string]time.Time `json:"asked"`
@@ -189,11 +189,16 @@ func (w *watcher) remember(frame captured, packet *arpcap.Frame) {
 
 	target := packet.TargetIP.String()
 
-	if _, known := current.Asked[target]; !known {
-		if len(current.Asked) > w.scan || w.tallied >= mostTallied {
-			return
-		}
+	_, known := current.Asked[target]
 
+	switch {
+	case known:
+	case len(current.Asked) > w.scan:
+		// Those kept may be older than recent when the run ends, and the scan still go on.
+		delete(current.Asked, current.oldest())
+	case w.tallied >= mostTallied:
+		return
+	default:
 		w.tallied++
 	}
 
@@ -201,6 +206,19 @@ func (w *watcher) remember(frame captured, packet *arpcap.Frame) {
 	if !packet.SenderIP.IsUnspecified() {
 		current.Sender = packet.SenderIP.String()
 	}
+}
+
+// oldest is the address asked for the longest ago.
+func (a *askedBy) oldest() string {
+	addr, first := "", time.Time{}
+
+	for target, asked := range a.Asked {
+		if addr == "" || asked.Before(first) {
+			addr, first = target, asked
+		}
+	}
+
+	return addr
 }
 
 // fastScans are the MAC addresses found scanning within a minute.
@@ -267,20 +285,20 @@ func (s *lanState) slowScans(run map[string]*askedBy, scope *lanScope, scan int,
 }
 
 // add takes what the same MAC address asked for in a later run.
-func (t *askedBy) add(later *askedBy) {
-	if t.Asked == nil {
-		t.Asked = map[string]time.Time{}
+func (a *askedBy) add(later *askedBy) {
+	if a.Asked == nil {
+		a.Asked = map[string]time.Time{}
 	}
 
 	for addr, when := range later.Asked {
-		if when.After(t.Asked[addr]) {
-			t.Asked[addr] = when
+		if when.After(a.Asked[addr]) {
+			a.Asked[addr] = when
 		}
 	}
 
-	t.Last, t.Interface = later.Last, later.Interface
+	a.Last, a.Interface = later.Last, later.Interface
 	if later.Sender != "" {
-		t.Sender = later.Sender
+		a.Sender = later.Sender
 	}
 }
 

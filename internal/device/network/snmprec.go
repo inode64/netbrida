@@ -34,6 +34,8 @@ const (
 var (
 	walkLine = regexp.MustCompile(`^\.?(\d+(?:\.\d+)+) = (?:([A-Za-z0-9-]+): ?)?(.*)$`)
 	notHex   = regexp.MustCompile(`[^0-9A-Fa-f]`)
+	hexLine  = regexp.MustCompile(`^(?:[0-9A-Fa-f]{2}\s*)+$`)
+	escaped  = regexp.MustCompile(`\\.`)
 	digits   = regexp.MustCompile(`^\d+$`)
 )
 
@@ -44,7 +46,7 @@ type walkEntry struct {
 // fromNetSNMP converts the output of a net-snmp walk made with -m "" -On -Ot (numeric OIDs, no MIBs,
 // timeticks as numbers) into a snmprec sorted by OID. Strings that span lines are joined again with a line
 // break, and those holding a line break or a "|" go in hexadecimal; a bare number is a Timeticks. Lines
-// such as "No more variables" are left out.
+// such as "No more variables" and the last ones of a walk, such as "End of MIB", are left out.
 func fromNetSNMP(lines []string) string {
 	var entries []*walkEntry
 
@@ -62,10 +64,10 @@ func fromNetSNMP(lines []string) string {
 
 		last := entries[len(entries)-1]
 
-		switch last.kind {
-		case typeString:
+		switch {
+		case last.kind == typeString && unclosed(last.value):
 			last.value += "\n" + line
-		case typeHexString:
+		case last.kind == typeHexString && hexLine.MatchString(line):
 			last.value += " " + line
 		}
 	}
@@ -85,6 +87,11 @@ func fromNetSNMP(lines []string) string {
 	}
 
 	return sortedLines(output)
+}
+
+// unclosed reports whether the quote that opens text is still open: the next line belongs to it.
+func unclosed(text string) bool {
+	return strings.Count(escaped.ReplaceAllString(text, ""), `"`) == 1
 }
 
 func normalize(kind, value string) (string, string) {

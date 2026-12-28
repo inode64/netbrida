@@ -121,7 +121,32 @@ func (r *reader) run(ctx context.Context, req *action.Request) error {
 		found.Notes = append(found.Notes, "global.history.disabled is set: nothing new is recorded")
 	}
 
+	found.hideUnread(req)
+
 	return printReport(req, found)
+}
+
+// hideUnread takes out the names of the devices the caller may not read, which runs with more access recorded.
+func (r *report) hideUnread(req *action.Request) {
+	hide := req.HideUnread()
+
+	if r.Findings != nil {
+		for index := range *r.Findings {
+			item := &(*r.Findings)[index]
+			item.Where, item.Detail, item.Problem = hide(item.Where), hide(item.Detail), hide(item.Problem)
+		}
+	}
+
+	if r.Events != nil {
+		for index := range *r.Events {
+			item := &(*r.Events)[index]
+			item.Problem, item.Detail = hide(item.Problem), hide(item.Detail)
+
+			if found := item.Finding; found != nil {
+				found.Where, found.Detail, found.Problem = hide(found.Where), hide(found.Detail), hide(found.Problem)
+			}
+		}
+	}
 }
 
 // read opens the history at path, if there is one, for use, and closes it. Reading never creates it.

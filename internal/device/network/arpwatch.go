@@ -237,7 +237,7 @@ func (f *functions) watchReport(req *action.Request, scope *lanScope, watch *wat
 	}
 
 	found := slices.Concat(watch.findings(storm), multiAddress(batch, scope, now),
-		watch.heard.serverFindings(watch.lists, held, now), pools.findings(batch, scope, now))
+		watch.heard.serverFindings(watch.lists, scope, held, now), pools.findings(batch, scope, now))
 	stations := []station{}
 
 	var seen []finding

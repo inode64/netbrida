@@ -116,7 +116,7 @@ func dialFTP(ctx context.Context, req *action.Request) (*ftpclient.Client, error
 		return nil, err
 	}
 
-	return ftpclient.Dial(ctx, req.Address(), req.User(), password)
+	return ftpclient.Dial(ctx, req.Host(), req.User(), password)
 }
 
 // remoteName checks a path on the card: commands carry it on one line.
@@ -200,7 +200,7 @@ func dialSSH(ctx context.Context, req *action.Request) (*sshclient.Client, error
 		return nil, err
 	}
 
-	client, err := sshclient.Dial(ctx, req.Address(), uniform.SSHOptions(req, req.User(), password))
+	client, err := sshclient.Dial(ctx, req.Host(), uniform.SSHOptions(req, req.User(), password))
 	if err != nil {
 		return nil, err
 	}

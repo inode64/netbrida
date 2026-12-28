@@ -30,12 +30,14 @@ const (
 
 // pool stands for a device: it counts the sessions opened and closed, and fails the next works on request.
 type pool struct {
-	sessions []*fakeSession
-	opened   int
-	closed   int
-	failures int
-	resolved int
-	mu       sync.Mutex
+	// logout tells that a session asks to log out, which takes until loggedOut is closed; nil for at once.
+	logout, loggedOut chan struct{}
+	sessions          []*fakeSession
+	opened            int
+	closed            int
+	failures          int
+	resolved          int
+	mu                sync.Mutex
 }
 
 type fakeSession struct {
@@ -46,6 +48,11 @@ type fakeSession struct {
 }
 
 func (s *fakeSession) Close(context.Context) error {
+	if s.pool.logout != nil {
+		close(s.pool.logout)
+		<-s.pool.loggedOut
+	}
+
 	s.pool.mu.Lock()
 	defer s.pool.mu.Unlock()
 
@@ -323,6 +330,23 @@ func TestKeptSessionsExpire(t *testing.T) {
 		mustRun(t, old, showName)
 		wantCounts(t, device, 3, 2, "maximum age despite a longer idle timeout")
 	})
+}
+
+// The process ends while the device still logs out a session that has just expired.
+func TestCloseSessionsWaitsForAnExpiringSession(t *testing.T) {
+	t.Parallel()
+
+	device := new(pool)
+	device.logout, device.loggedOut = make(chan struct{}), make(chan struct{})
+	catalog := sessionCatalog(t, device, time.Nanosecond, time.Hour)
+
+	mustRun(t, catalog, showName)
+	<-device.logout
+
+	go close(device.loggedOut)
+
+	catalog.catalog.CloseSessions(t.Context())
+	wantCounts(t, device, 1, 1, "close")
 }
 
 func TestDeadSessionsAreNotTaken(t *testing.T) {

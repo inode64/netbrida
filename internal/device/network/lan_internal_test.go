@@ -38,7 +38,7 @@ func TestProblemStaysTheSameWhileTheProblemLasts(t *testing.T) {
 		// The address a MAC address holding several is listed by follows the ARP cache.
 		{
 			lanFinding(kindMultiIP, "192.0.2.60", resolveMAC, "", testInterface, "sw-a gi1"),
-			lanFinding(kindMultiIP, testSecondAddress, resolveMAC, "", "eth1", ""),
+			lanFinding(kindMultiIP, testSecondAddress, resolveMAC, "", otherInterface, ""),
 		},
 		// A loop moves a MAC address between ports, and many MAC addresses.
 		{
@@ -59,7 +59,7 @@ func TestProblemStaysTheSameWhileTheProblemLasts(t *testing.T) {
 		// A poisoner whose MAC address the ARP table forgot, heard on another interface.
 		{
 			lanFinding(kindNamePoison, testPrinter, testPrinterMAC, "", testInterface, ""),
-			lanFinding(kindNamePoison, testPrinter, "", "", "eth1", ""),
+			lanFinding(kindNamePoison, testPrinter, "", "", otherInterface, ""),
 		},
 		// A new device that moves to another port and that this host learns the address of.
 		{
@@ -134,7 +134,7 @@ func TestArpAuditJSONTellsProblemsAndUnansweredSwitches(t *testing.T) {
 	t.Parallel()
 
 	audit := newAudit(t, locateConfig)
-	switchB := audit.agents["192.0.2.25"]
+	switchB := audit.agents[testSwitchBAddress]
 
 	if switchB == nil {
 		t.Fatal("locateAgents lost sw-b")

@@ -42,7 +42,7 @@ func resolveFixture(t *testing.T) (*functions, *config.Config) {
 	_, arp := locateFiles(t)
 	agents := locateAgents()
 
-	switchB := agents["192.0.2.25"]
+	switchB := agents[testSwitchBAddress]
 	if switchB == nil {
 		t.Fatal("missing switch fixture")
 	}

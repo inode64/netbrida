@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -462,3 +463,54 @@ func TestAnAnswerCutHalfwayIsAnError(t *testing.T) {
 		t.Fatalf("answer without a length = %+v, %v", response, err)
 	}
 }
+
+// An IPv6 address goes in a URL between brackets, and its zone escaped, whoever writes it.
+func TestIPv6AddressesAreBracketed(t *testing.T) {
+	t.Parallel()
+
+	for address, want := range map[string]string{
+		"2001:db8::5":       "http://[2001:db8::5]/",
+		"[2001:db8::5]":     "http://[2001:db8::5]/",
+		"[2001:db8::5]:81":  "http://[2001:db8::5]:81/",
+		"fe80::5%eth0":      "http://[fe80::5%25eth0]/",
+		"192.0.2.9":         "http://192.0.2.9/",
+		"192.0.2.9:81":      "http://192.0.2.9:81/",
+		"sw1.example.com:1": "http://sw1.example.com:1/",
+	} {
+		got := web.New(address).URL("/")
+
+		_, err := url.Parse(got)
+		if err != nil || got != want {
+			t.Errorf("URL of %s = %q, %v; want %q", address, got, err, want)
+		}
+	}
+}
+
+// A body longer than any a device sends is an error, not half a file.
+func TestALongBodyIsNotCut(t *testing.T) {
+	t.Parallel()
+
+	const size = 64<<20 + 1
+
+	for _, packed := range []bool{false, true} {
+		server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+			body := io.WriteCloser(nopCloser{writer})
+			if packed {
+				body = gzip.NewWriter(writer)
+			}
+
+			_, _ = body.Write(make([]byte, size)) //nolint:errcheck // The client may stop reading.
+			_ = body.Close()                      //nolint:errcheck // The same.
+		}))
+		t.Cleanup(server.Close)
+
+		response, err := web.New(server.Listener.Addr().String()).Get(t.Context(), "/")
+		if err == nil {
+			t.Errorf("compressed %v: a body of %d bytes read as %d without an error", packed, size, len(response.Body))
+		}
+	}
+}
+
+type nopCloser struct{ io.Writer }
+
+func (nopCloser) Close() error { return nil }

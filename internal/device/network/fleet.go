@@ -97,12 +97,12 @@ func (f *functions) fleetSpec() *action.Spec {
 }
 
 // selection are the parameters that choose the devices of a function that acts on several: names, narrowed
-// by tags and, when typed, by type. what names one device, such as "device" or "switch".
-func selection(what string, typed bool) []action.Param {
+// by tags and, when typed, by type. plural names the devices, such as "devices" or "switches", and what one of them.
+func selection(what, plural string, typed bool) []action.Param {
 	params := []action.Param{
-		param(paramDevices, action.Lines, false, "Names of the "+what+"s, one per line (default every "+what+
+		param(paramDevices, action.Lines, false, "Names of the "+plural+", one per line (default every "+what+
 			" you may read)."),
-		param(paramTag, action.Lines, false, "Only "+what+"s with every one of these tags of the configuration."),
+		param(paramTag, action.Lines, false, "Only "+plural+" with every one of these tags of the configuration."),
 	}
 
 	if typed {
@@ -128,10 +128,10 @@ func kindChoice() string {
 }
 
 // deviceSelection chooses the devices of a function that takes those of any type.
-func deviceSelection() []action.Param { return selection("device", true) }
+func deviceSelection() []action.Param { return selection("device", "devices", true) }
 
 // switchSelection chooses the switches a function asks.
-func switchSelection() []action.Param { return selection("switch", false) }
+func switchSelection() []action.Param { return selection("switch", "switches", false) }
 
 // member is a device of the fleet summary.
 type member struct {

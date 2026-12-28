@@ -25,6 +25,8 @@ const (
 type session struct {
 	web   *web.Session
 	token string
+	// asked tells that the login form was sent: the printer may hold a session from then on.
+	asked bool
 }
 
 func withSession(ctx context.Context, req *action.Request, work func(*session) error) error {
@@ -34,10 +36,10 @@ func withSession(ctx context.Context, req *action.Request, work func(*session) e
 	}
 
 	client.UseHTTPS()
-	login := &session{web: client, token: ""}
+	login := &session{web: client, token: "", asked: false}
 
 	err = login.login(ctx, req)
-	if err != nil && login.token == "" {
+	if err != nil && !login.asked {
 		return err
 	}
 
@@ -79,6 +81,8 @@ func (s *session) login(ctx context.Context, req *action.Request) error {
 	form.Add("arg04_LoginFrom", "_wlm_login")
 	form.Add("arg05_AccountId", "")
 	form.Add("arg06_DomainName", "")
+
+	s.asked = true
 
 	_, err = s.web.Post(ctx, loginCGI, form, web.Referer(s.web.URL(startPage)))
 	if err != nil {

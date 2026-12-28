@@ -705,6 +705,38 @@ func TestCheckLogsInToTheConsoleOnly(t *testing.T) {
 	}
 }
 
+// With a refused password the commands would be taken as another login, which counts towards locking the account.
+func TestInfoLogsInOnceAndTellsARefusedPassword(t *testing.T) {
+	t.Parallel()
+
+	fake := newFakeNMC()
+	nmc, req, out := testCard(t, fake, nil)
+
+	err := nmc.info(t.Context())
+	if text := output(t, req, out); err != nil || !strings.Contains(text, "apc>"+commandSystem+"\n") {
+		t.Fatalf("info = %q, %v", text, err)
+	}
+
+	fake.password = "changed"
+
+	err = nmc.info(t.Context())
+	if !errors.Is(err, errRefused) || fake.refused != 1 {
+		t.Fatalf("info with a refused password = %v after %d logins", err, fake.refused)
+	}
+
+	_, err = nmc.versions(t.Context())
+	if !errors.Is(err, errRefused) {
+		t.Fatalf("versions with a refused password = %v", err)
+	}
+
+	web, _, _ := testCard(t, fake, map[string]any{uniform.ParamVia: uniform.ViaWeb})
+
+	err = info(t.Context(), web.req)
+	if !errors.Is(err, action.ErrArguments) {
+		t.Fatalf("info by the web = %v; want ErrArguments", err)
+	}
+}
+
 // A file of the card fetched with download is no backup: it must not pass for the latest one.
 func TestADownloadIsNotTheLatestBackup(t *testing.T) {
 	t.Parallel()

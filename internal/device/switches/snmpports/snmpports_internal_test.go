@@ -25,7 +25,7 @@ func run(t *testing.T, fake *snmpfake.Agent, community, name string) (string, er
 
 // runWith runs name with args; wait stands for the pause between two readings.
 func runWith(
-	t *testing.T, fake *snmpfake.Agent, community, name string, args action.Args,
+	t *testing.T, fake snmpclient.Agent, community, name string, args action.Args,
 	wait func(context.Context, time.Duration) error,
 ) (string, error) {
 	t.Helper()
