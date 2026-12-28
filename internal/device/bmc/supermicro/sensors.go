@@ -494,7 +494,9 @@ func (r *redfish) changeBoot(
 		return nil, err
 	}
 
-	if current.kept(before) && (current.target != value || current.enabled != bootMode(req, value)) {
+	// Off is no override, whatever target the BMC keeps for it: Redfish only takes back whether it is on.
+	wrong := current.target != value && value != bootNone || current.enabled != bootMode(req, value)
+	if current.kept(before) && wrong {
 		return nil, fmt.Errorf("%w: the BMC took the change but kept the boot override %s, %s", errUnexpected,
 			cmp.Or(current.target, missing), cmp.Or(current.enabled, missing))
 	}

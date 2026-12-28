@@ -58,21 +58,23 @@ type fakeBMC struct {
 	bootEnabled string
 	// intrusion is the chassis intrusion sensor, none when empty; stillOpen keeps it asserted after a reset,
 	// and a re-arm shows only after lagReads more reads, as a real BMC applies it seconds later.
-	intrusion      string
-	rearmed        string
-	systemResets   []string
-	ipmi           []string
-	patches        []string
-	ifMatch        []string
-	uploaded       []string
-	changes        []string
-	reloaded       []string
-	logouts        int
-	lagReads       int
-	staticKey      bool
-	snmp           bool
-	oemSNMP        bool
-	ignoreSNMP     bool
+	intrusion    string
+	rearmed      string
+	systemResets []string
+	ipmi         []string
+	patches      []string
+	ifMatch      []string
+	uploaded     []string
+	changes      []string
+	reloaded     []string
+	logouts      int
+	lagReads     int
+	staticKey    bool
+	snmp         bool
+	oemSNMP      bool
+	ignoreSNMP   bool
+	// keepsTarget keeps the target of a boot override that is off, as Redfish lets a BMC do.
+	keepsTarget    bool
 	noProtocolSNMP bool
 	prepared       bool
 	plainReset     bool
@@ -420,8 +422,11 @@ func (f *fakeBMC) changeSystem(fields map[string]any) {
 
 	boot, _ := fields["Boot"].(map[string]any) //nolint:errcheck // Checked through the recorded body.
 	if target, found := boot["BootSourceOverrideTarget"].(string); found {
-		f.bootTarget = target
 		f.bootEnabled, _ = boot["BootSourceOverrideEnabled"].(string) //nolint:errcheck // See above.
+
+		if f.bootEnabled != bootDisabled || !f.keepsTarget {
+			f.bootTarget = target
+		}
 	}
 }
 

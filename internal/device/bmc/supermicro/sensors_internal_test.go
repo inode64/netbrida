@@ -108,6 +108,22 @@ func TestBootShowsAndSetsTheOverrideByTheNamesOfTheBMC(t *testing.T) {
 	}
 }
 
+// Redfish takes the override back to Disabled after the boot it was for, and says nothing of its target: an
+// override that is off is none, whatever target it keeps.
+func TestBootNoneTakesAnOverrideThatIsOffAlready(t *testing.T) {
+	t.Parallel()
+
+	fake, address, caFile := newFake(t)
+	fake.bootTarget, fake.bootEnabled, fake.keepsTarget = "Pxe", bootDisabled, true
+
+	req, out := request(t, address, caFile, map[string]any{paramTarget: "none"})
+
+	output := finish(t, req, out, boot(t.Context(), req))
+	if !strings.HasPrefix(output, "bmc1: boot override Pxe, Disabled,") {
+		t.Fatalf("boot none = %q", output)
+	}
+}
+
 func TestBootNeedsAdminAccessToChange(t *testing.T) {
 	t.Parallel()
 
