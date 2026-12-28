@@ -34,6 +34,11 @@ func TestTimeFollowsTheEuropeanSummerTimeAndSaves(t *testing.T) {
 		t.Fatalf("summer time queries = %q; want %q", got, want)
 	}
 
+	server := `"` + switchtest.Server + `"`
+	if text := out.String(); !strings.Contains(text, "100,"+server+","+server+",1,") {
+		t.Fatalf("time output %q; want NTP from %s every hour", text, switchtest.Server)
+	}
+
 	text := out.String()
 	if !strings.Contains(text, ",800,") || !strings.Contains(text, "dstCfgInfo=0,0,0") ||
 		!strings.Contains(text, ",100,") || !strings.Contains(text, "dstCfgInfo=1,1,3") ||
@@ -107,6 +112,21 @@ func TestCompareRuleNamesWhatDiffers(t *testing.T) {
 	}
 }
 
+func TestNTPIntervalIsReadInBothLayouts(t *testing.T) {
+	t.Parallel()
+
+	for page, want := range map[string]string{
+		`var dateTimeInfo = new Array(12,6,2026,18,10,37,100,"192.0.2.10","192.0.2.10",1,0,0,0 )`: "1",
+		`var dateTimeInfo = [2026,12,6,18,10,37,0,100,"192.0.2.10","192.0.2.10",24,]`:             "24",
+		`var dateTimeInfo = new Array(12,6,2026,18,10,37,100)`:                                    "",
+		"<html>404</html>": "",
+	} {
+		if got := ntpInterval(page); got != want {
+			t.Errorf("ntpInterval(%q) = %q; want %q", page, got, want)
+		}
+	}
+}
+
 func TestSummerTimeIsLeftAloneOnAnUnknownPage(t *testing.T) {
 	t.Parallel()
 
@@ -120,18 +140,19 @@ func TestSummerTimeIsLeftAloneOnAnUnknownPage(t *testing.T) {
 func TestNothingIsSavedWhenTheSwitchKeepsItsValues(t *testing.T) {
 	t.Parallel()
 
-	for _, test := range []struct{ function, page, zone, want string }{
-		{function: "configure", page: descriptionPage, zone: "800", want: "did not take the name SW-NEW"},
-		{function: "configure", page: syslogPage, zone: "800", want: "did not take the syslog server " + switchtest.Server},
-		{function: timeName, page: descriptionPage, zone: "800", want: "did not take the name SW-NEW"},
-		{function: timeName, page: timePage, zone: "800", want: "slct_time_zone is 800, not 100"},
-		{function: timeName, page: timePage, zone: "100", want: "kept the NTP server " + otherServer},
+	for _, test := range []struct{ function, page, zone, ntp, want string }{
+		{"configure", descriptionPage, "800", otherServer, "did not take the name SW-NEW"},
+		{"configure", syslogPage, "800", otherServer, "did not take the syslog server " + switchtest.Server},
+		{timeName, descriptionPage, "800", otherServer, "did not take the name SW-NEW"},
+		{timeName, timePage, "800", otherServer, "slct_time_zone is 800, not 100"},
+		{timeName, timePage, "100", otherServer, "kept the NTP server " + otherServer},
+		{timeName, timePage, "100", switchtest.Server, "kept asking NTP every " + otherInterval + " hours"},
 	} {
-		t.Run(test.function+" "+test.page+" "+test.zone, func(t *testing.T) {
+		t.Run(test.function+" "+test.want, func(t *testing.T) {
 			t.Parallel()
 
 			fake, _ := newFakeSwitch(t, flatUsers)
-			fake.zone = test.zone
+			fake.zone, fake.ntp = test.zone, test.ntp
 			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 				if request.URL.Path == test.page {
 					request.URL.RawQuery = "_tid_=" + testTID

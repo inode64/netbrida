@@ -35,6 +35,9 @@ const (
 // otherServer is the NTP and syslog server a switch had.
 const otherServer = "192.0.2.1"
 
+// otherInterval is the hours between NTP requests a switch had.
+const otherInterval = "12"
+
 // fakeSwitch answers like the web of an older TP-Link: the session belongs to the client, not to a cookie.
 type fakeSwitch struct {
 	portStates map[int]string
@@ -47,6 +50,8 @@ type fakeSwitch struct {
 	// ntp and syslog are the servers the switch has.
 	ntp    string
 	syslog string
+	// interval is the hours between two requests to the NTP server.
+	interval string
 	// config is what the page of the backup answers, with configStatus as its HTTP status.
 	config       string
 	descriptions []string
@@ -72,6 +77,7 @@ func newFakeSwitch(t *testing.T, users string) (*fakeSwitch, string) {
 		summer:       "0,0,0",
 		ntp:          otherServer,
 		syslog:       otherServer,
+		interval:     otherInterval,
 		descriptions: []string{"Uplink", "", "", "Old trunk"},
 		communities:  []string{`"public", 2, "viewDefault"`},
 		uploads:      nil,

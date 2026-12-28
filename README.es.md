@@ -961,16 +961,17 @@ servidor, primero los que pasan de `--max-drift` (5s por defecto); su columna RU
 horario de verano son los de Europa central (`ok`, `wrong`, `unread` si el equipo no los dijo, o `-` donde la
 familia no los lee). `time-sync` hace lo mismo y después ejecuta `time` en los que pasan del límite o tienen la
 regla mal, lo que necesita write: los switches toman la hora por SNTP de este servidor y guardan, y las cámaras
-Dahua y Reolink la toman por NTP y se les pone ya el reloj. Los equipos cuya familia no tiene `time` se listan
-para ponerles la hora a mano. `backup` hace la copia de cada equipo pedido, con acceso backup, y lista los
-fallos y las familias sin copia. Las dos terminan con estado 1, después de acabar con los demás, cuando falla
-alguno: un reloj o una copia que no se pudo leer, o un `time` que no se aplicó; en `time-sync`, también una
-regla que no se pudo leer. Una familia sin la función no es un fallo. `inventory` lista modelo, número de serie
-y firmware por SNMP (la información de sistema de TP-Link, PowerNet-MIB, ENTITY-MIB y si no `sysDescr`) y, con
-acceso backup, la fecha de la última copia; admite `--json`. Un equipo cuyo agente no responde, como una cámara
-o una radio airOS sin SNMP, toma el modelo, el número de serie y el firmware de su `uptime`, que entra en él,
-unos pocos equipos a la vez; uno cuyo agente no publica el número de serie, como un switch D-Link DGS-1210, toma
-el de su `uptime` (en el DGS-1210, de la información del equipo de su web).
+Dahua y Reolink la toman por NTP y se les pone ya el reloj. Un switch `tplink-legacy` pide la hora cada hora, el
+intervalo más corto que acepta, porque el reloj de un TL-SG5428 perdía 7 segundos por hora entre peticiones. Los
+equipos cuya familia no tiene `time` se listan para ponerles la hora a mano. `backup` hace la copia de cada equipo
+pedido, con acceso backup, y lista los fallos y las familias sin copia. Las dos terminan con estado 1, después de
+acabar con los demás, cuando falla alguno: un reloj o una copia que no se pudo leer, o un `time` que no se aplicó;
+en `time-sync`, también una regla que no se pudo leer. Una familia sin la función no es un fallo. `inventory`
+lista modelo, número de serie y firmware por SNMP (la información de sistema de TP-Link, PowerNet-MIB, ENTITY-MIB
+y si no `sysDescr`) y, con acceso backup, la fecha de la última copia; admite `--json`. Un equipo cuyo agente no
+responde, como una cámara o una radio airOS sin SNMP, toma el modelo, el número de serie y el firmware de su
+`uptime`, que entra en él, unos pocos equipos a la vez; uno cuyo agente no publica el número de serie, como un
+switch D-Link DGS-1210, toma el de su `uptime` (en el DGS-1210, de la información del equipo de su web).
 
 `locate` responde dónde está una MAC y qué switches son vecinos, por SNMP y sin entrar en ninguno. Lee
 la tabla de reenvío de cada switch configurado (Q-BRIDGE-MIB con la VLAN, si no BRIDGE-MIB) y sus vecinos

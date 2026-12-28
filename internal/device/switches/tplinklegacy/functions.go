@@ -27,6 +27,9 @@ const (
 	configMark  = "!"
 	pageLines   = 20
 	answerParts = 5
+	// ntpHours is how often, in hours, the switch asks the NTP server, and the shortest it takes. Between two
+	// requests its clock runs alone: a TL-SG5428 lost 7 seconds an hour, over a minute with 12 hours.
+	ntpHours = "1"
 
 	descriptionPage = "/userRpm/SystemDescriRpm.htm"
 	syslogPage      = "/userRpm/SyslogServerRpm.htm"
@@ -232,20 +235,21 @@ const (
 	fieldSecond
 	// fieldZone follows the date and time, which both layouts write as their first six values.
 	fieldZone
+	fieldInterval
 )
 
 // timeLayout is the position of each field in dateTimeInfo.
-type timeLayout [fieldZone + 1]int
+type timeLayout [fieldInterval + 1]int
 
 // layoutOf is the timeLayout of dateTimeInfo: new Array(month, day, year, hour, minute, second, zone, NTP 1,
 // NTP 2, interval, weekday) on the firmware of 2015 and, on the T2600G, [year, month, day, hour, minute,
 // second, weekday, zone, NTP 1, NTP 2, interval].
 func layoutOf(bracket bool) timeLayout {
 	if bracket {
-		return timeLayout{0, 1, 2, 3, 4, 5, 7}
+		return timeLayout{0, 1, 2, 3, 4, 5, 7, 10}
 	}
 
-	return timeLayout{2, 0, 1, 3, 4, 5, 6}
+	return timeLayout{2, 0, 1, 3, 4, 5, 6, 9}
 }
 
 // timeArray reads dateTimeInfo of the time page: its values, in the page's order, and its layout.
@@ -286,7 +290,7 @@ func europeanPage(page string) bool {
 		summerInfo.MatchString(page)
 }
 
-// setTime takes the time by NTP from this host (servers 1 and 2, every 12 hours) with zone 100,
+// setTime takes the time by NTP from this host (servers 1 and 2, every ntpHours) with zone 100,
 // UTC+01:00, follows the European summer time rule the switch predefines, and sets the name if given.
 func setTime(ctx context.Context, req *action.Request) error {
 	server, err := req.Server(ctx)
@@ -333,7 +337,7 @@ func (s *Session) setTime(ctx context.Context, req *action.Request, server strin
 	_, err = s.Get(ctx, timePage, web.Values("timemode", "1", "byear", date(fieldYear), "bmonth",
 		date(fieldMonth), "bday", date(fieldDay), "bhour", date(fieldHour), "bminute", date(fieldMinute),
 		"bsecond", date(fieldSecond), "slct_time_zone", "100",
-		"txt_ntp_1", server, "txt_ntp_2", server, "txt_ntp_rate", "12", "t_submit", "Apply"))
+		"txt_ntp_1", server, "txt_ntp_2", server, "txt_ntp_rate", ntpHours, "t_submit", "Apply"))
 	if err == nil {
 		err = s.setSummerTime(ctx, req, summer)
 	}
@@ -358,7 +362,7 @@ func (s *Session) setTime(ctx context.Context, req *action.Request, server strin
 }
 
 // checkTime waits for the switch to apply the time, shows the time and summer time pages again and fails when the
-// switch kept another zone, rule or NTP server.
+// switch kept another zone, rule, NTP server or interval.
 func (s *Session) checkTime(ctx context.Context, req *action.Request, server string) error {
 	err := sleep.For(ctx, settlePause)
 	if err != nil {
@@ -396,7 +400,21 @@ func (s *Session) checkTime(ctx context.Context, req *action.Request, server str
 		return fmt.Errorf("%w: the switch kept the NTP server %s, not saved", switches.ErrUnexpected, kept)
 	}
 
+	if kept := ntpInterval(page); kept != "" && kept != ntpHours {
+		return fmt.Errorf("%w: the switch kept asking NTP every %s hours, not saved", switches.ErrUnexpected, kept)
+	}
+
 	return nil
+}
+
+// ntpInterval is the hours between NTP requests in dateTimeInfo of the time page, empty when it does not tell them.
+func ntpInterval(page string) string {
+	values, layout, err := timeArray(page)
+	if err != nil || len(values) <= layout[fieldInterval] {
+		return ""
+	}
+
+	return values[layout[fieldInterval]]
 }
 
 // setSummerTime applies summerTime when page, the summer time page as it was, is the expected one; a page
