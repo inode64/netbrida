@@ -101,6 +101,11 @@ func login(ctx context.Context, browser *web.Session, user, password string) (sw
 		return nil, err
 	}
 
+	// A refused password also comes as a redirection: an answer that is an error is the web failing.
+	if !response.Success() {
+		return nil, fmt.Errorf("%w: the login answered HTTP %d", switches.ErrUnexpected, response.Status)
+	}
+
 	webID := sessionID(response.Location)
 	if webID == "" {
 		return nil, switches.ErrLogin

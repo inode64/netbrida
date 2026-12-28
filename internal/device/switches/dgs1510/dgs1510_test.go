@@ -39,6 +39,7 @@ type fake struct {
 	rebootStatus string
 	saveFlags    []string
 	saveCode     int
+	loginCode    int
 	mu           sync.Mutex
 }
 
@@ -75,6 +76,12 @@ func (f *fake) start(t *testing.T) string {
 	})
 	mux.HandleFunc("/form/Login", func(writer http.ResponseWriter, request *http.Request) {
 		f.record(request)
+
+		if f.loginCode != 0 {
+			writer.WriteHeader(f.loginCode)
+
+			return
+		}
 
 		form := f.form(request.URL.Path)
 		want := dgs1510.LoginHashes(f.password, sequence)
@@ -222,6 +229,7 @@ func newFake() *fake {
 		rebootStatus: "4",
 		saveFlags:    nil,
 		saveCode:     0,
+		loginCode:    0,
 		mu:           sync.Mutex{},
 	}
 }
@@ -296,6 +304,19 @@ func TestLoginRefusals(t *testing.T) {
 	_, err = dgs1510.Family().Login(t.Context(), web.New(host), "admin", "Secret123")
 	if !errors.Is(err, dgs1510.ErrEncrypted) || errors.Is(err, switches.ErrLogin) {
 		t.Fatalf("Login(remote=1) error = %v; want ErrEncrypted, not ErrLogin", err)
+	}
+}
+
+// A busy web tells nothing about the password.
+func TestLoginTellsAFailureOfTheWebFromARefusedPassword(t *testing.T) {
+	t.Parallel()
+
+	device := newFake()
+	device.loginCode = http.StatusServiceUnavailable
+
+	_, err := dgs1510.Family().Login(t.Context(), web.New(device.start(t)), "admin", "Secret123")
+	if !errors.Is(err, switches.ErrUnexpected) || errors.Is(err, switches.ErrLogin) {
+		t.Fatalf("Login() error = %v; want the 503, not a refused password", err)
 	}
 }
 

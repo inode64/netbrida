@@ -43,6 +43,7 @@ type fake struct {
 	posts         []map[string]any
 	statuses      int
 	logouts       int
+	loginCode     int
 	mu            sync.Mutex
 }
 
@@ -178,6 +179,12 @@ func (f *fake) start(t *testing.T) string {
 		_, _ = writer.Write([]byte(script)) //nolint:errcheck // Test server.
 	})
 	mux.HandleFunc("/iss/specific/web_login_data.js", func(writer http.ResponseWriter, request *http.Request) {
+		if f.loginCode != 0 {
+			writer.WriteHeader(f.loginCode)
+
+			return
+		}
+
 		query := request.URL.Query()
 		answer := "Ret={'error':{'code': 1}, 'gambit':''}"
 
@@ -262,6 +269,7 @@ func newFake(t *testing.T) *fake {
 		posts:         nil,
 		statuses:      0,
 		logouts:       0,
+		loginCode:     0,
 		mu:            sync.Mutex{},
 	}
 }
@@ -355,6 +363,19 @@ func TestLoginRefused(t *testing.T) {
 	_, err := dgs2000.Family().Login(t.Context(), web.New(host), "admin", "wrong")
 	if !errors.Is(err, switches.ErrLogin) {
 		t.Fatalf("Login(wrong) error = %v; want ErrLogin", err)
+	}
+}
+
+// A busy web tells nothing about the password.
+func TestLoginTellsAFailureOfTheWebFromARefusedPassword(t *testing.T) {
+	t.Parallel()
+
+	device := newFake(t)
+	device.loginCode = http.StatusServiceUnavailable
+
+	_, err := dgs2000.Family().Login(t.Context(), web.New(device.start(t)), "admin", "Secret123")
+	if !errors.Is(err, switches.ErrUnexpected) || errors.Is(err, switches.ErrLogin) {
+		t.Fatalf("Login() error = %v; want the 503, not a refused password", err)
 	}
 }
 

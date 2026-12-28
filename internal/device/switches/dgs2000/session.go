@@ -77,6 +77,11 @@ func login(ctx context.Context, browser *web.Session, user, password string) (sw
 		return nil, err
 	}
 
+	// The switch refuses a password with a code in an answer that is right: an error is the web failing.
+	if !response.Success() {
+		return nil, fmt.Errorf("%w: the login answered HTTP %d", switches.ErrUnexpected, response.Status)
+	}
+
 	gambit := loginGambit.FindStringSubmatch(response.Text())
 	if !loginCode.MatchString(response.Text()) || len(gambit) < 2 || gambit[1] == "" {
 		return nil, switches.ErrLogin
