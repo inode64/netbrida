@@ -11,7 +11,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
+	"testing/synctest"
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/device/switches"
@@ -365,4 +367,22 @@ func TestUserLevelRefusesMissingUsers(t *testing.T) {
 			t.Fatalf("userLevel(%q) error = %v; want ErrUnexpected", page, err)
 		}
 	}
+}
+
+// A switch that does not let in after a firmware is not one whose version did not change.
+func TestWaitVersionTellsWhyItDidNotReadIt(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		refused := httptest.NewServer(http.NotFoundHandler())
+		refused.Close()
+
+		req, _ := switchtest.Request(t, switches.TPLinkLegacy, strings.TrimPrefix(refused.URL, "http://"), t.TempDir(),
+			action.NewArgs())
+
+		err := waitVersion(t.Context(), req, "1.0")
+		if !errors.Is(err, switches.ErrUnexpected) || !errors.Is(err, syscall.ECONNREFUSED) {
+			t.Fatalf("waitVersion() = %v; want why the last login failed", err)
+		}
+	})
 }

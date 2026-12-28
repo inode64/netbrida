@@ -687,8 +687,15 @@ func printLines(req *action.Request, page string) {
 func waitVersion(ctx context.Context, req *action.Request, before string) error {
 	start := time.Now()
 
+	var unread error
+
 	for {
 		if time.Since(start) > uploadTimeout {
+			if unread != nil {
+				return fmt.Errorf("%w: no new version in %s, and the last login failed: %w", switches.ErrUnexpected,
+					uploadTimeout, unread)
+			}
+
 			return fmt.Errorf("%w: the version did not change in %s", switches.ErrUnexpected, uploadTimeout)
 		}
 
@@ -700,7 +707,7 @@ func waitVersion(ctx context.Context, req *action.Request, before string) error 
 		var now, syslog string
 
 		// Errors are expected while the switch writes and reboots: the loop retries.
-		_ = with(ctx, req, func(session *Session) error { //nolint:errcheck // See above.
+		unread = with(ctx, req, func(session *Session) error {
 			now, syslog = session.status(ctx)
 
 			return nil
