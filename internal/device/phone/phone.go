@@ -1,6 +1,7 @@
 // Package phone describes the phone device type: IP phones and analog telephone adapters, read through SIP. An
 // OPTIONS request needs no account and no login, and phones name their maker, model and firmware in the answer,
-// so every function works whoever made the phone.
+// so those functions work whoever made the phone. The ones of its web, in web.go, are only for Yealink and
+// Grandstream.
 package phone
 
 import (

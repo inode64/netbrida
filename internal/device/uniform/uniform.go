@@ -120,7 +120,8 @@ func UptimeSpec(kind config.Kind, families []string, note string, run Run) *acti
 func SNMPSpec(kind config.Kind, families []string, note string, run Run) *action.Spec {
 	return spec(kind, SNMP, "Show, enable or disable the SNMP agent of the device. Enabling keeps the "+
 		"communities and users the device already has; disabling stops monitoring such as LibreNMS. A change "+
-		"is saved so it survives a reboot, and the function shows the resulting state."+note,
+		"is saved so it survives a reboot, and the function shows the resulting state, or on airOS radios what it "+
+		"changed in the configuration."+note,
 		config.LevelAdmin, []action.Param{{
 			Name: ParamState, Type: action.String, Required: false,
 			Description: "show (default), enable or disable.",

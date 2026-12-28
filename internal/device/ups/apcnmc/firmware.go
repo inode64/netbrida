@@ -44,7 +44,7 @@ func firmwareSpec() *action.Spec {
 			{
 				Name: paramDir, Type: action.String, Required: true,
 				Description: "Directory on this host with the three Schneider images: apc_hwNN_bootmon_XYZ.bin, " +
-					"apc_hwNN_aos_XYZ.bin and the application, such as apc_hwNN_sumx_XYZ.bin.",
+					"apc_hwNN_aos_XYZ.bin and the application, such as apc_hwNN_sumx_XYZ.bin, of one card only.",
 			},
 			viaConsole(),
 		},

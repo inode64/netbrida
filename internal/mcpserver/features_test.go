@@ -218,7 +218,7 @@ func TestBackupResourceHidesSecrets(t *testing.T) {
 		t.Fatalf("backup resource = %v, %v", files, err)
 	}
 
-	if !strings.HasPrefix(files[0].Text, "sw-copy-20261205-090000.bin: binary file of 8 bytes, not shown") {
+	if !strings.HasPrefix(files[0].Text, "sw-copy-20261205-090000.bin: 8 bytes, not text; ") {
 		t.Fatalf("binary backup = %q", files[0].Text)
 	}
 

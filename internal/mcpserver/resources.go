@@ -159,19 +159,27 @@ func (t *toolset) latestBackup(uri string) (*mcp.ReadResourceResult, error) {
 			return nil, fmt.Errorf("read %s: %w", file, readErr)
 		}
 
-		text := fmt.Sprintf("%s: binary file of %d bytes, not shown; restore takes it back by this name\n",
-			file, len(data))
-
-		// D-Link DGS-1510 configurations end with a NUL, as a C string; inside, a NUL means binary.
-		plain := bytes.TrimRight(data, "\x00")
-		if utf8.Valid(plain) && !bytes.ContainsRune(plain, 0) && len(plain) <= maxOutput {
-			text = secret.HideValues(secrets.Mask(string(plain)))
-		}
-
-		result.Contents = append(result.Contents, contents(text, backupScheme+name+"/"+file).Contents...)
+		result.Contents = append(result.Contents,
+			contents(backupText(file, data, secrets), backupScheme+name+"/"+file).Contents...)
 	}
 
 	return result, nil
+}
+
+// backupText is a backup as text without its secrets, or why it is not shown.
+func backupText(file string, data []byte, secrets *secret.Masker) string {
+	// D-Link DGS-1510 configurations end with a NUL, as a C string; inside, a NUL means binary.
+	plain := bytes.TrimRight(data, "\x00")
+	reason := "too long to show"
+
+	switch {
+	case !utf8.Valid(plain) || bytes.ContainsRune(plain, 0):
+		reason = "not text"
+	case len(plain) <= maxOutput:
+		return secret.HideValues(secrets.Mask(string(plain)))
+	}
+
+	return fmt.Sprintf("%s: %d bytes, %s; restore takes it back by this name\n", file, len(data), reason)
 }
 
 func contents(text, uri string) *mcp.ReadResourceResult {

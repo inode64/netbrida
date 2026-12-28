@@ -105,20 +105,20 @@ clients:
   `dhcp_servers`, `dns_servers`, `ipv6_routers` y `dhcpv6_servers` los
   servidores que permite `rogue-audit`, `gateways` y `prefixes` los routers y las redes que esos servidores pueden dar
   a los equipos, y en `monitor` cómo [`netbrida monitor`](#monitor) ejecuta las auditorías de la LAN y avisa.
-- **`devices`** tiene una entrada por equipo: `address`, `type` (`switch`, `ups`, `bmc`, `radio`,
-  `camera`, `printer`, `nas` o `phone`), `family` opcional (los switches se reconocen por su página de login
-  si falta; una `camera` la necesita, `dahua`, `hikvision` o `reolink`, y también un `nas`, `synology` o
-  `qnap`; una `printer` sin ella es `printer-mib`, y `sharp` lee una Sharp por su web; un `phone` sin ella
-  toma `yealink`, `grandstream`, `panasonic` o `sip` del fabricante que nombra su respuesta SIP), `description`, `tags`
-  (palabras en minúscula, como un rack, una sede o una función, que `--tag` selecciona en las funciones
-  que actúan sobre varios equipos), su propio `user` y `password`/`password_file`, su propio
-  `mcp.access`, `ssh.known_hosts`, `tls.ca_file` o `tls.skip_verify`, los ajustes `telnet.eol` o de
-  algoritmos `ssh` para las consolas que los necesitan, el `sip.port` de un teléfono que no contesta SIP en
-  el 5060 y los `open_services` de `closed_services` que puede dejar abiertos. Las impresoras y los NAS se
-  leen por SNMP con la comunidad, y los teléfonos por SIP, sin usuario; una impresora Sharp o un NAS QNAP
-  cuya entrada tiene `password` o `password_file` propios se lee en su lugar por su web, y las funciones
-  web de un teléfono también los necesitan. La contraseña global, pensada para los demás tipos, nunca se
-  prueba en su web.
+- **`devices`** tiene una entrada por equipo: `address` (una IP o un nombre, con el puerto de su web si es otro,
+  como `192.0.2.1:8443`), `type` (`switch`, `ups`, `bmc`, `radio`, `camera`, `printer`, `nas` o `phone`),
+  `family` opcional (los switches se reconocen por su página de login si falta; una `camera` la necesita,
+  `dahua`, `hikvision` o `reolink`, y también un `nas`, `synology` o `qnap`; una `printer` sin ella es
+  `printer-mib`, y `sharp` lee una Sharp por su web; un `phone` sin ella toma `yealink`, `grandstream`,
+  `panasonic` o `sip` del fabricante que nombra su respuesta SIP), `description`, `tags` (palabras en minúscula,
+  como un rack, una sede o una función, que `--tag` selecciona en las funciones que actúan sobre varios
+  equipos), su propio `user` y `password`/`password_file`, su propio `mcp.access`, `ssh.known_hosts`,
+  `tls.ca_file` o `tls.skip_verify`, los ajustes `telnet.eol` o de algoritmos `ssh` para las consolas que los
+  necesitan, el `sip.port` de un teléfono que no contesta SIP en el 5060 y los `open_services` de
+  `closed_services` que puede dejar abiertos. Las impresoras y los NAS se leen por SNMP con la comunidad, y los
+  teléfonos por SIP, sin usuario; una impresora Sharp o un NAS QNAP cuya entrada tiene `password` o
+  `password_file` propios se lee en su lugar por su web, y las funciones web de un teléfono también los
+  necesitan. La contraseña global, pensada para los demás tipos, nunca se prueba en su web.
 - **`clients`** nombra los clientes MCP que sirve `mcp --client NOMBRE`, como la clave SSH de una
   persona: su `access`, si lo tiene, es el nivel del cliente en todos los equipos y en las funciones de
   red, en lugar del global y del de cada equipo, y su `log`, si lo tiene, sustituye al registro de
@@ -250,8 +250,8 @@ global:
       addresses: [192.0.2.250]   # de este servidor; sin ellas, todas sus direcciones
       ports: [23, 445, 3389]
     severity: alert              # severidad mínima que se avisa: alert (por defecto) o warning
-    remind: 6h                   # volver a avisar mientras dura un problema; 0 (por defecto) nunca
-    retention: 720h              # historial que se conserva (por defecto 30 días)
+    remind: 6h                   # volver a avisar mientras dura un problema, 1h como poco; 0 (por defecto) nunca
+    retention: 720h              # historial que se conserva, de 1h a 8760h (por defecto 30 días)
     slack:
       webhook_file: /etc/netbrida/secrets/slack.webhook
     email:
@@ -448,22 +448,21 @@ un login nuevo; un cambio no. La consola de APC, que admite una sola sesión que
 operador, y las consolas de DGS-1510 e IES3110 siguen entrando y saliendo en cada llamada. La línea de
 órdenes siempre cierra la sesión.
 
-El servidor ofrece también resources y prompts. `device://NOMBRE` es la entrada de `list_devices` de un
-equipo, con acceso `backup` también el nombre de su última copia, y `backup://NOMBRE/latest` es esa copia:
-los ficheros más recientes que la función de copia dejó para el equipo en el directorio de copias, no los
-que `download` trae de una tarjeta de SAI (`NOMBRE-download-…`). Los ficheros de texto se muestran con las
-contraseñas y la comunidad de la configuración ocultas, y con el valor que sigue a cualquier clave o
-palabra que nombre una contraseña, secreto, clave, PSK o comunidad, como los oculta `console` en la
-transcripción de un switch; los binarios, como el `.bin` de Supermicro, solo se nombran. `device://`
-necesita acceso `read` al equipo y `backup://`, acceso `backup`. Los prompts `port_down` (equipo y puerto),
-`maintenance_window` (equipos, opcional), `ups_review` (equipo), `server_down` (BMC y, opcionales, la MAC
-del servidor y su SAI: alimentación, eventos, sensores, puerto de switch y SAI), `radio_link_check` (las
-radios de los dos extremos: el enlace de cada una, y los errores y el PoE de los puertos de switch que las
-alimentan) y `lan_problem` (opcional, la interfaz de este servidor: bucles, ARP spoofing y direcciones
-usadas dos veces, servidores DHCP, DNS y DHCPv6 y routers IPv6 no permitidos, equipos que contestan por
-nombres que no tienen, con `monitor-events`, `loop-audit`, `arp-audit`, `arp-watch`, `rogue-audit`,
-`poison-audit` y los puertos que señalan) son procedimientos cortos de solo lectura que nombran las
-herramientas a llamar en orden.
+El servidor ofrece también resources y prompts. `device://NOMBRE` es la entrada de `list_devices` de un equipo,
+con acceso `backup` también el nombre de su última copia, y `backup://NOMBRE/latest` es esa copia: los ficheros
+más recientes que la función de copia dejó para el equipo en el directorio de copias, no los que `download` trae
+de una tarjeta de SAI (`NOMBRE-download-…`). Los ficheros de texto se muestran con las contraseñas y la
+comunidad de la configuración ocultas, y con el valor que sigue a cualquier clave o palabra que nombre una
+contraseña, secreto, clave, PSK o comunidad, como los oculta `console` en la transcripción de un switch; los
+binarios, como el `.bin` de Supermicro, y los de más de 1 MiB solo se nombran. `device://` necesita acceso
+`read` al equipo y `backup://`, acceso `backup`. Los prompts `port_down` (equipo y puerto), `maintenance_window`
+(equipos, opcional), `ups_review` (equipo), `server_down` (BMC y, opcionales, la MAC del servidor y su SAI:
+alimentación, eventos, sensores, puerto de switch y SAI), `radio_link_check` (las radios de los dos extremos: el
+enlace de cada una, y los errores y el PoE de los puertos de switch que las alimentan) y `lan_problem`
+(opcional, la interfaz de este servidor: bucles, ARP spoofing y direcciones usadas dos veces, servidores DHCP,
+DNS y DHCPv6 y routers IPv6 no permitidos, equipos que contestan por nombres que no tienen, con
+`monitor-events`, `loop-audit`, `arp-audit`, `arp-watch`, `rogue-audit`, `poison-audit` y los puertos que
+señalan) son procedimientos cortos de solo lectura que nombran las herramientas a llamar en orden.
 
 Con `global.mcp.log` apuntando a una ruta absoluta, o el `log` del cliente, el servidor añade a ese
 fichero una línea JSON por llamada, en el host donde corre: hora, cliente, herramienta, equipo,
@@ -881,11 +880,11 @@ pide también el usuario y la contraseña en base64, y cada cambio el token de l
 Panasonic y los de otros fabricantes no tienen funciones web.
 
 - `check` entra y sale. `status` muestra el modelo, el firmware, la MAC, el tiempo encendido, la dirección
-  IPv4, la máscara, la puerta de enlace y los DNS en uso, si hay una llamada en curso, y cada cuenta SIP de
-  un Yealink o cada puerto de un adaptador con su usuario, su servidor y su estado de registro. Desde el
-  firmware 1.0.39, la página de estado de un Grandstream sigue el idioma del adaptador: netbrida lee sus
-  valores, que no lo siguen, y muestra el estado de los puertos como lo escribe la página. Un estado del
-  gancho distinto de On Hook, o de Conectado en español, cuenta como llamada.
+  IPv4, si hay una llamada en curso, y cada cuenta SIP de un Yealink o cada puerto de un adaptador con su
+  usuario y su estado de registro; en un Yealink también la máscara, la puerta de enlace y los DNS en uso y el
+  servidor de cada cuenta. Desde el firmware 1.0.39, la página de estado de un Grandstream sigue el idioma del
+  adaptador: netbrida lee sus valores, que no lo siguen, y muestra el estado de los puertos como lo escribe la
+  página. Un estado del gancho distinto de On Hook, o de Conectado en español, cuenta como llamada.
 - `dns` muestra si el teléfono toma su dirección por DHCP y qué servidores DNS usa. Con
   `--servers 192.0.2.53,192.0.2.54` los fija, en lugar de los del DHCP cuando el teléfono toma su dirección
   por DHCP, y relee el ajuste; `--servers dhcp` vuelve a los del DHCP. Yealink admite dos servidores, y un
@@ -1545,13 +1544,13 @@ netbrida net hardening-audit --checks bpdu-guard --checks storm-control --strict
 ```
 
 En el objeto JSON de `arp-audit`, `arp-watch`, `canary-audit`, `loop-audit`, `poison-audit`, `rogue-audit`,
-`management-audit` y `hardening-audit` cada hallazgo lleva un `problem`: un nombre que se mantiene de una
-pasada a otra mientras dura el problema, para que una vigilancia lo siga. Deja fuera lo que cambia entretanto,
-como cuál de dos MAC reclamó antes una dirección, el puerto donde se vio por última vez una MAC que salta o
-las tasas de una tormenta, así que un bucle que mueve muchas MAC es un solo problema de su switch.
-`unanswered` lista los switches que no respondieron o cuyos vecinos LLDP no se leyeron, cuyos hallazgos
-faltan; en `loop-audit`, también el que respondió a la primera lectura y no a la segunda, en
-`management-audit` los equipos, y en `hardening-audit` los switches cuya configuración no leyó.
+`management-audit` y `hardening-audit` cada hallazgo lleva un `problem`: un nombre que se mantiene de una pasada
+a otra mientras dura el problema, para que una vigilancia lo siga. Deja fuera lo que cambia entretanto, como
+cuál de dos MAC reclamó antes una dirección, el puerto donde se vio por última vez una MAC que salta o las tasas
+de una tormenta, así que un bucle que mueve muchas MAC es un solo problema de su switch. `unanswered` lista los
+switches que no respondieron o que no dieron todo lo que lee, como sus vecinos LLDP o el final de una tabla,
+cuyos hallazgos pueden faltar; en `loop-audit`, también el que respondió a la primera lectura y no a la segunda,
+en `management-audit` los equipos, y en `hardening-audit` los switches cuya configuración no leyó.
 
 `contain` lleva de un hallazgo al puerto del switch. Toma la MAC que da un hallazgo de `rogue-audit`,
 `poison-audit`, `arp-audit` o `canary-audit` (`--mac`), o una dirección que tiene una sola MAC (`--ip`),
@@ -1669,12 +1668,12 @@ probado con cámaras simuladas; su respuesta sin credenciales (el desafío Diges
   una página web.
 - netbrida lee las contraseñas de la configuración o de ficheros accesibles solo por su dueño, no de la línea
   de órdenes. La única excepción es `--password` del `user-add` de Sharp, que `--password-file` evita.
-- El [historial](#historial) guarda las direcciones y las MAC de la LAN durante su retención, solo para el
-  propietario, con los secretos de la configuración enmascarados antes de escribirlos.
 - El canario de `netbrida monitor` abre los puertos que lista `global.monitor.canary` y no sirve nada en
   ellos: cierra cada conexión sin leer ni escribir un byte, y guarda una cuenta acotada de quién se conectó.
 - `arp-learn` decide qué estaciones son conocidas, así que aprender u olvidar exige acceso `write`: con `read`
   un cliente MCP podría dar por conocido un equipo suyo. No cambia nada en los equipos.
+- El [historial](#historial) guarda las direcciones y las MAC de la LAN durante su retención, solo para el
+  propietario, con los secretos de la configuración enmascarados antes de escribirlos.
 - `contain` apaga un puerto de switch solo si `--confirm` nombra el puerto que encontró, con acceso `write` a
   ese switch, y nunca un puerto de `global.lan.uplinks` o de `shared_ports`; ni el monitor ni ninguna auditoría
   lo ejecutan.
@@ -1715,16 +1714,16 @@ probado con cámaras simuladas; su respuesta sin credenciales (el desafío Diges
 `make check` ejecuta cuatro pasos a la vez, o uno a uno con `GATE_JOBS=1`, y reinstala las herramientas
 cuando cambian sus versiones.
 
-Los objetivos nativos de [fuzzing de Go](https://go.dev/doc/security/fuzz/) cubren transcripciones de
-consola, fechas, octetos SNMP, conversión de walks, saneado y ocultamiento de secretos entre escrituras.
-Las semillas se ejecutan con `make test`; `make fuzz-smoke FUZZ_TIME=5s` descubre y ejecuta todos los
-objetivos por separado. Para prolongarlo:
+Los objetivos nativos de [fuzzing de Go](https://go.dev/doc/security/fuzz/) cubren transcripciones de consola,
+fechas, octetos SNMP, conversión de walks, saneado, tramas ARP y paquetes IP capturados y ocultamiento de
+secretos entre escrituras. Las semillas se ejecutan con `make test`; `make fuzz-smoke FUZZ_TIME=5s` descubre y
+ejecuta todos los objetivos por separado. Para prolongarlo:
 `make fuzz FUZZ_PACKAGE=./internal/secret FUZZ_TARGET=FuzzMaskerWrites FUZZ_TIME=5m`.
 La caducidad de sesiones y las notificaciones periódicas MCP usan
-[synctest](https://pkg.go.dev/testing/synctest), con tiempo simulado. La suite habitual también
-compila el ejecutable y comprueba MCP mediante stdin/stdout. También comprueba los dos README: sus
-configuraciones deben cargarse, sus órdenes y la tabla de familias deben coincidir con el catálogo de
-funciones, y la traducción debe conservar la estructura.
+[synctest](https://pkg.go.dev/testing/synctest), con tiempo simulado. La suite habitual también compila el
+ejecutable y comprueba MCP mediante stdin/stdout. También comprueba los dos README: sus configuraciones deben
+cargarse, sus órdenes y la tabla de familias deben coincidir con el catálogo de funciones, y la traducción debe
+conservar la estructura.
 
 Los laboratorios independientes se instalan en `bin/`, sin dependencias nuevas en producción:
 

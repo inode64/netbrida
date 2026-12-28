@@ -139,9 +139,9 @@ func waitBack(ctx context.Context, req *action.Request, port string, down, up ti
 
 func (p *phones) webSpecs() []*action.Spec {
 	families := webFamilies()
-	note := " Phones: Yealink T2xG (servlet web over HTTP) and T4xU and later (over HTTPS), and Grandstream " +
-		"HT81x adapters, with the password of the device's own entry, never the global one; a single attempt, " +
-		"since Yealink locks its web after a few refused logins."
+	note := " Phones: Yealink T2xG (servlet web, over HTTPS from firmware 69.86) and T4xU and later (over HTTPS), " +
+		"and Grandstream HT81x adapters, with the password of the device's own entry, never the global one; a " +
+		"single attempt, since Yealink locks its web after a few refused logins."
 
 	return []*action.Spec{
 		uniform.CheckSpec(config.KindPhone, families, note, p.check),
@@ -149,8 +149,9 @@ func (p *phones) webSpecs() []*action.Spec {
 			Run: p.status, Kind: config.KindPhone, Name: "status", Families: families, Change: nil, Params: nil,
 			Level: config.LevelRead,
 			Summary: "Read the status page of the phone's web: model, firmware, MAC address, uptime, the IPv4 " +
-				"address, mask, gateway and DNS servers in use, whether it is in a call and each SIP account " +
-				"(Yealink) or port (Grandstream) with its user, server and registration state." + note,
+				"address, whether it is in a call and each SIP account (Yealink) or port (Grandstream) with its " +
+				"user and registration state; on Yealink also the mask, gateway and DNS servers in use and the " +
+				"server of each account." + note,
 		},
 		uniform.RebootSpec(config.KindPhone, families, " Refuses a phone in a call. Watches the web port."+note,
 			p.reboot),

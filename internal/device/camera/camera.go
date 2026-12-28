@@ -1,8 +1,7 @@
 // Package camera describes the camera device type: IP cameras and recorders of Dahua, Hikvision and Reolink,
 // read through the HTTP API of each maker with the credentials of the device.
 //
-// Cameras lock an account or an address after a few refused logins, so every function logs in once and
-// stops at the first refusal.
+// Cameras lock an account or an address after a few refused logins, so every function stops at the first refusal.
 package camera
 
 import (

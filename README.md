@@ -105,20 +105,20 @@ clients:
   `dhcpv6_servers` the servers `rogue-audit` allows,
   `gateways` and `prefixes` the routers and the networks those servers may hand hosts, and
   under `monitor` how [`netbrida monitor`](#monitor) runs the LAN audits and notifies.
-- **`devices`** has one entry per device: `address`, `type` (`switch`, `ups`, `bmc`, `radio`,
-  `camera`, `printer`, `nas` or `phone`), optional `family` (switches are recognized from their login page
-  when it is missing; a `camera` needs it, `dahua`, `hikvision` or `reolink`, and so does a `nas`, `synology`
-  or `qnap`; a `printer` without it is `printer-mib`, and `sharp` reads a Sharp through its web; a `phone`
-  without it takes `yealink`, `grandstream`, `panasonic` or `sip` from the maker its SIP answer names),
-  `description`, `tags` (words in lowercase, such as a rack, site or role, that `--tag` selects on the
-  functions acting on several devices), its own `user` and `password`/`password_file`, its own
-  `mcp.access`, `ssh.known_hosts`, `tls.ca_file` or `tls.skip_verify`, `telnet.eol` or `ssh` algorithm
-  overrides for consoles that need them, the `sip.port` of a phone that does not answer SIP on 5060, and the
-  `open_services` of `closed_services` it may keep open.
-  Printers and NAS are read by SNMP with the community, and phones by SIP, without a user; a Sharp printer
-  or a QNAP NAS whose entry has a `password` or `password_file` of its own is read through its web instead,
-  and the web functions of a phone need one too. The global password, meant for the other types, is never
-  tried on their web.
+- **`devices`** has one entry per device: `address` (an IP address or a host name, with the port of its web when
+  it is another, such as `192.0.2.1:8443`), `type` (`switch`, `ups`, `bmc`, `radio`, `camera`, `printer`, `nas`
+  or `phone`), optional `family` (switches are recognized from their login page when it is missing; a `camera`
+  needs it, `dahua`, `hikvision` or `reolink`, and so does a `nas`, `synology` or `qnap`; a `printer` without it
+  is `printer-mib`, and `sharp` reads a Sharp through its web; a `phone` without it takes `yealink`,
+  `grandstream`, `panasonic` or `sip` from the maker its SIP answer names), `description`, `tags` (words in
+  lowercase, such as a rack, site or role, that `--tag` selects on the functions acting on several devices), its
+  own `user` and `password`/`password_file`, its own `mcp.access`, `ssh.known_hosts`, `tls.ca_file` or
+  `tls.skip_verify`, `telnet.eol` or `ssh` algorithm overrides for consoles that need them, the `sip.port` of a
+  phone that does not answer SIP on 5060, and the `open_services` of `closed_services` it may keep open.
+  Printers and NAS are read by SNMP with the community, and phones by SIP, without a user; a Sharp printer or a
+  QNAP NAS whose entry has a `password` or `password_file` of its own is read through its web instead, and the
+  web functions of a phone need one too. The global password, meant for the other types, is never tried on their
+  web.
 - **`clients`** names the MCP clients that `mcp --client NAME` serves, such as the SSH key of one
   person: its `access`, when set, is the level of the client on every device and on the network
   functions, in place of the global and device levels, and its `log`, when set, replaces the global call
@@ -247,8 +247,8 @@ global:
       addresses: [192.0.2.250]   # of this host; without it, every address
       ports: [23, 445, 3389]
     severity: alert              # lowest severity notified: alert (default) or warning
-    remind: 6h                   # notify again while a problem lasts; 0 (default) never
-    retention: 720h              # history kept (default 30 days)
+    remind: 6h                   # notify again while a problem lasts, 1h at least; 0 (default) never
+    retention: 720h              # history kept, 1h to 8760h (default 30 days)
     slack:
       webhook_file: /etc/netbrida/secrets/slack.webhook
     email:
@@ -446,7 +446,8 @@ The server also offers resources and prompts. `device://NAME` is the `list_devic
 files the backup function left for the device in the backups directory, not those `download` copies from a
 UPS card (`NAME-download-…`). Text files are shown with the configured passwords and community hidden, and
 with the value after any key or keyword that names a password, secret, key, PSK or community, as `console`
-hides them in the transcript of a switch; binary files, such as a Supermicro `.bin`, are only named.
+hides them in the transcript of a switch; binary files, such as a Supermicro `.bin`, and those over 1 MiB are
+only named.
 `device://` needs `read` access to the device and `backup://` needs `backup`. The prompts `port_down`
 (device and port), `maintenance_window` (optional devices), `ups_review` (device), `server_down` (BMC, and
 optionally the MAC address of the server and its UPS: power, events, sensors, switch port and UPS),
@@ -855,12 +856,12 @@ both webs encrypt the password as their login page does. Grandstream HT81x adapt
 over HTTPS when they refuse it; from firmware 1.0.39 on, their login also takes the user and the password in
 base64, and each change the session's token. Panasonic phones and other makers have no web functions.
 
-- `check` logs in and out. `status` shows the model, firmware, MAC address, uptime, IPv4 address, mask,
-  gateway and DNS servers in use, whether a call is in progress, and each SIP account of a Yealink or
-  each port of an adapter with its user, server and registration state. From firmware 1.0.39 on, the
-  status page of a Grandstream follows the adapter's language: netbrida reads its values, which do not, and
-  shows the port states as the page writes them. A hook state other than On Hook, or Conectado in Spanish,
-  counts as a call.
+- `check` logs in and out. `status` shows the model, firmware, MAC address, uptime, IPv4 address, whether a call
+  is in progress, and each SIP account of a Yealink or each port of an adapter with its user and registration
+  state; on a Yealink also the mask, gateway and DNS servers in use and the server of each account. From
+  firmware 1.0.39 on, the status page of a Grandstream follows the adapter's language: netbrida reads its
+  values, which do not, and shows the port states as the page writes them. A hook state other than On Hook, or
+  Conectado in Spanish, counts as a call.
 - `dns` shows whether the phone takes its address from DHCP and which DNS servers it uses. With
   `--servers 192.0.2.53,192.0.2.54` it sets them, replacing those of DHCP when the phone takes its address
   by DHCP, and reads the setting back; `--servers dhcp` goes back to those of DHCP. Yealink takes two
@@ -1498,9 +1499,10 @@ In the JSON object of `arp-audit`, `arp-watch`, `canary-audit`, `loop-audit`, `p
 run while the problem lasts, for monitoring to follow it. It leaves out what changes meanwhile, such as which
 of two MAC addresses claimed an address first, the port a flapping MAC address was last seen on or the rates
 of a storm, so a loop that moves many MAC addresses is one problem of its switch. `unanswered` lists the
-switches that did not answer or whose LLDP neighbors were not read, whose findings are missing; for
-`loop-audit`, also one that answered the first reading and not the second, for `management-audit` the devices,
-and for `hardening-audit` the switches whose configuration it did not read.
+switches that did not answer or that did not give all it reads, such as their LLDP neighbors or the end of a
+table, whose findings may be missing; for `loop-audit`, also one that answered the first reading and not the
+second, for `management-audit` the devices, and for `hardening-audit` the switches whose configuration it did
+not read.
 
 `contain` goes from a finding to the switch port. It takes the MAC address a finding of `rogue-audit`,
 `poison-audit`, `arp-audit` or `canary-audit` gives (`--mac`), or an address a single MAC address holds
@@ -1658,14 +1660,16 @@ answer without credentials (the Digest challenge) comes from a real one.
 `make check` runs four steps at once, or one by one with `GATE_JOBS=1`, and installs the tools again
 when their versions change.
 
-The native [Go fuzz targets](https://go.dev/doc/security/fuzz/) cover console transcripts, device
-clocks, SNMP octets/walk conversion, sanitizing and secret masking across writes. Seed cases run
-with `make test`; `make fuzz-smoke FUZZ_TIME=5s` discovers and fuzzes every target separately.
-For a longer run: `make fuzz FUZZ_PACKAGE=./internal/secret FUZZ_TARGET=FuzzMaskerWrites FUZZ_TIME=5m`.
-Session expiry and periodic MCP notifications use [synctest](https://pkg.go.dev/testing/synctest)
-with simulated time. The ordinary suite also builds the executable and checks MCP over stdio.
-It also checks both READMEs: their configurations must load, their commands and the table of the
-families must match the function catalog, and the translation must keep the outline.
+The native [Go fuzz targets](https://go.dev/doc/security/fuzz/) cover console transcripts, device clocks, SNMP
+octets/walk conversion, sanitizing, captured ARP frames and IP packets, and secret masking across writes. Seed
+cases run with `make test`; `make fuzz-smoke FUZZ_TIME=5s` discovers and fuzzes every target separately. For a
+longer run:
+`make fuzz FUZZ_PACKAGE=./internal/secret FUZZ_TARGET=FuzzMaskerWrites FUZZ_TIME=5m`.
+Session expiry
+and periodic MCP notifications use [synctest](https://pkg.go.dev/testing/synctest) with simulated time. The
+ordinary suite also builds the executable and checks MCP over stdio. It also checks both READMEs: their
+configurations must load, their commands and the table of the families must match the function catalog, and the
+translation must keep the outline.
 
 Optional independent labs install into `bin/`, without adding runtime dependencies:
 

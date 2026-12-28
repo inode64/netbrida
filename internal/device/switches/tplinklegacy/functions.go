@@ -63,7 +63,7 @@ func isConfiguration(data []byte) bool {
 	return bytes.HasPrefix(bytes.TrimSpace(data), []byte(configMark))
 }
 
-// download asks for the running configuration as the Backup Config button does. The T2600G has no Config.cfg:
+// download asks for the configuration as the Backup Config button does. The T2600G has no Config.cfg:
 // the button of its backup page asks for the file of a unit.
 func (s *Session) download(ctx context.Context) (*web.Response, error) {
 	response, err := s.web.Get(ctx, "/userRpm/Config.cfg",
@@ -85,7 +85,7 @@ func (s *Session) download(ctx context.Context) (*web.Response, error) {
 	return s.web.Get(ctx, "/userRpm/Config_"+unit[1]+".cfg", web.Query(web.Values("unit", unit[1], tidField, s.tid)))
 }
 
-// backup downloads the running configuration and saves it.
+// backup downloads the configuration and saves it.
 func backup(ctx context.Context, req *action.Request) error {
 	return with(ctx, req, func(session *Session) error {
 		response, err := session.download(ctx)
