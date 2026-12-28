@@ -3,7 +3,7 @@ package fsies3110
 import "github.com/inode64/netbrida/internal/device/uniform"
 
 // PortList exposes portList to the tests.
-func PortList(transcript string) []uniform.Port { return portList(transcript) }
+func PortList(transcript string) ([]uniform.Port, error) { return portList(transcript) }
 
 // System exposes system to the tests.
 func System(transcript string) uniform.System { return system(transcript) }

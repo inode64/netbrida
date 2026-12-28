@@ -100,17 +100,25 @@ func interfaces(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	list := portList(transcript)
-	if len(list) == 0 {
-		return fmt.Errorf("%w: no port in show interface * status", switches.ErrUnexpected)
+	list, err := portList(transcript)
+	if err != nil {
+		return err
 	}
 
 	return switches.PrintPorts(ctx, req, list)
 }
 
-func portList(transcript string) []uniform.Port {
-	texts := descriptions(after(transcript, showConfig))
+func portList(transcript string) ([]uniform.Port, error) {
+	texts, err := descriptions(transcript)
+	if err != nil {
+		return nil, err
+	}
+
 	rows := statusLine.FindAllStringSubmatch(transcript, -1)
+	if len(rows) == 0 {
+		return nil, fmt.Errorf("%w: no port in show interface * status", switches.ErrUnexpected)
+	}
+
 	list := make([]uniform.Port, 0, len(rows))
 
 	for _, row := range rows {
@@ -132,11 +140,17 @@ func portList(transcript string) []uniform.Port {
 		list = append(list, port)
 	}
 
-	return list
+	return list, nil
 }
 
-// descriptions reads the description of each interface block of a running configuration.
-func descriptions(config string) map[string]string {
+// descriptions reads the description of each interface block of the running configuration transcript ends with. One
+// that did not arrive whole is an error: the ports it lacks would pass for ports without a description.
+func descriptions(transcript string) (map[string]string, error) {
+	config := after(transcript, showConfig)
+	if !endLine.MatchString(config) {
+		return nil, fmt.Errorf("%w: %s did not arrive whole", switches.ErrUnexpected, showConfig)
+	}
+
 	texts := map[string]string{}
 	current := ""
 
@@ -160,7 +174,7 @@ func descriptions(config string) map[string]string {
 		}
 	}
 
-	return texts
+	return texts, nil
 }
 
 // uptime reads show version; Version is the first one, of the active image.
@@ -266,7 +280,10 @@ func ports(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	texts := descriptions(after(transcript, showConfig))
+	texts, err := descriptions(transcript)
+	if err != nil {
+		return err
+	}
 
 	for _, item := range wanted {
 		req.Printf("%s: %s %q", req.Name, item[0], texts[item[0]])

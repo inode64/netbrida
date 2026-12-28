@@ -96,9 +96,25 @@ func TestPortListJoinsStatusAndDescriptions(t *testing.T) {
 		{Connection: "", Name: "2.5GigabitEthernet 1/1", Status: uniform.StatusUp, Speed: "2.5Gfdx", Description: ""},
 	}
 
-	got := fsies3110.PortList(statusTranscript)
-	if !slices.Equal(got, want) {
-		t.Fatalf("PortList() = %+v", got)
+	got, err := fsies3110.PortList(statusTranscript)
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("PortList() = %+v, %v", got, err)
+	}
+}
+
+// Without the end of the running configuration, a port whose block did not arrive would pass for one without a
+// description.
+func TestPortListNeedsTheWholeRunningConfiguration(t *testing.T) {
+	t.Parallel()
+
+	cut, _, found := strings.Cut(statusTranscript, "interface GigabitEthernet 1/2\n description")
+	if !found {
+		t.Fatal("the transcript has no block to cut at")
+	}
+
+	list, err := fsies3110.PortList(cut)
+	if !errors.Is(err, switches.ErrUnexpected) {
+		t.Fatalf("PortList() of a configuration cut short = %+v, %v", list, err)
 	}
 }
 
