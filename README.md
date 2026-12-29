@@ -72,7 +72,7 @@ to report a vulnerability in private.
 
 - **Go 1.27.5 or later and Make** to build from source. Binaries are built without CGO
   and do not require Go to be installed at runtime.
-- **Python 3 and Node.js** only to install the analysis tools used by `make check`.
+- **Python 3, Node.js and pnpm 12** only to install the analysis tools used by `make check`.
 
 ## Building from source
 

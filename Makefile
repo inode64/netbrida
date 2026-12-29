@@ -24,7 +24,7 @@ include tools/versions.mk
 
 # The name of the stamp holds the pins and the Go that built the tools, so check installs them again after a change of
 # either instead of checking with old ones.
-TOOLS_STAMP := bin/.tools-$(shell { cat tools/versions.mk; $(GO) env GOVERSION; } | sha256sum | cut -c1-16)
+TOOLS_STAMP := bin/.tools-pnpm-$(shell { cat tools/versions.mk; $(GO) env GOVERSION; } | sha256sum | cut -c1-16)
 
 # The gate runs this many steps at once, and one by one with GATE_JOBS=1. The output of a step comes whole.
 GATE_JOBS ?= 4
@@ -77,7 +77,8 @@ tools-python:
 		yamllint==$(YAMLLINT_VERSION) shellcheck-py==$(SHELLCHECK_PY_VERSION)
 
 tools-node:
-	npm install --prefix "$(CURDIR)/bin/node" --no-audit --no-fund --save-exact markdownlint-cli@$(MARKDOWNLINT_VERSION)
+	mkdir -p "$(CURDIR)/bin/node"
+	pnpm --dir "$(CURDIR)/bin/node" add --ignore-scripts --save-exact markdownlint-cli@$(MARKDOWNLINT_VERSION)
 
 lint-config:
 	golangci-lint config verify
@@ -229,7 +230,8 @@ fuzz-smoke:
 tools-lab:
 	$(PYTHON) -m venv bin/lab-venv
 	bin/lab-venv/bin/python -m pip install snmpsim==$(SNMPSIM_VERSION) mitmproxy==$(MITMPROXY_VERSION)
-	npm install --prefix bin/lab-node --no-audit --no-fund --save-exact @modelcontextprotocol/inspector@$(MCP_INSPECTOR_VERSION)
+	mkdir -p bin/lab-node
+	pnpm --dir bin/lab-node add --ignore-scripts --save-exact @modelcontextprotocol/inspector@$(MCP_INSPECTOR_VERSION)
 	GOBIN=$(CURDIR)/bin $(GO) install github.com/Shopify/toxiproxy/v2/cmd/server@$(TOXIPROXY_VERSION)
 
 test-snmpsim test-toxiproxy test-netem test-mitmproxy:

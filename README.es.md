@@ -74,7 +74,7 @@ familias, y la mayoría de las funciones que cambian un equipo, solo se han prob
 
 - **Go 1.27.5 o posterior y Make** para compilar. Los binarios se generan sin CGO y no
   necesitan Go instalado para ejecutarse.
-- **Python 3 y Node.js** solo para instalar las herramientas de análisis que usa `make check`.
+- **Python 3, Node.js y pnpm 12** solo para instalar las herramientas de análisis que usa `make check`.
 
 ## Compilar desde el código fuente
 
