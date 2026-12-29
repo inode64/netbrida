@@ -29,13 +29,14 @@ const (
 	DGS2000      = "dlink-dgs2000"
 	FSS3900      = "fs-s3900"
 	FSIES3110    = "fs-ies3110"
+	SwOS         = "mikrotik-swos"
 	// Unknown is the detection result for a page no family recognizes.
 	Unknown = "unknown"
 )
 
 // Names lists every switch family.
 func Names() []string {
-	return []string{TPLinkLegacy, TPLinkNew, DGS1510, DGS1210, DGS2000, FSS3900, FSIES3110}
+	return []string{TPLinkLegacy, TPLinkNew, DGS1510, DGS1210, DGS2000, FSS3900, FSIES3110, SwOS}
 }
 
 // Login errors. ErrLogin means the credentials were refused; ErrBlocked means the switch refused for
@@ -230,6 +231,8 @@ func classify(ctx context.Context, session *web.Session, page string) (string, e
 		}
 
 		return TPLinkNew, nil
+	case strings.Contains(page, "MikroTik SwOS") && strings.Contains(page, "/sys.b"):
+		return SwOS, nil
 	case strings.Contains(page, "login_view.js"):
 		return DGS2000, nil
 	case strings.Contains(page, "encryptedpw"):

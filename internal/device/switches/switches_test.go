@@ -32,6 +32,7 @@ func TestDetectRecognizesEachLoginPage(t *testing.T) {
 		{page: `<frame src="/logon/LogonRpm.htm">`, server: "", want: switches.TPLinkLegacy},
 		{page: `<frame src="frames/Menu.htm">`, server: "", want: switches.TPLinkLegacy},
 		{page: `<script src="js/su/su.js"></script>`, server: "", want: switches.TPLinkNew},
+		{page: `<title>MikroTik SwOS</title><script>read("/sys.b")</script>`, server: "", want: switches.SwOS},
 		{page: `<script src="login_view.js"></script>`, server: "", want: switches.DGS2000},
 		{page: `<input name="encryptedpw">`, server: "", want: switches.DGS1210},
 		{page: `<form action="login.asp"><input name="UsernamePassword">`, server: "", want: switches.FSS3900},

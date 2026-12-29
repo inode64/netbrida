@@ -209,6 +209,15 @@ devices:
     user: manager
     password_file: /etc/netbrida/secrets/office-switch.pass
 
+  poe-switch:
+    address: 192.0.2.30
+    type: switch
+    family: mikrotik-swos
+    user: admin
+    password_file: /etc/netbrida/secrets/poe-switch.pass
+    mcp:
+      access: read
+
   edge-switch:
     address: 192.0.2.29
     type: switch

@@ -27,6 +27,7 @@ import (
 	"github.com/inode64/netbrida/internal/device/switches/fsies3110"
 	"github.com/inode64/netbrida/internal/device/switches/fss3900"
 	"github.com/inode64/netbrida/internal/device/switches/snmpports"
+	"github.com/inode64/netbrida/internal/device/switches/swos"
 	"github.com/inode64/netbrida/internal/device/switches/tplinklegacy"
 	"github.com/inode64/netbrida/internal/device/switches/tplinknew"
 	"github.com/inode64/netbrida/internal/device/unifi"
@@ -59,7 +60,7 @@ func New() (*action.Catalog, error) {
 			set.Specs(), snmpports.Specs(), tplinklegacy.Specs(), tplinknew.Specs(), dgs1510.Specs(), dgs1210.Specs(),
 			dgs2000.Specs(), fss3900.Specs(), fsies3110.Specs(), apcnmc.Specs(), supermicro.Specs(), airos.Specs(),
 			camera.Specs(), printermib.Specs(), sharp.Specs(), kyocera.Specs(), synology.Specs(), qnap.Specs(),
-			phone.Specs(), unifi.Specs(), network.Specs(), []*action.Spec{monitor.Spec(), history.Spec()},
+			swos.Specs(), phone.Specs(), unifi.Specs(), network.Specs(), []*action.Spec{monitor.Spec(), history.Spec()},
 		),
 	)
 }

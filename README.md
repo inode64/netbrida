@@ -451,7 +451,7 @@ that object; and any other gives its output as `{"text": "…"}`. A call that fa
 `error`.
 
 Within one `netbrida mcp` process, a call on a device reuses the session the previous call left on it instead of
-logging in again. This covers the web of every switch family, the TP-Link console, the Supermicro web that
+logging in again. This covers session-based switch web interfaces, the TP-Link console, the Supermicro web that
 `backup` uses, the web of the phones and the airOS SSH connection. A session waits two minutes for the next call
 and lives ten minutes at most; it is logged out when it expires and when the server ends, and at most one
 session per device is kept. Functions at admin level log in on their own and keep nothing, as they end sessions;
@@ -498,7 +498,7 @@ without news sees `firmware`, `reboot`, `snmp-walk` and `snmp-sweep` advance.
 
 ## Families
 
-Every switch family has `detect` (recognize the family from the login page, without logging in),
+Switches with web sessions have `detect` (recognize the family from the login page, without logging in),
 `check` (log in to the web and out, or to the console with `--via console` on TP-Link new), `save`,
 `console` (telnet or SSH), `dialog` (an expect-style telnet script) and `web` (log in and request
 pages).
@@ -646,6 +646,7 @@ The other functions depend on the family:
 | switch | `dlink-dgs2000` | time, rpc-get |
 | switch | `fs-s3900` | |
 | switch | `fs-ies3110` | |
+| switch | `mikrotik-swos` | check, uptime, backup, firmware |
 | ups | `apc-nmc` | console, info, files, download, upload, firmware, status, self-test |
 | bmc | `supermicro` | info, name, web, firmware, events, power, uid, sensors, boot, intrusion |
 | radio | `airos` | exec, configure, link |
@@ -668,6 +669,14 @@ The other functions depend on the family:
 | unifi | `switch` | port-profiles, adopt, reboot, poe-cycle, name, locate, firmware |
 | unifi | `gateway` | check, status, uptime, interfaces, poe, radio, statistics, clients, uplink, neighbors |
 | unifi | `gateway` | port-profiles, adopt, reboot, poe-cycle, name, locate, firmware |
+
+On MikroTik CSS106 switches running SwOS, `detect` recognizes the web interface and `check` and `uptime`
+read the switch with HTTP Digest. `backup` saves a `.swb` file for restoration through the web interface.
+Download the CSS106 image and its `.bin.sha256` file from MikroTik into the backups directory.
+For example, `firmware --hardware CSS106-1G-4P-1S --version 2.20 --image swos-css106-2.20.bin` checks
+the board, version and SHA-256, saves a backup and loads primary firmware before uploading the image.
+Only newer stable 2.x releases are accepted. Rebooting interrupts service. Netbrida checks that the same
+serial returns with the requested version and never repeats the upload.
 
 UniFi uses HTTPS directly without an extra agent. `check` verifies access to the site, the Network
 version and the presence of the adopted MAC, even when the device is offline. `status` shows its state,

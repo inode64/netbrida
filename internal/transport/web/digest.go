@@ -165,3 +165,16 @@ func challengeParameters(text string) map[string]string {
 		text = rest
 	}
 }
+
+// DigestPost answers a challenge obtained by GET on the same device and realm.
+// Embedded servers may close a large unauthenticated upload before returning a 401.
+func DigestPost(header http.Header, path, user, password string) (Option, error) {
+	creds := credentials{user: user, password: password}
+
+	value, err := creds.authorization(header, http.MethodPost, path)
+	if err != nil {
+		return nil, err
+	}
+
+	return Header("Authorization", value), nil
+}

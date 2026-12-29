@@ -305,16 +305,20 @@ func ReadRestore(req *action.Request) ([]byte, error) {
 func FirmwareSpec(family string, run Run) *action.Spec {
 	return shared("firmware", "Upgrade the firmware through the web. D-Link DGS-1210: writes the image not in "+
 		"use, checks it has version, boots from it and reboots, keeping the old one as fallback. TP-Link "+
-		"legacy: only when the hardware string matches exactly; take a backup first.", config.LevelAdmin,
+		"legacy: only when the hardware string matches exactly; take a backup first. MikroTik CSS106: require "+
+		"matching hardware, a newer version and its .sha256 file alongside the image in backups. Save a backup "+
+		"before loading primary firmware, upgrading and checking the running version.", config.LevelAdmin,
 		[]action.Param{
 			{Name: ParamImage, Description: "Firmware file on this host.", Type: action.String, Required: true},
 			{
-				Name: ParamVersion, Description: "Version the image carries (D-Link DGS-1210).",
+				Name: ParamVersion, Description: "Version the image carries (D-Link DGS-1210 and SwOS).",
 				Type: action.String, Required: false,
 			},
 			{
-				Name: "hardware", Description: "Exact hardware string the switch must report (TP-Link legacy).",
-				Type: action.String, Required: false,
+				Name:        "hardware",
+				Description: "Exact hardware string the switch must report (TP-Link legacy and SwOS).",
+				Type:        action.String,
+				Required:    false,
 			},
 		}, family, run)
 }
