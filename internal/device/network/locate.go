@@ -3,6 +3,7 @@ package network
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"net/netip"
@@ -87,7 +88,7 @@ func (f *functions) locateSpec() *action.Spec {
 		"table of this host or of the switches (IP-MIB), a table of MAC, maker, switch, port, its state, speed "+
 		"and description, and VLAN: the ports without an LLDP neighbor first, as that is where the device "+
 		"hangs; a port with an LLDP neighbor is marked as an uplink. Then the neighbors of every switch, and "+
-		"the switches that did not answer.",
+		"the switches that did not answer. Also match clients directly attached to readable UniFi devices.",
 		f.locate,
 		slices.Concat([]action.Param{
 			param(paramMAC, action.String, false, "MAC address, or part of it (any separators); without it or "+
@@ -148,11 +149,47 @@ func (f *functions) locate(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	switches, err := switchMembers(req)
+	members, err := fleetMembers(req)
 	if err != nil {
 		return err
 	}
 
+	var (
+		switches   []member
+		hasManaged bool
+	)
+
+	for _, item := range members {
+		if item.device.Type == config.KindSwitch {
+			switches = append(switches, item)
+		}
+
+		hasManaged = hasManaged || item.device.Type == config.KindUniFi
+	}
+
+	if len(switches) == 0 && !hasManaged {
+		return fmt.Errorf("%w: no switch is available", action.ErrArguments)
+	}
+
+	if len(switches) > 0 {
+		err = f.locateSwitches(ctx, req, switches, query, addr, workers)
+	}
+
+	if !hasManaged {
+		return err
+	}
+
+	return errors.Join(err, locateManaged(ctx, req, members, query, addr))
+}
+
+func (f *functions) locateSwitches(
+	ctx context.Context,
+	req *action.Request,
+	switches []member,
+	query string,
+	addr netip.Addr,
+	workers int,
+) error {
 	secret, err := req.SNMPCommunity()
 	if err != nil {
 		return err

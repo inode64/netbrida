@@ -54,7 +54,7 @@ const (
 var trailingVersion = regexp.MustCompile(`^(.+?)\s+v?(\d+(?:\.\d+)+\S*)$`)
 
 func (f *functions) inventorySpec() *action.Spec {
-	return spec("inventory", "List model, serial number and firmware of the devices by SNMP, read only, and the "+
+	return spec("inventory", "List model, serial number and firmware of the devices by SNMP or UniFi Network, and the "+
 		"date of the latest backup in the backups directory (with backup access). Reads the TP-Link system "+
 		"information, PowerNet-MIB of APC cards, the DSM information of Synology NAS, the model of QNAP NAS, "+
 		"the Printer-MIB of printers and the chassis of ENTITY-MIB, else sysDescr. A device whose agent "+
@@ -91,7 +91,7 @@ func (f *functions) inventory(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	secret, err := req.SNMPCommunity()
+	secret, err := selectedCommunity(req, members)
 	if err != nil {
 		return err
 	}
@@ -99,12 +99,19 @@ func (f *functions) inventory(ctx context.Context, req *action.Request) error {
 	options := &snmpclient.Options{Community: secret, Timeout: fleetTimeout, Retries: 1, Port: 0}
 	found := make([]identity, len(members))
 
+	managed := uniFiReadings(ctx, req, members, "inventory")
+
 	var finished atomic.Int64
 
 	forEach(ctx, len(members), workers, func(index int) {
 		item := members[index]
-		host, _ := item.device.HostPort("")
-		found[index] = identify(ctx, f.connect(host, options))
+		if device, ok := managed[item.name]; ok {
+			found[index] = device.identity()
+		} else {
+			host, _ := item.device.HostPort("")
+			found[index] = identify(ctx, f.connect(host, options))
+		}
+
 		found[index].Name, found[index].Type = item.name, string(item.device.Type)
 		found[index].Backup = latestBackup(req, item)
 
@@ -121,6 +128,10 @@ func (f *functions) inventory(ctx context.Context, req *action.Request) error {
 		return fmt.Errorf("inventory: %w", ctx.Err())
 	}
 
+	return printInventory(req, found)
+}
+
+func printInventory(req *action.Request, found []identity) error {
 	rows := make([][]string, 0, 1+len(found))
 	rows = append(rows, []string{headDevice, headType, "MODEL", "SERIAL", "FIRMWARE", "BACKUP"})
 
@@ -148,7 +159,7 @@ func identifyByLogin(ctx context.Context, req *action.Request, members []member,
 	places := make([]int, 0, len(found))
 
 	for index, item := range found {
-		if item.Error != "" || item.Serial == "" {
+		if members[index].device.Type != config.KindUniFi && (item.Error != "" || item.Serial == "") {
 			incomplete = append(incomplete, members[index])
 			places = append(places, index)
 		}

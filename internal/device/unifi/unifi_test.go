@@ -222,7 +222,7 @@ func TestOnlyDirectClientsAndMatchingDetails(t *testing.T) {
 		detail + "/statistics/latest": `{"cpuUtilizationPct":0,"memoryUtilizationPct":25,"uplink":{"rxRateBps":54321}}`,
 	})
 	for function, want := range map[string]string{
-		"clients": "192.0.2.3", "interfaces": "1000M", "radio": "44", "poe": "LIMITED",
+		"clients": clientIP, "interfaces": "1000M", "radio": "44", "poe": "LIMITED",
 		"statistics": "54321", "uplink": "54321",
 	} {
 		got, err := invoke(t, cfg, function, config.LevelRead, action.NewArgs())
@@ -258,7 +258,7 @@ func TestLocalAP(t *testing.T) {
 		}
 	})
 	for function, want := range map[string]string{
-		"clients": "192.0.2.3", "interfaces": "eth0", "radio": "11", "neighbors": "Gi1", "statistics": "2.3", "uplink": "82",
+		"clients": clientIP, "interfaces": "eth0", "radio": "11", "neighbors": "Gi1", "statistics": "2.3", "uplink": "82",
 	} {
 		got, err := invoke(t, cfg, function, config.LevelRead, action.NewArgs())
 		if err != nil || !strings.Contains(got, want) {

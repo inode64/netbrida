@@ -118,6 +118,7 @@ network read: loop-audit management-audit monitor-events poison-audit resolve ro
 network read: snmp-gap snmp-gap-defs snmp-sweep snmp-walk snmprec
 network read/write: arp-learn contain wake
 network backup: backup
+network admin: unifi-discover
 network write: time-sync
 `
 

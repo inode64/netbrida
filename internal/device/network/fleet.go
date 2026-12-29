@@ -68,7 +68,7 @@ func upsAlarms() []string {
 func fleetParallel() parallel { return parallel{fallback: fleetAtOnce, most: fleetMost} }
 
 func (f *functions) fleetSpec() *action.Spec {
-	return spec("fleet", "Summarize the devices in one line each, without logging in to any: whether "+
+	return spec("fleet", "Summarize the devices in one line each, using the controller for UniFi: whether "+
 		"they answer (SNMP, else their web port; phones by SIP OPTIONS on 5060 or their sip.port, with the model "+
 		"and firmware they name), "+
 		"family, uptime (sysUpTime), on switches the Ethernet ports up "+
@@ -148,7 +148,7 @@ func (f *functions) fleet(ctx context.Context, req *action.Request) error {
 	notes := &noter{req: req, notes: []string{}} // JSON shows no notes as [], not null.
 
 	// Without a community the summary still tells which devices answer, by their web port.
-	secret, err := req.SNMPCommunity()
+	secret, err := selectedCommunity(req, members)
 	if err != nil {
 		notes.notef("no SNMP community (%v): reachability by web port only", err)
 
@@ -159,10 +159,16 @@ func (f *functions) fleet(ctx context.Context, req *action.Request) error {
 	summaries := make([]summary, len(members))
 	step := max(len(members)/statusSteps, 1)
 
+	managed := uniFiReadings(ctx, req, members, "fleet")
+
 	var finished atomic.Int64
 
 	forEach(ctx, len(members), workers, func(index int) {
-		summaries[index] = f.summarize(ctx, req, members[index], options)
+		if device, ok := managed[members[index].name]; ok {
+			summaries[index] = device.summary(members[index].device.Family)
+		} else {
+			summaries[index] = f.summarize(ctx, req, members[index], options)
+		}
 
 		if done := finished.Add(1); done%int64(step) == 0 {
 			req.Statusf("fleet: %d of %d devices", done, len(members))
@@ -631,7 +637,7 @@ func printFleet(req *action.Request, notes *noter, members []member, summaries [
 
 		if result.down {
 			report.Down++
-		} else {
+		} else if !result.unread || item.device.Type != config.KindUniFi {
 			report.Answer++
 		}
 

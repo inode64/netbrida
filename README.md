@@ -196,7 +196,7 @@ netbrida core-switch console --commands 'show switch' --commands logout
 netbrida core-switch time --name core-switch
 netbrida core-switch web --help          # parameters of one function
 netbrida net snmp-sweep --networks 192.0.2.0/24
-netbrida net fleet                       # one line per device, without logging in
+netbrida net fleet                       # one line per device
 netbrida net check                       # web, console and SNMP logins of every device
 netbrida net locate --mac 00:00:5e:00:53:01   # switch port of a MAC, and LLDP neighbors
 netbrida net locate --ip 192.0.2.80      # the same for an IP address, through the ARP tables
@@ -679,6 +679,12 @@ bits per second. `uplink` also gives the parent's MAC when known. `clients` list
 controller associates directly with this device. `neighbors` reads LLDP from a local session. Available
 fields depend on the model and API.
 
+Use `net unifi-discover --controller primary` to list adopted devices before adding them to the
+configuration. This requires `admin` on the network and all devices on that connection.
+`net fleet`, `net check`, `net inventory` and `net locate` share one inventory per connection per run,
+without SNMP for UniFi. They only include readable configured devices. `net locate` also matches
+direct clients by MAC or IP.
+
 With `admin` access, `adopt` only adopts the configured MAC when pending on that site and waits for it
 to come online. `reboot` checks for a shorter uptime. With `write` access, `poe-cycle --port N` requires
 a port delivering power and checks for power loss and return. A missed transition or lost response
@@ -944,7 +950,7 @@ and `inventory`, and `--devices` and `--tag` the switches of `locate`, `resolve`
 device must carry every tag given. Through MCP they take only the devices the client
 may read.
 
-`fleet` summarizes the configured devices in one line each without logging in to any: whether they answer SNMP,
+`fleet` summarizes the configured devices in one line each: whether they answer SNMP,
 or else TCP 443 or 80 (never the console port, as TP-Link switches count bare telnet connections as failed
 logins), family, uptime, on switches the Ethernet ports up and the enabled ports with a description that are
 down, saying of how many the description was not read, and on UPS cards the PowerNet-MIB and UPS-MIB alarms. A
@@ -981,8 +987,8 @@ serial and firmware of its `uptime`, which logs in to it, a few devices at a tim
 serial, such as a D-Link DGS-1210 switch, gets the serial of its `uptime` (on the DGS-1210, from the device
 information of its web).
 
-`locate` answers where a MAC address is and which switches are neighbors, by SNMP and without logging
-in. It reads the forwarding table of each configured switch (Q-BRIDGE-MIB with the VLAN, else
+`locate` answers where a MAC address is and which switches are neighbors, by SNMP.
+It reads the forwarding table of each configured switch (Q-BRIDGE-MIB with the VLAN, else
 BRIDGE-MIB) and its LLDP-MIB neighbors. With `--mac` (a whole address or part of it, with any
 separators) it prints MAC, switch, port and VLAN: first the ports without an LLDP neighbor, where the
 device hangs, noting ports that hold several addresses (an unmanaged switch or access point behind), and

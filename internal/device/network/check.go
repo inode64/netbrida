@@ -39,8 +39,9 @@ func (f *functions) checkSpec() *action.Spec {
 
 // What check tells of each way to a device.
 const (
-	stateOK  = "ok"
-	noAnswer = "no answer"
+	stateOK     = "ok"
+	checkFailed = "FAILED"
+	noAnswer    = "no answer"
 )
 
 // verdict is what check found on one device.
@@ -63,7 +64,7 @@ func (f *functions) check(ctx context.Context, req *action.Request) error {
 
 	notes := &noter{req: req, notes: []string{}} // JSON shows no notes as [], not null.
 
-	secret, err := req.SNMPCommunity()
+	secret, err := selectedCommunity(req, members)
 	if err != nil {
 		notes.notef("no SNMP community (%v): SNMP is not checked", err)
 
@@ -73,10 +74,16 @@ func (f *functions) check(ctx context.Context, req *action.Request) error {
 	options := &snmpclient.Options{Community: secret, Timeout: fleetTimeout, Retries: 1, Port: 0}
 	verdicts := make([]verdict, len(members))
 
+	managed := uniFiReadings(ctx, req, members, uniform.Check)
+
 	var finished atomic.Int64
 
 	forEach(ctx, len(members), workers, func(index int) {
-		verdicts[index] = f.verify(ctx, req, members[index], options)
+		if device, ok := managed[members[index].name]; ok {
+			verdicts[index] = device.verdict(members[index].device.Family)
+		} else {
+			verdicts[index] = f.verify(ctx, req, members[index], options)
+		}
 
 		req.Statusf("check: %d of %d devices", finished.Add(1), len(members))
 	})
@@ -125,7 +132,7 @@ func (f *functions) verify(ctx context.Context, req *action.Request, item member
 		case errors.Is(err, action.ErrUnsupported):
 			state = "-"
 		case err != nil:
-			state = "FAILED"
+			state = checkFailed
 
 			result.failures = append(result.failures, via+": "+err.Error())
 		}

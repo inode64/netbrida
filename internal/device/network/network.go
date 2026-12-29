@@ -94,6 +94,7 @@ func (f *functions) specs() []*action.Spec {
 		f.canaryAuditSpec(),
 		f.containSpec(),
 		f.inventorySpec(),
+		discoverySpec(),
 		f.sadpSpec(),
 		f.sweepSpec(),
 		f.walkSpec(),

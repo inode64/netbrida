@@ -200,7 +200,7 @@ netbrida core-switch console --commands 'show switch' --commands logout
 netbrida core-switch time --name core-switch
 netbrida core-switch web --help          # parámetros de una función
 netbrida net snmp-sweep --networks 192.0.2.0/24
-netbrida net fleet                       # una línea por equipo, sin entrar en ninguno
+netbrida net fleet                       # una línea por equipo
 netbrida net check                       # login web, de consola y SNMP de cada equipo
 netbrida net locate --mac 00:00:5e:00:53:01   # puerto de switch de una MAC, y vecinos LLDP
 netbrida net locate --ip 192.0.2.80      # lo mismo para una IP, por las tablas ARP
@@ -694,6 +694,12 @@ CPU, memoria y tasas del enlace en bits por segundo. `uplink` indica además la 
 cuando se conoce. `clients` solo incluye estaciones que la controladora asocia directamente con este
 equipo. `neighbors` lee la tabla LLDP de una sesión local. Los datos dependen del modelo y de la API.
 
+Usa `net unifi-discover --controller primary` para listar los equipos adoptados antes de añadirlos a la
+configuración. Requiere `admin` en la red y en todos los equipos de esa conexión.
+`net fleet`, `net check`, `net inventory` y `net locate` consultan el inventario una vez por conexión y
+ejecución, sin SNMP para UniFi. Solo incluyen equipos configurados con permiso de lectura.
+`net locate` también busca clientes directos por MAC o IP.
+
 Con acceso `admin`, `adopt` solo adopta la MAC configurada si está pendiente en ese sitio y espera a
 que se conecte. `reboot` comprueba que el tiempo de actividad disminuye. Con acceso `write`,
 `poe-cycle --port N` necesita un puerto que suministre energía y comprueba el corte y la recuperación.
@@ -972,7 +978,7 @@ comparan, leyendo y escribiendo solo en el directorio de copias.
 llevar todas las etiquetas dadas. Por MCP solo toman los equipos que el
 cliente puede leer.
 
-`fleet` resume los equipos configurados en una línea cada uno sin entrar en ninguno: si responden por SNMP, o si
+`fleet` resume los equipos configurados en una línea cada uno: si responden por SNMP, o si
 no por TCP 443 u 80 (nunca el puerto de consola, porque los switches TP-Link cuentan las conexiones telnet sin
 login como intentos fallidos), familia, uptime, en los switches los puertos Ethernet activos y los puertos
 habilitados con descripción que están caídos, diciendo de cuántos no se leyó la descripción, y en los SAI las
@@ -1008,7 +1014,7 @@ responde, como una cámara o una radio airOS sin SNMP, toma el modelo, el númer
 `uptime`, que entra en él, unos pocos equipos a la vez; uno cuyo agente no publica el número de serie, como un
 switch D-Link DGS-1210, toma el de su `uptime` (en el DGS-1210, de la información del equipo de su web).
 
-`locate` responde dónde está una MAC y qué switches son vecinos, por SNMP y sin entrar en ninguno. Lee
+`locate` responde dónde está una MAC y qué switches son vecinos, por SNMP. Lee
 la tabla de reenvío de cada switch configurado (Q-BRIDGE-MIB con la VLAN, si no BRIDGE-MIB) y sus vecinos
 de LLDP-MIB. Con `--mac` (la dirección entera o una parte, con cualquier separador) imprime MAC, switch,
 puerto y VLAN: primero los puertos sin vecino LLDP, donde cuelga el equipo, señalando los puertos con
