@@ -106,7 +106,7 @@ printer read: address-book address-book-fields check status uptime users
 printer read/admin: remote-panel
 printer write: address-book-add address-book-delete user-add user-delete user-edit
 nas read: check status uptime
-unifi admin: adopt reboot
+unifi admin: adopt firmware reboot
 unifi write: locate name poe-cycle
 unifi read: check clients interfaces neighbors poe radio statistics status uplink uptime
 phone read: check sip-options status uptime

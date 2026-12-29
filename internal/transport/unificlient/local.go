@@ -45,3 +45,12 @@ func (c *Client) Locate(ctx context.Context, dev *Device, enabled bool) error {
 
 	return c.command(ctx, dev.MAC, cmd, 0)
 }
+
+// Upgrade requests the release offered by the controller for this device.
+func (c *Client) Upgrade(ctx context.Context, dev *Device) error {
+	if c.api != nil {
+		return errors.ErrUnsupported
+	}
+
+	return c.command(ctx, dev.MAC, "upgrade", 0)
+}

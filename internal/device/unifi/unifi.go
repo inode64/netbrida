@@ -48,30 +48,31 @@ func Specs() []*action.Spec {
 			"Set the display name in the local controller and read it back.",
 			config.LevelWrite,
 			rename,
-			action.Param{
-				Name:        paramName,
-				Description: "New display name, 1 to 64 printable characters.",
-				Type:        action.String,
-				Required:    true,
-			},
+			requiredText(paramName, "New display name, 1 to 64 printable characters."),
 		),
 		change(
 			"locate",
 			"Turn the locate LED on or off through a local controller session.",
 			config.LevelWrite,
 			locate,
-			action.Param{
-				Name:        paramState,
-				Description: "Locate LED mode: on or off.",
-				Type:        action.String,
-				Required:    true,
-			},
+			requiredText(paramState, "Locate LED mode: on or off."),
+		),
+		change(
+			"firmware",
+			"Apply the update offered by the local controller and verify a different running version.",
+			config.LevelAdmin,
+			firmware,
+			requiredText(paramFrom, "Exact current firmware version from status."),
 		),
 		change("reboot", "Restart once and wait for a shorter uptime.", config.LevelAdmin, with(reboot)),
 		change("poe-cycle", "Interrupt power on one powered port and verify its return.", config.LevelWrite, poeCycle,
 			action.Param{Name: paramPort, Description: "Physical port index.", Type: action.Integer, Required: true}),
 		read("status", "Show adoption state, address, model, firmware and whether an update is available.", status),
 	}
+}
+
+func requiredText(name, description string) action.Param {
+	return action.Param{Name: name, Description: description, Type: action.String, Required: true}
 }
 
 type operation func(context.Context, *action.Request, *unificlient.Client, *unificlient.Device) error

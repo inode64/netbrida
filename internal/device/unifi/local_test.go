@@ -134,3 +134,43 @@ func TestLocalOnlySettingsAreCheckedBeforeConnecting(t *testing.T) {
 		}
 	}
 }
+
+func TestOnlyUpgradeFromTheRequestedVersion(t *testing.T) {
+	t.Parallel()
+
+	change := &localChange{
+		before:  `"version":"7.1","upgradable":true`,
+		after:   `"version":"7.2","upgradable":false`,
+		method:  http.MethodPost,
+		path:    localCommand,
+		body:    `{"cmd":"upgrade","mac":"` + apMAC + `"}`,
+		changes: atomic.Int32{},
+	}
+	cfg := change.controller(t)
+	args := action.NewArgs()
+	args.Set("from", "7.0")
+
+	_, err := invoke(t, cfg, "firmware", config.LevelAdmin, args)
+	if !errors.Is(err, action.ErrArguments) || change.changes.Load() != 0 {
+		t.Errorf("stale: %v", err)
+	}
+
+	args.Set("from", "7.1")
+
+	_, err = invoke(t, cfg, "firmware", config.LevelWrite, args)
+	if !errors.Is(err, action.ErrDenied) || change.changes.Load() != 0 {
+		t.Errorf("permissions: %v", err)
+	}
+
+	got, err := invoke(t, cfg, "firmware", config.LevelAdmin, args)
+	if err != nil || !strings.Contains(got, "verified") || change.changes.Load() != 1 {
+		t.Errorf("%q, %v", got, err)
+	}
+
+	args.Set("from", "7.2")
+
+	_, err = invoke(t, cfg, "firmware", config.LevelAdmin, args)
+	if !errors.Is(err, action.ErrUnsupported) || change.changes.Load() != 1 {
+		t.Errorf("current: %v", err)
+	}
+}

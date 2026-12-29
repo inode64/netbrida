@@ -663,11 +663,11 @@ The other functions depend on the family:
 | phone | `panasonic` | sip-options |
 | phone | `sip` | sip-options |
 | unifi | `ap` | check, status, uptime, interfaces, poe, radio, statistics, clients, uplink, neighbors |
-| unifi | `ap` | adopt, reboot, poe-cycle, name, locate |
+| unifi | `ap` | adopt, reboot, poe-cycle, name, locate, firmware |
 | unifi | `switch` | check, status, uptime, interfaces, poe, radio, statistics, clients, uplink, neighbors |
-| unifi | `switch` | adopt, reboot, poe-cycle, name, locate |
+| unifi | `switch` | adopt, reboot, poe-cycle, name, locate, firmware |
 | unifi | `gateway` | check, status, uptime, interfaces, poe, radio, statistics, clients, uplink, neighbors |
-| unifi | `gateway` | adopt, reboot, poe-cycle, name, locate |
+| unifi | `gateway` | adopt, reboot, poe-cycle, name, locate, firmware |
 
 UniFi uses HTTPS directly without an extra agent. `check` verifies access to the site, the Network
 version and the presence of the adopted MAC, even when the device is offline. `status` shows its state,
@@ -689,6 +689,11 @@ direct clients by MAC or IP.
 With a local session and `write` access, `name --name "Room 1"` changes the controller display name.
 `locate --state on` enables the locate LED and `locate --state off` disables it on devices reporting
 that state. Both functions verify the change. The Netbrida configuration name stays the same.
+
+With `admin` and a local session, `firmware --from VERSION` requests the update offered by the
+controller. Use the exact installed version from `status`. Netbrida checks it again and requires an
+online device with an available update. The controller chooses the release. This can interrupt service.
+Netbrida waits up to 15 minutes for the device to come back online with a different firmware version.
 
 With `admin` access, `adopt` only adopts the configured MAC when pending on that site and waits for it
 to come online. `reboot` checks for a shorter uptime. With `write` access, `poe-cycle --port N` requires
