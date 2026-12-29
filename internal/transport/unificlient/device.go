@@ -1,0 +1,216 @@
+package unificlient
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/filipowm/go-unifi/v2/unifi/official"
+
+	"github.com/inode64/netbrida/internal/config"
+)
+
+// ErrMissing distinguishes a missing MAC from a failed site read.
+var ErrMissing = errors.New("device not found on UniFi site")
+
+// Device is the public part of one adopted device. The original controller
+// objects also hold secrets, even on a read-only account.
+type Device struct {
+	Uptime   *int64
+	MAC      string
+	IP       string
+	Name     string
+	Model    string
+	Serial   string
+	Firmware string
+	State    string
+	id       [16]byte
+	Upgrade  bool
+}
+
+type localDevice struct {
+	State   *int   `json:"state"`
+	Uptime  *int64 `json:"uptime"`
+	MAC     string `json:"mac"`
+	IP      string `json:"ip"`
+	Name    string `json:"name"`
+	Model   string `json:"model"`
+	Serial  string `json:"serial"`
+	Version string `json:"version"`
+	Upgrade bool   `json:"upgradable"`
+	Adopted bool   `json:"adopted"`
+}
+
+func (d *localDevice) device() *Device {
+	state := "UNKNOWN"
+	if d.State != nil {
+		state = map[int]string{
+			0: "OFFLINE", 1: "ONLINE", 2: "PENDING_ADOPTION", 4: "UPDATING", 5: "GETTING_READY",
+			6: "CONNECTION_INTERRUPTED", 7: "ADOPTING", 9: "ADOPTION_ERROR", 11: "ISOLATED",
+		}[*d.State]
+		if state == "" {
+			state = "UNKNOWN"
+		}
+	}
+
+	return &Device{
+		MAC:      d.MAC,
+		IP:       d.IP,
+		Name:     d.Name,
+		Model:    d.Model,
+		Serial:   d.Serial,
+		Firmware: d.Version,
+		State:    state,
+		Uptime:   d.Uptime,
+		Upgrade:  d.Upgrade,
+		id:       [16]byte{},
+	}
+}
+
+// Devices fails on a truncated page or duplicate MAC, so a partial inventory cannot prove absence.
+func (c *Client) Devices(ctx context.Context) (map[string]*Device, error) {
+	devices := map[string]*Device{}
+
+	if c.api == nil {
+		rows, err := readRows[localDevice](ctx, c, "/stat/device")
+		if err != nil {
+			return nil, err
+		}
+
+		for i := range rows {
+			if !rows[i].Adopted {
+				continue
+			}
+
+			err = addDevice(devices, rows[i].device())
+			if err != nil {
+				return nil, err
+			}
+		}
+
+		return devices, nil
+	}
+
+	err := pages(ctx, c.api.Devices().ListAdoptedPage, c.site, func(item official.AdoptedDeviceOverview) error {
+		if item.Id == [16]byte{} || item.State == "" {
+			return ErrUnexpected
+		}
+
+		dev := &Device{
+			MAC:      item.MacAddress,
+			IP:       item.IpAddress,
+			Name:     item.Name,
+			Model:    item.Model,
+			Serial:   "",
+			Firmware: text(item.FirmwareVersion),
+			State:    string(item.State),
+			Uptime:   nil,
+			Upgrade:  item.FirmwareUpdatable,
+			id:       item.Id,
+		}
+
+		return addDevice(devices, dev)
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return devices, nil
+}
+
+// Device returns just the configured MAC even when the API returns the whole site.
+func (c *Client) Device(ctx context.Context, mac string) (*Device, error) {
+	all, err := c.Devices(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	dev := all[mac]
+	if dev == nil {
+		return nil, ErrMissing
+	}
+
+	return dev, nil
+}
+
+// Statistics adds the latest measurements available for this device.
+func (c *Client) Statistics(ctx context.Context, dev *Device) error {
+	if c.api == nil {
+		return nil
+	}
+
+	stats, err := c.api.Devices().GetAdoptedLatestStatistics(ctx, c.site, dev.id)
+	if err != nil {
+		return fmt.Errorf("UniFi statistics: %w", err)
+	}
+
+	dev.Uptime = stats.UptimeSec
+
+	return nil
+}
+
+func addDevice(devices map[string]*Device, dev *Device) error {
+	mac, ok := config.EthernetMAC(dev.MAC)
+	if !ok || devices[mac] != nil {
+		return fmt.Errorf("%w: missing or duplicate device MAC", ErrUnexpected)
+	}
+
+	dev.MAC = mac
+	dev.Name = strings.Join(strings.Fields(dev.Name), " ")
+	devices[mac] = dev
+
+	return nil
+}
+
+func text(value *string) string {
+	if value == nil {
+		return ""
+	}
+
+	return *value
+}
+
+func pages[T any, ID ~[16]byte](
+	ctx context.Context,
+	fetch func(context.Context, ID, *official.ListOptions) (official.Page[T], error),
+	site [16]byte,
+	visit func(T) error,
+) error {
+	opts := &official.ListOptions{Offset: 0, Limit: 0, Filter: ""}
+	total := -1
+
+	for {
+		page, err := fetch(ctx, ID(site), opts)
+		if err != nil {
+			return fmt.Errorf("UniFi page: %w", err)
+		}
+
+		if total < 0 {
+			total = page.TotalCount
+		}
+
+		if incomplete(page, opts.Offset, total) {
+			return fmt.Errorf("%w: incomplete page", ErrUnexpected)
+		}
+
+		for _, item := range page.Items {
+			err = visit(item)
+			if err != nil {
+				return err
+			}
+		}
+
+		opts.Offset += page.Count
+		if opts.Offset == total {
+			return nil
+		}
+	}
+}
+
+func incomplete[T any](page official.Page[T], offset, total int) bool {
+	return page.Items == nil || page.TotalCount != total || page.Offset != offset ||
+		len(page.Items) != page.Count ||
+		page.Count+offset > total ||
+		(page.Count == 0 && offset < total)
+}

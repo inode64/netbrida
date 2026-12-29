@@ -34,6 +34,15 @@ func (c *Config) Secrets() []Secret {
 		}
 	}
 
+	for _, controller := range c.UniFi {
+		if controller == nil {
+			continue
+		}
+
+		value, readErr := controller.Secret()
+		add(value, readErr, "<UNIFI_SECRET>")
+	}
+
 	community, err := c.Community()
 	add(community, err, "<COMMUNITY>")
 

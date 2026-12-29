@@ -41,7 +41,7 @@ func TestCompletionOffersWhatTheConfigurationAndCatalogHold(t *testing.T) {
 		"net inventory --t":     "--tag\n--type\n",
 		"net inventory --tag ":  "core\nrack-1\n",
 		"net locate --devices ": "sw-dl\nsw-tp\nups1\n",
-		"devices --type u":      "ups\n",
+		"devices --type u":      "ups\nunifi\n",
 		"mcp --":                "--client\n",
 		"mcp --client ":         "auditor\nhelpdesk\n",
 		"m":                     "mcp\nmetrics\nmonitor\n",

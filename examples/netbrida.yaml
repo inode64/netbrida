@@ -169,7 +169,27 @@ clients:
     access: write
     log: /var/log/netbrida/mcp-helpdesk.log
 
+# A connection per site. For a standalone controller use standalone: true, or
+# replace api_key_file with user and password_file for a local session.
+unifi:
+  primary:
+    address: 192.0.2.10
+    site: default
+    api_key_file: /etc/netbrida/secrets/unifi.key
+    tls:
+      ca_file: /etc/netbrida/certs/controller.pem
+
 devices:
+  ap1:
+    type: unifi
+    family: ap
+    address: 192.0.2.21
+    unifi:
+      controller: primary
+      mac: '00:00:5e:00:53:21'
+    mcp:
+      access: read
+
   core-switch:
     address: 192.0.2.1
     type: switch

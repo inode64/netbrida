@@ -5,7 +5,7 @@
 //go:debug rsa1024min=0
 
 // Command netbrida manages network switches, UPS network cards, server BMCs, radio links, IP cameras, printers,
-// NAS and IP phones from the command line or as an MCP server.
+// NAS, IP phones and UniFi devices from the command line or as an MCP server.
 package main
 
 import (

@@ -43,13 +43,15 @@ const (
 	KindNAS     Kind = "nas"
 	// KindPhone is an IP phone or analog telephone adapter, read through SIP.
 	KindPhone Kind = "phone"
+	// KindUniFi is managed by a UniFi Network controller.
+	KindUniFi Kind = "unifi"
 	// KindNetwork names functions that act on the network rather than on one device.
 	KindNetwork Kind = "network"
 )
 
 // Kinds lists the device types a configuration may use, in display order.
 func Kinds() []Kind {
-	return []Kind{KindSwitch, KindUPS, KindBMC, KindRadio, KindCamera, KindPrinter, KindNAS, KindPhone}
+	return []Kind{KindSwitch, KindUPS, KindBMC, KindRadio, KindCamera, KindPrinter, KindNAS, KindPhone, KindUniFi}
 }
 
 // ErrInvalid marks a configuration that does not follow the documented format.
@@ -314,8 +316,9 @@ func (l *LAN) validate() error {
 
 // Device is one managed device.
 type Device struct {
-	MCP         MCP         `yaml:"mcp"`
-	Credentials Credentials `yaml:",inline"`
+	UniFi       *UniFiDevice `yaml:"unifi"`
+	MCP         MCP          `yaml:"mcp"`
+	Credentials Credentials  `yaml:",inline"`
 
 	Address     string `yaml:"address"`
 	Type        Kind   `yaml:"type"`
@@ -362,7 +365,8 @@ func (d *Device) Tagged(tags []string) bool {
 
 // Config is a loaded configuration file.
 type Config struct {
-	Devices map[string]*Device `yaml:"devices"`
+	UniFi   map[string]*Controller `yaml:"unifi"`
+	Devices map[string]*Device     `yaml:"devices"`
 	// Clients are the MCP clients that Select chooses from.
 	Clients map[string]*Client `yaml:"clients"`
 	// client is the selected client, named clientName; nil serves every client the levels of the file.
@@ -569,10 +573,16 @@ func (c *Config) validate() error {
 			return fmt.Errorf("device %s: %w", name, err)
 		}
 
-		// These answer over SNMP, or phones over SIP, without a user: only their own web or console needs one.
-		if c.User(device) == "" && !slices.Contains([]Kind{KindRadio, KindPrinter, KindNAS, KindPhone}, device.Type) {
+		// UniFi authenticates at the controller. SNMP and SIP need no user either.
+		if c.User(device) == "" &&
+			!slices.Contains([]Kind{KindRadio, KindPrinter, KindNAS, KindPhone, KindUniFi}, device.Type) {
 			return fmt.Errorf("device %s: %w: no user for the device or in global", name, ErrInvalid)
 		}
+	}
+
+	validationErr := c.validateUniFi()
+	if validationErr != nil {
+		return validationErr
 	}
 
 	return c.validateClients()
@@ -733,11 +743,15 @@ func validateTrust(device *Device) error {
 		return err
 	}
 
-	if device.TLS.CAFile != "" && !filepath.IsAbs(device.TLS.CAFile) {
-		return fmt.Errorf("%w: tls ca_file %q is not an absolute path", ErrInvalid, device.TLS.CAFile)
+	return device.TLS.validate()
+}
+
+func (trust *TLS) validate() error {
+	if trust.CAFile != "" && !filepath.IsAbs(trust.CAFile) {
+		return fmt.Errorf("%w: tls ca_file %q is not an absolute path", ErrInvalid, trust.CAFile)
 	}
 
-	if device.TLS.CAFile != "" && device.TLS.SkipVerify {
+	if trust.CAFile != "" && trust.SkipVerify {
 		return fmt.Errorf("%w: tls ca_file and skip_verify exclude each other", ErrInvalid)
 	}
 

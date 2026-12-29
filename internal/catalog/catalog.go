@@ -29,6 +29,7 @@ import (
 	"github.com/inode64/netbrida/internal/device/switches/snmpports"
 	"github.com/inode64/netbrida/internal/device/switches/tplinklegacy"
 	"github.com/inode64/netbrida/internal/device/switches/tplinknew"
+	"github.com/inode64/netbrida/internal/device/unifi"
 	"github.com/inode64/netbrida/internal/device/ups"
 	"github.com/inode64/netbrida/internal/device/ups/apcnmc"
 	"github.com/inode64/netbrida/internal/history"
@@ -44,13 +45,21 @@ func New() (*action.Catalog, error) {
 
 	return action.NewCatalog(
 		[]action.Kind{
-			set.Kind(), ups.Kind(), bmc.Kind(), radio.Kind(), camera.Kind(), printer.Kind(), nas.Kind(), phone.Kind(),
+			set.Kind(),
+			ups.Kind(),
+			bmc.Kind(),
+			radio.Kind(),
+			camera.Kind(),
+			printer.Kind(),
+			nas.Kind(),
+			phone.Kind(),
+			unifi.Kind(),
 		},
 		slices.Concat(
 			set.Specs(), snmpports.Specs(), tplinklegacy.Specs(), tplinknew.Specs(), dgs1510.Specs(), dgs1210.Specs(),
 			dgs2000.Specs(), fss3900.Specs(), fsies3110.Specs(), apcnmc.Specs(), supermicro.Specs(), airos.Specs(),
 			camera.Specs(), printermib.Specs(), sharp.Specs(), kyocera.Specs(), synology.Specs(), qnap.Specs(),
-			phone.Specs(), network.Specs(), []*action.Spec{monitor.Spec(), history.Spec()},
+			phone.Specs(), unifi.Specs(), network.Specs(), []*action.Spec{monitor.Spec(), history.Spec()},
 		),
 	)
 }

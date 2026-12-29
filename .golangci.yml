@@ -27,6 +27,7 @@ linters:
             - $all
           allow:
             - $gostd
+            - github.com/filipowm/go-unifi/v2/unifi/official$
             - github.com/gosnmp/gosnmp$
             - github.com/jlaffaye/ftp$
             - github.com/vishvananda/netlink$
@@ -87,6 +88,14 @@ linters:
           deny:
             - pkg: github.com/jlaffaye/ftp
               desc: Use internal/transport/ftpclient instead of the FTP library.
+        unifi-adapter:
+          list-mode: lax
+          files:
+            - $all
+            - '!**/internal/transport/unificlient/*.go'
+          deny:
+            - pkg: github.com/filipowm/go-unifi
+              desc: Use internal/transport/unificlient for the Network API.
         snmp-adapter:
           list-mode: lax
           files:

@@ -265,7 +265,7 @@ func (f *functions) summarize(
 	case config.KindUPS:
 		result.detail, result.alarm, result.unread = upsAlarm(ctx, client)
 	case config.KindBMC, config.KindRadio, config.KindCamera, config.KindPrinter, config.KindNAS,
-		config.KindPhone, config.KindNetwork:
+		config.KindPhone, config.KindUniFi, config.KindNetwork:
 	}
 
 	return result

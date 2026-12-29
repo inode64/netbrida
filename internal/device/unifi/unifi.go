@@ -1,0 +1,131 @@
+// Package unifi manages adopted access points, switches and gateways through UniFi Network.
+package unifi
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/device/uniform"
+	"github.com/inode64/netbrida/internal/transport/unificlient"
+)
+
+// Kind describes the families selected explicitly in the configuration.
+func Kind() action.Kind {
+	return action.Kind{Kind: config.KindUniFi, Families: []string{"ap", "switch", "gateway"}, Resolve: resolve}
+}
+
+func resolve(context.Context, *config.Config, string, *config.Device) (string, error) {
+	return "", fmt.Errorf("%w: a UniFi device needs its family", config.ErrInvalid)
+}
+
+// Specs lists the UniFi functions offered through both the CLI and MCP.
+func Specs() []*action.Spec {
+	return []*action.Spec{
+		uniform.CheckSpec(
+			config.KindUniFi,
+			nil,
+			" UniFi: check the controller and find this device on its site via web.",
+			check,
+		),
+		uniform.UptimeSpec(config.KindUniFi, nil, " UniFi: latest measurement at the controller.", with(uptime)),
+		read("status", "Show adoption state, address, model, firmware and whether an update is available.", status),
+	}
+}
+
+type operation func(context.Context, *action.Request, *unificlient.Client, *unificlient.Device) error
+
+func read(name, summary string, run operation) *action.Spec {
+	return &action.Spec{
+		Kind:     config.KindUniFi,
+		Name:     name,
+		Summary:  summary,
+		Families: nil,
+		Change:   nil,
+		Level:    config.LevelRead,
+		Params:   nil,
+		Run:      with(run),
+	}
+}
+
+func open(ctx context.Context, req *action.Request) (*unificlient.Client, error) {
+	return unificlient.Open(ctx, req.Config.UniFi[req.Device.UniFi.Controller], req.Masker)
+}
+
+func with(run operation) uniform.Run {
+	return func(ctx context.Context, req *action.Request) error {
+		return action.Keep(
+			ctx,
+			req,
+			"unifi",
+			func(ctx context.Context) (*unificlient.Client, error) { return open(ctx, req) },
+			func(client *unificlient.Client) error {
+				dev, err := client.Device(ctx, req.Device.UniFi.MAC)
+				if err != nil {
+					return err
+				}
+
+				return run(ctx, req, client, dev)
+			},
+		)
+	}
+}
+
+func check(ctx context.Context, req *action.Request) error {
+	via, err := uniform.CheckVia(req, uniform.ViaWeb)
+	if err != nil {
+		return err
+	}
+
+	if via != uniform.ViaWeb {
+		return uniform.NoCheck(req, via)
+	}
+
+	client, err := open(ctx, req)
+	if err != nil {
+		return err
+	}
+
+	version, err := client.Version(ctx)
+	if err == nil {
+		_, err = client.Device(ctx, req.Device.UniFi.MAC)
+	}
+
+	err = action.Logout(ctx, err, client.Close)
+	if err == nil {
+		req.Printf("%s: UniFi Network %s accepted access to the device", req.Name, version)
+	}
+
+	return err
+}
+
+func status(_ context.Context, req *action.Request, _ *unificlient.Client, dev *unificlient.Device) error {
+	req.Printf("state: %s", dev.State)
+	req.Printf("mac: %s", dev.MAC)
+	req.Printf("ip: %s", dev.IP)
+	uniform.PrintSystem(req, system(dev))
+	req.Printf("firmware update available: %t", dev.Upgrade)
+
+	return nil
+}
+
+func uptime(ctx context.Context, req *action.Request, client *unificlient.Client, dev *unificlient.Device) error {
+	err := client.Statistics(ctx, dev)
+	if err != nil {
+		return err
+	}
+
+	uniform.PrintSystem(req, system(dev))
+
+	return nil
+}
+
+func system(dev *unificlient.Device) uniform.System {
+	result := uniform.System{Name: dev.Name, Model: dev.Model, Firmware: dev.Firmware, Serial: dev.Serial, Uptime: ""}
+	if dev.Uptime != nil {
+		result.Uptime = uniform.Duration(*dev.Uptime)
+	}
+
+	return result
+}

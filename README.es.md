@@ -1,6 +1,6 @@
 # netbrida
 
-**Gestiona switches, tarjetas de red de SAI, BMC de servidores, radioenlaces, cámaras IP, impresoras, NAS
+**Gestiona switches, tarjetas de red de SAI, BMC de servidores, radioenlaces, cámaras IP, impresoras, NAS, equipos UniFi
 y teléfonos IP desde la línea de órdenes o por MCP, con un único fichero YAML para credenciales y niveles de acceso.**
 
 [English](README.md) | [Español](README.es.md)
@@ -106,7 +106,7 @@ clients:
   servidores que permite `rogue-audit`, `gateways` y `prefixes` los routers y las redes que esos servidores pueden dar
   a los equipos, y en `monitor` cómo [`netbrida monitor`](#monitor) ejecuta las auditorías de la LAN y avisa.
 - **`devices`** tiene una entrada por equipo: `address` (una IP o un nombre, con el puerto de su web si es otro,
-  como `192.0.2.1:8443`), `type` (`switch`, `ups`, `bmc`, `radio`, `camera`, `printer`, `nas` o `phone`),
+  como `192.0.2.1:8443`), `type` (`switch`, `ups`, `bmc`, `radio`, `camera`, `printer`, `nas`, `phone` o `unifi`),
   `family` opcional (los switches se reconocen por su página de login si falta; una `camera` la necesita,
   `dahua`, `hikvision` o `reolink`, y también un `nas`, `synology` o `qnap`; una `printer` sin ella es
   `printer-mib`, y `sharp` lee una Sharp por su web; un `phone` sin ella toma `yealink`, `grandstream`,
@@ -120,6 +120,14 @@ clients:
   `password_file` propios se lee en su lugar por su web, y la libreta de direcciones de una Kyocera y las
   funciones web de un teléfono también los necesitan. La contraseña global, pensada para los demás tipos, nunca
   se prueba en su web.
+- **`unifi`** agrupa conexiones a UniFi Network por nombre. Cada una lleva la `address` HTTPS de la
+  controladora (host y puerto opcional), el identificador interno `site` y la ruta absoluta `api_key_file`
+  a una clave de la API de integración. Para Network independiente usa `standalone: true` (sin el prefijo
+  de UniFi OS) o una cuenta local con `user` y `password_file` en lugar de la clave. Los ficheros son
+  privados. Usa `tls.ca_file` para confiar en la CA de la controladora. `tls.skip_verify` desactiva la
+  verificación de identidad. Cada equipo de tipo `unifi` conserva su dirección y permisos y necesita
+  `family` (`ap`, `switch` o `gateway`), `unifi.controller` y una `unifi.mac` única en esa conexión.
+  No hereda las credenciales globales. Ver el [ejemplo](examples/netbrida.yaml).
 - **`clients`** nombra los clientes MCP que sirve `mcp --client NOMBRE`, como la clave SSH de una
   persona: su `access`, si lo tiene, es el nivel del cliente en todos los equipos y en las funciones de
   red, en lugar del global y del de cada equipo, y su `log`, si lo tiene, sustituye al registro de
@@ -185,7 +193,7 @@ certificado se verifica nunca baja de versión.
 
 ```sh
 netbrida devices [--type ups] [--tag rack-1]   # equipos, familias y niveles de acceso
-netbrida functions [switch|ups|bmc|radio|camera|printer|nas|phone|network]
+netbrida functions [switch|ups|bmc|radio|camera|printer|nas|phone|unifi|network]
 netbrida core-switch check               # entra en la web y sale
 netbrida core-switch backup              # descarga la configuración al directorio de copias
 netbrida core-switch console --commands 'show switch' --commands logout
@@ -668,6 +676,14 @@ Las demás funciones dependen de la familia:
 | phone | `grandstream` | sip-options, status, firmware, dns |
 | phone | `panasonic` | sip-options |
 | phone | `sip` | sip-options |
+| unifi | `ap` | check, status, uptime |
+| unifi | `switch` | check, status, uptime |
+| unifi | `gateway` | check, status, uptime |
+
+UniFi se gestiona directamente por HTTPS, sin agentes adicionales. `check` comprueba el acceso al sitio,
+la versión de Network y la presencia de la MAC adoptada, incluso si el equipo está desconectado.
+`status` muestra su estado, modelo, firmware y disponibilidad de actualización. `uptime` consulta la última
+medición de la controladora. Las tres consultas requieren acceso `read`.
 
 En los BMC Supermicro, `events` muestra el registro de eventos del sistema (SEL) por Redfish, del más antiguo al
 más reciente. `power` muestra el estado de alimentación del servidor con acceso read; `on`, `off` y `cycle`

@@ -1,7 +1,7 @@
 # netbrida
 
-**Manage network switches, UPS network cards, server BMCs, radio links, IP cameras, printers, NAS and IP
-phones from the command line or through MCP, with one YAML file for credentials and access levels.**
+**Manage network switches, UPS network cards, server BMCs, radio links, IP cameras, printers, NAS, UniFi devices
+and IP phones from the command line or through MCP, with one YAML file for credentials and access levels.**
 
 [English](README.md) | [Español](README.es.md)
 
@@ -105,8 +105,8 @@ clients:
   `gateways` and `prefixes` the routers and the networks those servers may hand hosts, and
   under `monitor` how [`netbrida monitor`](#monitor) runs the LAN audits and notifies.
 - **`devices`** has one entry per device: `address` (an IP address or a host name, with the port of its web when
-  it is another, such as `192.0.2.1:8443`), `type` (`switch`, `ups`, `bmc`, `radio`, `camera`, `printer`, `nas`
-  or `phone`), optional `family` (switches are recognized from their login page when it is missing; a `camera`
+  it is another, such as `192.0.2.1:8443`), `type` (`switch`, `ups`, `bmc`, `radio`, `camera`, `printer`, `nas`,
+  `phone` or `unifi`), optional `family` (switches are recognized from their login page when it is missing; a `camera`
   needs it, `dahua`, `hikvision` or `reolink`, and so does a `nas`, `synology` or `qnap`; a `printer` without it
   is `printer-mib`, and `sharp` reads a Sharp through its web; a `phone` without it takes `yealink`,
   `grandstream`, `panasonic` or `sip` from the maker its SIP answer names), `description`, `tags` (words in
@@ -118,6 +118,13 @@ clients:
   QNAP NAS whose entry has a `password` or `password_file` of its own is read through its web instead, and the
   address book of a Kyocera printer and the web functions of a phone need one too. The global password, meant
   for the other types, is never tried on their web.
+- **`unifi`** lists named UniFi Network connections. Give each the controller HTTPS `address` (host and
+  optional port), the internal `site` reference and the absolute `api_key_file` path to an Integration API key.
+  For standalone Network set `standalone: true` (omit the UniFi OS prefix) or use a local account with
+  `user` and `password_file` instead of a key. Keep these files owner-only. Use `tls.ca_file` for the
+  controller CA. `tls.skip_verify` disables identity verification. Each `unifi` device keeps its own address
+  and permissions and needs a `family` (`ap`, `switch` or `gateway`), `unifi.controller` and a unique
+  `unifi.mac` on that connection. Global credentials never apply. See the [example](examples/netbrida.yaml).
 - **`clients`** names the MCP clients that `mcp --client NAME` serves, such as the SSH key of one
   person: its `access`, when set, is the level of the client on every device and on the network
   functions, in place of the global and device levels, and its `log`, when set, replaces the global call
@@ -182,7 +189,7 @@ A device whose certificate is verified never falls back.
 
 ```sh
 netbrida devices [--type ups] [--tag rack-1]   # configured devices, families and access levels
-netbrida functions [switch|ups|bmc|radio|camera|printer|nas|phone|network]
+netbrida functions [switch|ups|bmc|radio|camera|printer|nas|phone|unifi|network]
 netbrida core-switch check               # log in to the web and out again
 netbrida core-switch backup              # download the configuration to the backups directory
 netbrida core-switch console --commands 'show switch' --commands logout
@@ -654,6 +661,14 @@ The other functions depend on the family:
 | phone | `grandstream` | sip-options, status, firmware, dns |
 | phone | `panasonic` | sip-options |
 | phone | `sip` | sip-options |
+| unifi | `ap` | check, status, uptime |
+| unifi | `switch` | check, status, uptime |
+| unifi | `gateway` | check, status, uptime |
+
+UniFi uses HTTPS directly without an extra agent. `check` verifies access to the site, the Network
+version and the presence of the adopted MAC, even when the device is offline. `status` shows its state,
+model, firmware and update availability. `uptime` reads the controller's latest measurement.
+All three operations require `read` access.
 
 On Supermicro BMCs, `events` lists the system event log (SEL) through Redfish, oldest first. `power` shows the
 server's power state with read access; `on`, `off` and `cycle` need admin access. `off` asks the operating
