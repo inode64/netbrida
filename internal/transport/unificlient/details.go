@@ -79,6 +79,8 @@ type localDevice struct {
 		CPU    jsontext.Value `json:"cpu"`
 		Memory jsontext.Value `json:"mem"`
 	} `json:"system-stats"` //nolint:tagliatelle // Network uses this literal key.
+	WLANs     []WLAN       `json:"vap_table"`
+	Overrides []override   `json:"port_overrides"`
 	Ports     []localPort  `json:"port_table"`
 	Radios    []localRadio `json:"radio_table"`
 	Operating []localRadio `json:"radio_table_stats"`

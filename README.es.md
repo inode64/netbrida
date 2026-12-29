@@ -677,12 +677,12 @@ Las demás funciones dependen de la familia:
 | phone | `grandstream` | sip-options, status, firmware, dns |
 | phone | `panasonic` | sip-options |
 | phone | `sip` | sip-options |
-| unifi | `ap` | check, status, uptime, interfaces, poe, radio, statistics, clients, uplink, neighbors |
+| unifi | `ap` | check, status, uptime, interfaces, poe, radio, statistics, clients, uplink, neighbors, ssids |
 | unifi | `ap` | adopt, reboot, poe-cycle, name, locate, firmware |
 | unifi | `switch` | check, status, uptime, interfaces, poe, radio, statistics, clients, uplink, neighbors |
-| unifi | `switch` | adopt, reboot, poe-cycle, name, locate, firmware |
+| unifi | `switch` | port-profiles, adopt, reboot, poe-cycle, name, locate, firmware |
 | unifi | `gateway` | check, status, uptime, interfaces, poe, radio, statistics, clients, uplink, neighbors |
-| unifi | `gateway` | adopt, reboot, poe-cycle, name, locate, firmware |
+| unifi | `gateway` | port-profiles, adopt, reboot, poe-cycle, name, locate, firmware |
 
 UniFi se gestiona directamente por HTTPS, sin agentes adicionales. `check` comprueba el acceso al sitio,
 la versión de Network y la presencia de la MAC adoptada, incluso si el equipo está desconectado.
@@ -700,6 +700,11 @@ configuración. Requiere `admin` en la red y en todos los equipos de esa conexi�
 `net fleet`, `net check`, `net inventory` y `net locate` consultan el inventario una vez por conexión y
 ejecución, sin SNMP para UniFi. Solo incluyen equipos configurados con permiso de lectura.
 `net locate` también busca clientes directos por MAC o IP.
+
+Con una sesión local, `ssids` lista los SSID que comunica el AP, por radio, con el canal, el estado
+y el número de clientes. En switches y gateways, `port-profiles` muestra los ajustes explícitos de
+cada puerto y resuelve su perfil, red nativa, VLAN y política de etiquetado cuando están disponibles.
+Ambas consultas son de solo lectura y omiten las claves y los demás perfiles del sitio.
 
 Con una sesión local y acceso `write`, `name --name "Sala 1"` cambia el nombre en la controladora.
 `locate --state on` activa el LED de localización y `locate --state off` lo desactiva si el equipo

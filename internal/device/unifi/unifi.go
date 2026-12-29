@@ -31,6 +31,14 @@ func Specs() []*action.Spec {
 		),
 		uniform.UptimeSpec(config.KindUniFi, nil, " UniFi: latest measurement at the controller.", with(uptime)),
 		uniform.InterfacesSpec(config.KindUniFi, nil, " UniFi: physical ports where reported.", with(interfaces)),
+		read("ssids", "List the SSIDs reported by this access point in a local session.", ssids, "ap"),
+		read(
+			"port-profiles",
+			"Read explicit local port settings, profiles and native VLANs.",
+			profiles,
+			"switch",
+			"gateway",
+		),
 		read("radio", "Read operating channels, bands and channel widths.", radio),
 		read("poe", "Read PoE state and reported power per port.", poe),
 		read("clients", "List clients directly attached to this device.", clients),
@@ -77,12 +85,12 @@ func requiredText(name, description string) action.Param {
 
 type operation func(context.Context, *action.Request, *unificlient.Client, *unificlient.Device) error
 
-func read(name, summary string, run operation) *action.Spec {
+func read(name, summary string, run operation, families ...string) *action.Spec {
 	return &action.Spec{
 		Kind:     config.KindUniFi,
 		Name:     name,
 		Summary:  summary,
-		Families: nil,
+		Families: families,
 		Change:   nil,
 		Level:    config.LevelRead,
 		Params:   nil,

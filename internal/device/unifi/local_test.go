@@ -174,3 +174,52 @@ func TestOnlyUpgradeFromTheRequestedVersion(t *testing.T) {
 		t.Errorf("current: %v", err)
 	}
 }
+
+func TestOnlyAssignedPortProfilesAndNativeNetworksAreShown(t *testing.T) {
+	t.Parallel()
+
+	var profileReads, networkReads atomic.Int32
+
+	cfg := fixture(t, true, func(out http.ResponseWriter, req *http.Request) {
+		switch req.URL.Path {
+		case loginPath, logoutPath:
+			reply(t, out, localOK)
+		case localDevice:
+			reply(t, out, `{"meta":{"rc":"ok"},"data":[{"adopted":true,"mac":"`+apMAC+`","port_overrides":[
+ {"port_idx":1,"portconf_id":"a"},{"port_idx":2,"portconf_id":"a","native_networkconf_id":"b"}]}]}`)
+		case controllerPath + "/rest/portconf":
+			profileReads.Add(1)
+			reply(t, out, `{"meta":{"rc":"ok"},"data":[{"_id":"a","name":"Access","native_networkconf_id":"c",
+ "tagged_vlan_mgmt":"block_all"},{"_id":"e","name":"Other profile"}]}`)
+		case controllerPath + "/rest/networkconf":
+			networkReads.Add(1)
+			reply(
+				t,
+				out,
+				`{"meta":{"rc":"ok"},"data":[{"_id":"c","name":"Office","vlan":42,"x_passphrase":"private-value"},
+ {"_id":"b","name":"Lab","vlan":"37"},{"_id":"d","name":"Other network"}]}`,
+			)
+		default:
+			t.Error(req.URL.Path)
+		}
+	})
+
+	dev, err := cfg.Device("ap1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dev.Family = "switch"
+
+	got, err := invoke(t, cfg, "port-profiles", config.LevelRead, action.NewArgs())
+	if err != nil || profileReads.Load() != 1 || networkReads.Load() != 1 || strings.Contains(got, "Other") ||
+		strings.Contains(got, "private-value") {
+		t.Errorf("profiles: %q, %v", got, err)
+	}
+
+	for _, want := range []string{"Access", "Office", "42", "Lab", "37", "block_all"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %s in %q", want, got)
+		}
+	}
+}

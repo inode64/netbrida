@@ -236,6 +236,7 @@ func TestLocalAP(t *testing.T) {
 	t.Parallel()
 
 	const row = `{"meta":{"rc":"ok"},"data":[{"adopted":true,"mac":"` + apMAC + `","state":1,
+ "vap_table":[{"essid":"Lab","radio":"ng","channel":11,"num_sta":0,"state":"RUN","x_passphrase":"private-value"}],
  "port_table":[],"uplink":{"name":"eth0","speed":1000,"up":true,"tx_bytes-r":10.25},
  "radio_table":[{"radio":"ng","ht":"20","channel":"auto"},{"radio":"na","ht":40,"channel":44}],
  "radio_table_stats":[{"radio":"ng","channel":11}],"system-stats":{"cpu":"2.3","mem":"48.1"},
@@ -258,10 +259,11 @@ func TestLocalAP(t *testing.T) {
 		}
 	})
 	for function, want := range map[string]string{
+		"ssids":   "Lab",
 		"clients": clientIP, "interfaces": "eth0", "radio": "11", "neighbors": "Gi1", "statistics": "2.3", "uplink": "82",
 	} {
 		got, err := invoke(t, cfg, function, config.LevelRead, action.NewArgs())
-		if err != nil || !strings.Contains(got, want) {
+		if err != nil || !strings.Contains(got, want) || strings.Contains(got, "private-value") {
 			t.Errorf("%s = %q, %v", function, got, err)
 		}
 	}

@@ -108,7 +108,7 @@ printer write: address-book-add address-book-delete user-add user-delete user-ed
 nas read: check status uptime
 unifi admin: adopt firmware reboot
 unifi write: locate name poe-cycle
-unifi read: check clients interfaces neighbors poe radio statistics status uplink uptime
+unifi read: check clients interfaces neighbors poe port-profiles radio ssids statistics status uplink uptime
 phone read: check sip-options status uptime
 phone read/admin: dns
 phone backup: backup

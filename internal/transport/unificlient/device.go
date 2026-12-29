@@ -29,6 +29,8 @@ type Device struct {
 	MAC       string
 	Model     string
 	Name      string
+	WLANs     []WLAN
+	overrides []override
 	Ports     []Port
 	Radios    []Radio
 	Neighbors []Neighbor
@@ -50,6 +52,7 @@ func (d *localDevice) device() *Device {
 	}
 
 	dev := &Device{
+		WLANs: d.WLANs, overrides: d.Overrides,
 		objectID: d.ID, Locating: d.Locating,
 		Uptime: d.Uptime, CPU: "", Memory: "", RX: "", TX: "",
 		Ports: nil, Radios: nil, Neighbors: nil, Parent: "", parentID: [16]byte{},
@@ -98,6 +101,7 @@ func (c *Client) Devices(ctx context.Context) (map[string]*Device, error) {
 		}
 
 		dev := &Device{
+			WLANs: nil, overrides: nil,
 			objectID: "", Locating: nil,
 			Uptime: nil, CPU: "", Memory: "", RX: "", TX: "",
 			Ports: nil, Radios: nil, Neighbors: nil, Parent: "", parentID: [16]byte{},
