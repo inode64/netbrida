@@ -57,6 +57,7 @@ type localRadio struct {
 }
 
 type localDevice struct {
+	Adopted  *bool  `json:"adopted"`
 	Locating *bool  `json:"locating"`
 	ID       string `json:"_id"` //nolint:tagliatelle // Network uses this literal key.
 	State    *int   `json:"state"`
@@ -86,7 +87,6 @@ type localDevice struct {
 	Operating []localRadio `json:"radio_table_stats"`
 	LLDP      []Neighbor   `json:"lldp_table"`
 	Upgrade   bool         `json:"upgradable"`
-	Adopted   bool         `json:"adopted"`
 }
 
 func (d *localDevice) fill(dev *Device) {

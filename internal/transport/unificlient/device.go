@@ -73,33 +73,19 @@ func (d *localDevice) device() *Device {
 
 // Devices fails on a truncated page or duplicate MAC, so a partial inventory cannot prove absence.
 func (c *Client) Devices(ctx context.Context) (map[string]*Device, error) {
-	devices := map[string]*Device{}
-
 	if c.api == nil {
-		rows, err := readRows[localDevice](ctx, c, "/stat/device")
-		if err != nil {
-			return nil, err
-		}
-
-		for i := range rows {
-			if !rows[i].Adopted {
-				continue
-			}
-
-			err = addDevice(devices, rows[i].device())
-			if err != nil {
-				return nil, err
-			}
-		}
-
-		return devices, nil
+		return c.localDevices(ctx)
 	}
 
-	err := pages(ctx, c.api.Devices().ListAdoptedPage, c.site, func(item official.AdoptedDeviceOverview) error {
-		if item.Id == [16]byte{} || item.State == "" {
+	devices := map[string]*Device{}
+	ids := map[[16]byte]bool{}
+
+	err := sitePages(ctx, c.api.Devices().ListAdoptedPage, c.site, func(item official.AdoptedDeviceOverview) error {
+		if item.Id == [16]byte{} || item.State == "" || ids[item.Id] {
 			return ErrUnexpected
 		}
 
+		ids[item.Id] = true
 		dev := &Device{
 			WLANs: nil, overrides: nil,
 			objectID: "", Locating: nil,
@@ -120,6 +106,38 @@ func (c *Client) Devices(ctx context.Context) (map[string]*Device, error) {
 	})
 	if err != nil {
 		return nil, err
+	}
+
+	return devices, nil
+}
+
+func (c *Client) localDevices(ctx context.Context) (map[string]*Device, error) {
+	devices := map[string]*Device{}
+
+	rows, err := readRows[localDevice](ctx, c, "/stat/device")
+	if err != nil {
+		return nil, err
+	}
+
+	ids := map[string]bool{}
+
+	for index := range rows {
+		if key := strings.ToLower(rows[index].ID); key != "" {
+			if ids[key] {
+				return nil, ErrUnexpected
+			}
+
+			ids[key] = true
+		}
+
+		if rows[index].Adopted == nil || !*rows[index].Adopted {
+			continue
+		}
+
+		err = addDevice(devices, rows[index].device())
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	return devices, nil
@@ -184,17 +202,27 @@ func text(value *string) string {
 	return *value
 }
 
-func pages[T any, ID ~[16]byte](
+func sitePages[T any, ID ~[16]byte](
 	ctx context.Context,
 	fetch func(context.Context, ID, *official.ListOptions) (official.Page[T], error),
 	site [16]byte,
+	visit func(T) error,
+) error {
+	return pages(ctx, func(ctx context.Context, opts *official.ListOptions) (official.Page[T], error) {
+		return fetch(ctx, ID(site), opts)
+	}, visit)
+}
+
+func pages[T any](
+	ctx context.Context,
+	fetch func(context.Context, *official.ListOptions) (official.Page[T], error),
 	visit func(T) error,
 ) error {
 	opts := &official.ListOptions{Offset: 0, Limit: 0, Filter: ""}
 	total := -1
 
 	for {
-		page, err := fetch(ctx, ID(site), opts)
+		page, err := fetch(ctx, opts)
 		if err != nil {
 			return fmt.Errorf("UniFi page: %w", err)
 		}

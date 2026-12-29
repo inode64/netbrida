@@ -74,7 +74,7 @@ func Open(ctx context.Context, cfg *config.Controller, masker *secret.Masker) (*
 
 	client.api = official.New(wire, base, nil)
 
-	client.site, err = client.api.Sites().ResolveID(ctx, cfg.Site)
+	err = client.selectSite(ctx, cfg.Site)
 	if err != nil {
 		return nil, fmt.Errorf("UniFi site: %w", err)
 	}
@@ -118,6 +118,37 @@ func (c *Client) Version(ctx context.Context) (string, error) {
 	}
 
 	return rows[0].Version, nil
+}
+
+// selectSite validates the complete list before trusting the reference for a write.
+func (c *Client) selectSite(ctx context.Context, name string) error {
+	ids := map[[16]byte]bool{}
+
+	err := pages(ctx, c.api.Sites().ListPage, func(item official.SiteOverview) error {
+		if item.ID == [16]byte{} || ids[item.ID] {
+			return ErrUnexpected
+		}
+
+		ids[item.ID] = true
+		if item.InternalReference == name {
+			if c.site != [16]byte{} {
+				return ErrUnexpected
+			}
+
+			c.site = item.ID
+		}
+
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+
+	if c.site == [16]byte{} {
+		return official.ErrSiteNotFound
+	}
+
+	return nil
 }
 
 func (c *Client) login(ctx context.Context, user, password string, masker *secret.Masker) error {

@@ -37,7 +37,7 @@ func (c *Client) Stations(ctx context.Context, devices map[string]*Device) (map[
 		parents[dev.id] = mac
 	}
 
-	err := pages(ctx, c.api.Clients().ListConnectedPage, c.site, func(item official.ClientOverview) error {
+	err := sitePages(ctx, c.api.Clients().ListConnectedPage, c.site, func(item official.ClientOverview) error {
 		parent, station, err := connected(item)
 		if err != nil {
 			return err

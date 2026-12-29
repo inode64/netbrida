@@ -58,19 +58,32 @@ func (c *Client) Pending(ctx context.Context, mac string) error {
 		return c.localPending(ctx, mac)
 	}
 
-	for item, err := range c.api.Devices().ListPendingAll(ctx, "") {
-		if err != nil {
-			return fmt.Errorf("pending: %w", err)
-		}
+	matched := false
 
+	err := pages(ctx, c.api.Devices().ListPendingPage, func(item official.DevicePendingAdoption) error {
 		addr, ok := config.EthernetMAC(item.MacAddress)
-		if ok && mac == addr && item.State == "PENDING_ADOPTION" && item.Supported &&
-			slices.Contains(item.AdoptionTargetSiteIds, c.site) {
+		if !ok || addr != mac {
 			return nil
 		}
+
+		if matched || item.State != "PENDING_ADOPTION" || !item.Supported ||
+			!slices.Contains(item.AdoptionTargetSiteIds, c.site) {
+			return ErrMissing
+		}
+
+		matched = true
+
+		return nil
+	})
+	if err != nil {
+		return err
 	}
 
-	return ErrMissing
+	if !matched {
+		return ErrMissing
+	}
+
+	return nil
 }
 
 const pendingState = 2
@@ -96,14 +109,26 @@ func (c *Client) localPending(ctx context.Context, mac string) error {
 		return err
 	}
 
+	matched := false
+
 	for i := range rows {
 		row := &rows[i]
 
 		addr, ok := config.EthernetMAC(row.MAC)
-		if ok && mac == addr && !row.Adopted && row.State != nil && *row.State == pendingState {
-			return nil
+		if !ok || mac != addr {
+			continue
 		}
+
+		if matched || row.Adopted == nil || *row.Adopted || row.State == nil || *row.State != pendingState {
+			return ErrMissing
+		}
+
+		matched = true
 	}
 
-	return ErrMissing
+	if !matched {
+		return ErrMissing
+	}
+
+	return nil
 }
