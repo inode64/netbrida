@@ -698,6 +698,11 @@ func table(output string) []map[string]string {
 	lines := strings.Split(output, "\n")
 
 	for index, header := range lines {
+		// SG2210MP 6.4.2 repeats Status and Speed inside later column names. Splitting
+		// those names into words would overwrite the link state and negotiated speed.
+		header = strings.Replace(header, "Status cause", "Status-cause", 1)
+		header = strings.Replace(header, "RJ45 Module Copper Speed", "RJ45-Module-Copper-Speed", 1)
+
 		columns := strings.Fields(header)
 		if len(columns) < 2 || columns[0] != columnPort || index+1 >= len(lines) ||
 			!strings.HasPrefix(strings.TrimSpace(lines[index+1]), "----") {

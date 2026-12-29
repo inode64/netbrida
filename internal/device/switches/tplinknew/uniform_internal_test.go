@@ -273,16 +273,25 @@ func flushed(t *testing.T, cli *CLI, out *bytes.Buffer) string {
 func TestConsoleInterfacesJoinStatusAndConfiguration(t *testing.T) {
 	t.Parallel()
 
+	omadaPorts := []string{
+		`(?m)^Gi1/0/1 +up +1000M Full +copper(?: +-){5} +Uplink A$`,
+		`(?m)^Gi1/0/2 +down +- +copper(?: +-){5} +Printer$`,
+		`(?m)^Gi1/0/3 +disabled +- +copper(?: +-){6}$`,
+		`(?m)^Gi1/0/9 +up +100M Half +fiber(?: +-){6}$`,
+	}
+
 	for _, test := range []struct {
 		name, status, configuration string
 		want                        []string
 	}{
 		{
 			name: "omada", status: fixture(t, "omada-status.txt"), configuration: fixture(t, "omada-configuration.txt"),
-			want: []string{
-				`(?m)^Gi1/0/1 +up +1000M Full +copper(?: +-){5} +Uplink A$`, `(?m)^Gi1/0/2 +down +- +copper(?: +-){5} +Printer$`,
-				`(?m)^Gi1/0/3 +disabled +- +copper(?: +-){6}$`, `(?m)^Gi1/0/9 +up +100M Half +fiber(?: +-){6}$`,
-			},
+			want: omadaPorts,
+		},
+		{
+			name: "omada 6.4.2", status: fixture(t, "omada-6-status.txt") + "\r\n",
+			configuration: fixture(t, "omada-configuration.txt"),
+			want:          omadaPorts,
 		},
 		{
 			name: "jetstream", status: fixture(t, "jetstream-status.txt"),
