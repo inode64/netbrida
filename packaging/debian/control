@@ -1,0 +1,17 @@
+Package: netbrida
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: INODE64 <ffelix@inode64.com>
+Installed-Size: @SIZE@
+Recommends: ca-certificates
+Section: net
+Priority: optional
+Homepage: https://github.com/inode64/netbrida
+Description: one command and MCP server for the devices of a network
+ netbrida reads and manages switches, UPS network cards, server BMCs, radio
+ links, IP cameras, printers, NAS, UniFi devices and IP phones of several
+ makers, from the command line or through MCP. An access level for each
+ device limits what an MCP client may do.
+ .
+ It needs /etc/netbrida/netbrida.yaml, with the devices, before the first
+ use. /usr/share/doc/netbrida/examples has a commented example.

@@ -40,7 +40,7 @@ define with_packages
 	fi
 endef
 
-.PHONY: install
+.PHONY: install release
 .PHONY: check tools lint-config lint nilaway vuln retracted modules build test test-stress fmt yaml markdown fuzz
 .PHONY: check-static check-security tools-go tools-python tools-node
 .PHONY: fmt-check deadcode lint-shell lint-workflows secrets secrets-staged secrets-history vuln-binaries publication-check
@@ -163,6 +163,26 @@ privacy-check:
 
 build:
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags '$(LDFLAGS)' -o "$(BUILD_DIR)/netbrida" ./cmd/netbrida
+
+# The assets of a release, in $(RELEASE_DIR): a tar.gz and a .deb for each architecture, built for its baseline, and
+# their checksums. Building the .deb needs dpkg-deb.
+RELEASE_DIR = $(BUILD_DIR)/release
+RELEASE_ARCHES ?= amd64 arm64
+release:
+	@case "$(VERSION)" in \
+		''|[!a-zA-Z0-9]*|*[!a-zA-Z0-9._+-]*) \
+			echo 'VERSION must start with a letter or digit and hold only letters, digits, dots, _, + or -.' >&2; \
+			exit 2 ;; \
+		esac
+	rm -rf "$(RELEASE_DIR)"
+	@set -eu; for arch in $(RELEASE_ARCHES); do \
+		build="$(RELEASE_DIR)/build-$$arch"; root="$(RELEASE_DIR)/root-$$arch"; \
+		$(MAKE) install BUILD_DIR="$$build" DESTDIR="$$root" PREFIX=/usr GOOS=linux GOARCH="$$arch" GOAMD64=v1 \
+			GOARM64=v8.0 VERSION="$(VERSION)"; \
+		packaging/release.sh "$(VERSION)" "$(RELEASE_DIR)" "$$arch"; \
+		rm -rf "$$build" "$$root"; \
+	done
+	cd "$(RELEASE_DIR)" && sha256sum netbrida* > SHA256SUMS
 
 # test-lab is not a prerequisite because make would leave the tests behind the other steps of the gate.
 test:

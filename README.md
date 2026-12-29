@@ -1,24 +1,57 @@
 # netbrida
 
-**Manage network switches, UPS network cards, server BMCs, radio links, IP cameras, printers, NAS, UniFi devices
-and IP phones from the command line or through MCP, with one YAML file for credentials and access levels.**
+**Find what is wrong in your network with one command, instead of the web page of each device.**
 
 [English](README.md) | [Español](README.es.md)
 
-netbrida talks to each device the way its web interface or console does (HTTP forms, JSON, telnet,
-SSH, SCP, FTP, SNMP, SIP), so the devices need nothing installed. Every function is defined once and
-offered both as a command and as an MCP tool, limited by the access level the configuration grants.
+Every switch, UPS, printer and camera has its own web page, with its own login and its own menus. netbrida reads and
+manages [many brands of them](#families) with the same commands, and nothing is installed on the devices. A person, a
+script or an AI assistant can use it, and you choose what the assistant may do on each device.
 
-> **Status:** early development. The functions come from field-tested shell scripts; some families
-> have only been tested against simulated devices. See [Families](#families).
+![A terminal session: netbrida net fleet lists five devices and shows that the port of Till 2 is down and that the UPS
+needs a battery; a user who cannot read the configuration then reads the state of the UPS through MCP, and is refused
+when asking to disable the port of the till](assets/demo.svg)
 
-[Build](#building-from-source) · [Supported devices](#families) · [MCP server](#mcp-server)
+The devices of this session are simulated; the answers are those of netbrida. The first command, run by the
+administrator, finds a till without link and a UPS that needs a new battery, among devices of five brands. The others
+are run by a user who cannot read the passwords, with [an MCP client for the terminal](https://github.com/f/mcptools)
+that asks netbrida what an AI assistant would. The configuration gives it `read` access, so it sees the UPS and cannot
+turn off a port.
 
-After setup, list the configured devices and access levels before choosing an operation.
+## Quick start
+
+On Debian and Ubuntu, on x86-64, with the addresses of your devices and their read-only SNMP community:
 
 ```sh
-netbrida devices
+curl -fLO https://github.com/inode64/netbrida/releases/latest/download/netbrida_amd64.deb
+sudo apt install ./netbrida_amd64.deb
+sudo sh -c 'umask 077; set -C; mkdir -p /etc/netbrida; cat > /etc/netbrida/netbrida.yaml' <<'END'
+global:
+  user: admin
+  snmp: {community: public}
+devices:
+  sw-office: {address: 192.0.2.10, type: switch}
+  ups-rack: {address: 192.0.2.20, type: ups}
+  printer-1: {address: 192.0.2.30, type: printer}
+END
+sudo netbrida net fleet
 ```
+
+That only reads, and needs no password. A device that does not answer SNMP is listed too, by its web port. The functions
+that log in to a device need its password: see [Configuration](#configuration). `netbrida functions switch` lists what
+there is for a switch, and [MCP server](#mcp-server) tells how to connect an assistant.
+
+The [releases](https://github.com/inode64/netbrida/releases/latest) also have a package for arm64 and an archive
+with the program for other distributions, and you can [build it from source](#building-from-source).
+
+netbrida holds the passwords of your network. They are in its configuration, on the machine where it runs, in files
+that it refuses to use if anyone but their owner can read them, and its output shows `<PASSWORD>` in their place. An
+assistant that can run commands there as that user could read them, so [give it only the MCP server](#mcp-server).
+
+netbrida is young: its first commit is from 4 December 2026. Its author uses it in production every day, but some
+families, and most functions that change a device, have only been tested against simulated devices: see
+[Families](#families). The [changelog](CHANGELOG.md) tells what each version changes, and [SECURITY.md](SECURITY.md) how
+to report a vulnerability in private.
 
 ## Contents
 
@@ -1679,8 +1712,8 @@ The canary of `netbrida monitor` has only listened on a development host, and `c
 simulated switches: it has turned off no port of a real one. The names SNMP gives the ports, which it matches
 with those of `interfaces`, were read on real switches of six families; no FS IES3110 answered SNMP.
 
-`clock` on the other families, `optics`, `events`, `power`, `uid`, `fleet`, `status`, `self-test`,
-`poe-cycle`, setting `boot`, the reuse of sessions and the progress notifications have
+`fleet` has been run on real networks. `clock` on the other families, `optics`, `events`, `power`, `uid`,
+`status`, `self-test`, `poe-cycle`, setting `boot`, the reuse of sessions and the progress notifications have
 only been tested against simulated devices. The console answers of `show system-time`, `show clock`,
 `show version` and `show time` are read by a generic date reader; only the FS IES3110, FS S3900, TP-Link
 SG2210MP and DGS-1210 formats come from real switches, so

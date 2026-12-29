@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 842 482" width="842" height="482" role="img" aria-label="netbrida, with five simulated devices">
+<style>
+text { font: 14px ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace; fill: #d5dbe3; white-space: pre }
+.l { animation: show .01s both }
+@keyframes show { from { opacity: 0 } to { opacity: 1 } }
+@media (prefers-reduced-motion: reduce) { .l { animation: none } }
+</style>
+<rect width="842" height="482" rx="10" fill="#161b22"/>
+<circle cx="22" cy="20" r="5.5" fill="#ff6159"/><circle cx="41" cy="20" r="5.5" fill="#ffbd2e"/><circle cx="60" cy="20" r="5.5" fill="#28c941"/>
+<text x="421" y="25" text-anchor="middle" fill="#9aa5b4" style="font-size:12px">netbrida, with five simulated devices</text>
+<text class="l" y="58" style="animation-delay:0.40s"><tspan x="18.0" textLength="8.4" fill="#7ee2a0" font-weight="600">#</tspan><tspan x="34.8" textLength="151.2" fill="#ffffff" font-weight="600">netbrida net fleet</tspan></text>
+<text class="l" y="78" style="animation-delay:0.99s"><tspan x="18.0" textLength="386.4">nas-backup  nas      synology       up  58d21h</tspan></text>
+<text class="l" y="98" style="animation-delay:1.08s"><tspan x="18.0" textLength="369.6">printer-1   printer  kyocera        up  6d2h</tspan></text>
+<text class="l" y="118" style="animation-delay:1.17s"><tspan x="18.0" textLength="529.2">sw-office   switch   tplink-new     up  203d14h  ports 21/28 up</tspan></text>
+<text class="l" y="138" style="animation-delay:1.26s"><tspan x="18.0" textLength="722.4">sw-shop     switch   dlink-dgs1210  up  87d5h    ports 6/10 up; down: Slot0/7 (Till 2)</tspan></text>
+<text class="l" y="158" style="animation-delay:1.35s"><tspan x="18.0" textLength="697.2">ups-rack    ups      apc-nmc        up  412d3h   UPS ALARM: battery needs replacing</tspan></text>
+<text class="l" y="178" style="animation-delay:1.44s"><tspan x="18.0" textLength="344.4">5 devices: 5 answer, 0 down, 1 UPS alarms</tspan></text>
+<text class="l" y="198" style="animation-delay:2.34s"><tspan x="18.0" textLength="8.4" fill="#7ee2a0" font-weight="600">$</tspan><tspan x="34.8" textLength="260.4" fill="#ffffff" font-weight="600">cat /etc/netbrida/netbrida.yaml</tspan></text>
+<text class="l" y="218" style="animation-delay:2.93s"><tspan x="18.0" textLength="428.4">cat: /etc/netbrida/netbrida.yaml: Permission denied</tspan></text>
+<text class="l" y="238" style="animation-delay:3.83s"><tspan x="18.0" textLength="8.4" fill="#7ee2a0" font-weight="600">$</tspan><tspan x="34.8" textLength="352.8" fill="#ffffff" font-weight="600">mcp alias add netbrida ssh gw netbrida mcp</tspan></text>
+<text class="l" y="258" style="animation-delay:4.42s"><tspan x="18.0" textLength="504.0">Alias &#x27;netbrida&#x27; registered for command: ssh gw netbrida mcp</tspan></text>
+<text class="l" y="278" style="animation-delay:5.32s"><tspan x="18.0" textLength="8.4" fill="#7ee2a0" font-weight="600">$</tspan><tspan x="34.8" textLength="462.0" fill="#ffffff" font-weight="600">mcp call ups_status -p &#x27;{&quot;device&quot;:&quot;ups-rack&quot;}&#x27; netbrida</tspan></text>
+<text class="l" y="298" style="animation-delay:5.91s"><tspan x="18.0" textLength="537.6">ups-rack: Smart-UPS 1500, serial AS0000000000, firmware UPS 09.8</tspan></text>
+<text class="l" y="318" style="animation-delay:6.00s"><tspan x="34.8" textLength="361.2">output:    on line, load 34% (333 W), 230 V</tspan></text>
+<text class="l" y="338" style="animation-delay:6.09s"><tspan x="34.8" textLength="134.4">input:     231 V</tspan></text>
+<text class="l" y="358" style="animation-delay:6.18s"><tspan x="34.8" textLength="445.2">battery:   normal, charge 100%, 27 °C, runtime 11 min</tspan></text>
+<text class="l" y="378" style="animation-delay:6.27s"><tspan x="34.8" textLength="260.4">self-test: failed on 12/20/2026</tspan></text>
+<text class="l" y="398" style="animation-delay:6.36s"><tspan x="34.8" textLength="285.6">alarms:    battery needs replacing</tspan></text>
+<text class="l" y="438" style="animation-delay:7.35s"><tspan x="18.0" textLength="8.4" fill="#7ee2a0" font-weight="600">$</tspan><tspan x="34.8" textLength="756.0" fill="#ffffff" font-weight="600">mcp call switch_port_state -p &#x27;{&quot;device&quot;:&quot;sw-shop&quot;,&quot;port&quot;:&quot;7&quot;,&quot;state&quot;:&quot;disable&quot;}&#x27; netbrida</tspan></text>
+<text class="l" y="458" style="animation-delay:7.94s"><tspan x="18.0" textLength="806.4">error: access denied: port-state with these arguments needs write access and sw-shop allows read</tspan></text>
+</svg>

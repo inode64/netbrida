@@ -1,24 +1,59 @@
 # netbrida
 
-**Gestiona switches, tarjetas de red de SAI, BMC de servidores, radioenlaces, cámaras IP, impresoras, NAS, equipos UniFi
-y teléfonos IP desde la línea de órdenes o por MCP, con un único fichero YAML para credenciales y niveles de acceso.**
+**Encuentra qué falla en tu red con una sola orden, en vez de ir a la web de cada equipo.**
 
 [English](README.md) | [Español](README.es.md)
 
-netbrida habla con cada equipo como lo hace su web o su consola (formularios HTTP, JSON, telnet,
-SSH, SCP, FTP, SNMP, SIP), así que no hace falta instalar nada en ellos. Cada función se define una vez y
-se ofrece como orden y como herramienta MCP, limitada por el nivel de acceso que da la configuración.
+Cada switch, SAI, impresora y cámara tiene su propia web, con su usuario y sus menús. netbrida lee y gestiona
+[equipos de muchas marcas](#familias) con las mismas órdenes, sin instalar nada en ellos. Puede usarlo una persona, un
+script o un asistente de IA, y tú eliges qué puede hacer el asistente en cada equipo.
 
-> **Estado:** desarrollo inicial. Las funciones vienen de scripts de shell probados en producción;
-> algunas familias solo se han probado con equipos simulados. Ver [Familias](#familias).
+![Una sesión de terminal: netbrida net fleet lista cinco equipos y muestra que el puerto de Till 2 está caído y que el
+SAI necesita una batería; después, un usuario que no puede leer la configuración consulta el estado del SAI por MCP, y
+se le deniega desactivar el puerto de la caja](assets/demo.svg)
 
-[Compilación](#compilar-desde-el-código-fuente) · [Familias](#familias) · [Servidor MCP](#servidor-mcp)
+Los equipos de esta sesión son simulados; las respuestas son las de netbrida. La primera orden, del administrador,
+encuentra una caja (`Till 2`) sin enlace y un SAI que necesita una batería nueva, entre equipos de cinco marcas. Las
+demás son de un usuario que no puede leer las contraseñas, con
+[un cliente MCP para la terminal](https://github.com/f/mcptools) que pide a netbrida lo que pediría un asistente de IA.
+La configuración le da acceso `read`, así que ve el SAI y no puede apagar un puerto.
 
-Con la configuración preparada, lista los equipos y sus niveles de acceso antes de elegir una operación.
+## Inicio rápido
+
+En Debian y Ubuntu, en x86-64, con las direcciones de tus equipos y su comunidad SNMP de solo lectura:
 
 ```sh
-netbrida devices
+curl -fLO https://github.com/inode64/netbrida/releases/latest/download/netbrida_amd64.deb
+sudo apt install ./netbrida_amd64.deb
+sudo sh -c 'umask 077; set -C; mkdir -p /etc/netbrida; cat > /etc/netbrida/netbrida.yaml' <<'END'
+global:
+  user: admin
+  snmp: {community: public}
+devices:
+  sw-office: {address: 192.0.2.10, type: switch}
+  ups-rack: {address: 192.0.2.20, type: ups}
+  printer-1: {address: 192.0.2.30, type: printer}
+END
+sudo netbrida net fleet
 ```
+
+Eso solo lee, y no necesita contraseña. Un equipo que no responde por SNMP también aparece, por el puerto de su web. Las
+funciones que inician sesión en un equipo necesitan su contraseña: consulta [Configuración](#configuración).
+`netbrida functions switch` lista lo que hay para un switch, y [Servidor MCP](#servidor-mcp) explica cómo conectar un
+asistente.
+
+En las [versiones publicadas](https://github.com/inode64/netbrida/releases/latest) hay también un paquete para arm64 y
+un archivo con el programa para otras distribuciones, y puedes [compilarlo](#compilar-desde-el-código-fuente).
+
+netbrida guarda las contraseñas de tu red. Están en su configuración, en la máquina donde se ejecuta, en ficheros que
+se niega a usar si los puede leer alguien más que su dueño, y su salida muestra `<PASSWORD>` en su lugar. Un asistente
+que pueda ejecutar órdenes allí con ese usuario podría leerlas, así que
+[dale solo el servidor MCP](#servidor-mcp).
+
+netbrida es joven: su primer commit es del 4 de diciembre de 2026. Su autor lo usa en producción a diario, pero algunas
+familias, y la mayoría de las funciones que cambian un equipo, solo se han probado con equipos simulados: consulta
+[Familias](#familias). El [registro de cambios](CHANGELOG.md) cuenta qué cambia en cada versión, y
+[SECURITY.md](SECURITY.md) cómo comunicar una vulnerabilidad en privado.
 
 ## Contenido
 
@@ -1736,8 +1771,8 @@ contra switches simulados: no ha apagado ningún puerto de uno real. Los nombres
 que empareja con los de `interfaces`, se leyeron en switches reales de seis familias; ningún FS IES3110
 respondió a SNMP.
 
-`clock` en las demás familias, `optics`, `events`, `power`, `uid`, `fleet`, `status`, `self-test`,
-`poe-cycle`, fijar `boot`, la reutilización de sesiones y las notificaciones de progreso
+`fleet` se ha usado en redes reales. `clock` en las demás familias, `optics`, `events`, `power`, `uid`,
+`status`, `self-test`, `poe-cycle`, fijar `boot`, la reutilización de sesiones y las notificaciones de progreso
 solo se han probado con equipos simulados. Las respuestas de consola de `show system-time`, `show clock`,
 `show version` y `show time` las lee un lector genérico de fechas; solo los formatos del FS IES3110, el FS
 S3900, el TP-Link SG2210MP y el DGS-1210 vienen de switches reales, así que `clock` muestra la línea que
