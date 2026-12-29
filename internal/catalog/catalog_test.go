@@ -50,7 +50,7 @@ func TestMonitorFindsTheLANAudits(t *testing.T) {
 
 	want := map[string]string{
 		"arp-watch": listens, "arp-audit": recent, "loop-audit": recent, "poison-audit": listens,
-		"rogue-audit": listens, "monitor-events": "since",
+		"rogue-audit": listens, "monitor-events": "since", "unifi-audit": "strict",
 	}
 
 	for _, spec := range functions.Functions(config.KindNetwork) {
@@ -115,7 +115,7 @@ phone backup: backup
 phone admin: firmware reboot restore
 network read: arp-audit arp-watch canary-audit check clock fleet hardening-audit history inventory locate
 network read: loop-audit management-audit monitor-events poison-audit resolve rogue-audit sadp sanitize
-network read: snmp-gap snmp-gap-defs snmp-sweep snmp-walk snmprec
+network read: snmp-gap snmp-gap-defs snmp-sweep snmp-walk snmprec unifi-audit
 network read/write: arp-learn contain wake
 network backup: backup
 network admin: unifi-discover

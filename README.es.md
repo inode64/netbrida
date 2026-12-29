@@ -251,8 +251,9 @@ netbrida completion fish | source        # ~/.config/fish/config.fish
 `netbrida monitor` ejecuta por su cuenta las auditorías de la LAN, `arp-watch`, `arp-audit`, `loop-audit`,
 `poison-audit` y, si está definida alguna de `global.lan.dhcp_servers`, `dns_servers`, `ipv6_routers`,
 `dhcpv6_servers`, `gateways` o `prefixes`, aunque esté vacía, `rogue-audit`, una tras otra, cada
-`global.monitor.every`; `management-audit` también, la última, solo si `audits` la lista, y `canary-audit`,
-tras `arp-audit`, siempre que `canary` tenga puertos. Sigue los problemas
+`global.monitor.every`; `management-audit` también, solo si `audits` la lista, y `canary-audit`,
+tras `arp-audit`, siempre que `canary` tenga puertos. Si hay equipos UniFi configurados, las auditorías
+predeterminadas también incluyen `unifi-audit`. Sigue los problemas
 que encuentran, los avisa por Slack y correo cuando empiezan,
 cuando duran y cuando terminan, y guarda un historial en `monitor.json` del directorio `state`, solo para el propietario:
 
@@ -301,8 +302,8 @@ cortafuegos en este servidor debe dejarlos entrar. Si un puerto no se puede abri
 servicio de este servidor, el monitor no abre ninguno, `canary-audit` falla con el motivo, que se avisa como
 cualquier auditoría que falla, y lo vuelve a intentar en cada ciclo. `netbrida monitor --once` no escucha.
 
-Una alerta o un aviso de `arp-audit`, `canary-audit`, `loop-audit`, `poison-audit`, `rogue-audit` o
-`management-audit` abre un
+Una alerta o un aviso de `arp-audit`, `canary-audit`, `loop-audit`, `poison-audit`, `rogue-audit`,
+`unifi-audit` o `management-audit` abre un
 problema, que el monitor sigue por su nombre `problem`. Lo que encuentra `arp-watch` llega al estado de `arp-audit`,
 que lo informa, así que de `arp-watch` solo se siguen sus fallos. Un problema se avisa cuando se abre con `severity`
 o más, cuando sube por encima de lo avisado (una alerta que pasa a aviso y vuelve, como hace un cambio del spanning
@@ -1520,6 +1521,13 @@ contesta, no desde la dirección de multidifusión o difusión preguntada. Las r
 necesitan el puerto 5353, que comparte un respondedor mDNS de este servidor como Avahi; si no se puede
 compartir, una nota dice que esas respuestas no se oyen.
 
+`net unifi-audit` genera una alerta por equipo desconectado, aislado o con error de adopción
+(`unifi-offline`) y un aviso por actualización de firmware disponible (`unifi-update`). El monitor
+sigue cada problema por el nombre configurado. Si falla la controladora, falta el equipo o se desconoce
+su estado, queda en `unanswered` para mantener abiertos los problemas existentes. Usa `--json` para
+obtener el informe o `--strict` para salir con estado 3 si hay alertas. Añade `--warnings` para incluir
+también los avisos en esa decisión.
+
 `management-audit` comprueba, de solo lectura, cómo se gestionan los equipos de la configuración, los que eligen
 `--devices`, `--type` y `--tag`, por defecto todos, `--parallel` a la vez (8 por defecto). `--checks` elige entre
 las cuatro comprobaciones, por defecto todas:
@@ -1605,7 +1613,8 @@ netbrida net hardening-audit --checks bpdu-guard --checks storm-control --strict
 ```
 
 En el objeto JSON de `arp-audit`, `arp-watch`, `canary-audit`, `loop-audit`, `poison-audit`, `rogue-audit`,
-`management-audit` y `hardening-audit` cada hallazgo lleva un `problem`: un nombre que se mantiene de una pasada
+`unifi-audit`, `management-audit` y `hardening-audit`
+cada hallazgo lleva un `problem`: un nombre que se mantiene de una pasada
 a otra mientras dura el problema, para que una vigilancia lo siga. Deja fuera lo que cambia entretanto, como
 cuál de dos MAC reclamó antes una dirección, el puerto donde se vio por última vez una MAC que salta o las tasas
 de una tormenta, así que un bucle que mueve muchas MAC es un solo problema de su switch. `unanswered` lista los

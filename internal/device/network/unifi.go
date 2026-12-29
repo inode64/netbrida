@@ -111,6 +111,10 @@ func (m managed) problem() string {
 		return m.err.Error()
 	}
 
+	if m.dev != nil {
+		return "unknown UniFi state"
+	}
+
 	return unificlient.ErrMissing.Error()
 }
 

@@ -21,6 +21,7 @@ const (
 	auditPoisonAudit     = "poison-audit"
 	auditRogueAudit      = "rogue-audit"
 	auditManagementAudit = "management-audit"
+	auditUniFi           = "unifi-audit"
 )
 
 // cleanRuns is how many runs in a row must not see a problem before it is resolved: what a sample of a few
@@ -33,7 +34,7 @@ const noLongerRuns = "the audit no longer runs"
 func audits() []string {
 	return []string{
 		auditARPWatch, auditARPAudit, auditCanaryAudit, auditLoopAudit, auditPoisonAudit, auditRogueAudit,
-		auditManagementAudit,
+		auditManagementAudit, auditUniFi,
 	}
 }
 
@@ -69,6 +70,14 @@ func byDefault(cfg *config.Config, name string) bool {
 	lan := &cfg.Global.LAN
 
 	switch name {
+	case auditUniFi:
+		for _, device := range cfg.Devices {
+			if device != nil && device.Type == config.KindUniFi {
+				return true
+			}
+		}
+
+		return false
 	case auditManagementAudit:
 		return false
 	case auditRogueAudit:

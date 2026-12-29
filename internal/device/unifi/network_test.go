@@ -136,3 +136,63 @@ func TestSharedInventoryAndMissingDevice(t *testing.T) {
 		t.Errorf("%d reads, %q, %v", reads.Load(), got, err)
 	}
 }
+
+func TestAuditDistinguishesOfflineFromIncompleteReadings(t *testing.T) {
+	t.Parallel()
+
+	const audit = "unifi-audit"
+
+	cfg := official(
+		t,
+		map[string]string{devices: strings.Replace(onePage, `"ONLINE"`, `"OFFLINE","firmwareUpdatable":true`, 1)},
+	)
+	second := restrictSecond(t, cfg)
+	args := action.NewArgs()
+	args.Set("json", true)
+	args.Set("strict", true)
+
+	got, err := networkRun(t, cfg, audit, args)
+	if !errors.Is(err, action.ErrFindings) || !strings.Contains(got, "unifi-offline") ||
+		!strings.Contains(got, "unifi-update") || strings.Contains(got, "hidden") || strings.Contains(got, apMAC) {
+		t.Errorf("issues: %q, %v", got, err)
+	}
+
+	second.MCP.Access = nil
+
+	got, err = networkRun(t, cfg, audit, args)
+	if !errors.Is(err, action.ErrFindings) || !strings.Contains(got, "unanswered") ||
+		strings.Count(got, "hidden") != 2 {
+		t.Errorf("partial: %q, %v", got, err)
+	}
+
+	cfg = official(t, map[string]string{devices: `{"count":1,"totalCount":1,"data":[]}`})
+	admin := config.LevelAdmin
+	cfg.Global.MCP.Access = &admin
+
+	got, err = networkRun(t, cfg, audit, args)
+	if err != nil || !strings.Contains(got, "unanswered") || strings.Contains(got, "unifi-offline") {
+		t.Errorf("unavailable: %q, %v", got, err)
+	}
+}
+
+func TestAuditOnlyFailsOnWarningsWhenRequested(t *testing.T) {
+	t.Parallel()
+	cfg := official(
+		t,
+		map[string]string{devices: strings.Replace(onePage, `"ONLINE"`, `"ONLINE","firmwareUpdatable":true`, 1)},
+	)
+	restrictSecond(t, cfg)
+
+	args := action.NewArgs()
+	args.Set("strict", true)
+
+	for _, warnings := range []bool{false, true} {
+		args.Set("warnings", warnings)
+
+		got, err := networkRun(t, cfg, "unifi-audit", args)
+		if (warnings && !errors.Is(err, action.ErrFindings)) || (!warnings && err != nil) ||
+			!strings.Contains(got, "unifi-update") {
+			t.Errorf("warnings %t: %q, %v", warnings, got, err)
+		}
+	}
+}

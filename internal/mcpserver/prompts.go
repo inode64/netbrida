@@ -205,7 +205,8 @@ func lanProblem() prompt {
 				"6. network_poison_audit" + asked + ": hosts that answer LLMNR, NBT-NS or mDNS queries, over " +
 				"IPv4 or IPv6, for names they do not hold or for wpad, which sends the hosts that ask, their " +
 				"logins and their web traffic, to them.\n" +
-				"7. For each port the findings name, switch_diagnose_port with interval 30s; and " +
+				"7. If UniFi devices are configured, network_unifi_audit for disconnections and firmware updates.\n" +
+				"8. For each port the findings name, switch_diagnose_port with interval 30s; and " +
 				"network_locate with each MAC address involved.\n" +
 				"End with what is happening, the port or device at fault and what to do on site, such as " +
 				"unplugging the cable that closes a loop, turning on STP or loop detection, or finding the " +

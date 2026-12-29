@@ -224,8 +224,8 @@ func problem(item *finding) string {
 		parts = append(parts, item.Interface, item.Where)
 	case kindReflection, kindMulticast, kindSTPBroken, kindCrowdedPort, kindMACFlood, kindFactory, kindSSHKey,
 		kindCertificate, kindTelnetOpen, kindHTTPOpen, kindNoDHCPSnooping, kindNoARPInspection, kindNoBPDUGuard,
-		kindNoStormControl, kindManagementOpen, kindManagementWide:
-		// Where is the port of a switch, or the device of management-audit or the switch of hardening-audit,
+		kindNoStormControl, kindManagementOpen, kindManagementWide, kindUniFiOffline, kindUniFiUpdate:
+		// Where is the port of a switch, or the device of management-audit or unifi-audit or the switch of hardening-audit,
 		// which a new address does not change.
 		parts = append(parts, item.Where)
 	case kindOwnMAC:

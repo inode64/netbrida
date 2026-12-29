@@ -139,7 +139,7 @@ func newMonitorTest(t *testing.T, configText string) *monitorTest {
 
 	catalog, err := action.NewCatalog(nil, []*action.Spec{
 		fake.spec(auditARPWatch), fake.spec(auditARPAudit), fake.spec(auditLoopAudit), fake.spec(auditPoisonAudit),
-		fake.spec(auditRogueAudit), fake.spec(auditManagementAudit), fake.spec(auditCanaryAudit),
+		fake.spec(auditRogueAudit), fake.spec(auditManagementAudit), fake.spec(auditCanaryAudit), fake.spec(auditUniFi),
 		(&history{now: func() time.Time { return test.clock }}).spec(), historydb.Spec(),
 	})
 	if err != nil {
@@ -833,5 +833,25 @@ func TestMonitorReloadTriesAgainAConfigurationItRefused(t *testing.T) {
 
 	if next := test.daemon.reload(test.plan); len(next.senders) != 1 {
 		t.Fatalf("the fixed configuration has %d channels\n%s", len(next.senders), test.log)
+	}
+}
+
+func TestMonitorIncludesConfiguredUniFiByDefault(t *testing.T) {
+	t.Parallel()
+
+	const devices = `
+unifi:
+  primary: {address: 192.0.2.1, site: default, api_key_file: /example/key}
+devices:
+  ap1: {type: unifi, family: ap, address: 192.0.2.2, unifi: {controller: primary, mac: '00:00:5e:00:53:01'}}
+`
+	for extra, want := range map[string]string{
+		"": "arp-watch,arp-audit,loop-audit,poison-audit,unifi-audit",
+		"  monitor:\n    audits:\n      loop-audit: {}\n":  "loop-audit",
+		"  monitor:\n    audits:\n      unifi-audit: {}\n": "unifi-audit",
+	} {
+		if names := newMonitorTest(t, monitorConfig+extra+devices).plan.names(); names != want {
+			t.Errorf("audits = %s; want %s", names, want)
+		}
 	}
 }
