@@ -678,11 +678,11 @@ Las demás funciones dependen de la familia:
 | phone | `panasonic` | sip-options |
 | phone | `sip` | sip-options |
 | unifi | `ap` | check, status, uptime, interfaces, poe, radio, statistics, clients, uplink, neighbors |
-| unifi | `ap` | adopt, reboot, poe-cycle |
+| unifi | `ap` | adopt, reboot, poe-cycle, name, locate |
 | unifi | `switch` | check, status, uptime, interfaces, poe, radio, statistics, clients, uplink, neighbors |
-| unifi | `switch` | adopt, reboot, poe-cycle |
+| unifi | `switch` | adopt, reboot, poe-cycle, name, locate |
 | unifi | `gateway` | check, status, uptime, interfaces, poe, radio, statistics, clients, uplink, neighbors |
-| unifi | `gateway` | adopt, reboot, poe-cycle |
+| unifi | `gateway` | adopt, reboot, poe-cycle, name, locate |
 
 UniFi se gestiona directamente por HTTPS, sin agentes adicionales. `check` comprueba el acceso al sitio,
 la versión de Network y la presencia de la MAC adoptada, incluso si el equipo está desconectado.
@@ -700,6 +700,11 @@ configuración. Requiere `admin` en la red y en todos los equipos de esa conexi�
 `net fleet`, `net check`, `net inventory` y `net locate` consultan el inventario una vez por conexión y
 ejecución, sin SNMP para UniFi. Solo incluyen equipos configurados con permiso de lectura.
 `net locate` también busca clientes directos por MAC o IP.
+
+Con una sesión local y acceso `write`, `name --name "Sala 1"` cambia el nombre en la controladora.
+`locate --state on` activa el LED de localización y `locate --state off` lo desactiva si el equipo
+informa de su estado. Ambas funciones verifican el cambio. El nombre en la configuración de Netbrida
+se conserva.
 
 Con acceso `admin`, `adopt` solo adopta la MAC configurada si está pendiente en ese sitio y espera a
 que se conecte. `reboot` comprueba que el tiempo de actividad disminuye. Con acceso `write`,

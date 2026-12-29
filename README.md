@@ -663,11 +663,11 @@ The other functions depend on the family:
 | phone | `panasonic` | sip-options |
 | phone | `sip` | sip-options |
 | unifi | `ap` | check, status, uptime, interfaces, poe, radio, statistics, clients, uplink, neighbors |
-| unifi | `ap` | adopt, reboot, poe-cycle |
+| unifi | `ap` | adopt, reboot, poe-cycle, name, locate |
 | unifi | `switch` | check, status, uptime, interfaces, poe, radio, statistics, clients, uplink, neighbors |
-| unifi | `switch` | adopt, reboot, poe-cycle |
+| unifi | `switch` | adopt, reboot, poe-cycle, name, locate |
 | unifi | `gateway` | check, status, uptime, interfaces, poe, radio, statistics, clients, uplink, neighbors |
-| unifi | `gateway` | adopt, reboot, poe-cycle |
+| unifi | `gateway` | adopt, reboot, poe-cycle, name, locate |
 
 UniFi uses HTTPS directly without an extra agent. `check` verifies access to the site, the Network
 version and the presence of the adopted MAC, even when the device is offline. `status` shows its state,
@@ -685,6 +685,10 @@ configuration. This requires `admin` on the network and all devices on that conn
 `net fleet`, `net check`, `net inventory` and `net locate` share one inventory per connection per run,
 without SNMP for UniFi. They only include readable configured devices. `net locate` also matches
 direct clients by MAC or IP.
+
+With a local session and `write` access, `name --name "Room 1"` changes the controller display name.
+`locate --state on` enables the locate LED and `locate --state off` disables it on devices reporting
+that state. Both functions verify the change. The Netbrida configuration name stays the same.
 
 With `admin` access, `adopt` only adopts the configured MAC when pending on that site and waits for it
 to come online. `reboot` checks for a shorter uptime. With `write` access, `poe-cycle --port N` requires

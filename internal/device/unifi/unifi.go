@@ -43,6 +43,30 @@ func Specs() []*action.Spec {
 			config.LevelAdmin,
 			adopt,
 		),
+		change(
+			paramName,
+			"Set the display name in the local controller and read it back.",
+			config.LevelWrite,
+			rename,
+			action.Param{
+				Name:        paramName,
+				Description: "New display name, 1 to 64 printable characters.",
+				Type:        action.String,
+				Required:    true,
+			},
+		),
+		change(
+			"locate",
+			"Turn the locate LED on or off through a local controller session.",
+			config.LevelWrite,
+			locate,
+			action.Param{
+				Name:        paramState,
+				Description: "Locate LED mode: on or off.",
+				Type:        action.String,
+				Required:    true,
+			},
+		),
 		change("reboot", "Restart once and wait for a shorter uptime.", config.LevelAdmin, with(reboot)),
 		change("poe-cycle", "Interrupt power on one powered port and verify its return.", config.LevelWrite, poeCycle,
 			action.Param{Name: paramPort, Description: "Physical port index.", Type: action.Integer, Required: true}),
@@ -122,6 +146,10 @@ func status(_ context.Context, req *action.Request, _ *unificlient.Client, dev *
 	req.Printf("ip: %s", dev.IP)
 	uniform.PrintSystem(req, system(dev))
 	req.Printf("firmware update available: %t", dev.Upgrade)
+
+	if dev.Locating != nil {
+		req.Printf("locating: %t", *dev.Locating)
+	}
 
 	return nil
 }

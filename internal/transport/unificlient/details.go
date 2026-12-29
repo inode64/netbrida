@@ -57,15 +57,17 @@ type localRadio struct {
 }
 
 type localDevice struct {
-	State   *int   `json:"state"`
-	Uptime  *int64 `json:"uptime"`
-	MAC     string `json:"mac"`
-	IP      string `json:"ip"`
-	Name    string `json:"name"`
-	Model   string `json:"model"`
-	Serial  string `json:"serial"`
-	Version string `json:"version"`
-	Uplink  struct {
+	Locating *bool  `json:"locating"`
+	ID       string `json:"_id"` //nolint:tagliatelle // Network uses this literal key.
+	State    *int   `json:"state"`
+	Uptime   *int64 `json:"uptime"`
+	MAC      string `json:"mac"`
+	IP       string `json:"ip"`
+	Name     string `json:"name"`
+	Model    string `json:"model"`
+	Serial   string `json:"serial"`
+	Version  string `json:"version"`
+	Uplink   struct {
 		RX     *float64 `json:"rx_bytes-r"` //nolint:tagliatelle // Network uses this literal key.
 		TX     *float64 `json:"tx_bytes-r"` //nolint:tagliatelle // Network uses this literal key.
 		Up     *bool    `json:"up"`

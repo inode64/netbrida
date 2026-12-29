@@ -164,16 +164,16 @@ func TestLocalLogsOutEvenOnFailure(t *testing.T) {
 
 	cfg := fixture(t, true, func(out http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
-		case "/api/login":
+		case loginPath:
 			out.Header().Set("Set-Cookie", "unifises=example-session; Path=/; Secure")
 			reply(t, out, localOK)
-		case "/api/s/default/stat/device":
+		case localDevice:
 			if request.Header.Get("Cookie") == "" {
 				t.Error("missing session")
 			}
 
 			reply(t, out, `{"meta":{"rc":"error","msg":"example-session"}}`)
-		case "/api/logout":
+		case logoutPath:
 			closed.Add(1)
 			reply(t, out, localOK)
 		default:
@@ -243,9 +243,9 @@ func TestLocalAP(t *testing.T) {
 
 	cfg := fixture(t, true, func(out http.ResponseWriter, req *http.Request) {
 		switch req.URL.Path {
-		case "/api/login", "/api/logout":
+		case loginPath, logoutPath:
 			reply(t, out, localOK)
-		case "/api/s/default/stat/device":
+		case localDevice:
 			reply(t, out, row)
 		case "/api/s/default/stat/sta":
 			reply(

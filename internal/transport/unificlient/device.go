@@ -19,6 +19,8 @@ var ErrMissing = errors.New("device not found on UniFi site")
 type Device struct {
 	Measurements
 
+	Locating  *bool
+	objectID  string
 	IP        string
 	Firmware  string
 	Parent    string
@@ -48,6 +50,7 @@ func (d *localDevice) device() *Device {
 	}
 
 	dev := &Device{
+		objectID: d.ID, Locating: d.Locating,
 		Uptime: d.Uptime, CPU: "", Memory: "", RX: "", TX: "",
 		Ports: nil, Radios: nil, Neighbors: nil, Parent: "", parentID: [16]byte{},
 		MAC:      d.MAC,
@@ -95,6 +98,7 @@ func (c *Client) Devices(ctx context.Context) (map[string]*Device, error) {
 		}
 
 		dev := &Device{
+			objectID: "", Locating: nil,
 			Uptime: nil, CPU: "", Memory: "", RX: "", TX: "",
 			Ports: nil, Radios: nil, Neighbors: nil, Parent: "", parentID: [16]byte{},
 			MAC:      item.MacAddress,
