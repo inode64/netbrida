@@ -662,8 +662,11 @@ The other functions depend on the family:
 | phone | `panasonic` | sip-options |
 | phone | `sip` | sip-options |
 | unifi | `ap` | check, status, uptime, interfaces, poe, radio, statistics, clients, uplink, neighbors |
+| unifi | `ap` | adopt, reboot, poe-cycle |
 | unifi | `switch` | check, status, uptime, interfaces, poe, radio, statistics, clients, uplink, neighbors |
+| unifi | `switch` | adopt, reboot, poe-cycle |
 | unifi | `gateway` | check, status, uptime, interfaces, poe, radio, statistics, clients, uplink, neighbors |
+| unifi | `gateway` | adopt, reboot, poe-cycle |
 
 UniFi uses HTTPS directly without an extra agent. `check` verifies access to the site, the Network
 version and the presence of the adopted MAC, even when the device is offline. `status` shows its state,
@@ -675,6 +678,11 @@ available. `radio` lists the band, channel and width. `statistics` reports CPU, 
 bits per second. `uplink` also gives the parent's MAC when known. `clients` lists only stations the
 controller associates directly with this device. `neighbors` reads LLDP from a local session. Available
 fields depend on the model and API.
+
+With `admin` access, `adopt` only adopts the configured MAC when pending on that site and waits for it
+to come online. `reboot` checks for a shorter uptime. With `write` access, `poe-cycle --port N` requires
+a port delivering power and checks for power loss and return. A missed transition or lost response
+leaves the change unverified. Netbrida never repeats the command automatically.
 
 On Supermicro BMCs, `events` lists the system event log (SEL) through Redfish, oldest first. `power` shows the
 server's power state with read access; `on`, `off` and `cycle` need admin access. `off` asks the operating

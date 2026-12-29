@@ -677,8 +677,11 @@ Las demás funciones dependen de la familia:
 | phone | `panasonic` | sip-options |
 | phone | `sip` | sip-options |
 | unifi | `ap` | check, status, uptime, interfaces, poe, radio, statistics, clients, uplink, neighbors |
+| unifi | `ap` | adopt, reboot, poe-cycle |
 | unifi | `switch` | check, status, uptime, interfaces, poe, radio, statistics, clients, uplink, neighbors |
+| unifi | `switch` | adopt, reboot, poe-cycle |
 | unifi | `gateway` | check, status, uptime, interfaces, poe, radio, statistics, clients, uplink, neighbors |
+| unifi | `gateway` | adopt, reboot, poe-cycle |
 
 UniFi se gestiona directamente por HTTPS, sin agentes adicionales. `check` comprueba el acceso al sitio,
 la versión de Network y la presencia de la MAC adoptada, incluso si el equipo está desconectado.
@@ -690,6 +693,12 @@ los vatios cuando están disponibles. `radio` muestra la banda, el canal y el an
 CPU, memoria y tasas del enlace en bits por segundo. `uplink` indica además la MAC del equipo superior
 cuando se conoce. `clients` solo incluye estaciones que la controladora asocia directamente con este
 equipo. `neighbors` lee la tabla LLDP de una sesión local. Los datos dependen del modelo y de la API.
+
+Con acceso `admin`, `adopt` solo adopta la MAC configurada si está pendiente en ese sitio y espera a
+que se conecte. `reboot` comprueba que el tiempo de actividad disminuye. Con acceso `write`,
+`poe-cycle --port N` necesita un puerto que suministre energía y comprueba el corte y la recuperación.
+Si la controladora pierde una transición o deja de responder, el cambio queda sin verificar. Netbrida
+nunca repite la orden automáticamente.
 
 En los BMC Supermicro, `events` muestra el registro de eventos del sistema (SEL) por Redfish, del más antiguo al
 más reciente. `power` muestra el estado de alimentación del servidor con acceso read; `on`, `off` y `cycle`

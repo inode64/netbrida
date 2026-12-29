@@ -37,6 +37,15 @@ func Specs() []*action.Spec {
 		read("statistics", "Read CPU, memory and uplink rates.", statistics),
 		read("uplink", "Show the upstream device and link rates where known.", uplink),
 		read("neighbors", "Show LLDP neighbors from a local controller session.", neighbors),
+		change(
+			"adopt",
+			"Adopt the configured pending MAC into this site and wait until online.",
+			config.LevelAdmin,
+			adopt,
+		),
+		change("reboot", "Restart once and wait for a shorter uptime.", config.LevelAdmin, with(reboot)),
+		change("poe-cycle", "Interrupt power on one powered port and verify its return.", config.LevelWrite, poeCycle,
+			action.Param{Name: paramPort, Description: "Physical port index.", Type: action.Integer, Required: true}),
 		read("status", "Show adoption state, address, model, firmware and whether an update is available.", status),
 	}
 }

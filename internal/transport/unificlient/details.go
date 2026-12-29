@@ -13,6 +13,8 @@ import (
 	"github.com/inode64/netbrida/internal/config"
 )
 
+const disabled = "disabled"
+
 // Port describes an interface. Empty PoE means the controller reported no PoE capability.
 type Port struct {
 	Name, State, Speed, Description, PoE, Watts string
@@ -38,6 +40,7 @@ type Measurements struct {
 type localPort struct {
 	Up      *bool          `json:"up"`
 	Enabled *bool          `json:"enable"`
+	Active  *bool          `json:"poe_good"`
 	PoE     *bool          `json:"poe_enable"`
 	Name    string         `json:"name"`
 	Mode    string         `json:"poe_mode"`
@@ -101,9 +104,9 @@ func (d *localDevice) fill(dev *Device) {
 			Speed:   d.Uplink.Speed,
 			Index:   0,
 			Enabled: nil,
-			PoE:     nil,
-			Power:   nil,
-			Mode:    "",
+			Active:  nil, PoE: nil,
+			Power: nil,
+			Mode:  "",
 		}
 		dev.Ports = append(dev.Ports, link.port())
 	}
@@ -150,7 +153,7 @@ func (p *localPort) port() Port {
 
 	switch {
 	case p.Enabled != nil && !*p.Enabled:
-		state = "disabled"
+		state = disabled
 	case p.Up != nil && *p.Up:
 		state = "up"
 	case p.Up != nil:
@@ -159,7 +162,16 @@ func (p *localPort) port() Port {
 
 	poe := p.Mode
 	if p.PoE != nil {
-		poe = strconv.FormatBool(*p.PoE)
+		poe = "enabled"
+		if !*p.PoE {
+			poe = disabled
+		}
+	}
+
+	if p.Active != nil && *p.Active {
+		poe = "UP"
+	} else if p.Active != nil {
+		poe = "DOWN"
 	}
 
 	name := p.Name
@@ -246,7 +258,7 @@ func officialPort(port official.PortOverview) Port {
 	if port.Poe != nil {
 		result.PoE = string(port.Poe.State)
 		if !port.Poe.Enabled {
-			result.PoE = "disabled"
+			result.PoE = disabled
 		}
 	}
 
