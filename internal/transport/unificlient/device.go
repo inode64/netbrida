@@ -17,29 +17,22 @@ var ErrMissing = errors.New("device not found on UniFi site")
 // Device is the public part of one adopted device. The original controller
 // objects also hold secrets, even on a read-only account.
 type Device struct {
-	Uptime   *int64
-	MAC      string
-	IP       string
-	Name     string
-	Model    string
-	Serial   string
-	Firmware string
-	State    string
-	id       [16]byte
-	Upgrade  bool
-}
+	Measurements
 
-type localDevice struct {
-	State   *int   `json:"state"`
-	Uptime  *int64 `json:"uptime"`
-	MAC     string `json:"mac"`
-	IP      string `json:"ip"`
-	Name    string `json:"name"`
-	Model   string `json:"model"`
-	Serial  string `json:"serial"`
-	Version string `json:"version"`
-	Upgrade bool   `json:"upgradable"`
-	Adopted bool   `json:"adopted"`
+	IP        string
+	Firmware  string
+	Parent    string
+	State     string
+	Serial    string
+	MAC       string
+	Model     string
+	Name      string
+	Ports     []Port
+	Radios    []Radio
+	Neighbors []Neighbor
+	parentID  [16]byte
+	id        [16]byte
+	Upgrade   bool
 }
 
 func (d *localDevice) device() *Device {
@@ -54,7 +47,9 @@ func (d *localDevice) device() *Device {
 		}
 	}
 
-	return &Device{
+	dev := &Device{
+		Uptime: d.Uptime, CPU: "", Memory: "", RX: "", TX: "",
+		Ports: nil, Radios: nil, Neighbors: nil, Parent: "", parentID: [16]byte{},
 		MAC:      d.MAC,
 		IP:       d.IP,
 		Name:     d.Name,
@@ -62,10 +57,12 @@ func (d *localDevice) device() *Device {
 		Serial:   d.Serial,
 		Firmware: d.Version,
 		State:    state,
-		Uptime:   d.Uptime,
 		Upgrade:  d.Upgrade,
 		id:       [16]byte{},
 	}
+	d.fill(dev)
+
+	return dev
 }
 
 // Devices fails on a truncated page or duplicate MAC, so a partial inventory cannot prove absence.
@@ -98,6 +95,8 @@ func (c *Client) Devices(ctx context.Context) (map[string]*Device, error) {
 		}
 
 		dev := &Device{
+			Uptime: nil, CPU: "", Memory: "", RX: "", TX: "",
+			Ports: nil, Radios: nil, Neighbors: nil, Parent: "", parentID: [16]byte{},
 			MAC:      item.MacAddress,
 			IP:       item.IpAddress,
 			Name:     item.Name,
@@ -105,7 +104,6 @@ func (c *Client) Devices(ctx context.Context) (map[string]*Device, error) {
 			Serial:   "",
 			Firmware: text(item.FirmwareVersion),
 			State:    string(item.State),
-			Uptime:   nil,
 			Upgrade:  item.FirmwareUpdatable,
 			id:       item.Id,
 		}
@@ -146,6 +144,13 @@ func (c *Client) Statistics(ctx context.Context, dev *Device) error {
 	}
 
 	dev.Uptime = stats.UptimeSec
+	dev.CPU = value(stats.CpuUtilizationPct)
+
+	dev.Memory = value(stats.MemoryUtilizationPct)
+	if stats.Uplink != nil {
+		dev.RX = value(stats.Uplink.RxRateBps)
+		dev.TX = value(stats.Uplink.TxRateBps)
+	}
 
 	return nil
 }

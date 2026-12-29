@@ -207,3 +207,72 @@ devices:
 		}
 	}
 }
+
+func TestOnlyDirectClientsAndMatchingDetails(t *testing.T) {
+	t.Parallel()
+
+	cfg := official(t, map[string]string{
+		devices: onePage,
+		prefix + "/sites/" + siteID + "/clients": `{"totalCount":2,"count":2,"data":[
+ {"type":"WIRELESS","uplinkDeviceId":"` + deviceID + `","macAddress":"00:00:5e:00:53:03","ipAddress":"192.0.2.3"},
+ {"type":"WIRED","uplinkDeviceId":"` + siteID + `","macAddress":"00:00:5e:00:53:04","ipAddress":"192.0.2.4"}]}`,
+		detail: `{"macAddress":"` + apMAC + `","id":"` + deviceID + `","interfaces":{
+ "ports":[{"idx":3,"speedMbps":1000,"state":"UP","poe":{"enabled":true,"state":"LIMITED"}}],
+ "radios":[{"frequencyGHz":5,"channel":44,"channelWidthMHz":80}]}}`,
+		detail + "/statistics/latest": `{"cpuUtilizationPct":0,"memoryUtilizationPct":25,"uplink":{"rxRateBps":54321}}`,
+	})
+	for function, want := range map[string]string{
+		"clients": "192.0.2.3", "interfaces": "1000M", "radio": "44", "poe": "LIMITED",
+		"statistics": "54321", "uplink": "54321",
+	} {
+		got, err := invoke(t, cfg, function, config.LevelRead, action.NewArgs())
+		if err != nil || !strings.Contains(got, want) || strings.Contains(got, "192.0.2.4") {
+			t.Errorf("%s = %q, %v", function, got, err)
+		}
+	}
+}
+
+func TestLocalAP(t *testing.T) {
+	t.Parallel()
+
+	const row = `{"meta":{"rc":"ok"},"data":[{"adopted":true,"mac":"` + apMAC + `","state":1,
+ "port_table":[],"uplink":{"name":"eth0","speed":1000,"up":true,"tx_bytes-r":10.25},
+ "radio_table":[{"radio":"ng","ht":"20","channel":"auto"},{"radio":"na","ht":40,"channel":44}],
+ "radio_table_stats":[{"radio":"ng","channel":11}],"system-stats":{"cpu":"2.3","mem":"48.1"},
+ "lldp_table":[{"chassis_id":"00:00:5e:00:53:02","port_id":"Gi1"}]}]}`
+
+	cfg := fixture(t, true, func(out http.ResponseWriter, req *http.Request) {
+		switch req.URL.Path {
+		case "/api/login", "/api/logout":
+			reply(t, out, localOK)
+		case "/api/s/default/stat/device":
+			reply(t, out, row)
+		case "/api/s/default/stat/sta":
+			reply(
+				t,
+				out,
+				`{"meta":{"rc":"ok"},"data":[{"mac":"00:00:5e:00:53:03","ap_mac":"`+apMAC+`","ip":"192.0.2.3"}]}`,
+			)
+		default:
+			t.Error(req.URL.Path)
+		}
+	})
+	for function, want := range map[string]string{
+		"clients": "192.0.2.3", "interfaces": "eth0", "radio": "11", "neighbors": "Gi1", "statistics": "2.3", "uplink": "82",
+	} {
+		got, err := invoke(t, cfg, function, config.LevelRead, action.NewArgs())
+		if err != nil || !strings.Contains(got, want) {
+			t.Errorf("%s = %q, %v", function, got, err)
+		}
+	}
+}
+
+func TestDeniedReadDoesNotContactController(t *testing.T) {
+	t.Parallel()
+	cfg := fixture(t, false, func(http.ResponseWriter, *http.Request) { t.Error("contact before permission check") })
+
+	_, err := invoke(t, cfg, "clients", config.LevelNone, action.NewArgs())
+	if !errors.Is(err, action.ErrDenied) {
+		t.Fatal(err)
+	}
+}

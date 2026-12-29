@@ -30,6 +30,13 @@ func Specs() []*action.Spec {
 			check,
 		),
 		uniform.UptimeSpec(config.KindUniFi, nil, " UniFi: latest measurement at the controller.", with(uptime)),
+		uniform.InterfacesSpec(config.KindUniFi, nil, " UniFi: physical ports where reported.", with(interfaces)),
+		read("radio", "Read operating channels, bands and channel widths.", radio),
+		read("poe", "Read PoE state and reported power per port.", poe),
+		read("clients", "List clients directly attached to this device.", clients),
+		read("statistics", "Read CPU, memory and uplink rates.", statistics),
+		read("uplink", "Show the upstream device and link rates where known.", uplink),
+		read("neighbors", "Show LLDP neighbors from a local controller session.", neighbors),
 		read("status", "Show adoption state, address, model, firmware and whether an update is available.", status),
 	}
 }

@@ -676,14 +676,20 @@ Las demás funciones dependen de la familia:
 | phone | `grandstream` | sip-options, status, firmware, dns |
 | phone | `panasonic` | sip-options |
 | phone | `sip` | sip-options |
-| unifi | `ap` | check, status, uptime |
-| unifi | `switch` | check, status, uptime |
-| unifi | `gateway` | check, status, uptime |
+| unifi | `ap` | check, status, uptime, interfaces, poe, radio, statistics, clients, uplink, neighbors |
+| unifi | `switch` | check, status, uptime, interfaces, poe, radio, statistics, clients, uplink, neighbors |
+| unifi | `gateway` | check, status, uptime, interfaces, poe, radio, statistics, clients, uplink, neighbors |
 
 UniFi se gestiona directamente por HTTPS, sin agentes adicionales. `check` comprueba el acceso al sitio,
 la versión de Network y la presencia de la MAC adoptada, incluso si el equipo está desconectado.
 `status` muestra su estado, modelo, firmware y disponibilidad de actualización. `uptime` consulta la última
-medición de la controladora. Las tres consultas requieren acceso `read`.
+medición de la controladora. Todas las consultas requieren acceso `read`.
+
+`interfaces` muestra los puertos o el enlace Ethernet de un AP. `poe` indica el estado de alimentación y
+los vatios cuando están disponibles. `radio` muestra la banda, el canal y el ancho. `statistics` muestra
+CPU, memoria y tasas del enlace en bits por segundo. `uplink` indica además la MAC del equipo superior
+cuando se conoce. `clients` solo incluye estaciones que la controladora asocia directamente con este
+equipo. `neighbors` lee la tabla LLDP de una sesión local. Los datos dependen del modelo y de la API.
 
 En los BMC Supermicro, `events` muestra el registro de eventos del sistema (SEL) por Redfish, del más antiguo al
 más reciente. `power` muestra el estado de alimentación del servidor con acceso read; `on`, `off` y `cycle`
