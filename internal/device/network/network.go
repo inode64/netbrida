@@ -121,8 +121,7 @@ func param(name string, kind action.ParamType, required bool, description string
 // statusSteps is how many progress messages a function that asks many addresses or devices sends.
 const statusSteps = 20
 
-// forEach calls do for each index below count from up to workers goroutines, stopping to hand out indexes
-// when ctx ends.
+// forEach calls visit for each index below count from up to workers goroutines, and starts none after ctx ends.
 func forEach(ctx context.Context, count, workers int, visit func(index int)) {
 	jobs := make(chan int)
 
@@ -131,7 +130,10 @@ func forEach(ctx context.Context, count, workers int, visit func(index int)) {
 	for range min(workers, count) {
 		group.Go(func() {
 			for index := range jobs {
-				visit(index)
+				// This index may have been waiting for a worker since before ctx ended.
+				if ctx.Err() == nil {
+					visit(index)
+				}
 			}
 		})
 	}

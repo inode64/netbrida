@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
@@ -22,6 +23,28 @@ import (
 
 // firstHost is a documentation address used across tests.
 const firstHost = "192.0.2.1"
+
+// The next index already waits for a worker when the run ends during a visit that takes long.
+func TestForEachVisitsNothingAfterTheRunEnds(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+
+		var visited []int
+
+		forEach(ctx, 3, 1, func(index int) {
+			visited = append(visited, index)
+
+			synctest.Wait()
+			cancel()
+		})
+
+		if !slices.Equal(visited, []int{0}) {
+			t.Fatalf("visited %v; want only the first, during which the run ended", visited)
+		}
+	})
+}
 
 func TestAddressesExpandsAndBoundsNetworks(t *testing.T) {
 	t.Parallel()
