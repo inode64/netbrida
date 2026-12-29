@@ -8,10 +8,15 @@ package tplinknew
 
 import (
 	"context"
+	"crypto/rsa"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/json/jsontext"
 	"fmt"
+	"math/big"
+	"net/http"
 	"regexp"
+	"strconv"
 	"time"
 
 	"github.com/inode64/netbrida/internal/action"
@@ -51,20 +56,78 @@ type Session struct {
 	level string
 }
 
-// login sends the credentials as JSON, in clear as the browser does. Only errorcode 1 is a wrong
+// SG2210MP 6.4.2 requires the encrypted password and the exact modulus the web received.
+// Only an absent endpoint selects the older login. A broken key must stop the login.
+func loginBody(ctx context.Context, browser *web.Session, user, password string) ([]byte, error) {
+	form := map[string]string{"username": user, "password": password, "operation": "write"}
+
+	response, err := browser.PostJSON(ctx, "/data/rsakey.json", []byte(readModel))
+	if err != nil {
+		return nil, err
+	}
+
+	if response.Status != http.StatusNotFound && response.Status != http.StatusNotImplemented {
+		var reply struct {
+			Data    map[string]json.RawMessage `json:"data"`
+			Success bool                       `json:"success"`
+		}
+
+		if response.Status != http.StatusOK || json.Unmarshal(response.Body, &reply) != nil || !reply.Success ||
+			switches.JSONText(reply.Data["encryptType"]) != "1" {
+			return nil, fmt.Errorf("%w: invalid login key response (HTTP %d)", switches.ErrBlocked, response.Status)
+		}
+
+		form["nn"] = switches.JSONText(reply.Data["nn"])
+
+		form["password"], err = encryptPassword(form["nn"], switches.JSONText(reply.Data["ee"]), password)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	body, err := json.Marshal(form)
+	if err != nil {
+		return nil, fmt.Errorf("login request: %w", err)
+	}
+
+	return body, nil
+}
+
+func encryptPassword(modulus, exponent, password string) (string, error) {
+	const maxHexLength = 8192 / 4
+	if len(modulus) > maxHexLength {
+		return "", fmt.Errorf("%w: oversized login key", switches.ErrBlocked)
+	}
+
+	raw, err := hex.DecodeString(modulus)
+	if err != nil {
+		return "", fmt.Errorf("%w: invalid login modulus", switches.ErrBlocked)
+	}
+
+	value, err := strconv.ParseUint(exponent, 16, 31)
+	if err != nil {
+		return "", fmt.Errorf("%w: invalid login exponent", switches.ErrBlocked)
+	}
+
+	key := &rsa.PublicKey{N: new(big.Int).SetBytes(raw), E: int(value)}
+
+	encrypted, err := switches.EncryptLogin(key, password)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", switches.ErrBlocked, err)
+	}
+
+	return hex.EncodeToString(encrypted), nil
+}
+
+// login sends the credentials as JSON as the browser does. Only errorcode 1 is a wrong
 // password; any other (full sessions, or since 3.20.26 the lockout after failures, with waitTime) must
 // stop further attempts, which would cause or lengthen a lockout.
 //
 //nolint:ireturn // Family.Login hides each family behind switches.Session.
 func login(ctx context.Context, browser *web.Session, user, password string) (switches.Session, error) {
-	// The login carries the password, as the browser sends it.
-	body, err := json.Marshal(struct { //nolint:gosec // See above.
-		Username  string `json:"username"`
-		Password  string `json:"password"`
-		Operation string `json:"operation"`
-	}{Username: user, Password: password, Operation: "write"})
+	body, err := loginBody(ctx, browser, user, password)
 	if err != nil {
-		return nil, fmt.Errorf("login request: %w", err)
+		return nil, err
 	}
 
 	response, err := browser.PostJSON(ctx, "/data/login.json", body)

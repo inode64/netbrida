@@ -47,7 +47,13 @@ func (f *fakeSwitch) ServeHTTP(writer http.ResponseWriter, request *http.Request
 	f.bodies[request.URL.Path] = append(f.bodies[request.URL.Path], string(body))
 	f.mu.Unlock()
 
-	if request.URL.Path != "/" && request.URL.Path != "/data/login.json" &&
+	if request.URL.Path == keyPath {
+		http.NotFound(writer, request)
+
+		return
+	}
+
+	if request.URL.Path != "/" && request.URL.Path != loginPath &&
 		(request.URL.Query().Get("_tid_") != testTID || request.URL.Query().Get("usrLvl") != "1") {
 		writer.WriteHeader(http.StatusForbidden)
 
@@ -61,7 +67,7 @@ func answer(path, body string) string {
 	switch path {
 	case "/":
 		return `<script src="js/su/su.js"></script>`
-	case "/data/login.json":
+	case loginPath:
 		var credentials map[string]string
 		if json.Unmarshal([]byte(body), &credentials) != nil {
 			return "bad request"

@@ -44,11 +44,20 @@ func JSEncrypt(script []byte, plain string) (string, error) {
 		return "", fmt.Errorf("%w: the login key is not RSA", ErrUnexpected)
 	}
 
-	// The switch decrypts nothing else; OAEP is not an option.
-	encrypted, err := rsa.EncryptPKCS1v15(rand.Reader, key, []byte(plain)) //nolint:staticcheck // See above.
+	encrypted, err := EncryptLogin(key, plain)
 	if err != nil {
-		return "", fmt.Errorf("encrypt for the login: %w", err)
+		return "", err
 	}
 
 	return base64.StdEncoding.EncodeToString(encrypted), nil
+}
+
+// EncryptLogin uses the PKCS #1 v1.5 padding required by the D-Link and Omada web logins.
+func EncryptLogin(key *rsa.PublicKey, plain string) ([]byte, error) {
+	encrypted, err := rsa.EncryptPKCS1v15(rand.Reader, key, []byte(plain)) //nolint:staticcheck // See above.
+	if err != nil {
+		return nil, fmt.Errorf("encrypt for the login: %w", err)
+	}
+
+	return encrypted, nil
 }
