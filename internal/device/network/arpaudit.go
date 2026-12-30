@@ -144,7 +144,7 @@ func (f *functions) arpAudit(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	report := &arpReport{Frames: nil, Stations: stations, lanReport: f.settle("arp-audit", found, view.unread())}
+	report := &arpReport{Frames: nil, Stations: stations, lanReport: f.settle("arp-audit", once(found), view.unread())}
 	report.Unchecked = slices.Concat(watch.unchecked(), pools.unchecked())
 
 	return report.finish(ctx, req, notes)
@@ -166,6 +166,29 @@ func printStations(req *action.Request, stations []station) error {
 	}
 
 	return uniform.PrintTable(req, rows)
+}
+
+// once leaves the last of the findings that differ only in when and where they were seen: arp-watch keeps what lasts,
+// such as an address without a lease, again on each of its runs, and this audit may find it too.
+func once(found []finding) []finding {
+	kept := make([]finding, 0, len(found))
+	seen := map[reportedFinding]int{}
+
+	for _, item := range found {
+		same := reportedFinding{finding: item, Problem: problem(&item)}
+		same.At, same.Where = time.Time{}, ""
+
+		index, repeated := seen[same]
+		if !repeated {
+			seen[same] = len(kept)
+			kept = append(kept, item)
+		} else if item.At.After(kept[index].At) {
+			item.Where = cmp.Or(item.Where, kept[index].Where)
+			kept[index] = item
+		}
+	}
+
+	return kept
 }
 
 // onlyInfo keeps the findings that are not kept as events, which the events of the state already report.

@@ -320,6 +320,44 @@ func TestTheARPAuditsTellAnAddressOfTheDHCPRangesUsedWithoutALease(t *testing.T)
 	}
 }
 
+// Each capture keeps what lasts again, and arp-audit finds one of the two by itself: each is one warning.
+func TestAProblemThatLastsIsToldOnce(t *testing.T) {
+	t.Parallel()
+
+	audit := newAudit(t, locateConfig)
+	database := filepath.Join(t.TempDir(), "dhcpd.leases")
+
+	err := os.WriteFile(database, []byte(testLeases), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	audit.cfg.Global.LAN.DHCPRanges = []string{"192.0.2.100-192.0.2.199"}
+	audit.cfg.Global.DHCP = config.DHCP{Type: config.DHCPISC, DB: database}
+	audit.table("192.0.2.102 00:00:5e:00:53:03 eth0")
+
+	for range 3 {
+		audit.clock = audit.clock.Add(9 * time.Minute)
+		audit.played[testInterface] = []played{
+			audit.at(0, arpcaptest.Request(testDeviceMAC, "192.0.2.105", testOwnAddress)),
+			audit.at(0, arpcaptest.Request("00:00:5e:00:53:03", "192.0.2.102", testOwnAddress)),
+		}
+		audit.auditFindings("arp-watch")
+	}
+
+	audit.clock = audit.clock.Add(time.Minute)
+
+	found := audit.auditFindings("arp-audit")
+	if countKind(asFindings(found), kindNoLease) != 2 {
+		t.Fatalf("two lasting problems = %s", kindsOf(found))
+	}
+
+	if item := findingOf(found, kindNoLease, "192.0.2.105"); item == nil ||
+		!item.At.Equal(audit.clock.Add(-time.Minute)) {
+		t.Fatalf("address of the last capture = %+v at %s", item, audit.clock)
+	}
+}
+
 func TestTheDHCPRangesNeedALeaseDatabase(t *testing.T) {
 	t.Parallel()
 
