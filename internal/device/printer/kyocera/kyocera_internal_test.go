@@ -516,9 +516,9 @@ func TestARunCutAfterTheLoginLogsOut(t *testing.T) {
 
 		if logged && ctx.Err() == nil {
 			cancel()
-			writer.WriteHeader(http.StatusInternalServerError)
-
-			return
+			// Any answer, even an empty one, could reach the client before it notices the cancellation.
+			<-request.Context().Done()
+			panic(http.ErrAbortHandler)
 		}
 
 		fake.serve(writer, request)
