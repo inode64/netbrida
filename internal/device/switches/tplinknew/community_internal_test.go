@@ -7,13 +7,28 @@ import (
 	"testing"
 
 	"github.com/inode64/netbrida/internal/action"
+	"github.com/inode64/netbrida/internal/device/switches"
 )
 
 const (
 	testCommunity = "fixture-ro"
 	addCommunity  = "snmp-server community " + testCommunity + " read-only"
 	noCommunity   = "\r\n NO community entry exists.\r\n"
+	// longCommunity does not fit in the 16 characters of the column of an SG2210P, which ends after cutCommunity.
+	longCommunity = cutCommunity + "name"
+	cutCommunity  = "fixture-ro-long-"
+	readWrite     = "read-write"
 )
+
+// wrappedTable is show snmp-server community of an SG2210P 5.30 listing longCommunity with access: the rest of a name
+// that does not fit in its column goes in the next line.
+func wrappedTable(access string) string {
+	return "\r\nIndex     Name             Type           MIB-View       \r\n" +
+		"-----     ----             ----           --------       \r\n" +
+		"1         public           read-only      viewDefault    \r\n" +
+		"2         " + cutCommunity + " " + access + "      viewDefault    \r\n" +
+		"          name                                           \r\n\r\n"
+}
 
 // communityTable is show snmp-server community listing public read-write and, when access is given,
 // testCommunity with it.
@@ -31,7 +46,7 @@ func TestConsoleCommunityIsAddedReadOnlyAndSaved(t *testing.T) {
 	t.Parallel()
 
 	console := newFakeConsole(map[string]string{showCommunity: noCommunity})
-	console.changes[addCommunity] = [2]string{showCommunity, communityTable("read-only")}
+	console.changes[addCommunity] = [2]string{showCommunity, communityTable(switches.ReadOnly)}
 	cli, out, _ := consoleRequest(t, action.NewArgs(), console)
 	cli.req.Config.Global.SNMP.Community = testCommunity
 
@@ -62,8 +77,8 @@ func TestConsoleCommunityThereIsLeftAlone(t *testing.T) {
 		access string
 		fails  bool
 	}{
-		{"read-only", false},
-		{"read-write", true},
+		{switches.ReadOnly, false},
+		{readWrite, true},
 	} {
 		console := newFakeConsole(map[string]string{showCommunity: communityTable(test.access)})
 		cli, out, _ := consoleRequest(t, action.NewArgs(), console)
@@ -75,6 +90,53 @@ func TestConsoleCommunityThereIsLeftAlone(t *testing.T) {
 		if (err != nil) != test.fails || fmt.Sprint(console.commands()) != fmt.Sprint(want) {
 			t.Fatalf("community %s: error %v, commands %q, output %q; want no change", test.access, err,
 				console.commands(), flushed(t, cli, out))
+		}
+	}
+}
+
+func TestConsoleCommunityWrappedByTheTableIsFound(t *testing.T) {
+	t.Parallel()
+
+	missing := newFakeConsole(map[string]string{showCommunity: noCommunity})
+	missing.changes["snmp-server community "+longCommunity+" read-only"] = [2]string{
+		showCommunity, wrappedTable(switches.ReadOnly),
+	}
+
+	for _, test := range []struct {
+		console *fakeConsole
+		want    string
+	}{
+		{missing, "sw1: community added, read-only"},
+		{
+			newFakeConsole(map[string]string{showCommunity: wrappedTable(switches.ReadOnly)}),
+			"sw1: the community is already there, read-only",
+		},
+	} {
+		cli, out, _ := consoleRequest(t, action.NewArgs(), test.console)
+		cli.req.Config.Global.SNMP.Community = longCommunity
+
+		err := cli.Community(t.Context())
+		if text := flushed(t, cli, out); err != nil || !strings.Contains(text, test.want) {
+			t.Errorf("community = %v, output %q; want %q", err, text, test.want)
+		}
+	}
+}
+
+func TestConsoleCommunityReadsTheWholeNameOfAWrappedOne(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		community, access, want string
+	}{
+		{longCommunity, switches.ReadOnly, switches.ReadOnly},
+		{longCommunity, readWrite, readWrite},
+		{cutCommunity, switches.ReadOnly, ""},
+		{"name", switches.ReadOnly, ""},
+		{"public", readWrite, switches.ReadOnly},
+	} {
+		output := strings.ReplaceAll(wrappedTable(test.access), "\r", "")
+		if got := consoleCommunity(output, test.community); got != test.want {
+			t.Errorf("access of %s with the wrapped one %s = %q; want %q", test.community, test.access, got, test.want)
 		}
 	}
 }

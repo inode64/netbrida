@@ -84,6 +84,7 @@ var (
 	infoField = regexp.MustCompile(`(?m)^\s*([A-Za-z][A-Za-z ]*?)\s+- (.*?)\s*$`)
 	snmpAgent = regexp.MustCompile(`SNMP agent is (enabled|disabled)`)
 	portName  = regexp.MustCompile(`^(Gi|Te|Fa)(\d+/\d+/\d+)$`)
+	word      = regexp.MustCompile(`\S+`)
 	// descriptionText is what the web of these switches takes in a port description; it also travels
 	// safely inside quotes on the console.
 	descriptionText = regexp.MustCompile(`^[A-Za-z0-9 _.:/@-]*$`)
@@ -246,8 +247,7 @@ func (c *CLI) Community(ctx context.Context) error {
 // consoleCommunity is the access show snmp-server community gives community, empty when it lists none of
 // that name, and "unknown" when the line names no access.
 func consoleCommunity(output, community string) string {
-	for line := range strings.Lines(output) {
-		fields := strings.Fields(line)
+	for _, fields := range communityRows(output) {
 		if !slices.Contains(fields, community) {
 			continue
 		}
@@ -262,6 +262,33 @@ func consoleCommunity(output, community string) string {
 	}
 
 	return ""
+}
+
+// communityRows are the words of each line of show snmp-server community. An SG2210P 5.30 wraps a name longer than
+// the 16 characters of its column: the rest goes in the next line, under the name, and here is part of it again.
+func communityRows(output string) [][]string {
+	var rows [][]string
+
+	name := -1
+
+	for line := range strings.Lines(output) {
+		words := word.FindAllStringIndex(line, -1)
+
+		if len(rows) > 0 && len(words) > 0 && words[0][0] == name {
+			rows[len(rows)-1][1] += line[words[0][0]:words[0][1]]
+
+			continue
+		}
+
+		rows = append(rows, strings.Fields(line))
+		name = -1
+
+		if len(words) > 1 {
+			name = words[1][0]
+		}
+	}
+
+	return rows
 }
 
 // Ports sets the descriptions, saves and shows the ports changed.
