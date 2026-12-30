@@ -60,8 +60,15 @@ func TestProductAndFamily(t *testing.T) {
 func answering(t *testing.T, port string, status int, headers map[string]string) *phones {
 	t.Helper()
 
-	return &phones{options: func(_ context.Context, host, asked string) (*sipclient.Answer, error) {
-		if host != testAddress || asked != port {
+	return answeringTo(t, "", port, status, headers)
+}
+
+// answeringTo is answering for a phone that answers only to user.
+func answeringTo(t *testing.T, user, port string, status int, headers map[string]string) *phones {
+	t.Helper()
+
+	return &phones{options: func(_ context.Context, host, asked, to string) (*sipclient.Answer, error) {
+		if host != testAddress || asked != port || to != user {
 			return nil, sipclient.ErrNoAnswer
 		}
 
@@ -201,6 +208,44 @@ func TestSIPPortOfThePhone(t *testing.T) {
 	family, err := tested.resolve(t.Context(), cfg, "phone1", device)
 	if err != nil || family != SIP {
 		t.Errorf("resolve = %q, %v; want %q", family, err, SIP)
+	}
+}
+
+// A Yealink SIP-T42U with firmware 108.87.0.20 answers only to the user of its account, which every function gives.
+func TestSIPUserOfThePhone(t *testing.T) {
+	t.Parallel()
+
+	const settings = "    sip: {user: \"100\"}\n"
+
+	tested := answeringTo(t, "100", sipclient.Port, 200, map[string]string{userAgent: "Yealink SIP-T42U 108.87.0.20"})
+
+	for _, name := range []string{"uptime", "sip-options"} {
+		output, err := runOn(t, tested, settings, name, nil)
+		if err != nil || !strings.Contains(output, "108.87.0.20") {
+			t.Errorf("%s = %q, %v; want the firmware", name, output, err)
+		}
+
+		_, err = run(t, tested, name, nil)
+		if !errors.Is(err, sipclient.ErrNoAnswer) {
+			t.Errorf("%s without the user: %v; want %v", name, err, sipclient.ErrNoAnswer)
+		}
+	}
+
+	cfg, err := config.Parse(
+		[]byte("devices:\n  phone1:\n    address: " + testAddress + "\n    type: phone\n" + settings),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	device, err := cfg.Device("phone1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	family, err := tested.resolve(t.Context(), cfg, "phone1", device)
+	if err != nil || family != Yealink {
+		t.Errorf("resolve = %q, %v; want %q", family, err, Yealink)
 	}
 }
 

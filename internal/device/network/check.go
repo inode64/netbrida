@@ -159,7 +159,7 @@ func (f *functions) silent(ctx context.Context, host string, device *config.Devi
 		return []string{"no answer by web or SNMP"}
 	}
 
-	_, err := f.sip(ctx, host, sipclient.PortOr(device.SIP.Port))
+	_, err := f.sip(ctx, host, sipclient.PortOr(device.SIP.Port), device.SIP.User)
 	if err != nil {
 		return []string{"no answer by web, SNMP or SIP"}
 	}

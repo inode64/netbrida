@@ -323,11 +323,13 @@ devices:
     family: yealink
     description: Reception, extension 100
 
-  # A phone whose PBX moved its SIP port from 5060 is asked on that port by every function.
+  # A phone whose PBX moved its SIP port from 5060 is asked on that port by every function. One that answers
+  # only to the user of its own account, as a Yealink SIP-T42U with firmware 108.87.0.20 does, needs it in user.
   warehouse-phone:
     address: 192.0.2.81
     type: phone
     family: sip
     sip:
       port: 5062
+      user: "101"
     description: Warehouse, extension 101

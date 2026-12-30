@@ -67,6 +67,9 @@ func reservedNames() []string {
 
 var deviceName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 
+// sipUser leaves out what would end the user of a SIP address or its line.
+var sipUser = regexp.MustCompile(`^[A-Za-z0-9._+*-]+$`)
+
 // Credentials are a user and a password, given inline or read from an owner-only file.
 type Credentials struct {
 	User         string `yaml:"user"`
@@ -127,9 +130,27 @@ type Telnet struct {
 	EOL string `yaml:"eol"`
 }
 
-// SIP moves the port a phone answers SIP on from 5060, as provisioning does when it gives each phone its own.
+// SIP moves the port a phone answers SIP on from 5060, as provisioning does when it gives each phone its own, and
+// names the user of one of its accounts for a phone that answers no request without it.
 type SIP struct {
-	Port int `yaml:"port"`
+	User string `yaml:"user"`
+	Port int    `yaml:"port"`
+}
+
+func (s SIP) validate(kind Kind) error {
+	if s.Port < 0 || s.Port > MaxPort {
+		return fmt.Errorf("%w: sip port must be from 1 to %d", ErrInvalid, MaxPort)
+	}
+
+	if s.User != "" && !sipUser.MatchString(s.User) {
+		return fmt.Errorf("%w: sip user takes letters, digits, dots, dashes, underscores, + and *", ErrInvalid)
+	}
+
+	if s != (SIP{User: "", Port: 0}) && kind != KindPhone {
+		return fmt.Errorf("%w: sip is for phones only", ErrInvalid)
+	}
+
+	return nil
 }
 
 // Global holds the defaults shared by every device and the settings of the network.
@@ -790,12 +811,9 @@ func validateDevice(name string, device *Device) error {
 		return fmt.Errorf("%w: telnet eol must be lf, crlf or cr", ErrInvalid)
 	}
 
-	if device.SIP.Port < 0 || device.SIP.Port > MaxPort {
-		return fmt.Errorf("%w: sip port must be from 1 to %d", ErrInvalid, MaxPort)
-	}
-
-	if device.SIP.Port != 0 && device.Type != KindPhone {
-		return fmt.Errorf("%w: sip port is for phones only", ErrInvalid)
+	err = device.SIP.validate(device.Type)
+	if err != nil {
+		return err
 	}
 
 	return device.Credentials.validate()

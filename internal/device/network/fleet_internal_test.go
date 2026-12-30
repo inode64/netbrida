@@ -332,7 +332,7 @@ func TestCompactShowsTheTwoLargestUnits(t *testing.T) {
 }
 
 // phoneFleetConfig has phones without a user: they log in nowhere. phone-b names no family, phone-c
-// carries the port of its web, and phone-e answers SIP on a port of its own.
+// carries the port of its web, phone-e answers SIP on a port of its own, and phone-f only to its own user.
 const phoneFleetConfig = `global:
   snmp:
     community: fixture-ro
@@ -358,15 +358,22 @@ devices:
     family: sip
     sip:
       port: 5066
+  phone-f:
+    address: 192.0.2.75
+    type: phone
+    family: yealink
+    sip:
+      user: "100"
 `
 
-// phoneFunctions answers SIP OPTIONS as phone-a and phone-b, and the web of phone-c; SNMP fails the test.
+// phoneFunctions answers SIP OPTIONS as every phone but phone-c and phone-d, and the web of phone-c; SNMP fails
+// the test.
 func phoneFunctions(t *testing.T) *functions {
 	t.Helper()
 
 	agents := map[string]string{
-		"192.0.2.70:5060": "Yealink SIP-T42U 108.86.0.70", "192.0.2.71:5060": "Grandstream HT812 1.0.3.7",
-		"192.0.2.74:5066": "Fanvil X301 2.12.4.5 00005e005302",
+		"@192.0.2.70:5060": "Yealink SIP-T42U 108.86.0.70", "@192.0.2.71:5060": "Grandstream HT812 1.0.3.7",
+		"@192.0.2.74:5066": "Fanvil X301 2.12.4.5 00005e005302", "100@192.0.2.75:5060": "Yealink SIP-T42U 108.87.0.20",
 	}
 
 	return &functions{
@@ -379,8 +386,8 @@ func phoneFunctions(t *testing.T) *functions {
 			return snmpfake.Silent()
 		},
 		probe: func(_ context.Context, host, port string) bool { return host == "192.0.2.72" && port == "8080" },
-		sip: func(_ context.Context, host, port string) (*sipclient.Answer, error) {
-			agent, found := agents[net.JoinHostPort(host, port)]
+		sip: func(_ context.Context, host, port, user string) (*sipclient.Answer, error) {
+			agent, found := agents[user+"@"+net.JoinHostPort(host, port)]
 			if !found {
 				return nil, sipclient.ErrNoAnswer
 			}
@@ -428,7 +435,8 @@ func TestFleetAsksPhonesBySIP(t *testing.T) {
 		`^phone-c +phone +yealink +DOWN \(no SIP, tcp/8080 open\) +- *$`,
 		`^phone-d +phone +panasonic +DOWN \(no SIP\) +- *$`,
 		`^phone-e +phone +sip +up \(sip\) +- +Fanvil X301 2\.12\.4\.5 00005e005302$`,
-		`^5 devices: 3 answer, 2 down, 0 UPS alarms$`,
+		`^phone-f +phone +yealink +up \(sip\) +- +Yealink SIP-T42U 108\.87\.0\.20$`,
+		`^6 devices: 4 answer, 2 down, 0 UPS alarms$`,
 	}
 
 	lines := strings.Split(strings.TrimSuffix(output, "\n"), "\n")

@@ -146,10 +146,11 @@ clients:
   lowercase, such as a rack, site or role, that `--tag` selects on the functions acting on several devices), its
   own `user` and `password`/`password_file`, its own `mcp.access`, `ssh.known_hosts`, `tls.ca_file` or
   `tls.skip_verify`, `telnet.eol` or `ssh` algorithm overrides for consoles that need them, the `sip.port` of a
-  phone that does not answer SIP on 5060, and the `open_services` of `closed_services` it may keep open.
-  Printers and NAS are read by SNMP with the community, and phones by SIP, without a user; a Sharp printer or a
-  QNAP NAS whose entry has a `password` or `password_file` of its own is read through its web instead, and the
-  address book of a Kyocera printer and the web functions of a phone need one too. The global password, meant
+  phone that does not answer SIP on 5060 and the `sip.user` of one that answers only to its own, and the
+  `open_services` of `closed_services` it may keep open. Printers and NAS are read by SNMP with the community,
+  and phones by SIP, without a password; a Sharp printer or a QNAP NAS whose entry has a `password` or
+  `password_file` of its own is read through its web instead, and the address book of a Kyocera printer and the
+  web functions of a phone need one too. The global password, meant
   for the other types, is never tried on their web.
 - **`unifi`** lists named UniFi Network connections. Give each the controller HTTPS `address` (host and
   optional port), the internal `site` reference and the absolute `api_key_file` path to an Integration API key.
@@ -947,13 +948,13 @@ answer. `uptime` shows the model and firmware the phone gives in its User-Agent 
 `sip-options` the whole answer: the status, how long it took, the address it was asked from and the
 User-Agent or Server, Allow, Supported, Accept and Contact headers; `--port` asks another port, such as
 5062 of the second line of a Grandstream HT812. A phone whose provisioning gave it another port, as some
-PBXs give each Fanvil its own, sets it in `sip.port`, and every function asks it there. A request without
-answer is sent again half a second
-later, then one and two seconds after that, and netbrida gives up after four seconds. Any final answer, a
-refusal too, means its SIP stack runs; whether it is registered only its SIP server knows. A phone that
-accepts SIP only from its server answers only a netbrida running there. The families `yealink`,
-`grandstream` and `panasonic` name the maker, and `sip` any other; without `family`, netbrida takes it from
-the maker the answer names.
+PBXs give each Fanvil its own, sets it in `sip.port`, and every function asks it there. A Yealink SIP-T42U with
+firmware 108.87.0.20 answers only a request addressed to the user of one of its accounts, usually its extension:
+`sip.user` gives it. A request without answer is sent again half a second later, then one and two seconds after
+that, and netbrida gives up after four seconds. Any final answer, a refusal too, means its SIP stack runs;
+whether it is registered only its SIP server knows. A phone that accepts SIP only from its server answers only a
+netbrida running there. The families `yealink`, `grandstream` and `panasonic` name the maker, and `sip` any
+other; without `family`, netbrida takes it from the maker the answer names.
 
 The web of Yealink phones and Grandstream adapters is managed with the user and the `password` or
 `password_file` of the phone's own entry, never the global password, and with a single login attempt, as

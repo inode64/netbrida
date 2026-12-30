@@ -87,8 +87,9 @@ func compactNames() map[string]string {
 }
 
 // Options sends OPTIONS to host on port over UDP, again as RFC 3261 retransmits, until a final response comes,
-// up to four seconds or the end of ctx.
-func Options(ctx context.Context, host, port string) (*Answer, error) {
+// up to four seconds or the end of ctx. It asks for user, or for the device itself when user is empty: a Yealink
+// SIP-T42U with firmware 108.87.0.20 answers only to the user of an account of its own.
+func Options(ctx context.Context, host, port, user string) (*Answer, error) {
 	conn, err := hostlookup.Dial(ctx, new(net.Dialer), "udp", net.JoinHostPort(host, port))
 	if err != nil {
 		return nil, fmt.Errorf("SIP to %s: %w", host, err)
@@ -96,7 +97,7 @@ func Options(ctx context.Context, host, port string) (*Answer, error) {
 
 	defer conn.Close() //nolint:errcheck // Nothing was written that a close could lose.
 
-	callID, request, err := build(host, conn.LocalAddr().String())
+	callID, request, err := build(host, user, conn.LocalAddr().String())
 	if err != nil {
 		return nil, err
 	}
@@ -111,8 +112,8 @@ func Options(ctx context.Context, host, port string) (*Answer, error) {
 	return answer, nil
 }
 
-// build writes the OPTIONS request to host from local, and returns its Call-ID with it.
-func build(host, local string) (string, []byte, error) {
+// build writes the OPTIONS request to user, if any, at host from local, and returns its Call-ID with it.
+func build(host, user, local string) (string, []byte, error) {
 	branch, tag, callID := rand.Text(), rand.Text(), rand.Text()
 
 	localHost, _, err := net.SplitHostPort(local)
@@ -121,6 +122,10 @@ func build(host, local string) (string, []byte, error) {
 	}
 
 	target := uriHost(host)
+	if user != "" {
+		target = user + "@" + target
+	}
+
 	request := strings.Join([]string{
 		"OPTIONS sip:" + target + " SIP/2.0",
 		"Via: SIP/2.0/UDP " + local + ";branch=z9hG4bK" + branch + ";rport",

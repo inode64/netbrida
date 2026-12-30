@@ -68,7 +68,7 @@ func TestOptionsAnswer(t *testing.T) {
 
 	port, requests := serve(t, func(string, int) []string { return []string{okAnswer} })
 
-	answer, err := Options(t.Context(), "127.0.0.1", port)
+	answer, err := Options(t.Context(), "127.0.0.1", port, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,6 +102,24 @@ func TestOptionsAnswer(t *testing.T) {
 	}
 }
 
+func TestOptionsAsksForTheUser(t *testing.T) {
+	t.Parallel()
+
+	port, requests := serve(t, func(string, int) []string { return []string{okAnswer} })
+
+	_, err := Options(t.Context(), "127.0.0.1", port, "100")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	request := <-requests
+	for _, want := range []string{"OPTIONS sip:100@127.0.0.1 SIP/2.0\r\n", "\r\nTo: <sip:100@127.0.0.1>\r\n"} {
+		if !strings.Contains(request, want) {
+			t.Errorf("request lacks %q:\n%s", want, request)
+		}
+	}
+}
+
 // A lost request is sent again after T1, with the same Call-ID.
 func TestOptionsRetransmits(t *testing.T) {
 	t.Parallel()
@@ -114,7 +132,7 @@ func TestOptionsRetransmits(t *testing.T) {
 		return []string{okAnswer}
 	})
 
-	answer, err := Options(t.Context(), "127.0.0.1", port)
+	answer, err := Options(t.Context(), "127.0.0.1", port, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +163,7 @@ func TestOptionsSkips(t *testing.T) {
 		}
 	})
 
-	answer, err := Options(t.Context(), "127.0.0.1", port)
+	answer, err := Options(t.Context(), "127.0.0.1", port, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +184,7 @@ func TestOptionsNoAnswer(t *testing.T) {
 
 	start := time.Now()
 
-	_, err := Options(ctx, "127.0.0.1", port)
+	_, err := Options(ctx, "127.0.0.1", port, "")
 	if !errors.Is(err, ErrNoAnswer) {
 		t.Fatalf("err = %v, want %v", err, ErrNoAnswer)
 	}

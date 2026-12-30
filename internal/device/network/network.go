@@ -28,8 +28,8 @@ type functions struct {
 	connect snmpclient.Connect
 	// probe reports whether a host accepts TCP connections on a port; tests replace it.
 	probe func(ctx context.Context, host, port string) bool
-	// sip asks a phone by SIP OPTIONS on a port.
-	sip func(ctx context.Context, host, port string) (*sipclient.Answer, error)
+	// sip asks a phone by SIP OPTIONS on a port, for a user if it needs one.
+	sip func(ctx context.Context, host, port, user string) (*sipclient.Answer, error)
 	// own lists the interfaces of this host, now tells the time and wait pauses; tests replace them.
 	own  func() ([]ownInterface, error)
 	now  func() time.Time

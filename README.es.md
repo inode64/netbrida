@@ -149,12 +149,12 @@ clients:
   como un rack, una sede o una función, que `--tag` selecciona en las funciones que actúan sobre varios
   equipos), su propio `user` y `password`/`password_file`, su propio `mcp.access`, `ssh.known_hosts`,
   `tls.ca_file` o `tls.skip_verify`, los ajustes `telnet.eol` o de algoritmos `ssh` para las consolas que los
-  necesitan, el `sip.port` de un teléfono que no contesta SIP en el 5060 y los `open_services` de
-  `closed_services` que puede dejar abiertos. Las impresoras y los NAS se leen por SNMP con la comunidad, y los
-  teléfonos por SIP, sin usuario; una impresora Sharp o un NAS QNAP cuya entrada tiene `password` o
-  `password_file` propios se lee en su lugar por su web, y la libreta de direcciones de una Kyocera y las
-  funciones web de un teléfono también los necesitan. La contraseña global, pensada para los demás tipos, nunca
-  se prueba en su web.
+  necesitan, el `sip.port` de un teléfono que no contesta SIP en el 5060, el `sip.user` de uno que solo
+  contesta al suyo y los `open_services` de `closed_services` que puede dejar abiertos. Las impresoras y los NAS
+  se leen por SNMP con la comunidad, y los teléfonos por SIP, sin contraseña; una impresora Sharp o un NAS QNAP
+  cuya entrada tiene `password` o `password_file` propios se lee en su lugar por su web, y la libreta de
+  direcciones de una Kyocera y las funciones web de un teléfono también los necesitan. La contraseña global,
+  pensada para los demás tipos, nunca se prueba en su web.
 - **`unifi`** agrupa conexiones a UniFi Network por nombre. Cada una lleva la `address` HTTPS de la
   controladora (host y puerto opcional), el identificador interno `site` y la ruta absoluta `api_key_file`
   a una clave de la API de integración. Para Network independiente usa `standalone: true` (sin el prefijo
@@ -977,12 +977,13 @@ Server, y `sip-options` la respuesta entera: el estado, cuánto tardó, la direc
 y las cabeceras User-Agent o Server, Allow, Supported, Accept y Contact; `--port` pregunta otro puerto, como
 el 5062 de la segunda línea de un Grandstream HT812. Un teléfono al que su aprovisionamiento dio otro
 puerto, como algunas centralitas dan a cada Fanvil el suyo, lo pone en `sip.port`, y todas las funciones le
-preguntan ahí. Una petición sin respuesta se repite medio segundo
-después, luego uno y dos segundos más tarde, y netbrida se rinde a los cuatro segundos. Cualquier respuesta
-final, también un rechazo, dice que su pila SIP funciona; si está registrado solo lo sabe su servidor SIP.
-Un teléfono que solo acepta SIP de su servidor solo contesta a un netbrida que se ejecute en él. Las
-familias `yealink`, `grandstream` y `panasonic` nombran al fabricante, y `sip` a cualquier otro; sin
-`family`, netbrida la toma del fabricante que nombra la respuesta.
+preguntan ahí. Un Yealink SIP-T42U con el firmware 108.87.0.20 solo contesta a una petición dirigida al usuario
+de una de sus cuentas, normalmente su extensión: `sip.user` lo indica. Una petición sin respuesta se repite medio
+segundo después, luego uno y dos segundos más tarde, y netbrida se rinde a los cuatro segundos. Cualquier
+respuesta final, también un rechazo, dice que su pila SIP funciona; si está registrado solo lo sabe su servidor
+SIP. Un teléfono que solo acepta SIP de su servidor solo contesta a un netbrida que se ejecute en él. Las
+familias `yealink`, `grandstream` y `panasonic` nombran al fabricante, y `sip` a cualquier otro; sin `family`,
+netbrida la toma del fabricante que nombra la respuesta.
 
 La web de los teléfonos Yealink y de los adaptadores Grandstream se gestiona con el usuario y la
 `password` o el `password_file` de la entrada del propio teléfono, nunca con la contraseña global, y con un

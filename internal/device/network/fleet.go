@@ -286,7 +286,7 @@ func (f *functions) summarizePhone(ctx context.Context, req *action.Request, ite
 		alarm: false, down: false, unread: false,
 	}
 
-	answer, err := f.sip(ctx, host, sipclient.PortOr(item.device.SIP.Port))
+	answer, err := f.sip(ctx, host, sipclient.PortOr(item.device.SIP.Port), item.device.SIP.User)
 	if err != nil {
 		result.state, result.down = "DOWN (no SIP)", true
 

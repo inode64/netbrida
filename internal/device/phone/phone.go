@@ -41,8 +41,8 @@ var errAnonymous = errors.New("the SIP answer names no model")
 
 func families() []string { return []string{Yealink, Grandstream, Panasonic, SIP} }
 
-// ask sends OPTIONS to host on port and returns the final answer; tests replace it.
-type ask func(ctx context.Context, host, port string) (*sipclient.Answer, error)
+// ask sends OPTIONS to user at host on port and returns the final answer; tests replace it.
+type ask func(ctx context.Context, host, port, user string) (*sipclient.Answer, error)
 
 type phones struct {
 	options ask
@@ -78,7 +78,8 @@ func (p *phones) specs() []*action.Spec {
 				"a login, and show the answer: status, time, the address of this host it was asked from and the " +
 				"User-Agent or Server (maker, model and firmware), Allow, Supported, Accept and Contact headers. " +
 				"Any final answer, a refusal too, means the stack runs; whether the phone is registered only its " +
-				"SIP server tells. A phone that accepts SIP only from its server answers only on that server.",
+				"SIP server tells. A phone that accepts SIP only from its server answers only on that server, and " +
+				"one that answers only to its own user needs it in its sip.user.",
 		},
 	}, p.webSpecs()...)
 }
@@ -86,7 +87,7 @@ func (p *phones) specs() []*action.Spec {
 func (p *phones) resolve(ctx context.Context, _ *config.Config, name string, device *config.Device) (string, error) {
 	host, _ := device.HostPort("")
 
-	answer, err := p.options(ctx, host, sipclient.PortOr(device.SIP.Port))
+	answer, err := p.options(ctx, host, sipclient.PortOr(device.SIP.Port), device.SIP.User)
 	if err != nil {
 		return "", fmt.Errorf("family of %s, from its SIP answer: %w", name, err)
 	}
@@ -108,7 +109,7 @@ func familyOf(agent string) string {
 }
 
 func (p *phones) uptime(ctx context.Context, req *action.Request) error {
-	answer, err := p.options(ctx, req.Host(), sipclient.PortOr(req.Device.SIP.Port))
+	answer, err := p.options(ctx, req.Host(), sipclient.PortOr(req.Device.SIP.Port), req.Device.SIP.User)
 	if err != nil {
 		return err
 	}
@@ -171,7 +172,7 @@ func (p *phones) sipOptions(ctx context.Context, req *action.Request) error {
 		port = strconv.Itoa(number)
 	}
 
-	answer, err := p.options(ctx, req.Host(), port)
+	answer, err := p.options(ctx, req.Host(), port, req.Device.SIP.User)
 	if err != nil {
 		return err
 	}
