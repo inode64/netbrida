@@ -21,8 +21,12 @@ type entry struct {
 	value, label string
 }
 
+// blanks are what separates the words of a line, its end included.
+const blanks = " \t\r\n"
+
 // Masker is a writer that replaces every registered secret by its label, one complete line at a time,
-// so a secret split across two writes is still hidden.
+// so a secret split across two writes is still hidden. One that a table wraps into the next line is hidden when
+// both lines come in the same write, as a transcript does.
 type Masker struct {
 	out     io.Writer
 	secrets []entry
@@ -165,9 +169,80 @@ func (m *Masker) register(forms ...entry) {
 }
 
 func (m *Masker) mask(text string) string {
+	text = m.maskWrapped(text)
+
 	for _, secret := range m.secrets {
 		text = strings.ReplaceAll(text, secret.value, secret.label)
 	}
 
 	return text
+}
+
+// maskWrapped hides the secrets that a table of a console wraps: what does not fit in the column goes on in the next
+// line, under its start, as a TP-Link SG2210P lists a community of more than 16 characters. One whole in its line is
+// left to mask.
+func (m *Masker) maskWrapped(text string) string {
+	lines := strings.SplitAfter(text, "\n")
+
+	for first := range lines[:len(lines)-1] {
+		for column := range len(lines[first]) {
+			if wordAt(lines[first], column) == "" {
+				continue
+			}
+
+			for _, secret := range m.secrets {
+				count := wrapped(lines[first:], column, secret.value)
+				if count > 1 {
+					hideColumn(lines[first:first+count], column, secret.label)
+				}
+			}
+		}
+	}
+
+	return strings.Join(lines, "")
+}
+
+// wrapped is how many of lines hold value, in words that start at column, one under another; 0 when they do not hold
+// it whole.
+func wrapped(lines []string, column int, value string) int {
+	for index, line := range lines {
+		part := wordAt(line, column)
+
+		rest, found := strings.CutPrefix(value, part)
+		if part == "" || !found {
+			return 0
+		}
+
+		if rest == "" {
+			return index + 1
+		}
+
+		value = rest
+	}
+
+	return 0
+}
+
+// hideColumn puts label in place of the word at column of the first of lines, and blanks in the others. Each word
+// keeps its length, so the other columns stay in their place.
+func hideColumn(lines []string, column int, label string) {
+	for index, line := range lines {
+		size := len(wordAt(line, column))
+		lines[index] = line[:column] + fmt.Sprintf("%-*.*s", size, size, label) + line[column+size:]
+		label = ""
+	}
+}
+
+// wordAt is the word of line that starts at column, empty when none does.
+func wordAt(line string, column int) string {
+	if column >= len(line) || column > 0 && strings.IndexByte(blanks, line[column-1]) < 0 {
+		return ""
+	}
+
+	word := line[column:]
+	if end := strings.IndexAny(word, blanks); end >= 0 {
+		word = word[:end]
+	}
+
+	return word
 }

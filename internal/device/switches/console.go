@@ -67,7 +67,7 @@ func console(ctx context.Context, req *action.Request) error {
 		uniform.Seconds(req.Args.Int(uniform.ParamTimeout), consoleTimeout),
 	)
 
-	_, writeErr := req.Write([]byte(secret.HideValues(transcript)))
+	writeErr := uniform.WriteTranscript(req, secret.HideValues(transcript))
 
 	if err != nil {
 		return err
@@ -183,6 +183,9 @@ func PlayDialog(ctx context.Context, req *action.Request, text string, variables
 	if err != nil {
 		return "", err
 	}
+
+	// As in uniform.WriteTranscript: a dialog shows what the console prints.
+	req.Config.Masker().Share(req.Masker)
 
 	var transcript strings.Builder
 

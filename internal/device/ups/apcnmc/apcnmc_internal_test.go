@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/inode64/netbrida/internal/action"
@@ -138,5 +139,24 @@ func TestFileFunctionsValidateArguments(t *testing.T) {
 	_, err := session(t.Context(), request(t, map[string]any{paramVia: "serial"}), nil, defaultPause, consoleTimeout)
 	if !errors.Is(err, action.ErrArguments) {
 		t.Fatalf("session(via serial) error = %v; want ErrArguments", err)
+	}
+}
+
+// The run ends before it connects: what matters is what its output hides from then on.
+func TestConsoleHidesTheCommunity(t *testing.T) {
+	t.Parallel()
+
+	const community = "fixture-ro"
+
+	req := request(t, map[string]any{paramVia: "rsh"})
+	req.Config.Global.SNMP.Community = community
+
+	err := consoleRun(t.Context(), req)
+	if !errors.Is(err, action.ErrArguments) {
+		t.Fatalf("console via rsh = %v; want ErrArguments", err)
+	}
+
+	if text := req.Masker.Mask("Community: " + community); strings.Contains(text, community) {
+		t.Fatalf("console shows %q; want the community hidden", text)
 	}
 }

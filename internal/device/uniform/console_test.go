@@ -16,6 +16,7 @@ import (
 const consoleConfig = `global:
   user: admin
   password: Secret123
+  snmp: {community: fixture-ro-long-name}
 devices:
   edge:
     address: 192.0.2.30
@@ -27,7 +28,7 @@ devices:
       ciphers: [aes128-ctr]
 `
 
-func consoleRequest(t *testing.T) *action.Request {
+func consoleRequest(t *testing.T) (*action.Request, *bytes.Buffer) {
 	t.Helper()
 
 	cfg, err := config.Parse([]byte(consoleConfig))
@@ -42,13 +43,34 @@ func consoleRequest(t *testing.T) *action.Request {
 
 	var out bytes.Buffer
 
-	return action.NewRequest(cfg, "edge", device, action.NewArgs(), secret.NewMasker(&out))
+	return action.NewRequest(cfg, "edge", device, action.NewArgs(), secret.NewMasker(&out)), &out
+}
+
+// The table of the communities has no keyword before each, and an SG2210P wraps the long ones.
+func TestWriteTranscriptHidesTheCommunity(t *testing.T) {
+	t.Parallel()
+
+	req, out := consoleRequest(t)
+
+	err := uniform.WriteTranscript(req, "SW1#show snmp-server community\n\nIndex     Name             Type\n"+
+		"1         fixture-ro-long- read-only\n          name\n\nSW1#show log\n refused fixture-ro-long-name\nSW1#")
+	if err == nil {
+		err = req.Masker.Flush()
+	}
+
+	want := "SW1#show snmp-server community\n\nIndex     Name             Type\n" +
+		"1         <COMMUNITY>      read-only\n              \n\nSW1#show log\n refused <COMMUNITY>\nSW1#"
+	if err != nil || out.String() != want {
+		t.Fatalf("transcript = %q, %v; want %q", out.String(), err, want)
+	}
 }
 
 func TestConsoleRefusesAnUnknownWayIn(t *testing.T) {
 	t.Parallel()
 
-	_, err := uniform.Console(t.Context(), consoleRequest(t), []string{"show version"}, &uniform.ConsoleOptions{
+	req, _ := consoleRequest(t)
+
+	_, err := uniform.Console(t.Context(), req, []string{"show version"}, &uniform.ConsoleOptions{
 		Via: "rsh", EOL: "\n", LoginWait: 0, Pause: 0, Timeout: time.Second,
 	})
 	if !errors.Is(err, action.ErrArguments) {
@@ -59,7 +81,9 @@ func TestConsoleRefusesAnUnknownWayIn(t *testing.T) {
 func TestSSHOptionsCarryTheDeviceSettings(t *testing.T) {
 	t.Parallel()
 
-	options := uniform.SSHOptions(consoleRequest(t), "operator", "next-password")
+	req, _ := consoleRequest(t)
+
+	options := uniform.SSHOptions(req, "operator", "next-password")
 	if options.User != "operator" || options.Password != "next-password" ||
 		options.KnownHosts != "/etc/netbrida/known_hosts" ||
 		!slices.Equal(options.HostKeyAlgorithms, []string{"ssh-rsa"}) ||

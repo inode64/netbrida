@@ -69,7 +69,7 @@ func consoleRun(ctx context.Context, req *action.Request) error {
 		uniform.Seconds(req.Args.Int(uniform.ParamTimeout), consoleTimeout),
 	)
 
-	_, writeErr := req.Write([]byte(transcript))
+	writeErr := uniform.WriteTranscript(req, transcript)
 
 	if err != nil {
 		return err

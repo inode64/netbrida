@@ -23,7 +23,9 @@ func FuzzMaskerWrites(f *testing.F) {
 
 		masker := secret.NewMasker(&output)
 		masker.Add(value, "<SECRET>")
-		text := "before " + value + " " + url.QueryEscape(value) + " " + url.PathEscape(value) + " after\nlast"
+		// No word of the first line starts over the last one: a secret in both would be one that a table wraps, which
+		// is hidden only when they come in the same write.
+		text := "before " + value + " " + url.QueryEscape(value) + " " + url.PathEscape(value) + " after\n last"
 
 		position := int(split) % (len(text) + 1)
 

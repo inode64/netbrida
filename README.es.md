@@ -1800,7 +1800,7 @@ probado con cámaras simuladas; su respuesta sin credenciales (el desafío Diges
 
 - Contraseñas, tokens de sesión y comunidades SNMP se sustituyen por `<PASSWORD>`, `<TOKEN>` y
   `<COMMUNITY>` en toda la salida y en los mensajes de error, también con la forma que les da una URL, JSON o
-  una página web.
+  una página web, y cuando la tabla de una consola las parte en la línea siguiente.
 - netbrida lee las contraseñas de la configuración o de ficheros accesibles solo por su dueño, no de la línea
   de órdenes. La única excepción es `--password` del `user-add` de Sharp, que `--password-file` evita.
 - El canario de `netbrida monitor` abre los puertos que lista `global.monitor.canary` y no sirve nada en

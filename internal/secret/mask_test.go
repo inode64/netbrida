@@ -80,3 +80,60 @@ func TestMaskerHidesTheEncodedFormsOfASecret(t *testing.T) {
 		}
 	}
 }
+
+// A TP-Link SG2210P lists its communities in a column of 16 characters: a longer one goes on in the next line.
+func TestMaskerHidesASecretWrappedByATable(t *testing.T) {
+	t.Parallel()
+
+	const (
+		community = "fixture-ro-long-name"
+
+		header = "Index     Name             Type           MIB-View\n"
+		other  = "1         public           read-only      viewDefault\n"
+	)
+
+	for _, test := range []struct {
+		name, value, text, want string
+	}{
+		{
+			"two lines", community,
+			header + other + "2         fixture-ro-long- read-only      viewDefault\n          name                \n",
+			header + other + "2         <COMMUNITY>      read-only      viewDefault\n                              \n",
+		},
+		{
+			"three lines in a narrow column", "fixture-long",
+			"Name  Type\nfixtu ro\nre-lo\nng\nSW1#", "Name  Type\n<COMM ro\n     \n  \nSW1#",
+		},
+		{
+			"another that starts the same", community,
+			"2         fixture-ro-long- read-only\n          names\n",
+			"2         fixture-ro-long- read-only\n          names\n",
+		},
+		{
+			"another column", community,
+			"2         fixture-ro-long- read-only\n name\n", "2         fixture-ro-long- read-only\n name\n",
+		},
+		{
+			"cut at the end", community,
+			"2         fixture-ro-long- read-only\n", "2         fixture-ro-long- read-only\n",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			var out bytes.Buffer
+
+			masker := secret.NewMasker(&out)
+			masker.Add(test.value, "<COMMUNITY>")
+
+			_, err := masker.Write([]byte(test.text))
+			if err == nil {
+				err = masker.Flush()
+			}
+
+			if err != nil || out.String() != test.want || masker.Mask(test.text) != test.want {
+				t.Fatalf("written %q (%v), masked %q; want %q", out.String(), err, masker.Mask(test.text), test.want)
+			}
+		})
+	}
+}

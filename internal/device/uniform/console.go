@@ -75,6 +75,16 @@ func Console(ctx context.Context, req *action.Request, commands []string, option
 	return WithoutTerminalControl(transcript), err
 }
 
+// WriteTranscript shows the transcript of the commands an operator gave. A run hides the secrets it read, and a console
+// lists others, such as the community, so this hides all those of the configuration.
+func WriteTranscript(req *action.Request, transcript string) error {
+	req.Config.Masker().Share(req.Masker)
+
+	_, err := req.Write([]byte(transcript))
+
+	return err
+}
+
 // Shell runs commands in an SSH shell of the device, logged in as its user with password, and returns what
 // the shell printed: it waits loginWait for the greeting and pause after each command.
 func Shell(ctx context.Context, req *action.Request, password string, commands []string, loginWait,

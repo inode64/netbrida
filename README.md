@@ -1740,7 +1740,8 @@ answer without credentials (the Digest challenge) comes from a real one.
 ## Security
 
 - Passwords, session tokens and SNMP communities are replaced by `<PASSWORD>`, `<TOKEN>` and
-  `<COMMUNITY>` in all output and error messages, also in the forms a URL, JSON or a web page gives them.
+  `<COMMUNITY>` in all output and error messages, also in the forms a URL, JSON or a web page gives them, and
+  when a table of a console wraps them into the next line.
 - netbrida reads passwords from the configuration or from owner-only files, not from the command line. The one
   exception is `--password` of the Sharp `user-add`, which `--password-file` avoids.
 - The canary of `netbrida monitor` opens the ports `global.monitor.canary` lists and serves nothing on them:
