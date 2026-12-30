@@ -221,6 +221,7 @@ func TestInterfaceNamesKeepUnitsAndMediaDistinct(t *testing.T) {
 		"port 9: Gigabit Fiber": "9", "gigabitEthernet 2/0/9 : copper": "gi2/0/9",
 		"ten-gigabitEthernet 1/0/1": "te1/0/1", "TGigaEthernet0/25": "tg0/25",
 		"GigabitEthernet 1/1": "gi1/1", "Slot0/7": "7", "25(F)": "25(f)",
+		"Port  1": "gi1/1", "PORT 12": "gi1/12",
 	} {
 		if got := interfaceKey(given); got != want {
 			t.Fatalf("name %s: %s", given, got)
@@ -256,6 +257,11 @@ func TestNativePortNamesAnSNMPInterfaceAsThePortFunctionsDo(t *testing.T) {
 			interfaces: []string{"GigaEthernet0/3", "TGigaEthernet0/26"},
 		},
 		{observed: ethernet, want: ethernet, native: []string{ethernet}, interfaces: []string{ethernet, "cpu0"}},
+		{
+			observed: "Port 10", want: "GigabitEthernet 1/10",
+			native:     []string{"GigabitEthernet 1/1", "GigabitEthernet 1/10"},
+			interfaces: []string{"VLAN    1", "Port  1", "Port 10"},
+		},
 		// Two SNMP interfaces fit one port, two ports fit one SNMP interface, or none does: no port is named.
 		{
 			observed: slot, want: "", native: []string{"11", "12"},

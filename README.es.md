@@ -1769,8 +1769,7 @@ referencias de órdenes de los fabricantes: no se ha leído ninguna configuraci�
 
 El canario de `netbrida monitor` solo ha escuchado en un equipo de desarrollo, y `contain` solo se ha ejecutado
 contra switches simulados: no ha apagado ningún puerto de uno real. Los nombres que SNMP da a los puertos,
-que empareja con los de `interfaces`, se leyeron en switches reales de seis familias; ningún FS IES3110
-respondió a SNMP.
+que empareja con los de `interfaces`, se leyeron en switches reales de siete familias.
 
 `fleet` se ha usado en redes reales. `clock` en las demás familias, `optics`, `events`, `power`, `uid`,
 `status`, `self-test`, `poe-cycle`, fijar `boot`, la reutilización de sesiones y las notificaciones de progreso

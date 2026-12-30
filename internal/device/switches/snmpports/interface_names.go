@@ -10,7 +10,9 @@ import (
 var (
 	oldPortName  = regexp.MustCompile(`(?i)^port\s+(\d+):\s+.*\b(copper|fiber)$`)
 	slotPortName = regexp.MustCompile(`(?i)^slot0/(\d+)$`)
-	portMedium   = regexp.MustCompile(`(?i)(?:^|[ :])(copper|fiber)$`)
+	// panelName is what an FS IES3110-8TF-R calls by SNMP the port its console calls GigabitEthernet 1/N.
+	panelName  = regexp.MustCompile(`(?i)^port\s+(\d+)$`)
+	portMedium = regexp.MustCompile(`(?i)(?:^|[ :])(copper|fiber)$`)
 )
 
 // mediumMark comes before the medium in the names of some agents, as in "gigabitEthernet 1/0/1 : copper".
@@ -25,6 +27,10 @@ func interfaceKey(name string) string {
 
 	if match := slotPortName.FindStringSubmatch(name); match != nil {
 		return match[1]
+	}
+
+	if match := panelName.FindStringSubmatch(name); match != nil {
+		return "gi1/" + match[1]
 	}
 
 	name, _, _ = strings.Cut(name, mediumMark)

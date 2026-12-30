@@ -1711,7 +1711,7 @@ manufacturers: no real configuration with them has been read.
 
 The canary of `netbrida monitor` has only listened on a development host, and `contain` has only run against
 simulated switches: it has turned off no port of a real one. The names SNMP gives the ports, which it matches
-with those of `interfaces`, were read on real switches of six families; no FS IES3110 answered SNMP.
+with those of `interfaces`, were read on real switches of seven families.
 
 `fleet` has been run on real networks. `clock` on the other families, `optics`, `events`, `power`, `uid`,
 `status`, `self-test`, `poe-cycle`, setting `boot`, the reuse of sessions and the progress notifications have
