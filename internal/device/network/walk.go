@@ -64,7 +64,7 @@ func target(value string) (string, uint16, error) {
 func (f *functions) walkSpec() *action.Spec {
 	return spec("snmp-walk", "Walk subtrees of an SNMP v2c agent, read only, with the community of the "+
 		"configuration, and save them as a snmprec (OID|type|value, sorted, for snmpsim) in the backups "+
-		"directory. Uses GETNEXT, and tries GETBULK after 500 objects, unless bulk is set: some agents, such as "+
+		"directory. Uses GETNEXT, and tries GETBULK after 250 objects, unless bulk is set: some agents, such as "+
 		"several TP-Link switches, do not answer GETBULK. Each subtree gets at most 15 minutes.", f.walk,
 		param(paramHost, action.String, true, "Agent address: an IP address or host name, with :port when not 161."),
 		param(paramOIDs, action.Lines, true, "Subtrees to walk, one per line, such as .1.3.6.1.2.1.1."),

@@ -12,9 +12,9 @@ import (
 const bulkRows = 50
 
 // patience is how many rows a walk takes one by one before it tries GETBULK. An FS IES3110 has an interface for each
-// of its 4095 VLANs and takes 10 ms for each row: 41 seconds a column, which GETBULK reads in one and a half. This
-// many take it about as long as waiting in vain for an agent that does not answer GETBULK.
-const patience = 500
+// of its 4095 VLANs and takes 10 ms for each row: 41 seconds a column, which GETBULK reads in one and a half. The
+// forwarding tables of TP-Link switches, some of which do not answer GETBULK, are usually shorter.
+const patience = 250
 
 // errStopped comes before the OID an agent answered nothing after.
 var errStopped = errors.New("no answer after")

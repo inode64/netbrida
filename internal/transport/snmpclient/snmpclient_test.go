@@ -344,7 +344,7 @@ func TestALongWalkTriesGetBulk(t *testing.T) {
 		bulk func(response *gosnmp.SnmpPacket)
 		most int32
 	}{
-		"answered": {bulk: nil, most: 520},
+		"answered": {bulk: nil, most: 270},
 		"silent":   {bulk: func(response *gosnmp.SnmpPacket) { response.RequestID++ }, most: typeRows + 2},
 		"refused":  {bulk: func(response *gosnmp.SnmpPacket) { response.Error = gosnmp.TooBig }, most: typeRows + 2},
 		"empty":    {bulk: func(*gosnmp.SnmpPacket) {}, most: typeRows + 2},
