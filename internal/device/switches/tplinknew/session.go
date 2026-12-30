@@ -56,8 +56,8 @@ type Session struct {
 	level string
 }
 
-// SG2210MP 6.4.2 requires the encrypted password and the exact modulus the web received.
-// Only an absent endpoint selects the older login. A broken key must stop the login.
+// SG2210MP 6.4.2 requires the encrypted password and the exact modulus the web received. Firmware without a login
+// key takes the password as it is.
 func loginBody(ctx context.Context, browser *web.Session, user, password string) ([]byte, error) {
 	form := map[string]string{"username": user, "password": password, "operation": "write"}
 
@@ -66,20 +66,15 @@ func loginBody(ctx context.Context, browser *web.Session, user, password string)
 		return nil, err
 	}
 
-	if response.Status != http.StatusNotFound && response.Status != http.StatusNotImplemented {
-		var reply struct {
-			Data    map[string]json.RawMessage `json:"data"`
-			Success bool                       `json:"success"`
-		}
+	key, err := loginKey(response)
+	if err != nil {
+		return nil, err
+	}
 
-		if response.Status != http.StatusOK || json.Unmarshal(response.Body, &reply) != nil || !reply.Success ||
-			switches.JSONText(reply.Data["encryptType"]) != "1" {
-			return nil, fmt.Errorf("%w: invalid login key response (HTTP %d)", switches.ErrBlocked, response.Status)
-		}
+	if len(key) > 0 {
+		form["nn"] = switches.JSONText(key["nn"])
 
-		form["nn"] = switches.JSONText(reply.Data["nn"])
-
-		form["password"], err = encryptPassword(form["nn"], switches.JSONText(reply.Data["ee"]), password)
+		form["password"], err = encryptPassword(form["nn"], switches.JSONText(key["ee"]), password)
 		if err != nil {
 			return nil, err
 		}
@@ -91,6 +86,27 @@ func loginBody(ctx context.Context, browser *web.Session, user, password string)
 	}
 
 	return body, nil
+}
+
+// loginKey reads the login key, empty on firmware without one: it does not have the address, or answers a success
+// without data, as a T2600G-28TS v4, a TL-SG3428 v2 and an SG3210 v3.20 do to any model they do not know. Any
+// other answer is a broken key, which must stop the login before it sends the password.
+func loginKey(response *web.Response) (map[string]json.RawMessage, error) {
+	if response.Status == http.StatusNotFound || response.Status == http.StatusNotImplemented {
+		return map[string]json.RawMessage{}, nil
+	}
+
+	var reply struct {
+		Data    map[string]json.RawMessage `json:"data"`
+		Success bool                       `json:"success"`
+	}
+
+	valid := response.Status == http.StatusOK && json.Unmarshal(response.Body, &reply) == nil && reply.Success
+	if !valid || reply.Data != nil && switches.JSONText(reply.Data["encryptType"]) != "1" {
+		return nil, fmt.Errorf("%w: invalid login key response (HTTP %d)", switches.ErrBlocked, response.Status)
+	}
+
+	return reply.Data, nil
 }
 
 func encryptPassword(modulus, exponent, password string) (string, error) {

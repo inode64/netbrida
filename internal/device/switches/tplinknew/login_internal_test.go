@@ -66,6 +66,43 @@ func TestOmadaEncryptedLogin(t *testing.T) {
 	}
 }
 
+// Firmware older than the encrypted login answers the key model it does not know with a success without data: a
+// T2600G-28TS v4 and a TL-SG3428 v2 the first way, an SG3210 v3.20 the second.
+func TestLoginWithoutAKeySendsTheOldForm(t *testing.T) {
+	t.Parallel()
+
+	for _, reply := range []string{
+		`{"auth":false,"success":true,"timeout":false}`,
+		`{"auth":false,"mByCtrl":false,"success":true,"timeout":false}`,
+	} {
+		sent := make(chan string, 2)
+
+		server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			body, _ := io.ReadAll(request.Body) //nolint:errcheck // Test server.
+			if request.URL.Path == keyPath {
+				_, _ = io.WriteString(writer, reply) //nolint:errcheck // Test server.
+
+				return
+			}
+
+			sent <- string(body)
+
+			_, _ = io.WriteString(writer, answer(request.URL.Path, string(body))) //nolint:errcheck // Test server.
+		}))
+		t.Cleanup(server.Close)
+
+		session, err := login(t.Context(), web.New(strings.TrimPrefix(server.URL, "http://")), testUser, testPassword)
+		if err != nil || session.Token() != testTID || len(sent) != 1 {
+			t.Fatalf("key %s: login error %v, %d logins sent; want one that works", reply, err, len(sent))
+		}
+
+		want := `{"operation":"write","password":"` + testPassword + `","username":"` + testUser + `"}`
+		if got := <-sent; got != want {
+			t.Errorf("key %s: login sent %s; want %s", reply, got, want)
+		}
+	}
+}
+
 func validPassword(key *rsa.PrivateKey, value string) bool {
 	data, err := hex.DecodeString(value)
 	if err != nil {
@@ -86,6 +123,8 @@ func TestOmadaInvalidKeySendsNoCredentials(t *testing.T) {
 		`{"success":true,"data":{"nn":"zz","ee":"010001","encryptType":1}}`,
 		`{"success":true,"data":{"nn":"abcd","ee":"zz","encryptType":1}}`,
 		`{"success":true,"data":{"nn":"abcd","ee":"010001","encryptType":9}}`,
+		`{"success":true,"data":{}}`,
+		`{"auth":false,"timeout":false}`,
 	} {
 		var sent atomic.Bool
 
