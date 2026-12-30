@@ -194,7 +194,8 @@ func (c *Client) Get(ctx context.Context, oids ...string) ([]Variable, error) {
 }
 
 // Walk reads the subtree under root, calling each for every instance. GETNEXT is the default because some
-// agents, such as several TP-Link switches, do not answer GETBULK.
+// agents, such as several TP-Link switches, do not answer GETBULK; a long subtree tries it all the same, and goes on
+// by GETNEXT when it fails.
 func (c *Client) Walk(ctx context.Context, root string, bulk bool, each func(Variable) error) error {
 	return c.walk(ctx, root, bulk, false, each)
 }

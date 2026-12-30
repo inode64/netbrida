@@ -306,6 +306,97 @@ func TestUnorderedWalkTakesByGetBulkWhatGetNextDoesNotGive(t *testing.T) {
 	}
 }
 
+const (
+	typeColumn = ".1.3.6.1.2.1.2.2.1.3"
+	typeRows   = 1200
+)
+
+// longAgent has typeRows interfaces and counts the requests in asked; bulk writes its answers to GETBULK, which it
+// answers well without one.
+func longAgent(t *testing.T, asked *atomic.Int32, bulk func(response *gosnmp.SnmpPacket)) uint16 {
+	t.Helper()
+
+	return agentFilling(t, func(request, response *gosnmp.SnmpPacket) {
+		asked.Add(1)
+
+		count := uint32(1)
+
+		if request.PDUType == gosnmp.GetBulkRequest {
+			if bulk != nil {
+				bulk(response)
+
+				return
+			}
+
+			count = request.MaxRepetitions
+		}
+
+		response.Variables = rowsAfter(request.Variables[0].Name, typeColumn, typeRows, count)
+	})
+}
+
+// An FS IES3110 has an interface for each of its 4095 VLANs, too many to ask for one by one. An agent that does not
+// answer GETBULK, or answers it with an error or with nothing, is asked by GETNEXT to the end.
+func TestALongWalkTriesGetBulk(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		bulk func(response *gosnmp.SnmpPacket)
+		most int32
+	}{
+		"answered": {bulk: nil, most: 520},
+		"silent":   {bulk: func(response *gosnmp.SnmpPacket) { response.RequestID++ }, most: typeRows + 2},
+		"refused":  {bulk: func(response *gosnmp.SnmpPacket) { response.Error = gosnmp.TooBig }, most: typeRows + 2},
+		"empty":    {bulk: func(*gosnmp.SnmpPacket) {}, most: typeRows + 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var asked atomic.Int32
+
+			client := dial(longAgent(t, &asked, test.bulk), community)
+			for _, walker := range []snmpclient.Agent{client, snmpclient.Unordered(client)} {
+				asked.Store(0)
+
+				table := map[string]bool{}
+
+				err := walker.Walk(t.Context(), typeColumn, false, func(variable snmpclient.Variable) error {
+					table[variable.OID] = true
+
+					return nil
+				})
+				if err != nil || len(table) != typeRows || asked.Load() > test.most {
+					t.Errorf("walk of %d rows gave %d in %d requests, %v; want at most %d", typeRows, len(table),
+						asked.Load(), err, test.most)
+				}
+			}
+		})
+	}
+}
+
+// rowsAfter answers with up to count of the rows of column that follow the OID asked, and with the end of the MIB
+// after the last one.
+func rowsAfter(asked, column string, rows int, count uint32) []gosnmp.SnmpPDU {
+	last := 0
+	if index, found := strings.CutPrefix(asked, column+"."); found {
+		last, _ = strconv.Atoi(index) //nolint:errcheck // The client asks for the rows it got.
+	}
+
+	var variables []gosnmp.SnmpPDU
+
+	for row := last + 1; row <= rows && len(variables) < int(count); row++ {
+		variables = append(variables, gosnmp.SnmpPDU{
+			Name: column + "." + strconv.Itoa(row), Type: gosnmp.Integer, Value: 135,
+		})
+	}
+
+	if len(variables) < int(count) {
+		variables = append(variables, gosnmp.SnmpPDU{Name: asked, Type: gosnmp.EndOfMibView, Value: nil})
+	}
+
+	return variables
+}
+
 // The walk of an instance gives the instance, as that of net-snmp does.
 func TestWalkOfAnInstance(t *testing.T) {
 	t.Parallel()
