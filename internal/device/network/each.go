@@ -83,12 +83,7 @@ func (f *functions) backupSpec() *action.Spec {
 }
 
 func (*functions) backup(ctx context.Context, req *action.Request) error {
-	workers, err := eachParallel().workers(req)
-	if err != nil {
-		return err
-	}
-
-	members, err := fleetMembers(req)
+	members, workers, err := eachParallel().members(req)
 	if err != nil {
 		return err
 	}
@@ -255,12 +250,7 @@ func readClocks(ctx context.Context, req *action.Request) ([]reading, time.Durat
 		return nil, 0, err
 	}
 
-	workers, err := eachParallel().workers(req)
-	if err != nil {
-		return nil, 0, err
-	}
-
-	members, err := fleetMembers(req)
+	members, workers, err := eachParallel().members(req)
 	if err != nil {
 		return nil, 0, err
 	}

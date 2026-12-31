@@ -52,12 +52,7 @@ type verdict struct {
 }
 
 func (f *functions) check(ctx context.Context, req *action.Request) error {
-	workers, err := checkParallel().workers(req)
-	if err != nil {
-		return err
-	}
-
-	members, err := fleetMembers(req)
+	members, workers, err := checkParallel().members(req)
 	if err != nil {
 		return err
 	}

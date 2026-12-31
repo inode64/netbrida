@@ -193,7 +193,7 @@ func install(ctx context.Context, req *action.Request, image step) error {
 	name := filepath.Base(image.file)
 	req.Printf("%s: uploading %s (%s)", req.Name, name, time.Now().Format(time.TimeOnly))
 
-	uploadCtx, cancel := context.WithTimeout(ctx, uploadTimout)
+	uploadCtx, cancel := context.WithTimeout(ctx, uploadTimeout)
 	err := putFile(uploadCtx, req, viaFTP, image.file, name)
 
 	cancel()

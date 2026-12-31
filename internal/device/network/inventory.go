@@ -81,12 +81,7 @@ type identity struct {
 }
 
 func (f *functions) inventory(ctx context.Context, req *action.Request) error {
-	workers, err := fleetParallel().workers(req)
-	if err != nil {
-		return err
-	}
-
-	members, err := fleetMembers(req)
+	members, workers, err := fleetParallel().members(req)
 	if err != nil {
 		return err
 	}

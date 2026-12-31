@@ -135,12 +135,7 @@ type summary struct {
 }
 
 func (f *functions) fleet(ctx context.Context, req *action.Request) error {
-	workers, err := fleetParallel().workers(req)
-	if err != nil {
-		return err
-	}
-
-	members, err := fleetMembers(req)
+	members, workers, err := fleetParallel().members(req)
 	if err != nil {
 		return err
 	}
@@ -182,6 +177,17 @@ func (f *functions) fleet(ctx context.Context, req *action.Request) error {
 	return printFleet(req, notes, members, summaries)
 }
 
+func (p parallel) members(req *action.Request) ([]member, int, error) {
+	workers, err := p.workers(req)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	members, err := fleetMembers(req)
+
+	return members, workers, err
+}
+
 // fleetMembers lists the devices asked for, in that order, or every one the caller may read, by name, keeping
 // those of the type and tags asked for. A device the caller may not read is reported as unknown, as the MCP
 // server hides it.
@@ -192,7 +198,9 @@ func fleetMembers(req *action.Request) ([]member, error) {
 	}
 
 	names := req.Args.Lines(paramDevices)
-	if len(names) == 0 {
+	explicit := len(names) > 0
+
+	if !explicit {
 		names = req.Config.Names()
 	}
 
@@ -201,7 +209,7 @@ func fleetMembers(req *action.Request) ([]member, error) {
 	for _, name := range names {
 		device, err := req.Config.Device(name)
 		if err != nil || !req.Reads(device) {
-			if len(req.Args.Lines(paramDevices)) == 0 {
+			if !explicit {
 				continue
 			}
 

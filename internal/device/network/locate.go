@@ -144,12 +144,7 @@ func (f *functions) locate(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	workers, err := locateParallel().workers(req)
-	if err != nil {
-		return err
-	}
-
-	members, err := fleetMembers(req)
+	members, workers, err := locateParallel().members(req)
 	if err != nil {
 		return err
 	}

@@ -21,12 +21,12 @@ import (
 
 const (
 	// paramDir names a directory, of the card or of this host, and paramRemote a file on the card.
-	paramDir     = "dir"
-	paramRemote  = "remote"
-	viaFTP       = "ftp"
-	viaSCP       = "scp"
-	copyTimeout  = 120 * time.Second
-	uploadTimout = 15 * time.Minute
+	paramDir      = "dir"
+	paramRemote   = "remote"
+	viaFTP        = "ftp"
+	viaSCP        = "scp"
+	copyTimeout   = 120 * time.Second
+	uploadTimeout = 15 * time.Minute
 )
 
 var (
@@ -119,24 +119,26 @@ func dialFTP(ctx context.Context, req *action.Request) (*ftpclient.Client, error
 	return ftpclient.Dial(ctx, req.Host(), req.User(), password)
 }
 
-// remoteName checks a path on the card: commands carry it on one line.
-func remoteName(name string) (string, error) {
-	if strings.TrimSpace(name) == "" || strings.ContainsAny(name, "\r\n\x00") {
-		return "", fmt.Errorf("%w: %q is not a file name on the card", action.ErrArguments, name)
+// FTP and SCP carry the remote name on one command line.
+func checkTransfer(remote, via string) error {
+	if strings.TrimSpace(remote) == "" || strings.ContainsAny(remote, "\r\n\x00") {
+		return fmt.Errorf("%w: %q is not a file name on the card", action.ErrArguments, remote)
 	}
 
-	return name, nil
+	if via != "" && via != viaFTP && via != viaSCP {
+		return fmt.Errorf("%w: via must be ftp or scp, not %q", action.ErrArguments, via)
+	}
+
+	return nil
 }
 
 func download(ctx context.Context, req *action.Request) error {
-	remote, err := remoteName(req.Args.String(paramRemote))
+	remote := req.Args.String(paramRemote)
+	via := req.Args.String(paramVia)
+
+	err := checkTransfer(remote, via)
 	if err != nil {
 		return err
-	}
-
-	via := req.Args.String(paramVia)
-	if via != "" && via != viaFTP && via != viaSCP {
-		return fmt.Errorf("%w: via must be ftp or scp, not %q", action.ErrArguments, via)
 	}
 
 	data, err := (&fileTransfer{req: req, via: via}).Get(ctx, remote)
@@ -231,17 +233,14 @@ func upload(ctx context.Context, req *action.Request) error {
 		remote = filepath.Base(local)
 	}
 
-	remote, err := remoteName(remote)
+	via := req.Args.String(paramVia)
+
+	err := checkTransfer(remote, via)
 	if err != nil {
 		return err
 	}
 
-	via := req.Args.String(paramVia)
-	if via != "" && via != viaFTP && via != viaSCP {
-		return fmt.Errorf("%w: via must be ftp or scp, not %q", action.ErrArguments, via)
-	}
-
-	ctx, cancel := context.WithTimeout(ctx, uploadTimout)
+	ctx, cancel := context.WithTimeout(ctx, uploadTimeout)
 	defer cancel()
 
 	err = putFile(ctx, req, via, local, remote)
