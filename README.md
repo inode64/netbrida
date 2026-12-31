@@ -266,8 +266,8 @@ printf '%s\n' '2|Warehouse AP' '9|Uplink' | netbrida core-switch ports
 
 netbrida exits with status 0 on success. A command line the parser rejects, such as an unknown option,
 returns 2. A function that fails, including one that rejects a value such as `net history --limit 0`,
-returns 1. A successful `--strict` run that finds problems returns 3, as does `monitor --once` with open
-problems and no failed audits.
+returns 1. A successful `--strict` run that finds problems returns 3. [Monitor](#monitor) explains
+which open problems count for `monitor --once` and `net monitor-events --strict`.
 
 `netbrida completion bash|zsh|fish` prints a completion script for that shell: it completes the commands, the
 device names of the configuration, the functions the family of each device offers, their parameters, and the
@@ -335,17 +335,19 @@ firewall on this host must let them in. When a port cannot be opened, as one a s
 the monitor opens none, `canary-audit` fails with the reason, which is notified as any audit that fails, and
 it tries again every cycle. `netbrida monitor --once` does not listen.
 
-An alert or warning of `arp-audit`, `canary-audit`, `loop-audit`, `poison-audit`, `rogue-audit`,
-`unifi-audit` or `management-audit` opens a
-problem, which the
-monitor follows by its `problem` name. What `arp-watch` finds reaches the state of `arp-audit`, which reports
-it, so only the failures of `arp-watch` are followed. A problem is notified when it opens at `severity` or
-above, when it rises above what was notified (an alert that turns into a warning and back, as a spanning tree
-change does, is not notified again), every `remind` while it lasts and, if it was notified, when it ends:
-after three runs in a row of its audit that do not see it. A run where a switch or device did not answer, which
-lists it in `unanswered`, ends no problem, and one that could not check some kinds of findings, which lists them in
-`unchecked`, ends none of those. An audit that fails is notified at its first failure in a row and when it works again;
-a run that a signal cuts short counts as nothing.
+An alert or warning from `arp-audit`, `canary-audit`, `loop-audit`, `poison-audit`, `rogue-audit`,
+`unifi-audit` or `management-audit` opens a problem. The monitor tracks it by its `problem` name.
+`arp-audit` reports the findings of `arp-watch`, so the monitor tracks only failures of `arp-watch`.
+
+The monitor sends a notice when a problem reaches `severity` and when it exceeds the highest
+severity already reported. A temporary drop from alert to warning and back does not trigger a new
+alert. Set `remind` to repeat notices while the problem stays at or above the threshold.
+
+A problem closes after three consecutive runs of its audit that checked for it and did not find it.
+A failed run or a device in `unanswered` restarts the count for the audit. An entry in `unchecked`
+restarts it for that kind of finding. A signal that interrupts an audit leaves its count unchanged.
+The monitor records the resolution even if it never queued a notice for a channel. In that case
+it sends no resolution notice. It also reports the first failure in a series and the audit's recovery.
 
 `slack` takes an `https` incoming webhook in `webhook` or, owner-only, in `webhook_file`. `email` sends by
 SMTP to `server` (host:port): `starttls` refuses a server that does not offer it, `tls` suits port 465, and
@@ -356,16 +358,26 @@ webhook and the SMTP password are hidden in the log and the history, as the othe
 
 ```sh
 netbrida monitor                 # until SIGTERM or SIGINT, for supervise-daemon or systemd
-netbrida monitor --once          # one cycle: status 1 if an audit failed, 3 with problems open
+netbrida monitor --once          # run one cycle and save the state
 netbrida monitor --test-notify   # a test message on every channel
 ```
 
+`monitor --once` exits with status 1 if an audit fails or the final write of `monitor.json` fails.
+Otherwise it returns 3 if any open problem meets `global.monitor.severity` (default `alert`) and 0
+if none does. This threshold applies even without notification channels. The continuous monitor
+logs a failed save and tries again on the next cycle.
+
 `netbrida net monitor-events` reads the last run of each audit, open problems and recent events.
-MCP clients with `read` access call `network_monitor_events`. Events appear newest first. `--since`
-defaults to 24h and `--limit` to 50 events (1 to 500). Filter with `--audit` and `--severity alert`,
-omit events with `--open` or print a JSON object with `--json`. With `--strict`, the command exits
-with status 3 if a problem is open, an audit is failing, or the monitor has never saved its state
-or last saved it more than two periods ago.
+MCP clients with `read` access call `network_monitor_events`. Device names outside their access are
+hidden in the report, including the last delivery error. Use `--json` for one JSON object or
+`--open` to omit the event list. Events appear newest first. Only the event list is subject to
+`--since` (default 24h, 1m to 8760h) and `--limit` (default 50, 1 to 500).
+
+`net monitor-events --strict` returns 3 for open problems or failing audits that match the filters.
+It also returns 3 if the monitor has never saved its state or the last save was more than two periods
+ago. The query includes warnings by default. To check for alerts and audit failures, run
+`netbrida net monitor-events --open --severity alert --strict`. Add `--audit loop-audit` to check
+only that audit. The check on the age of the state always applies.
 
 The log goes to standard error, one line per run, failure and delivery. One monitor runs per state
 directory; `--once` takes the lock too. Before each cycle the monitor reads the configuration file again

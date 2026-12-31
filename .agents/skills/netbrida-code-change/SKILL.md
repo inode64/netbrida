@@ -84,7 +84,9 @@ Use these instead of writing them again:
 - **Metric.** Caught, for those of the monitor: `internal/monitor/testdata/metrics.prom`. Silent: its row in README.md.
 - **Exit status.** Check the binary as well as the returned error. Monitoring reads 0 for success, 1 for failure
   (including `action.ErrArguments` from a function), 2 for `cli.ErrUsage` and 3 for `action.ErrFindings`
-  from a strict check or `monitor --once` with open problems.
+  from a strict check or `monitor --once` with open problems at or above the notification threshold.
+  A failed audit or final state write makes `monitor --once` exit with 1. Check `net monitor-events --strict`
+  separately, as its severity filter defaults to `warning` even when the monitor only notifies alerts.
 - **Output.** `net clock`, `net time-sync` and `contain` read back the text of `clock` and `interfaces`
   (`uniform.Drift`, `RuleDiffers`, `ReadPorts`), and the monitor the JSON of the audits. Add fields; do not
   rename them.
@@ -119,7 +121,8 @@ each have one package that may import them: go through it.
   the string masker. Mask them explicitly and test the encoded report if you need them.
 - **Showing devices the client may not see.** A network function filters with `req.Reads(device)`, or
   `req.Allows(device, config.LevelBackup)` when it reads backups. That includes the names in a note or a finding, and
-  needs its test, as `TestLoopAuditDoesNotNameASwitchTheCallerMayNotRead`.
+  needs its test, as `TestLoopAuditDoesNotNameASwitchTheCallerMayNotRead`. For stored reports, apply
+  `req.HideUnread()` to delivery errors too. Check the table and JSON with a restricted client.
 - **Connecting before checking.** Refuse a wrong argument before the login, with `action.ErrArguments` and the values
   it takes. An argument that `Change.Asked` does not know counts as a change.
 - **Writing from a function that reads.** `LevelRead` changes nothing on the device. The state of the audits on this

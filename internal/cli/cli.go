@@ -426,7 +426,8 @@ const (
 func monitorParams() []action.Param {
 	return []action.Param{
 		{
-			Name: paramOnce, Description: "Run the audits once, notify and exit; status 3 when problems stay open.",
+			Name: paramOnce, Description: "Run one cycle. Exit 1 if an audit or the final state write fails, " +
+				"3 for open problems at or above the notification threshold, otherwise 0.",
 			Type: action.Boolean, Required: false,
 		},
 		{

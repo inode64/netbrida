@@ -41,8 +41,8 @@ global:
   #   path: /var/lib/netbrida/state/history.db   # default history.db in the state directory
   #   retention: 8760h                     # default 365 days, 24h to 87600h
   #   disabled: false                      # true records nothing; what was recorded can still be read
-  # What "netbrida monitor" runs and where it notifies. Without channels it only keeps the history that
-  # "netbrida net monitor-events" shows.
+  # What "netbrida monitor" runs and where it notifies. Without channels, "netbrida net monitor-events"
+  # still shows open problems and events. The history database has its own retention above.
   # monitor:
   #   every: 5m
   #   # A nonempty audits map replaces the defaults of arp-watch, arp-audit, loop-audit and poison-audit.
@@ -60,7 +60,8 @@ global:
   #   canary:
   #     addresses: [192.0.2.250]
   #     ports: [23, 445, 3389]
-  #   # Lowest severity notified, alert or warning; the history keeps both.
+  #   # Lowest severity for notices and exit status 3 of "monitor --once". The history keeps both
+  #   # alert and warning. "net monitor-events --strict" includes warnings unless given --severity alert.
   #   severity: alert
   #   # Notify again while a problem lasts, 1h at least; 0 never.
   #   remind: 6h

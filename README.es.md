@@ -273,7 +273,8 @@ printf '%s\n' '2|AP almacén' '9|Enlace' | netbrida core-switch ports
 netbrida termina con estado 0 si todo va bien. Devuelve 2 si la CLI rechaza la orden, por
 ejemplo por una opción desconocida. Devuelve 1 si falla una función, incluso cuando rechaza un valor
 como el de `net history --limit 0`. Una ejecución correcta con `--strict` que encuentra problemas
-devuelve 3, al igual que `monitor --once` si quedan problemas abiertos y ninguna auditoría ha fallado.
+devuelve 3. [Monitor](#monitor) explica qué problemas abiertos cuentan para `monitor --once` y
+`net monitor-events --strict`.
 
 `netbrida completion bash|zsh|fish` imprime un guion de autocompletado para ese shell: completa las órdenes, los
 nombres de equipo de la configuración, las funciones que ofrece la familia de cada equipo, sus parámetros y los
@@ -344,15 +345,19 @@ servicio de este servidor, el monitor no abre ninguno, `canary-audit` falla con 
 cualquier auditoría que falla, y lo vuelve a intentar en cada ciclo. `netbrida monitor --once` no escucha.
 
 Una alerta o un aviso de `arp-audit`, `canary-audit`, `loop-audit`, `poison-audit`, `rogue-audit`,
-`unifi-audit` o `management-audit` abre un
-problema, que el monitor sigue por su nombre `problem`. Lo que encuentra `arp-watch` llega al estado de `arp-audit`,
-que lo informa, así que de `arp-watch` solo se siguen sus fallos. Un problema se avisa cuando se abre con `severity`
-o más, cuando sube por encima de lo avisado (una alerta que pasa a aviso y vuelve, como hace un cambio del spanning
-tree, no se avisa otra vez), cada `remind` mientras dura y, si se avisó, cuando termina: tras tres pasadas seguidas
-de su auditoría que no lo ven. Una pasada en la que un switch o un equipo no respondió, que lo lista en
-`unanswered`, no termina ningún problema, y una que no pudo comprobar algunos tipos de hallazgo, que los lista en
-`unchecked`, no termina ninguno de esos. Una auditoría que falla se avisa en el primer fallo seguido y cuando vuelve
-a funcionar; una pasada que una señal interrumpe no cuenta.
+`unifi-audit` o `management-audit` abre un problema. El monitor lo sigue por su nombre `problem`.
+`arp-audit` informa de los hallazgos de `arp-watch`, así que de `arp-watch` solo se siguen los fallos.
+
+El monitor avisa cuando un problema alcanza el umbral `severity` y cuando supera la mayor gravedad
+ya comunicada. Si una alerta baja a aviso y vuelve a subir, no se repite la alerta. Configura
+`remind` para repetir los avisos mientras el problema se mantenga en el umbral o por encima.
+
+Un problema se cierra tras tres pasadas consecutivas en las que su auditoría lo buscó y no lo encontró.
+Si falla la auditoría o hay algún equipo en `unanswered`, el recuento vuelve a cero para toda la
+auditoría. Una entrada en `unchecked` reinicia el recuento para ese tipo de hallazgo. Si una señal
+interrumpe la auditoría, el recuento queda como estaba. El monitor registra la resolución aunque nunca
+haya puesto un aviso en la cola de ningún canal. En ese caso omite el aviso de cierre. También informa
+del primer fallo de una serie y de la recuperación de la auditoría.
 
 `slack` toma un webhook entrante `https` en `webhook` o, solo para el propietario, en `webhook_file`.
 `email` envía por SMTP a `server` (host:puerto): `starttls` rechaza un servidor que no lo ofrezca, `tls`
@@ -364,17 +369,29 @@ como las demás contraseñas.
 
 ```sh
 netbrida monitor                 # hasta SIGTERM o SIGINT, para supervise-daemon o systemd
-netbrida monitor --once          # un ciclo: estado 1 si falló una auditoría, 3 con problemas abiertos
+netbrida monitor --once          # ejecuta un ciclo y guarda el estado
 netbrida monitor --test-notify   # un mensaje de prueba por cada canal
 ```
 
+`monitor --once` termina con estado 1 si falla una auditoría o la escritura final de `monitor.json`.
+Si ambas operaciones tienen éxito, devuelve 3 si algún problema abierto alcanza el umbral de
+`global.monitor.severity` (`alert` por defecto) y 0 en caso contrario. El umbral se aplica incluso
+sin canales de aviso. El monitor continuo registra el fallo de escritura y vuelve a intentarlo en
+el ciclo siguiente.
+
 `netbrida net monitor-events` consulta la última pasada de cada auditoría, los problemas abiertos y
-los eventos recientes. Los clientes MCP con acceso `read` llaman a `network_monitor_events`. Los eventos
-se muestran del más reciente al más antiguo. Por defecto `--since` abarca 24h y `--limit` muestra 50
-eventos (de 1 a 500). Filtra con `--audit` y `--severity alert`, omite los eventos con `--open` o
-pide un objeto JSON con `--json`. Con `--strict` devuelve 3 si hay un problema abierto, si falla una
-auditoría, si el monitor nunca ha guardado su estado o si han pasado más de dos periodos desde
-la última vez que lo guardó.
+los eventos recientes. Los clientes MCP con acceso `read` llaman a `network_monitor_events`. El informe
+oculta los nombres de equipos que el cliente no puede leer, incluso en el último error de entrega.
+Usa `--json` para obtener un objeto JSON o `--open` para omitir la lista de eventos. Los eventos se
+muestran del más reciente al más antiguo. Solo a esa lista se aplican `--since` (24h por defecto, de
+1m a 8760h) y `--limit` (50 por defecto, de 1 a 500).
+
+`net monitor-events --strict` devuelve 3 si hay problemas abiertos o auditorías fallidas que
+coinciden con los filtros. También devuelve 3 si el monitor nunca ha guardado su estado o si han
+pasado más de dos periodos desde la última escritura. La consulta incluye los avisos por defecto.
+Para comprobar las alertas y los fallos de auditoría, ejecuta
+`netbrida net monitor-events --open --severity alert --strict`. Añade `--audit loop-audit` para
+consultar solo esa auditoría. La comprobación de antigüedad del estado se aplica siempre.
 
 El registro va a la salida de error, una línea por pasada, fallo y entrega. Solo funciona un monitor por
 directorio de estado; `--once` también toma el bloqueo. Antes de cada ciclo el monitor vuelve a leer el
