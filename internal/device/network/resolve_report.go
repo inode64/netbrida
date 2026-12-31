@@ -119,7 +119,8 @@ func filterResolved(entries []resolvedAddress, query resolveQuery) []resolvedAdd
 
 	slices.SortFunc(matches, func(a, b resolvedAddress) int {
 		return cmp.Or(b.LastSeen.Compare(a.LastSeen), compareAddresses(a.addressMatch, b.addressMatch),
-			strings.Compare(a.Database, b.Database), strings.Compare(a.Status, b.Status))
+			strings.Compare(a.Database, b.Database), strings.Compare(a.Status, b.Status),
+			strings.Compare(a.Hostname, b.Hostname))
 	})
 
 	return slices.Compact(matches)

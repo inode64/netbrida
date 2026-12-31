@@ -201,3 +201,71 @@ func TestResolveNameKeepsConflictsAndRoutesOnlyMatchingIPs(t *testing.T) {
 		t.Fatalf("name lookup hid a conflict or marked an older IP association latest: %+v", report)
 	}
 }
+
+func TestResolveKeepsPreviousDHCPNamesForTheSameAddressPair(t *testing.T) {
+	t.Parallel()
+
+	const assignment = "0 " + resolveMAC + " " + resolveIP + " "
+
+	resolver, cfg := resolverFixture(t)
+	path := writeLeaseFixture(t, "dnsmasq.leases", assignment+resolveHostname+" *\n")
+	cfg.Global.DHCP = config.DHCP{Type: config.DHCPDnsmasq, DB: path}
+	args := map[string]any{paramName: resolveHostname, paramLocalOnly: true, paramJSON: true}
+
+	data, err := runResolver(t, resolver, cfg, args)
+	if report := decodeResolved(t, data, err); len(report.Matches) != 1 || report.Matches[0].Historical {
+		t.Fatalf("initial lease = %+v", report.Matches)
+	}
+
+	for index, name := range []string{"office-pc", "OFFICE-PC."} {
+		resolver.now = func() time.Time { return resolveTestTime().Add(time.Duration(index+1) * time.Hour) }
+
+		err = os.WriteFile(path, []byte(assignment+name+" *\n"), 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		data, err = runResolver(t, resolver, cfg, args)
+
+		found := decodeResolved(t, data, err).Matches
+		if len(found) != 1 || !found[0].Historical || found[0].Hostname != resolveHostname ||
+			!found[0].ObservedAt.Equal(resolveTestTime()) {
+			t.Errorf("former name after rename to %q = %+v", name, found)
+		}
+	}
+
+	data, err = runResolver(t, resolver, cfg, map[string]any{
+		paramMAC: resolveMAC, paramLocalOnly: true, paramJSON: true,
+	})
+
+	found := decodeResolved(t, data, err).Matches
+	current := slices.ContainsFunc(found, func(entry resolvedAddress) bool {
+		return entry.Hostname == "OFFICE-PC." && !entry.Historical
+	})
+	former := slices.ContainsFunc(found, func(entry resolvedAddress) bool {
+		return entry.Hostname == resolveHostname && entry.Historical
+	})
+
+	if len(found) != 2 || !current || !former {
+		t.Errorf("address pair should have one current and one former name: %+v", found)
+	}
+
+	args[paramDHCPType] = config.DHCPNone
+	data, err = runResolver(t, resolver, cfg, args)
+
+	if report := decodeResolved(t, data, err); len(report.Matches) != 0 {
+		t.Errorf("former name bypassed the DHCP exclusion: %+v", report.Matches)
+	}
+}
+
+func TestResolveDotDoesNotMatchUnnamedAddresses(t *testing.T) {
+	t.Parallel()
+
+	resolver, cfg := resolverFixture(t)
+	resolver.open = withNeighbors
+	data, err := runResolver(t, resolver, cfg, map[string]any{paramName: ".", paramLocalOnly: true, paramJSON: true})
+
+	if report := decodeResolved(t, data, err); len(report.Matches) != 0 {
+		t.Fatalf("name search matched %d unnamed addresses", len(report.Matches))
+	}
+}

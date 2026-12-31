@@ -28,10 +28,14 @@ type addressKey struct {
 	addressMatch
 
 	Database string
+	Hostname string
 }
 
 func (entry resolvedAddress) historyKey() addressKey {
-	return addressKey{addressMatch: entry.addressMatch, Database: entry.Database}
+	// A renamed host can keep both its address and its MAC across lease renewals.
+	return addressKey{
+		addressMatch: entry.addressMatch, Database: entry.Database, Hostname: leases.HostnameKey(entry.Hostname),
+	}
 }
 
 func addAddressHistory(
@@ -191,7 +195,8 @@ func mergeAddressHistory(history, entries []resolvedAddress) []resolvedAddress {
 
 	slices.SortFunc(merged, func(a, b resolvedAddress) int {
 		return cmp.Or(b.ObservedAt.Compare(a.ObservedAt), b.LastSeen.Compare(a.LastSeen),
-			compareAddresses(a.addressMatch, b.addressMatch), strings.Compare(a.Database, b.Database))
+			compareAddresses(a.addressMatch, b.addressMatch), strings.Compare(a.Database, b.Database),
+			strings.Compare(a.Hostname, b.Hostname))
 	})
 
 	return merged[:min(len(merged), mostPairs)]

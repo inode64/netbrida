@@ -195,7 +195,16 @@ func Parse(data []byte, kind string, now time.Time) ([]Lease, error) {
 
 // SameHostname compares DHCP names without changing the spelling shown in reports.
 func SameHostname(left, right string) bool {
+	if left == "" || right == "" {
+		return false
+	}
+
 	return strings.EqualFold(strings.TrimSuffix(left, "."), strings.TrimSuffix(right, "."))
+}
+
+// HostnameKey groups spellings of a name in the lookup cache and saved address history.
+func HostnameKey(name string) string {
+	return strings.ToLower(strings.TrimSuffix(name, "."))
 }
 
 // CanonicalPair normalizes an IP address and an optional Ethernet MAC address.
@@ -228,9 +237,7 @@ func parseDnsmasqLeases(data []byte) ([]Lease, error) {
 			return nil, err
 		}
 
-		if entry.IP != "" {
-			entries = append(entries, entry)
-		}
+		entries = append(entries, entry)
 	}
 
 	err := scanner.Err()
@@ -255,6 +262,9 @@ func dnsmasqLease(fields []string) (Lease, error) {
 	}
 
 	entry.IP, entry.MAC = CanonicalPair(fields[2], fields[1])
+	if entry.IP == "" {
+		return entry, fmt.Errorf("%w: invalid dnsmasq lease address", ErrInvalid)
+	}
 
 	entry.Status = Active
 	if expiry > 0 {

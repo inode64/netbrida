@@ -249,6 +249,8 @@ func TestArpAuditTellsTheSwitchPortsOfAChangeInTheARPTableOfASwitch(t *testing.T
 	}
 }
 
+const testDHCPRange = "192.0.2.100-192.0.2.199"
+
 // testLeases is an ISC lease database at the clock of newAudit: 192.0.2.100 leased to the printer,
 // 192.0.2.101 leased to a device until the day before, and 192.0.2.103 leased to another MAC address than the
 // one that uses it.
@@ -284,7 +286,7 @@ func TestTheARPAuditsTellAnAddressOfTheDHCPRangesUsedWithoutALease(t *testing.T)
 	}
 
 	lan := &audit.cfg.Global.LAN
-	lan.DHCPRanges, lan.DHCPExempt = []string{"192.0.2.100-192.0.2.199"}, []string{"00:00:5e:00:53:09"}
+	lan.DHCPRanges, lan.DHCPExempt = []string{testDHCPRange}, []string{"00:00:5e:00:53:09"}
 	audit.cfg.Global.DHCP = config.DHCP{Type: config.DHCPISC, DB: database}
 	audit.table("192.0.2.50 00:00:5e:00:53:07 eth0", "192.0.2.100 00:00:5e:00:53:01 eth0",
 		"192.0.2.101 00:00:5e:00:53:02 eth0", "192.0.2.102 00:00:5e:00:53:03 eth0",
@@ -332,7 +334,7 @@ func TestAProblemThatLastsIsToldOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	audit.cfg.Global.LAN.DHCPRanges = []string{"192.0.2.100-192.0.2.199"}
+	audit.cfg.Global.LAN.DHCPRanges = []string{testDHCPRange}
 	audit.cfg.Global.DHCP = config.DHCP{Type: config.DHCPISC, DB: database}
 	audit.table("192.0.2.102 00:00:5e:00:53:03 eth0")
 
@@ -395,4 +397,28 @@ func countNoLease(found []reportedFinding) int {
 	}
 
 	return count
+}
+
+func TestArpAuditLeavesNoLeaseUncheckedOnMalformedAssignments(t *testing.T) {
+	t.Parallel()
+
+	for kind, data := range map[string]string{
+		config.DHCPDnsmasq: "0 00:00:5e:00:53:03 192.0.2.10x workstation *\n",
+		config.DHCPISC:     "lease 192.0.2.102 { binding state active; hardware ethernet 00:00:5e:00:53:03 }",
+	} {
+		audit := newAudit(t, locateConfig)
+		audit.cfg.Global.LAN.DHCPRanges = []string{testDHCPRange}
+		audit.cfg.Global.DHCP = config.DHCP{Type: kind, DB: writeLeaseFixture(t, kind, data)}
+		audit.table("192.0.2.102 00:00:5e:00:53:03 eth0")
+
+		var report arpReport
+
+		audit.read("arp-audit", map[string]any{}, &report)
+
+		if countNoLease(report.Findings) != 0 || !slices.Contains(report.Unchecked, kindNoLease) ||
+			!strings.Contains(strings.Join(report.Notes, " "), "are not checked") {
+			t.Errorf("%s: findings %s, unchecked %v, notes %v",
+				kind, kindsOf(report.Findings), report.Unchecked, report.Notes)
+		}
+	}
 }

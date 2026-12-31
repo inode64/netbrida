@@ -57,7 +57,7 @@ func (r *Resolver) Lookup(ctx context.Context, name string) (Target, error) {
 		return Target{IP: addr.Unmap(), MAC: ""}, nil
 	}
 
-	key := strings.ToLower(strings.TrimSuffix(host, "."))
+	key := leases.HostnameKey(host)
 
 	r.mu.Lock()
 	previous, found := r.chosen[key]

@@ -92,7 +92,6 @@ func (r *iscReader) lease() (Lease, error) {
 			fields = nil
 		case "}":
 			depth--
-			fields = nil
 		case ";":
 			err := iscField(&entry, fields)
 			if err != nil {
@@ -105,6 +104,10 @@ func (r *iscReader) lease() (Lease, error) {
 				fields = append(fields, token)
 			}
 		}
+	}
+
+	if len(fields) > 0 {
+		return entry, fmt.Errorf("%w: unterminated ISC lease field", ErrInvalid)
 	}
 
 	if entry.LastSeen.IsZero() {
