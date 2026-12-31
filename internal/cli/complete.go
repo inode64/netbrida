@@ -178,7 +178,7 @@ func (c *command) functionWords(cfg *config.Config, kind config.Kind, family str
 		return names
 	}
 
-	spec := c.function(kind, words[0])
+	spec := c.catalog.Function(kind, words[0])
 	if spec == nil {
 		return nil
 	}

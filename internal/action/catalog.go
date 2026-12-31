@@ -88,6 +88,18 @@ func (c *Catalog) Functions(kind config.Kind) []*Spec {
 	return functions
 }
 
+// Function returns the first registration for a kind and name, or nil if there is none.
+// Its parameters are shared by all families. Run selects the implementation for the device.
+func (c *Catalog) Function(kind config.Kind, name string) *Spec {
+	for _, spec := range c.specs {
+		if spec.Kind == kind && spec.Name == name {
+			return spec
+		}
+	}
+
+	return nil
+}
+
 // Implementers lists the families that implement the named function of kind.
 func (c *Catalog) Implementers(kind config.Kind, name string) []string {
 	var families []string

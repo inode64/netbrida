@@ -270,7 +270,7 @@ func (d *daemon) plan(cfg *config.Config) (*plan, error) {
 // args turns the parameters the configuration gives an audit into the values of a run, as those of an MCP
 // call: YAML keeps their types.
 func (d *daemon) args(name string, values map[string]any, every time.Duration) (action.Args, error) {
-	spec := d.function(name)
+	spec := d.catalog.Function(config.KindNetwork, name)
 	if spec == nil {
 		return action.Args{}, fmt.Errorf("%w: no such network function", errPlan)
 	}
@@ -325,16 +325,6 @@ func checkRecent(given map[string]any, every time.Duration) error {
 	recent, err := time.ParseDuration(text)
 	if err != nil || recent < recentPeriods*every {
 		return fmt.Errorf("%w: %s", errRecent, recentPeriods*every)
-	}
-
-	return nil
-}
-
-func (d *daemon) function(name string) *action.Spec {
-	for _, spec := range d.catalog.Functions(config.KindNetwork) {
-		if spec.Name == name {
-			return spec
-		}
 	}
 
 	return nil

@@ -120,17 +120,25 @@ func FindParam(params []Param, name string) (Param, bool) {
 	return Param{Name: "", Description: "", Type: String, Required: false}, false
 }
 
-// DecodeJSON reads the arguments for params from a JSON object.
-func DecodeJSON(params []Param, raw json.RawMessage) (Args, error) {
-	if len(bytes.TrimSpace(raw)) == 0 {
-		return NewArgs(), nil
-	}
-
+// ArgumentFields splits a call by name so the caller can check any fields outside the function parameters.
+func ArgumentFields(raw json.RawMessage) (map[string]json.RawMessage, error) {
 	var object map[string]json.RawMessage
 
-	err := json.Unmarshal(raw, &object)
+	if len(bytes.TrimSpace(raw)) > 0 {
+		err := json.Unmarshal(raw, &object)
+		if err != nil {
+			return nil, fmt.Errorf("arguments must be a JSON object: %w", err)
+		}
+	}
+
+	return object, nil
+}
+
+// DecodeJSON reads the arguments for params from a JSON object.
+func DecodeJSON(params []Param, raw json.RawMessage) (Args, error) {
+	object, err := ArgumentFields(raw)
 	if err != nil {
-		return NewArgs(), fmt.Errorf("%w: arguments must be a JSON object: %w", ErrArguments, err)
+		return NewArgs(), fmt.Errorf("%w: %w", ErrArguments, err)
 	}
 
 	return DecodeFields(params, object)

@@ -256,7 +256,7 @@ func (c *command) invoke(ctx context.Context, cfg *config.Config, device string,
 		device, kind = name, entry.Type
 	}
 
-	spec := c.function(kind, rest[0])
+	spec := c.catalog.Function(kind, rest[0])
 	if spec == nil {
 		return fmt.Errorf("%w: %s has no function %q; netbrida functions %s lists them", ErrUsage, kind, rest[0], kind)
 	}
@@ -294,16 +294,6 @@ func (c *command) invoke(ctx context.Context, cfg *config.Config, device string,
 		Progress: nil, Access: nil, Config: cfg, Out: c.streams.Stdout, Args: args, Device: device, Function: spec.Name,
 		Limit: config.LevelAdmin,
 	})
-}
-
-func (c *command) function(kind config.Kind, name string) *action.Spec {
-	for _, spec := range c.catalog.Functions(kind) {
-		if spec.Name == name {
-			return spec
-		}
-	}
-
-	return nil
 }
 
 // parseArgs reads --name value, --name=value and, for switches, --name; dashes and underscores in names

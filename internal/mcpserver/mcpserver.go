@@ -289,9 +289,9 @@ func (t *toolset) run(ctx context.Context, spec *action.Spec, raw json.RawMessag
 
 // arguments splits the device from the function arguments and refuses names the tool does not take.
 func arguments(spec *action.Spec, raw json.RawMessage) (string, action.Args, error) {
-	object, err := argumentFields(raw)
+	object, err := action.ArgumentFields(raw)
 	if err != nil {
-		return "", action.NewArgs(), err
+		return "", action.NewArgs(), fmt.Errorf("%w: %w", ErrArguments, err)
 	}
 
 	var device string
@@ -315,20 +315,6 @@ func arguments(spec *action.Spec, raw json.RawMessage) (string, action.Args, err
 	args, err := action.DecodeFields(spec.Params, object)
 
 	return device, args, err
-}
-
-// argumentFields splits the arguments of a call by name; a call without arguments has none.
-func argumentFields(raw json.RawMessage) (map[string]json.RawMessage, error) {
-	var object map[string]json.RawMessage
-
-	if len(bytes.TrimSpace(raw)) > 0 {
-		err := json.Unmarshal(raw, &object)
-		if err != nil {
-			return nil, fmt.Errorf("%w: arguments must be a JSON object: %w", ErrArguments, err)
-		}
-	}
-
-	return object, nil
 }
 
 func (t *toolset) listDevices(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -376,9 +362,9 @@ type deviceEntry struct {
 
 // available is the answer of list_devices, which takes no arguments.
 func (t *toolset) available(raw json.RawMessage) (*listing, error) {
-	object, err := argumentFields(raw)
+	object, err := action.ArgumentFields(raw)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrArguments, err)
 	}
 
 	for name := range object {
