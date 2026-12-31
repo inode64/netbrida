@@ -204,16 +204,13 @@ Los certificados caducados o sin el subjectAltName adecuado deben renovarse en e
 instalaciones existentes con certificados autofirmados necesitan configurar esta confianza para usar HTTPS.
 
 > [!IMPORTANT]
-> Limitación conocida: muchas máquinas en servicio usan sistemas antiguos, y así seguirán durante años. Unas no
-> ofrecen HTTPS; otras tienen un certificado de fábrica que no se puede verificar, o solo versiones antiguas de
-> TLS y claves SSH antiguas. netbrida tiene que gestionarlas tal como están. Los switches, las cámaras Dahua y
-> Hikvision y la mayoría de los teléfonos se gestionan por HTTP cuando no aceptan conexiones HTTPS. Donde HTTPS
-> sí funciona, pon `tls.skip_verify` para aceptar el certificado antiguo. Las cámaras Reolink, los teléfonos
-> Yealink T4xU y posteriores, las impresoras Sharp y Kyocera, los NAS QNAP y los BMC Supermicro se gestionan
-> solo por HTTPS, ya que la mayoría de sus logins llevan la contraseña. Un servidor SSH antiguo que solo tiene
-> una clave RSA puede cerrar la conexión si se le ofrece la lista completa de algoritmos: dale solo `ssh-rsa` en
-> `ssh.host_key_algorithms`. Nada de esto protege de alguien en la misma red, así que deja estos equipos en una
-> red de gestión de confianza.
+> Algunos switches y teléfonos antiguos usan HTTP. Las cámaras Dahua y Hikvision empiezan por HTTP
+> y prueban HTTPS si falla la conexión o si el puerto configurado parece requerir TLS. La opción
+> `tls.ca_file` controla la verificación del certificado cuando se usa HTTPS. No obliga a usar HTTPS.
+> Las cámaras Reolink, los teléfonos Yealink T4xU y posteriores, las impresoras Sharp y Kyocera, los NAS
+> QNAP y los BMC Supermicro solo usan HTTPS. Mantén estos equipos en una red de gestión de confianza.
+> Un servidor SSH antiguo que solo tiene una clave RSA puede cerrar la conexión al recibir la lista
+> completa de algoritmos. En ese caso, indica solo `ssh-rsa` en `ssh.host_key_algorithms`.
 
 Muchos equipos antiguos guardan un certificado autofirmado caducado o que no nombra su dirección, como el
 de fábrica de un BMC, y `tls.ca_file` no puede hacerlo válido. Para ellos, y solo para ellos,
@@ -1048,26 +1045,42 @@ capacidad en porcentaje; otro firmware muestra sus valores de airMAX tal como vi
 firmware nombran algunos valores de otra forma: el que falta sale como `-`, y `--raw` añade todas las
 líneas de `mca-status`.
 
-Las cámaras se leen con las credenciales del equipo, por la API HTTP de su fabricante: `check`,
-`uptime` (nombre, modelo, número de serie y firmware; netbrida no lee el tiempo encendido de estas API) y
-`clock`. Las
-Dahua y Reolink tienen además `time`, que necesita acceso write: apunta su NTP a la dirección por la que
-la cámara llega a este servidor, pone la hora de Europa central (UTC+01:00) con horario de verano del
-último domingo de marzo al último domingo de octubre, como la toman los switches, pone ya el reloj a la
-hora local de este servidor, porque la cámara solo pregunta al NTP cada pocos minutos o una vez al día,
-muestra los ajustes de antes y de después y vuelve a leer el reloj: falla si la cámara conserva el que tenía.
-Dahua los toma por `configManager.cgi`
-y `global.cgi?action=setCurrentTime`, Reolink por `SetNtp` y `SetTime`, que reciben lo que dieron
-`GetNtp` y `GetTime` con solo esos valores cambiados. Hikvision no tiene `time`: no ha habido una cámara
-suya a mano para probar las escrituras. Dahua
-(`magicBox.cgi` y `global.cgi`) y Hikvision (ISAPI) piden HTTP Digest, que netbrida responde una vez por
-petición, por HTTP, o por HTTPS cuando la cámara rechaza las conexiones HTTP o su dirección nombra el puerto
-de su web HTTPS. Reolink abre una sesión con
-token por `/cgi-bin/api.cgi`, solo por HTTPS porque su login lleva la contraseña en el cuerpo, y la
-cierra al terminar cada función. Las cámaras bloquean la cuenta o la dirección tras unos pocos logins
-rechazados, así que una función se detiene en el primer rechazo y nunca vuelve a probar la contraseña.
-Dahua y Reolink dan su hora sin desfase UTC. Una `camera` necesita `family`: su web cambia más con el
-firmware que con el fabricante.
+Para una `camera`, indica `dahua`, `hikvision` o `reolink` en `family` y configura las credenciales
+del equipo. Las tres familias admiten `check`, `clock` y `uptime`. Esta última muestra el nombre,
+modelo, número de serie y firmware. Netbrida no obtiene de estas API el tiempo que lleva encendida
+la cámara. Dahua y Reolink dan la hora sin desfase UTC, así que `clock` la compara con la hora local
+de este servidor.
+
+Para probar la cámara de la entrada de la [configuración de ejemplo](examples/netbrida.yaml),
+descomenta `cam1` en `devices` y adapta la dirección, las credenciales y la ruta del certificado.
+Lee primero el reloj. Solo Dahua y Reolink permiten ajustarlo. Las escrituras en Hikvision están
+pendientes de prueba en un equipo real.
+
+```sh
+netbrida cam1 clock
+netbrida cam1 time    # Modifica el NTP, la zona horaria, el horario de verano y el reloj
+```
+
+`time` requiere acceso `write`. Activa NTP en el puerto 123 con la dirección de `global.server` o,
+si se omite, la dirección de origen de la ruta a la cámara. Comprueba que esa dirección ofrece NTP
+a la cámara. Configura la hora de Europa central (UTC+01:00, con horario de verano del último domingo
+de marzo al último domingo de octubre) y copia la hora local de este servidor de inmediato, antes de
+la siguiente consulta NTP.
+
+Revisa las líneas `before` y `after`. La línea final `clock set to` aparece solo cuando netbrida ha
+verificado los ajustes NTP, la zona horaria, el horario de verano y el reloj. La orden termina con
+código 1 si falla la verificación o si la deriva absoluta, redondeada a segundos enteros, supera los
+10 segundos. La lectura confirma los ajustes y la hora actual. La siguiente sincronización NTP queda
+pendiente de comprobar.
+
+Dahua usa `configManager.cgi` y `global.cgi?action=setCurrentTime`. Reolink recibe los objetos
+originales con los campos solicitados modificados mediante `SetNtp` y `SetTime`. Si `GetNtp` y
+`GetTime` no devuelven los tres objetos (`Ntp`, `Time` y `Dst`) con datos, netbrida se detiene antes
+de escribir.
+
+Dahua (`magicBox.cgi` y `global.cgi`) y Hikvision (ISAPI) usan HTTP Digest. Reolink abre una sesión
+con token en `/cgi-bin/api.cgi` por HTTPS y la cierra al terminar. Las cámaras pueden bloquear la
+cuenta o la dirección tras unos pocos accesos fallidos, así que netbrida se detiene al primer rechazo.
 
 Los teléfonos IP y los adaptadores analógicos (`phone`) se leen por SIP: una petición OPTIONS por UDP al
 puerto 5060, que no necesita cuenta ni login, así que no hace falta su contraseña y contestan los de
@@ -1180,9 +1193,11 @@ coinciden, `wrong` que difieren, `unread` que falló la lectura y `-` que la fam
 
 `time-sync` requiere acceso `write` y ejecuta `time` si la deriva supera el límite o la regla es `wrong`.
 Los switches toman la hora de este servidor por SNTP y guardan la configuración. Las cámaras Dahua y
-Reolink usan NTP y ajustan la hora de inmediato. Los switches `tplink-legacy` consultan la hora cada
-hora, el intervalo más corto que admiten, porque un TL-SG5428 perdía siete segundos por hora entre
-consultas. Los switches pueden tardar unos minutos en sincronizarse. Vuelve a comprobarlos con `clock`.
+Reolink usan NTP y ajustan la hora de inmediato. Una cámara dentro del límite de deriva y con la regla
+correcta se omite aunque su servidor NTP sea incorrecto. Usa `time` en esa cámara para configurar y
+verificar el servidor. Los switches `tplink-legacy` consultan la hora cada hora, el intervalo más corto
+que admiten, porque un TL-SG5428 perdía siete segundos por hora entre consultas.
+Los switches pueden tardar unos minutos en sincronizarse. Vuelve a comprobarlos con `clock`.
 
 Si falla la lectura del reloj o de la regla, o falla `time`, `time-sync` termina con código 1 tras
 procesar los demás equipos. Con `unread` y una deriva excesiva se intenta el ajuste y se mantiene el
@@ -2015,7 +2030,7 @@ fechas, octetos SNMP, conversión de walks, saneado, tramas ARP y paquetes IP ca
 secretos entre escrituras. Las semillas se ejecutan con `make test`; `make fuzz-smoke FUZZ_TIME=5s` descubre y
 ejecuta todos los objetivos por separado. Para prolongarlo:
 `make fuzz FUZZ_PACKAGE=./internal/secret FUZZ_TARGET=FuzzMaskerWrites FUZZ_TIME=5m`.
-La caducidad de sesiones y las notificaciones periódicas MCP usan
+La caducidad de sesiones, el ajuste del reloj de las cámaras y las notificaciones periódicas MCP usan
 [synctest](https://pkg.go.dev/testing/synctest), con tiempo simulado. La suite habitual también compila el
 ejecutable y comprueba MCP mediante stdin/stdout. También comprueba los dos README: sus configuraciones deben
 cargarse, sus órdenes y la tabla de familias deben coincidir con el catálogo de funciones, y la traducción debe

@@ -17,7 +17,7 @@ global:
     # With neither path set, calls are not logged. Keep the log private. Configured secrets
     # shorter than three bytes after trimming whitespace stay visible in text.
     # log: /var/log/netbrida/mcp-calls.log
-  # Address devices use to reach this host for syslog, SNTP and TFTP; when unset, the source address of
+  # Address devices use to reach this host for syslog, NTP, SNTP and TFTP; when unset, the source address of
   # the route to each device.
   # server: 192.0.2.254
   # Where backup functions store configurations (default /var/lib/netbrida/backups).
@@ -285,6 +285,17 @@ devices:
     user: ubnt
     password_file: /etc/netbrida/secrets/radio.pass
     description: Point-to-point link, side A
+
+  # To manage the door camera listed in global.lan.hosts, uncomment the device below.
+  # Cameras require a family (dahua, hikvision or reolink). All support clock.
+  # On Dahua and Reolink, time also sets the clock and NTP. Check global.server first.
+  # cam1:
+  #   address: 192.0.2.46
+  #   type: camera
+  #   family: reolink
+  #   password_file: /etc/netbrida/secrets/camera.pass
+  #   tls:
+  #     ca_file: /etc/netbrida/certs/camera.pem
 
   # Printers and NAS are read by SNMP, with the community of global.snmp: no user or password.
   office-printer:

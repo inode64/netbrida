@@ -199,16 +199,13 @@ with the correct subjectAltName on the device. Existing installations using self
 need to configure this trust before HTTPS will work.
 
 > [!IMPORTANT]
-> Known limitation: many machines still in service run old systems, and will for years. Some offer no HTTPS;
-> others have a factory certificate that cannot be verified, or only old versions of TLS and old SSH keys.
-> netbrida has to manage them as they are. Switches, Dahua and Hikvision cameras and most phones are managed
-> over HTTP when they do not take HTTPS connections. Where HTTPS does work, set `tls.skip_verify` to accept the
-> old certificate. Reolink cameras, Yealink T4xU and later phones, Sharp and Kyocera printers, QNAP NAS and
-> Supermicro BMCs are managed only over HTTPS, since most of their logins carry the password. An old SSH server
-> that only has an RSA key may close the connection when offered the full list of algorithms: give it `ssh-rsa`
-> alone in `ssh.host_key_algorithms`.
-> None of this protects from someone on the same network, so keep these devices on a management network you
-> trust.
+> Some older switches and phones use HTTP. Dahua and Hikvision cameras start with HTTP and try
+> HTTPS if the connection fails or the configured port appears to require TLS. Setting `tls.ca_file`
+> controls certificate verification when HTTPS is used. It does not force HTTPS.
+> Reolink cameras, Yealink T4xU and later phones, Sharp and Kyocera printers, QNAP NAS and Supermicro
+> BMCs use HTTPS only. Keep these devices on a trusted management network.
+> An old SSH server with only an RSA key may close the connection when offered the full list of
+> algorithms. In that case, specify only `ssh-rsa` in `ssh.host_key_algorithms`.
 
 Many old devices keep a self-signed certificate that has expired or does not name their address, such
 as the factory certificate of a BMC, and `tls.ca_file` cannot make it valid. For those, and only those,
@@ -1004,26 +1001,37 @@ each chain. On airOS 6 (firmware XM and XW) airMAX shows as off, or on with its 
 percent; other firmware shows its airMAX values as they come. Firmware versions name some values
 differently: one that is missing shows as `-`, and `--raw` adds every line of `mca-status`.
 
-Cameras are read with the credentials of the device, through the HTTP API of their maker: `check`,
-`uptime` (name, model, serial number and firmware; netbrida reads no uptime from these APIs) and `clock`.
-Dahua and
-Reolink cameras also have `time`, which needs write access: it points their NTP at the address the camera
-reaches this host by, sets Central European time (UTC+01:00) with summer time from the last Sunday of
-March to the last Sunday of October, as the switches take it, sets the clock to this host's local time at
-once, since the camera asks NTP only every few minutes or once a day, shows the settings before and after
-and reads the clock back: it fails when the camera kept the one it had. Dahua takes them through
-`configManager.cgi` and the `setCurrentTime` of `global.cgi`, Reolink through `SetNtp` and `SetTime`, which get back
-what `GetNtp` and `GetTime` gave with only those values changed. Hikvision has no `time`: no camera of it has been
-at hand to try the
-writes on. Dahua
-(`magicBox.cgi` and `global.cgi`) and Hikvision (ISAPI) ask for HTTP Digest, which netbrida answers once
-per request, over HTTP, or over HTTPS when the camera refuses HTTP connections or its address names the port of
-its HTTPS web. Reolink opens a token session through `/cgi-bin/api.cgi`, only over HTTPS because its login
-carries the password in its body, and logs out after each function. Cameras lock the account or the address after a
-few refused logins, so a function stops at the first refusal and never tries the password again. Dahua and Reolink
-give their
-time without UTC offset. A `camera` needs `family`: its web changes more with the firmware than with the
-maker.
+For a `camera`, set `family` to `dahua`, `hikvision` or `reolink` and provide the device credentials.
+All three support `check`, `clock` and `uptime`. The last shows the name, model, serial number and
+firmware. These APIs give netbrida no uptime. Dahua and Reolink report local time without a UTC
+offset, so `clock` compares their readings with this host's local time.
+
+To try the door camera in [the sample configuration](examples/netbrida.yaml), uncomment `cam1`
+under `devices` and adapt its address, credentials and certificate path. Read the clock first.
+Only Dahua and Reolink support setting it. Hikvision writes have yet to be tested on a device.
+
+```sh
+netbrida cam1 clock
+netbrida cam1 time    # Writes the NTP settings, time zone, summer time and clock
+```
+
+`time` requires `write` access. It enables NTP on port 123 with `global.server` or, if unset,
+the source address of the route to the camera. Make sure that address serves NTP to the camera.
+It sets Central European time (UTC+01:00, with summer time from the last Sunday of March to the
+last Sunday of October) and copies this host's local time immediately, before the next NTP poll.
+
+Check the `before` and `after` lines. The final `clock set to` line appears only after netbrida
+verifies the NTP settings, time zone, summer time and clock. The command exits with status 1 if
+verification fails or the absolute drift, rounded to whole seconds, exceeds 10 seconds. A successful
+readback confirms the settings and current time. It cannot confirm a later NTP exchange.
+
+Dahua uses `configManager.cgi` and `global.cgi?action=setCurrentTime`. For Reolink, netbrida sends
+the original objects with only the requested fields changed via `SetNtp` and `SetTime`. If `GetNtp` and `GetTime`
+do not supply all three nonempty objects (`Ntp`, `Time` and `Dst`), netbrida stops before writing.
+
+Dahua (`magicBox.cgi` and `global.cgi`) and Hikvision (ISAPI) use HTTP Digest. For Reolink, netbrida
+opens a token session at `/cgi-bin/api.cgi` over HTTPS and logs out when done. Cameras may lock an
+account or address after a few failed logins, so netbrida stops at the first refusal.
 
 IP phones and analog telephone adapters (`phone`) are read through SIP: an OPTIONS request over UDP to port
 5060, which needs no account and no login, so no password of theirs is needed and phones of any maker
@@ -1130,8 +1138,10 @@ summer time settings with those of Central Europe. It shows `ok` for a match, `w
 
 `time-sync` requires `write` access and runs `time` when the drift exceeds the limit or the rule is
 `wrong`. Switches take the time from this host over SNTP and save the configuration. Dahua and Reolink
-cameras use NTP and set the clock immediately. A `tplink-legacy` switch requests the time every hour,
-the shortest interval it accepts, because a TL-SG5428 lost seven seconds an hour between requests.
+cameras use NTP and set the clock immediately. A camera within the drift limit with a matching rule
+is skipped even if its NTP server is wrong. Use `time` on that camera to set and verify the server.
+A `tplink-legacy` switch requests the time every hour, the shortest interval it accepts, because
+a TL-SG5428 lost seven seconds an hour between requests.
 Switches can take a few minutes to synchronize. Check them again with `clock`.
 
 If a clock or rule reading fails or `time` fails, `time-sync` exits with status 1 after processing the
@@ -1929,9 +1939,9 @@ when their versions change.
 The native [Go fuzz targets](https://go.dev/doc/security/fuzz/) cover console transcripts, device clocks, SNMP
 octets/walk conversion, sanitizing, captured ARP frames and IP packets, and secret masking across writes. Seed
 cases run with `make test`; `make fuzz-smoke FUZZ_TIME=5s` discovers and fuzzes every target separately. For a
-longer run: `make fuzz FUZZ_PACKAGE=./internal/secret FUZZ_TARGET=FuzzMaskerWrites FUZZ_TIME=5m`. Session expiry
-and periodic MCP notifications use [synctest](https://pkg.go.dev/testing/synctest) with simulated time. The
-ordinary suite also builds the executable and checks MCP over stdio. It also checks both READMEs: their
+longer run: `make fuzz FUZZ_PACKAGE=./internal/secret FUZZ_TARGET=FuzzMaskerWrites FUZZ_TIME=5m`. Session expiry,
+camera clock settings and periodic MCP notifications use [synctest](https://pkg.go.dev/testing/synctest) with
+simulated time. The ordinary suite also builds the executable and checks MCP over stdio. It also checks both READMEs: their
 configurations must load, their commands and the table of the families must match the function catalog, and the
 translation must keep the outline.
 
