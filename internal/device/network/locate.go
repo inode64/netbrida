@@ -294,6 +294,11 @@ func macQuery(value string) (string, error) {
 	return digits, nil
 }
 
+// matchesMAC compares a canonical address with the digits of a query. An empty query selects all.
+func matchesMAC(mac, query string) bool {
+	return strings.Contains(strings.ReplaceAll(mac, ":", ""), query)
+}
+
 // switchMembers lists the switches among the devices asked for, or every switch the caller may read.
 func switchMembers(req *action.Request) ([]member, error) {
 	members, err := fleetMembers(req)
@@ -644,7 +649,7 @@ func sightingRows(query string, switchIndex int, name string, found *bridge) []r
 	var rows []row
 
 	for _, seen := range found.macs {
-		if !strings.Contains(strings.ReplaceAll(seen.mac, ":", ""), query) {
+		if !matchesMAC(seen.mac, query) {
 			continue
 		}
 

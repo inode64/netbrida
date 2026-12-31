@@ -156,7 +156,7 @@ func (r *Resolver) fromDHCP(host string) []Target {
 			continue
 		}
 
-		if !strings.EqualFold(strings.TrimSuffix(entry.Hostname, "."), strings.TrimSuffix(host, ".")) {
+		if !leases.SameHostname(entry.Hostname, host) {
 			continue
 		}
 

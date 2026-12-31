@@ -30,6 +30,10 @@ type addressKey struct {
 	Database string
 }
 
+func (entry resolvedAddress) historyKey() addressKey {
+	return addressKey{addressMatch: entry.addressMatch, Database: entry.Database}
+}
+
 func addAddressHistory(
 	dir string, entries []resolvedAddress, settings config.DHCP, notes *noter,
 ) []resolvedAddress {
@@ -40,12 +44,11 @@ func addAddressHistory(
 
 	current := map[addressKey]bool{}
 	for _, entry := range entries {
-		current[addressKey{addressMatch: entry.addressMatch, Database: entry.Database}] = true
+		current[entry.historyKey()] = true
 	}
 
 	for _, entry := range history {
-		key := addressKey{addressMatch: entry.addressMatch, Database: entry.Database}
-		if !current[key] && historySourceAllowed(entry, settings) {
+		if !current[entry.historyKey()] && historySourceAllowed(entry, settings) {
 			entry.Historical, entry.Latest, entry.Status = true, false, "history"
 			entries = append(entries, entry)
 		}
@@ -171,7 +174,7 @@ func mergeAddressHistory(history, entries []resolvedAddress) []resolvedAddress {
 				continue
 			}
 
-			key := addressKey{addressMatch: entry.addressMatch, Database: entry.Database}
+			key := entry.historyKey()
 
 			previous, exists := byKey[key]
 			if !exists || entry.LastSeen.After(previous.LastSeen) ||

@@ -226,8 +226,7 @@ func (m managed) appendClients(
 			continue
 		}
 
-		if strings.Contains(strings.ReplaceAll(station.MAC, ":", ""), query) &&
-			unifi.MayShow(req, station.MAC, station.IP) {
+		if matchesMAC(station.MAC, query) && unifi.MayShow(req, station.MAC, station.IP) {
 			rows = append(rows, []string{name, station.MAC, station.IP, station.Kind, station.Port})
 		}
 	}

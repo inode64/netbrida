@@ -207,7 +207,7 @@ func matchingAddresses(entries []neighbour, source, query string, addr netip.Add
 
 	for _, entry := range entries {
 		if (query == "" && !addr.IsValid()) || (addr.IsValid() && entry.ip == addr) ||
-			(query != "" && strings.Contains(strings.ReplaceAll(entry.mac, ":", ""), query)) {
+			(query != "" && matchesMAC(entry.mac, query)) {
 			found = append(found, addressMatch{
 				IP: entry.ip.String(), MAC: entry.mac, Source: source, Interface: entry.device,
 			})

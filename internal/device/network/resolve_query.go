@@ -9,6 +9,7 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/hostlookup"
+	"github.com/inode64/netbrida/internal/leases"
 )
 
 const (
@@ -75,10 +76,9 @@ func (q *resolveQuery) matches(entry resolvedAddress) bool {
 	case q.addr.IsValid():
 		return entry.IP == q.addr.String()
 	case q.mac != "":
-		return strings.Contains(strings.ReplaceAll(entry.MAC, ":", ""), q.mac)
+		return matchesMAC(entry.MAC, q.mac)
 	case q.name != "":
-		return strings.EqualFold(strings.TrimSuffix(entry.Hostname, "."), strings.TrimSuffix(q.name, ".")) ||
-			q.forward[entry.IP]
+		return leases.SameHostname(entry.Hostname, q.name) || q.forward[entry.IP]
 	case q.pattern != nil:
 		for _, value := range []string{entry.IP, entry.MAC, entry.Hostname} {
 			if value != "" && q.pattern.MatchString(value) {

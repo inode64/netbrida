@@ -193,6 +193,11 @@ func Parse(data []byte, kind string, now time.Time) ([]Lease, error) {
 	return slices.DeleteFunc(leases, func(entry Lease) bool { return entry.MAC == "" }), nil
 }
 
+// SameHostname compares DHCP names without changing the spelling shown in reports.
+func SameHostname(left, right string) bool {
+	return strings.EqualFold(strings.TrimSuffix(left, "."), strings.TrimSuffix(right, "."))
+}
+
 // CanonicalPair normalizes an IP address and an optional Ethernet MAC address.
 func CanonicalPair(ip, mac string) (string, string) {
 	addr, err := netip.ParseAddr(ip)
