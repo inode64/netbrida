@@ -240,12 +240,14 @@ func printDiagnosticErrors(
 
 	growth, _ := errorGrowth(before.counters, after.counters, key)
 
+	names := counterNames()
+
 	rows := [][]string{{"COUNTER", "BEFORE", "AFTER", "GROWTH"}}
 	for position, delta := range growth {
 		rows = append(
 			rows,
 			[]string{
-				errorHeader()[position+2],
+				names[position],
 				valueOr(before.counters[position][key].Value),
 				valueOr(after.counters[position][key].Value),
 				delta,

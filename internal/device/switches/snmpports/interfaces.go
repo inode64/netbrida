@@ -36,10 +36,7 @@ func (f *functions) printPorts(ctx context.Context, req *action.Request, list []
 	}
 
 	matches := matchInterfaces(list, data.ports)
-	rows := [][]string{{
-		headPort, headStatus, "SPEED", "CONNECTION", "CRC", "IN-ERRORS", "IN-DISCARDS",
-		"OUT-ERRORS", "OUT-DISCARDS", headDescription,
-	}}
+	rows := [][]string{append(errorHeader("SPEED", "CONNECTION"), headDescription)}
 	unmatched := 0
 
 	for index, item := range list {

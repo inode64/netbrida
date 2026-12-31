@@ -53,10 +53,10 @@ const (
 
 var errNoPorts = errors.New("the SNMP agent lists no Ethernet ports")
 
-// ethernet tells whether an ifType is a physical Ethernet port: ethernetCsmacd, iso88023Csmacd, fastEther,
+// IsEthernet tells whether an ifType is a physical Ethernet port: ethernetCsmacd, iso88023Csmacd, fastEther,
 // fastEtherFX or gigabitEthernet. VLAN and other virtual interfaces, of which some switches list thousands,
 // are left out.
-func ethernet(kind string) bool {
+func IsEthernet(kind string) bool {
 	switch kind {
 	case "6", "7", "62", "69", "117":
 		return true
@@ -204,7 +204,7 @@ func ports(ctx context.Context, client snmpclient.Agent) ([]port, error) {
 
 	for index, variable := range types[0] {
 		number, convertErr := strconv.Atoi(index)
-		if convertErr == nil && ethernet(variable.Value) {
+		if convertErr == nil && IsEthernet(variable.Value) {
 			indexes = append(indexes, number)
 		}
 	}

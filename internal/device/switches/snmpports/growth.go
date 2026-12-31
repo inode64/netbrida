@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"time"
 
@@ -21,7 +22,7 @@ const (
 
 // Positions of the traffic columns after errorColumns in a reading.
 const (
-	columnIn = iota + 5
+	columnIn = iota
 	columnOut
 	columnSpeed
 )
@@ -62,9 +63,13 @@ const (
 	headDescription = "DESCRIPTION"
 )
 
-// errorHeader heads the port, its status and the error columns, in the order of errorColumns.
-func errorHeader() []string {
-	return []string{headPort, headStatus, "CRC", "IN-ERRORS", "IN-DISCARDS", "OUT-ERRORS", "OUT-DISCARDS"}
+func errorHeader(details ...string) []string {
+	return slices.Concat([]string{headPort, headStatus}, details, counterNames())
+}
+
+// The port tables and the single-port diagnosis must label counters in the order of errorColumns.
+func counterNames() []string {
+	return []string{"CRC", "IN-ERRORS", "IN-DISCARDS", "OUT-ERRORS", "OUT-DISCARDS"}
 }
 
 // errorColumns are the counters errors shows, in its column order.
@@ -201,6 +206,9 @@ func printGrowth(
 
 // bothWays is the traffic in and out of the port key, and whether either way reached saturation.
 func bothWays(before, after []table, key string, wait time.Duration, saturation int) (string, string, bool) {
+	first := len(errorColumns())
+	before, after = before[first:], after[first:]
+
 	// A missing speed is no speed: the traffic shows without its share.
 	speed, _ := strconv.ParseFloat(after[columnSpeed][key].Value, 64) //nolint:errcheck // See above.
 	inbound, inFull := traffic(before[columnIn][key], after[columnIn][key], wait, speed, saturation)

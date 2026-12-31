@@ -13,6 +13,7 @@ import (
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/config"
+	"github.com/inode64/netbrida/internal/device/switches/snmpports"
 	"github.com/inode64/netbrida/internal/device/uniform"
 	"github.com/inode64/netbrida/internal/device/ups"
 	"github.com/inode64/netbrida/internal/transport/sipclient"
@@ -48,10 +49,6 @@ const (
 	// getChunk is how many OIDs one SNMP GET asks for; small agents refuse larger requests.
 	getChunk = 20
 )
-
-// ethernetTypes are the ifType values of Ethernet ports: ethernetCsmacd, iso88023Csmacd, fastEther,
-// fastEtherFX and gigabitEthernet.
-func ethernetTypes() []string { return []string{"6", "7", "62", "69", "117"} }
 
 // upsAlarms names the upsWellKnownAlarms of UPS-MIB, in order from 1.
 func upsAlarms() []string {
@@ -392,7 +389,7 @@ func ports(ctx context.Context, client snmpclient.Agent) (string, int, bool) {
 
 	for index, kind := range types {
 		number, convErr := strconv.Atoi(index)
-		if convErr != nil || !slices.Contains(ethernetTypes(), kind) {
+		if convErr != nil || !snmpports.IsEthernet(kind) {
 			continue
 		}
 
