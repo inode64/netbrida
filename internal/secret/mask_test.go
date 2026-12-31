@@ -137,3 +137,42 @@ func TestMaskerHidesASecretWrappedByATable(t *testing.T) {
 		})
 	}
 }
+
+func TestWriteJSONPreservesUnfinishedMaskedLines(t *testing.T) {
+	t.Parallel()
+
+	var out bytes.Buffer
+
+	masker := secret.NewMasker(&out)
+	masker.Add("secret-value", "<TOKEN>")
+
+	_, err := masker.Write([]byte("secret-"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = masker.WriteJSON([]string{"example"}, "")
+	if err == nil || out.Len() != 0 {
+		t.Fatalf("JSON split a pending line: %q, %v", out.String(), err)
+	}
+
+	_, err = masker.Write([]byte("value\n"))
+	if err != nil || out.String() != "<TOKEN>\n" {
+		t.Fatalf("unfinished line after JSON = %q, %v", out.String(), err)
+	}
+}
+
+func TestWriteJSONRejectsDuplicateKeysAfterMasking(t *testing.T) {
+	t.Parallel()
+
+	var out bytes.Buffer
+
+	masker := secret.NewMasker(&out)
+	masker.Add("first-value", "<TOKEN>")
+	masker.Add("second-value", "<TOKEN>")
+
+	err := masker.WriteJSON(map[string]string{"first-value": "one", "second-value": "two"}, "")
+	if err == nil || out.Len() != 0 {
+		t.Fatalf("ambiguous object = %q, %v", out.String(), err)
+	}
+}

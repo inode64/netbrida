@@ -383,7 +383,13 @@ func ports(ctx context.Context, client snmpclient.Agent) (string, int, bool) {
 		return "ports not read: the agent gives no state of them", 0, true
 	}
 
-	var ethernet, running int
+	return summarizePorts(ctx, client, types, admin, oper)
+}
+
+func summarizePorts(
+	ctx context.Context, client snmpclient.Agent, types, admin, oper map[string]string,
+) (string, int, bool) {
+	var ethernet, running, incomplete int
 
 	var down []int
 
@@ -395,10 +401,14 @@ func ports(ctx context.Context, client snmpclient.Agent) (string, int, bool) {
 
 		ethernet++
 
-		switch {
-		case oper[index] == statusUp:
+		linkUp := oper[index] == statusUp
+		if linkUp {
 			running++
-		case admin[index] == statusUp:
+		}
+
+		if !snmpports.KnownPortState(admin[index], oper[index]) {
+			incomplete++
+		} else if !linkUp && admin[index] == statusUp {
 			down = append(down, number)
 		}
 	}
@@ -410,6 +420,18 @@ func ports(ctx context.Context, client snmpclient.Agent) (string, int, bool) {
 	text := fmt.Sprintf("ports %d/%d up", running, ethernet)
 
 	labelled, unread := described(ctx, client, down)
+	text += formatDownPorts(labelled, unread)
+
+	if incomplete > 0 {
+		text += fmt.Sprintf("; incomplete port states: %d", incomplete)
+	}
+
+	return text, len(labelled) + unread, incomplete > 0
+}
+
+func formatDownPorts(labelled []string, unread int) string {
+	var text string
+
 	if len(labelled) > 0 {
 		text += "; down: " + strings.Join(labelled[:min(len(labelled), downShown)], ", ")
 		if len(labelled) > downShown {
@@ -421,7 +443,7 @@ func ports(ctx context.Context, client snmpclient.Agent) (string, int, bool) {
 		text += fmt.Sprintf("; the descriptions of %d more ports down were not read", unread)
 	}
 
-	return text, len(labelled) + unread, false
+	return text
 }
 
 // column walks one column of a table into values by index.

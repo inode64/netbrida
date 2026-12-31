@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"regexp"
 	"strings"
@@ -244,6 +245,84 @@ func TestFleetReportsJSONAndFailsWhenStrict(t *testing.T) {
 	_, _, err = runFleet(t, map[string]any{paramJSON: true})
 	if err != nil {
 		t.Fatalf("fleet JSON error = %v", err)
+	}
+}
+
+func partialPortAgent(admin, oper string) *snmpfake.Agent {
+	values := map[string]string{
+		sysUpTime: "10000", ifType + ".1": "6", ifAdminStatus + ".1": "1", ifOperStatus + ".1": "1",
+		ifType + ".2": "117", ifName + ".2": `"gi2"`, ifAlias + ".2": `"camera"`,
+		ifType + ".3": "135",
+	}
+	if admin != "" {
+		values[ifAdminStatus+".2"] = admin
+	}
+
+	if oper != "" {
+		values[ifOperStatus+".2"] = oper
+	}
+
+	return snmpfake.With(values)
+}
+
+func TestFleetReportsPartialPortStateWithoutInventingAnOutage(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name, admin, oper string
+		up                int
+	}{
+		{name: "missing link", admin: "1", oper: "", up: 1},
+		{name: "unknown link", admin: "1", oper: "4", up: 1},
+		{name: "invalid link", admin: "1", oper: "99", up: 1},
+		{name: "missing admin on down port", admin: "", oper: "2", up: 1},
+		{name: "missing admin on up port", admin: "", oper: "1", up: 2},
+		{name: "invalid admin", admin: "99", oper: "2", up: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			tested := new(functions)
+			tested.connect = answering(map[string]*snmpfake.Agent{
+				testSwitchAddress: partialPortAgent(test.admin, test.oper),
+			})
+			args := map[string]any{paramType: string(config.KindSwitch), paramJSON: true, paramStrict: true}
+
+			output, err := runInFleet(t, tested, nil, "fleet", config.LevelRead, args, nil)
+			if !errors.Is(err, action.ErrFindings) {
+				t.Fatalf("strict fleet error = %v, want ErrFindings\n%s", err, output)
+			}
+
+			var report fleetReport
+
+			err = json.Unmarshal([]byte(output), &report)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			want := fmt.Sprintf("ports %d/2 up; incomplete port states: 1", test.up)
+			if len(report.Devices) != 1 || report.Unread != 1 || report.PortsDown != 0 ||
+				!report.Devices[0].Unread || report.Devices[0].PortsDown != 0 || report.Devices[0].Detail != want {
+				t.Fatalf("partial port reading counted incorrectly:\n%s", output)
+			}
+		})
+	}
+}
+
+func TestFleetKeepsConfirmedOutagesAlongsideIncompletePorts(t *testing.T) {
+	t.Parallel()
+
+	agent := snmpfake.Lines(
+		ifType+".1 6", ifAdminStatus+".1 1", ifOperStatus+".1 2", ifName+`.1 "gi1"`, ifAlias+`.1 "server"`,
+		ifType+".2 6", ifAdminStatus+".2 1", ifName+`.2 "gi2"`, ifAlias+`.2 "camera"`,
+		ifType+".3 6", ifOperStatus+".3 2",
+		ifType+".4 6", ifAdminStatus+".4 2", ifOperStatus+".4 2", ifAlias+`.4 "spare"`,
+	)
+
+	text, down, unread := ports(t.Context(), agent)
+	if !unread || down != 1 || !strings.Contains(text, "down: gi1 (server)") ||
+		!strings.Contains(text, "incomplete port states: 2") {
+		t.Fatalf("mixed port states = %q, down %d, unread %t", text, down, unread)
 	}
 }
 

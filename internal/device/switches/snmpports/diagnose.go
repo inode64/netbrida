@@ -248,8 +248,8 @@ func printDiagnosticErrors(
 			rows,
 			[]string{
 				names[position],
-				valueOr(before.counters[position][key].Value),
-				valueOr(after.counters[position][key].Value),
+				validCounter(before.counters[position][key].Value),
+				validCounter(after.counters[position][key].Value),
 				delta,
 			},
 		)

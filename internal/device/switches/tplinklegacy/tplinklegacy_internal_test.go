@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -373,12 +374,27 @@ func TestUserLevelRefusesMissingUsers(t *testing.T) {
 func TestWaitVersionTellsWhyItDidNotReadIt(t *testing.T) {
 	t.Parallel()
 
-	synctest.Test(t, func(t *testing.T) {
-		refused := httptest.NewServer(http.NotFoundHandler())
-		refused.Close()
+	// The client end reserves a port without listening. Closing a listener would let a parallel
+	// switch test take the same address during the retries.
+	server := httptest.NewUnstartedServer(http.NotFoundHandler())
+	t.Cleanup(server.Close)
 
-		req, _ := switchtest.Request(t, switches.TPLinkLegacy, strings.TrimPrefix(refused.URL, "http://"), t.TempDir(),
-			action.NewArgs())
+	client, err := new(net.Dialer).DialContext(t.Context(), "tcp", server.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() {
+		closeErr := client.Close()
+		if closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+
+	address := client.LocalAddr().String()
+
+	synctest.Test(t, func(t *testing.T) {
+		req, _ := switchtest.Request(t, switches.TPLinkLegacy, address, t.TempDir(), action.NewArgs())
 
 		err := waitVersion(t.Context(), req, "1.0")
 		if !errors.Is(err, switches.ErrUnexpected) || !errors.Is(err, syscall.ECONNREFUSED) {

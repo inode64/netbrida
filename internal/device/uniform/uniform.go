@@ -5,7 +5,6 @@ package uniform
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -289,14 +288,7 @@ func PrintCut(req *action.Request, line string, width int) {
 
 // PrintJSON writes value as one indented JSON object, in one masked write.
 func PrintJSON(req *action.Request, value any) error {
-	data, err := json.MarshalIndent(value, "", "  ")
-	if err != nil {
-		return fmt.Errorf("encode JSON: %w", err)
-	}
-
-	_, err = req.Write(append(data, '\n'))
-
-	return err
+	return req.Masker.WriteJSON(value, "  ")
 }
 
 // LocalTime writes a time as people read it here.

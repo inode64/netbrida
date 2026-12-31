@@ -3,8 +3,10 @@ package secret
 
 import (
 	"bytes"
+	jsonv1 "encoding/json"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -121,6 +123,43 @@ func (m *Masker) Write(data []byte) (int, error) {
 	}
 
 	return len(data), nil
+}
+
+var errPartialLine = errors.New("cannot write a JSON report in the middle of a line")
+
+// WriteJSON writes a typed report in one piece. Mask its string fields and map keys before encoding:
+// replacing text afterwards can corrupt fixed field names, numbers, booleans and escape sequences.
+func (m *Masker) WriteJSON(report any, indent string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if len(m.pending) != 0 {
+		return errPartialLine
+	}
+
+	options := []json.Options{jsonv1.DefaultOptionsV1()}
+	if indent != "" {
+		options = append(options, jsontext.WithIndent(indent))
+	}
+
+	if len(m.secrets) > 0 {
+		mask := json.MarshalToFunc(func(enc *jsontext.Encoder, value string) error {
+			return enc.WriteToken(jsontext.String(m.mask(value)))
+		})
+		options = append(options, json.WithMarshalers(mask), jsontext.AllowDuplicateNames(false))
+	}
+
+	data, err := json.Marshal(report, options...)
+	if err != nil {
+		return fmt.Errorf("encode JSON: %w", err)
+	}
+
+	_, err = m.out.Write(append(data, '\n'))
+	if err != nil {
+		return fmt.Errorf("write output: %w", err)
+	}
+
+	return nil
 }
 
 // Flush writes the last, unterminated line.

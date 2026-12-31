@@ -65,6 +65,19 @@ func IsEthernet(kind string) bool {
 	}
 }
 
+// KnownPortState requires both IF-MIB states. An agent can report an unknown link even
+// when it returned an ifOperStatus instance.
+func KnownPortState(admin, oper string) bool {
+	switch admin {
+	case "1", "2", "3":
+		status := operStatus(oper)
+
+		return status != missing && status != "unknown"
+	default:
+		return false
+	}
+}
+
 type functions struct {
 	connect snmpclient.Connect
 	// wait sleeps between two readings of the counters; tests replace it.
@@ -330,13 +343,10 @@ func (f *functions) counters(ctx context.Context, req *action.Request) error {
 		row := []string{item.name, item.status}
 		counted := false
 
+		key := strconv.Itoa(item.index)
 		for _, column := range counters {
-			value := missing
-			if variable, found := column[strconv.Itoa(item.index)]; found {
-				value = variable.Value
-				counted = counted || value != "0"
-			}
-
+			value := validCounter(column[key].Value)
+			counted = counted || (value != missing && value != "0")
 			row = append(row, value)
 		}
 

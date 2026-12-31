@@ -92,6 +92,28 @@ func TestErrorsListsEthernetPortsOnly(t *testing.T) {
 	}
 }
 
+func TestErrorsOnlyCountsValidNonzeroCounters(t *testing.T) {
+	t.Parallel()
+
+	agent := snmpfake.Lines(
+		ifType+".1 6", ifName+`.1 "Gi1"`, ifOperStatus+".1 1",
+		ifType+".2 6", ifName+`.2 "Gi2"`, ifOperStatus+".2 1",
+		fcsErrors+`.1 "N/A"`, ifInErrors+".1 -1", ifOutErrors+`.1 "000"`,
+		ifInDiscards+".1 18446744073709551616", ifOutDiscard+".2 12",
+	)
+
+	output, err := run(t, agent, testCommunity, "errors")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	flat := strings.Join(strings.Fields(output), " ")
+	if !strings.Contains(flat, "1 of 2 Ethernet ports have errors or discards") ||
+		!strings.Contains(flat, "Gi1 up - - - 0 -") || !strings.Contains(flat, "Gi2 up - - - - 12") {
+		t.Fatalf("invalid counters were reported as errors:\n%s", output)
+	}
+}
+
 func TestPoEReadsTPLinkPortsAndBudget(t *testing.T) {
 	t.Parallel()
 

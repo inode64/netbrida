@@ -102,6 +102,25 @@ func TestDiagnosePortCollectsOnlyTheSelectedPort(t *testing.T) {
 	}
 }
 
+func TestDiagnosePortTreatsInvalidCountersAsUnavailable(t *testing.T) {
+	t.Parallel()
+
+	agent := diagnosticAgent()
+	agent.Set(fcsErrors+".7", "-1")
+
+	args := action.NewArgs()
+	args.Set(paramPort, "Gi7")
+
+	output, err := runWith(t, agent, testCommunity, diagnoseName, args, func(context.Context, time.Duration) error {
+		agent.Set(fcsErrors+".7", "12")
+
+		return nil
+	})
+	if err != nil || !strings.Contains(strings.Join(strings.Fields(output), " "), "CRC - 12 -") {
+		t.Fatalf("diagnose-port with invalid first sample = %v:\n%s", err, output)
+	}
+}
+
 func TestDiagnosePortMissingDataAndInvalidArguments(t *testing.T) {
 	t.Parallel()
 

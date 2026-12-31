@@ -2,6 +2,7 @@ package uniform_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -112,6 +113,42 @@ func TestSaveBackupRefusesAnEmptyConfiguration(t *testing.T) {
 	entries, err := os.ReadDir(req.Backups())
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("backups directory holds %v, %v; want nothing", entries, err)
+	}
+}
+
+func TestPrintJSONMasksDataWithoutChangingTheReport(t *testing.T) {
+	t.Parallel()
+
+	type report struct {
+		Names     map[string]string `json:"names"`
+		Detail    string            `json:"detail"`
+		PortsDown int               `json:"ports_down"`
+		Down      bool              `json:"down"`
+	}
+
+	req, out := request(t, nil)
+	req.Masker.Add("down", "<COMMUNITY>")
+	req.Masker.Add("true", "<TOKEN>")
+	req.Masker.Add("123", "<PIN>")
+	req.Masker.Add("a\"b&c", "<PASSWORD>")
+
+	data := report{
+		Down: true, PortsDown: 123, Detail: "true 123 a\"b&c",
+		Names: map[string]string{"switch-down": "down", "extra": "a%22b%26c"},
+	}
+
+	err := uniform.PrintJSON(req, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var got report
+
+	err = json.Unmarshal(out.Bytes(), &got)
+	if err != nil || !got.Down || got.PortsDown != data.PortsDown ||
+		got.Detail != "<TOKEN> <PIN> <PASSWORD>" || got.Names["switch-<COMMUNITY>"] != "<COMMUNITY>" ||
+		got.Names["extra"] != "<PASSWORD>" || len(got.Names) != 2 {
+		t.Fatalf("masked report = %s, error %v", out, err)
 	}
 }
 

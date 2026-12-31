@@ -2,7 +2,6 @@ package printer
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/mail"
 
@@ -131,7 +130,7 @@ func AddressBookAddParams() []action.Param {
 
 // WriteAddressBook prints entries or fields of an address book as one line of JSON.
 func WriteAddressBook(req *action.Request, value any) error {
-	err := json.NewEncoder(req).Encode(value)
+	err := req.Masker.WriteJSON(value, "")
 	if err != nil {
 		return fmt.Errorf("write address book: %w", err)
 	}
