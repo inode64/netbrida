@@ -116,6 +116,7 @@ func (f *functions) hardeningAudit(ctx context.Context, req *action.Request) err
 func readConfigurations(req *action.Request, members []member, checks []string) ([]hardenedSwitch, error) {
 	switches := make([]hardenedSwitch, len(members))
 	names := make([][]string, len(members))
+	lookup := backups.NewLookup(req.Backups())
 	backed := false
 
 	for index, item := range members {
@@ -133,7 +134,7 @@ func readConfigurations(req *action.Request, members []member, checks []string) 
 
 		var err error
 
-		names[index], result.Backup, err = backups.Latest(req.Backups(), item.name)
+		names[index], result.Backup, err = lookup(item.name)
 		if err != nil {
 			return nil, fmt.Errorf("hardening-audit: %w", err)
 		}

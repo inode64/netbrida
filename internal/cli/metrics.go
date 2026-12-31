@@ -61,6 +61,7 @@ func (c *command) metrics(ctx context.Context, cfg *config.Config) error {
 func (c *command) backupMetrics(ctx context.Context, cfg *config.Config) ([]*metrics.Gauge, error) {
 	latest := metrics.NewGauge("netbrida_backup_last_timestamp_seconds",
 		"When the latest backup of the device was made, as Unix time, 0 when it has none.", "device")
+	lookup := backups.NewLookup(action.BackupsDir(cfg))
 
 	for _, name := range cfg.Names() {
 		if ctx.Err() != nil {
@@ -77,7 +78,7 @@ func (c *command) backupMetrics(ctx context.Context, cfg *config.Config) ([]*met
 			continue
 		}
 
-		files, stamp, err := backups.Latest(action.BackupsDir(cfg), name)
+		files, stamp, err := lookup(name)
 		if err != nil {
 			return nil, err
 		}

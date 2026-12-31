@@ -95,6 +95,7 @@ func (f *functions) inventory(ctx context.Context, req *action.Request) error {
 	found := make([]identity, len(members))
 
 	managed := uniFiReadings(ctx, req, members, "inventory")
+	lookup := backups.NewLookup(req.Backups())
 
 	var finished atomic.Int64
 
@@ -108,7 +109,7 @@ func (f *functions) inventory(ctx context.Context, req *action.Request) error {
 		}
 
 		found[index].Name, found[index].Type = item.name, string(item.device.Type)
-		found[index].Backup = latestBackup(req, item)
+		found[index].Backup = latestBackup(req, item, lookup)
 
 		req.Statusf("inventory: %d of %d devices", finished.Add(1), len(members))
 	})
@@ -187,12 +188,12 @@ func identifyByLogin(ctx context.Context, req *action.Request, members []member,
 }
 
 // latestBackup is the time of the newest backup of the device, for a caller with backup access.
-func latestBackup(req *action.Request, item member) string {
+func latestBackup(req *action.Request, item member, lookup backups.Lookup) string {
 	if !req.Allows(item.device, config.LevelBackup) {
 		return noValue
 	}
 
-	files, stamp, err := backups.Latest(req.Backups(), item.name)
+	files, stamp, err := lookup(item.name)
 
 	switch {
 	case err != nil:

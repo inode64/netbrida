@@ -59,3 +59,40 @@ func TestStoreKeepsFilesInTheBackupsDirectory(t *testing.T) {
 		t.Fatalf("Read = %q, %v", data, err)
 	}
 }
+
+func TestLookupSharesOneListingUntilTheNextRun(t *testing.T) {
+	t.Parallel()
+
+	const (
+		first  = "sw1-20260105-101010.cfg"
+		second = "sw2-20260106-101010.cfg"
+	)
+
+	dir := t.TempDir()
+	lookup := backups.NewLookup(dir)
+
+	err := os.WriteFile(filepath.Join(dir, first), []byte("hostname sw1"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	files, _, err := lookup("sw1")
+	if err != nil || len(files) != 1 || files[0] != first {
+		t.Fatalf("first lookup = %v, %v; want %s", files, err, first)
+	}
+
+	err = os.WriteFile(filepath.Join(dir, second), []byte("hostname sw2"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	files, _, err = lookup("sw2")
+	if err != nil || len(files) != 0 {
+		t.Fatalf("same run = %v, %v; want no files for sw2 yet", files, err)
+	}
+
+	files, _, err = backups.Latest(dir, "sw2")
+	if err != nil || len(files) != 1 || files[0] != second {
+		t.Fatalf("next run = %v, %v; want %s", files, err, second)
+	}
+}
