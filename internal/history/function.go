@@ -9,7 +9,6 @@ import (
 	"math"
 	"net/netip"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -94,9 +93,19 @@ func (r *reader) run(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	limit := asked.Limit
-	if asked.Where != "" {
-		asked.Limit = -1 // only takes entries out afterwards: the limit counts those that stay.
+	hide := req.HideUnread()
+
+	if where := asked.Where; where != "" {
+		asked.matchPlace = func(place string) bool {
+			// A match in the placeholder could confirm part of a hidden name.
+			for visible := range strings.SplitSeq(hide(place), action.HiddenDevice) {
+				if strings.Contains(visible, where) {
+					return true
+				}
+			}
+
+			return false
+		}
 	}
 
 	path := Path(req.Config)
@@ -128,34 +137,13 @@ func (r *reader) run(ctx context.Context, req *action.Request) error {
 		found.Notes = append(found.Notes, "global.history.disabled is set: nothing new is recorded")
 	}
 
-	found.hideUnread(req)
-	found.only(asked.Where, limit)
+	found.hideUnread(hide)
 
 	return printReport(req, found)
 }
 
-// only leaves out what the filter by place found by the name of a device the caller may not read: the entry would tell
-// that the text asked for is in that name. Of the rest it keeps limit.
-func (r *report) only(where string, limit int) {
-	if r.Findings != nil {
-		*r.Findings = slices.DeleteFunc(*r.Findings, func(item Entry) bool {
-			return !strings.Contains(item.Where, where)
-		})
-		*r.Findings = (*r.Findings)[:min(limit, len(*r.Findings))]
-	}
-
-	if r.Events != nil {
-		*r.Events = slices.DeleteFunc(*r.Events, func(item Event) bool {
-			return !strings.Contains(item.found().Where, where)
-		})
-		*r.Events = (*r.Events)[:min(limit, len(*r.Events))]
-	}
-}
-
 // hideUnread takes out the names of the devices the caller may not read, which runs with more access recorded.
-func (r *report) hideUnread(req *action.Request) {
-	hide := req.HideUnread()
-
+func (r *report) hideUnread(hide func(string) string) {
 	if r.Findings != nil {
 		for index := range *r.Findings {
 			item := &(*r.Findings)[index]
@@ -192,6 +180,7 @@ func (r *reader) filter(args action.Args) (*Filter, error) {
 	asked := &Filter{
 		Since: time.Time{}, Until: now, IP: "", MAC: "", Kind: args.String(paramKind),
 		Audit: args.String(paramAudit), Where: args.String(paramWhere), Severity: 0, Limit: defaultLimit,
+		matchPlace: nil,
 	}
 
 	var err error

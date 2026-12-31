@@ -169,6 +169,9 @@ func (r *Request) LookupConfig(name string) *config.Config {
 	return &without
 }
 
+// HiddenDevice replaces a device name the caller may not read in a stored report.
+const HiddenDevice = "(a device you may not read)"
+
 // HideUnread is what a function does to a text kept from runs with more access than the caller, such as those of the
 // monitor, before it shows it: it takes out the names of the devices the caller may not read.
 func (r *Request) HideUnread() func(text string) string {
@@ -186,7 +189,7 @@ func (r *Request) HideUnread() func(text string) string {
 				return word
 			}
 
-			return "(a device you may not read)"
+			return HiddenDevice
 		})
 	}
 }

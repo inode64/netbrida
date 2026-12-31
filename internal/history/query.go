@@ -13,6 +13,8 @@ type Filter struct {
 	Since, Until time.Time
 	// IP and MAC match the address or MAC address of an entry, or the previous one it tells.
 	IP, MAC, Kind, Audit string
+	// A restricted reader checks the visible part of each matching place before it counts towards Limit.
+	matchPlace func(string) bool
 	// Where matches part of the switch port or the device an entry names.
 	Where    string
 	Severity int
@@ -47,8 +49,13 @@ const matches = `(?3 = '' OR ip = ?3 OR previous = ?3 OR instr(ip, ?3 || '%') = 
 
 // arguments are the parameters of a query, ?1 to ?9.
 func (f *Filter) arguments() []any {
+	limit := f.Limit
+	if f.matchPlace != nil && limit > 0 {
+		limit = -1 // SQLite cannot tell which device names the caller may read.
+	}
+
 	return []any{
-		f.Since.UnixNano(), f.Until.UnixNano(), f.IP, f.MAC, f.Kind, f.Audit, f.Where, f.Severity, f.Limit,
+		f.Since.UnixNano(), f.Until.UnixNano(), f.IP, f.MAC, f.Kind, f.Audit, f.Where, f.Severity, limit,
 	}
 }
 
@@ -57,7 +64,7 @@ func (s *Store) Findings(ctx context.Context, asked *Filter) ([]Entry, error) {
 	return s.query(ctx, asked, `SELECT first_seen, last_seen, reported, audit, problem, severity, kind,
 		ip, mac, previous, interface, place, detail, reports FROM findings
 		WHERE reported >= ?1 AND first_seen <= ?2 AND `+matches+` ORDER BY reported DESC, id DESC LIMIT ?9`,
-		scanEntry)
+		scanEntry, func(item *Entry) string { return item.Where })
 }
 
 func scanEntry(rows *sql.Rows) (Entry, error) {
@@ -82,11 +89,12 @@ func scanEntry(rows *sql.Rows) (Entry, error) {
 func (s *Store) Events(ctx context.Context, asked *Filter) ([]Event, error) {
 	return s.query(ctx, asked, `SELECT at, opened, type, audit, channel, problem, detail, found_at,
 		severity, kind, ip, mac, previous, interface, place, found_detail FROM events
-		WHERE at >= ?1 AND at <= ?2 AND `+matches+` ORDER BY at DESC, id DESC LIMIT ?9`, scanEvent)
+		WHERE at >= ?1 AND at <= ?2 AND `+matches+` ORDER BY at DESC, id DESC LIMIT ?9`,
+		scanEvent, func(item *Event) string { return item.found().Where })
 }
 
 func (s *Store) query[T any](ctx context.Context, asked *Filter, statement string,
-	scan func(*sql.Rows) (T, error),
+	scan func(*sql.Rows) (T, error), place func(*T) string,
 ) ([]T, error) {
 	rows, err := s.db.QueryContext(ctx, statement, asked.arguments()...)
 	if err != nil {
@@ -103,7 +111,14 @@ func (s *Store) query[T any](ctx context.Context, asked *Filter, statement strin
 			return nil, scanErr
 		}
 
+		if asked.matchPlace != nil && !asked.matchPlace(place(&item)) {
+			continue
+		}
+
 		items = append(items, item)
+		if len(items) == asked.Limit {
+			break
+		}
 	}
 
 	err = rows.Err()

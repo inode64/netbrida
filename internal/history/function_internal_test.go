@@ -251,14 +251,15 @@ func TestHistoryFindsALinkLocalAddressWithItsInterface(t *testing.T) {
 	}
 }
 
-// The caller may not read sw-secret, whose entry is the latest: it does not take the place of one that stays.
+// The caller may not read sw-device, whose entry is the latest: it does not take the place of one that stays.
 func TestHistoryCountsTheLimitAfterTheHiddenPlaces(t *testing.T) {
 	t.Parallel()
 
-	const secret = "sw-secret"
+	const secret = "sw-device"
 
-	cfg, err := config.Parse([]byte("global: {user: admin, state: " + t.TempDir() + "}\ndevices:\n" +
-		"  sw-a: {address: 192.0.2.20, type: switch}\n  " + secret + ": {address: 192.0.2.25, type: switch}\n"))
+	cfg, err := config.Parse([]byte("global: {user: admin, mcp: {access: read}, state: " + t.TempDir() + "}\n" +
+		"devices:\n  sw-a: {address: 192.0.2.20, type: switch}\n  " + secret +
+		": {address: 192.0.2.25, type: switch, mcp: {access: none}}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,19 +279,22 @@ func TestHistoryCountsTheLimitAfterTheHiddenPlaces(t *testing.T) {
 		}
 	}
 
-	access := func(device *config.Device) config.Level {
-		if device.Address == "192.0.2.25" {
-			return config.LevelNone
-		}
-
-		return config.LevelRead
-	}
-
 	for _, events := range []bool{false, true} {
-		output, runErr := historyFor(t, cfg, access,
+		output, runErr := historyFor(t, cfg, cfg.Access,
 			map[string]any{paramWhere: "sw-", paramLimit: 1, paramEvents: events, paramJSON: true})
 		if runErr != nil || !strings.Contains(output, "sw-a gi1") || strings.Contains(output, secret) {
 			t.Errorf("events %t: history of sw- with limit 1 = %v\n%s", events, runErr, output)
+		}
+
+		// The word "device" is in both the hidden name and the text that replaces it.
+		output, runErr = historyFor(t, cfg, cfg.Access, map[string]any{paramWhere: "device", paramEvents: events})
+		if runErr != nil || strings.Contains(output, "gi1") {
+			t.Errorf("events %t: a hidden name matched the place filter: %v\n%s", events, runErr, output)
+		}
+
+		output, runErr = historyFor(t, cfg, cfg.Access, map[string]any{paramWhere: "gi1", paramEvents: events})
+		if runErr != nil || strings.Count(output, "gi1") != 2 || strings.Contains(output, secret) {
+			t.Errorf("events %t: both ports should still be searchable: %v\n%s", events, runErr, output)
 		}
 	}
 }

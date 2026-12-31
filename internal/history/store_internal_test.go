@@ -38,7 +38,7 @@ func testStart() time.Time { return time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC)
 func anything() *Filter {
 	return &Filter{
 		Since: time.Unix(0, 0), Until: testStart().AddDate(1, 0, 0), IP: "", MAC: "", Kind: "", Audit: "",
-		Where: "", Severity: 0, Limit: mostLimit,
+		Where: "", Severity: 0, Limit: mostLimit, matchPlace: nil,
 	}
 }
 
