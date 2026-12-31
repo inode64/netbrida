@@ -60,7 +60,7 @@ const usageText = `Usage:
   netbrida [-c FILE] net FUNCTION [--PARAM VALUE]...
                                              run a function on the network
   netbrida [-c FILE] mcp [--client NAME]     serve the functions over MCP on stdin and stdout
-  netbrida [-c FILE] monitor [--once] [--test-notify]
+  netbrida [-c FILE] monitor [--once | --test-notify]
                                              run the LAN audits every period and notify problems
   netbrida [-c FILE] metrics                 print what this host keeps as Prometheus metrics
   netbrida completion bash|zsh|fish          print the shell completion script

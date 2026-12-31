@@ -93,8 +93,8 @@ ajusta con `PREFIX` y `BINDIR`; `DESTDIR` sirve para empaquetar.
 [servidor MCP](#servidor-mcp) para un cliente y cómo leer las [métricas](#métricas).
 
 Make usa `GOAMD64=v1` por defecto para mantener la compatibilidad con CPU x86-64 antiguas.
-Una compilación se identifica con `make build VERSION=v1.2.3` y se comprueba con
-`netbrida --version`.
+Tras `make build VERSION=v1.2.3`, comprueba esa compilación con `bin/netbrida --version`.
+Tras instalarla, usa `netbrida --version` para comprobar la copia que encuentra el shell.
 
 ## Configuración
 
@@ -268,8 +268,10 @@ línea:
 printf '%s\n' '2|AP almacén' '9|Enlace' | netbrida core-switch ports
 ```
 
-netbrida termina con estado 2 ante una línea de órdenes errónea, 3 cuando una ejecución con `--strict`
-funcionó y encontró problemas, y 1 ante cualquier otro fallo.
+netbrida termina con estado 0 si todo va bien. Devuelve 2 si la CLI rechaza la orden, por
+ejemplo por una opción desconocida. Devuelve 1 si falla una función, incluso cuando rechaza un valor
+como el de `net history --limit 0`. Una ejecución correcta con `--strict` que encuentra problemas
+devuelve 3, al igual que `monitor --once` si quedan problemas abiertos y ninguna auditoría ha fallado.
 
 `netbrida completion bash|zsh|fish` imprime un guion de autocompletado para ese shell: completa las órdenes, los
 nombres de equipo de la configuración, las funciones que ofrece la familia de cada equipo, sus parámetros y los
@@ -283,20 +285,22 @@ netbrida completion fish | source        # ~/.config/fish/config.fish
 
 ## Monitor
 
-`netbrida monitor` ejecuta por su cuenta las auditorías de la LAN, `arp-watch`, `arp-audit`, `loop-audit`,
-`poison-audit` y, si está definida alguna de `global.lan.dhcp_servers`, `dns_servers`, `ipv6_routers`,
-`dhcpv6_servers`, `gateways` o `prefixes`, aunque esté vacía, `rogue-audit`, una tras otra, cada
-`global.monitor.every`; `management-audit` también, solo si `audits` la lista, y `canary-audit`,
-tras `arp-audit`, siempre que `canary` tenga puertos. Si hay equipos UniFi configurados, las auditorías
-predeterminadas también incluyen `unifi-audit`. Sigue los problemas
-que encuentran, los avisa por Slack y correo cuando empiezan,
-cuando duran y cuando terminan, y guarda un historial en `monitor.json` del directorio `state`, solo para el propietario:
+`netbrida monitor` ejecuta en orden las auditorías seleccionadas con el intervalo de `global.monitor.every`.
+Por defecto ejecuta `arp-watch`, `arp-audit`, `loop-audit` y `poison-audit`. Añade `unifi-audit` si
+hay equipos UniFi configurados y `rogue-audit` si se ha definido alguna de `global.lan.dhcp_servers`,
+`dns_servers`, `ipv6_routers`, `dhcpv6_servers`, `gateways` o `prefixes`, aunque sea una lista vacía.
+
+Si `global.monitor.audits` contiene alguna entrada, sustituye a esa selección. Incluye ahí
+`management-audit` para ejecutarla. Siempre que `canary.ports` tenga puertos se ejecuta también
+`canary-audit`, que va justo después de `arp-audit` en el orden de ejecución. El monitor guarda los
+problemas en `monitor.json`, en el directorio de estado y solo para el propietario. Puede avisar por
+Slack y correo cuando empiezan, persisten o terminan.
 
 ```yaml
 global:
   monitor:
     every: 5m                    # por defecto; de 1m a 24h
-    audits:                      # sin él, las de arriba con sus valores por defecto
+    audits:                      # esta selección sustituye a la predeterminada
       arp-watch: {}
       arp-audit: {}
       loop-audit: {interval: 10s}
@@ -362,12 +366,13 @@ netbrida monitor --once          # un ciclo: estado 1 si falló una auditoría, 
 netbrida monitor --test-notify   # un mensaje de prueba por cada canal
 ```
 
-`netbrida net monitor-events` muestra lo que guarda el monitor, solo lectura, y los clientes MCP con acceso
-`read` lo llaman como `network_monitor_events`: cómo fue la última pasada de cada auditoría, los problemas
-abiertos y los eventos del último `--since` (24h por defecto), los más recientes primero, como mucho
-`--limit` (50). `--audit` y `--severity alert` los acotan, `--open` deja fuera los eventos y `--json`
-imprime un objeto. Con `--strict` termina con estado 3 si hay un problema abierto, una auditoría falla o el
-monitor lleva dos periodos sin guardar su estado, para que otra vigilancia vigile al monitor.
+`netbrida net monitor-events` consulta la última pasada de cada auditoría, los problemas abiertos y
+los eventos recientes. Los clientes MCP con acceso `read` llaman a `network_monitor_events`. Los eventos
+se muestran del más reciente al más antiguo. Por defecto `--since` abarca 24h y `--limit` muestra 50
+eventos (de 1 a 500). Filtra con `--audit` y `--severity alert`, omite los eventos con `--open` o
+pide un objeto JSON con `--json`. Con `--strict` devuelve 3 si hay un problema abierto, si falla una
+auditoría, si el monitor nunca ha guardado su estado o si han pasado más de dos periodos desde
+la última vez que lo guardó.
 
 El registro va a la salida de error, una línea por pasada, fallo y entrega. Solo funciona un monitor por
 directorio de estado; `--once` también toma el bloqueo. Antes de cada ciclo el monitor vuelve a leer el
@@ -391,7 +396,7 @@ que un problema que dura es una entrada; uno que vuelve más tarde, otra. Se con
 ```yaml
 global:
   history:
-    path: /var/lib/netbrida/history.db   # por defecto history.db en el directorio de estado
+    path: /var/lib/netbrida/state/history.db   # por defecto history.db en el directorio de estado
     retention: 8760h                     # cuánto dura una entrada tras su última notificación, 24h a 87600h
     disabled: false                      # true no registra nada; lo registrado se puede seguir leyendo
 ```
@@ -401,13 +406,15 @@ hallazgos con los secretos de la configuración enmascarados, como los muestra l
 de órdenes y el servidor MCP pueden escribirla a la vez. Una ejecución que no puede escribirla añade una nota
 y sigue informando.
 
-`netbrida net history` busca en ella, solo lectura, y los clientes MCP con acceso `read` la llaman como
-`network_history`: los hallazgos notificados de `--since` a `--until` (por defecto las 24h anteriores a
-`--until`, o a ahora), los más recientes primero, `--limit` como mucho (100). `--since` y `--until` admiten
-una duración hacia atrás desde ahora o una fecha y hora local, `--ip` y `--mac` coinciden con la dirección o
-la MAC de una entrada o con la anterior que indica, `--where` con parte de su boca de switch o equipo,
-`--kind`, `--audit` y `--severity` acotan, `--events` muestra en su lugar los eventos del monitor y
-`--json` imprime un objeto. Leer nunca crea la base de datos.
+`netbrida net history` consulta la base de datos sin crearla ni modificarla. Los clientes MCP con acceso
+`read` pueden usar `network_history`. Los resultados aparecen del más reciente al más antiguo. La consulta
+abarca por defecto las 24h anteriores a `--until` o, si se omite, al momento actual. `--limit` muestra
+100 entradas por defecto (de 1 a 10000).
+
+`--since` y `--until` admiten una duración hacia atrás desde ahora o una fecha y hora local. `--ip` y
+`--mac` buscan la dirección actual o la anterior de una entrada. `--where` busca parte del nombre de un
+puerto de switch o de un equipo. Puedes acotar la búsqueda con `--kind`, `--audit` y `--severity`.
+Usa `--events` para consultar los eventos del monitor o `--json` para obtener un objeto JSON.
 
 ```sh
 netbrida net history --mac 00:00:5e:00:53:66 --since 720h   # lo que hizo un equipo en 30 días
@@ -1280,13 +1287,14 @@ base, ya que sin uno tomaría por nuevos los equipos que cuelgan de él; despué
 vez es un aviso, `new-device`, con su puerto, su fabricante o que es aleatoria o administrada localmente, y su
 dirección si la tiene la tabla ARP de este servidor, que se muestra durante `--recent`. Un puerto de acceso con
 más MAC que `global.lan.max_port_macs` (4 por defecto) es un aviso, `crowded-port`: un switch pequeño, un hub o
-un servidor con máquinas virtuales donde se esperaba un equipo. Uno con 256 o más es una alerta, `mac-flood`:
-una inundación de MAC inventadas, como la que envía macof, llena la tabla de reenvío de un switch, que entonces
-envía cada trama por todos los puertos, donde cualquiera puede escucharla. `global.lan.shared_ports` lista los
-puertos de los que cuelgan varios equipos a propósito, como un punto de acceso: no se avisa de sus equipos
-nuevos ni de cuántas MAC tienen, pero sí de una inundación, y las MAC de un puerto inundado no se guardan.
-Mientras un switch no responde, las MAC de detrás cuelgan del puerto hacia él, así que entonces no se cuentan
-los puertos.
+un servidor con máquinas virtuales donde se esperaba un equipo. Un puerto con al menos 256 MAC y más de
+`max_port_macs` genera una alerta `mac-flood`. Una inundación de MAC inventadas puede llenar la tabla
+de reenvío del switch y hacer que envíe el tráfico de destino desconocido por todos los puertos.
+`global.lan.shared_ports` lista los puertos a los que se conectan varios equipos a propósito, por ejemplo
+a través de un punto de acceso. Estos puertos pueden generar la alerta `mac-flood`, pero la auditoría omite
+`new-device` y `crowded-port` en ellos. La auditoría descarta las MAC de un puerto inundado.
+Si un switch no responde, sus equipos pueden aparecer en el enlace que lleva a él. La auditoría
+omite los recuentos por puerto en esa pasada.
 
 `arp-learn` crea un inventario de las estaciones, como arpwatch aprende las suyas, y una vez creado, una MAC
 que `arp-audit` o `arp-watch` ven y que no está en el inventario es un aviso, `new-station`, con su
@@ -1343,14 +1351,15 @@ un servidor, y cada pasada los comprueba como alertas: otra MAC con la direcció
 que `global.lan.expected` lo permita; su MAC con otra dirección y no la suya (`host-ip`); uno sin verse más de
 `offline_after` (`host-offline`, 10 minutos por defecto, de 1m a 24h); y, para uno que nombra con `switch` y
 `port` el puerto de acceso del que cuelga, su MAC aprendida en otro puerto (`host-port`): un equipo que se
-queda la MAC de otro cuelga de otro sitio, y el switch la aprende donde envió por última vez. Sin `switch` y
-`port` el puerto de un equipo solo se muestra, y mientras un switch no responde, o el del equipo no da una
-tabla de reenvío de la que fiarse, no se comprueba. `watch` limita un equipo a parte de `ip`, `mac`, `offline`
-y `port`. Para saber quién tiene ahora esas direcciones, y no lo que recuerda una entrada ARP antigua,
-`arp-audit` envía un byte al puerto UDP 9 (discard) de cada equipo que esté en las redes de este servidor, y
-de las direcciones en las que una tabla ARP pone su MAC, con lo que el kernel pregunta por ARP; espera las
-respuestas en `ip neigh`, unos segundos y 12 como mucho, sin privilegios. Un equipo de otra red se comprueba
-con las tablas ARP y de reenvío de los switches, y solo se da por offline cuando respondieron todos.
+queda la MAC de otro cuelga de otro sitio, y el switch la aprende donde envió por última vez. Sin `switch`
+y `port` la auditoría solo muestra el puerto. Omite la comprobación si un switch no responde, si el
+switch esperado no da una tabla de reenvío utilizable o si la MAC solo se localiza en un enlace de subida
+configurado. `watch` limita las comprobaciones a una selección de `ip`, `mac`, `offline` y `port`.
+Para saber quién tiene ahora esas direcciones, `arp-audit` envía un byte al puerto UDP 9 (discard)
+de cada equipo local y de cada dirección local donde una tabla ARP sitúa su MAC. El kernel pregunta
+por ARP y la auditoría espera las respuestas en `ip neigh` hasta 12 segundos, sin privilegios especiales.
+Para un equipo de otra red, la auditoría consulta las tablas ARP y de reenvío de los switches.
+Solo lo da por desconectado si respondieron todos.
 [`netbrida monitor`](#monitor) sigue estas alertas como las demás, así que avisa de un equipo que cambia de
 dirección o de MAC o queda offline, y de cuando vuelve.
 
@@ -1690,6 +1699,10 @@ de un switch se reinició entre las dos lecturas.
 Si hay switches configurados y ninguno da una tabla de reenvío utilizable, `arp-audit` marca como pendientes
 `host-port`, `new-device`, `crowded-port` y `mac-flood`. En ese caso `loop-audit` marca `own-mac` y `mac-flap`.
 Este último necesita dos lecturas del mismo switch.
+Aunque otros switches den sus tablas, `arp-audit` incluye `host-port` en `unchecked` si un equipo vigilado
+solo se localiza en un enlace de subida o si su switch quedó fuera de la consulta o no dio una tabla
+utilizable. Así el monitor evita contar esa pasada como limpia para los problemas `host-port` abiertos.
+La auditoría sigue avisando de los puertos de acceso incorrectos que ha podido comprobar.
 
 `contain` lleva de un hallazgo al puerto del switch. Toma la MAC que da un hallazgo de `rogue-audit`,
 `poison-audit`, `arp-audit` o `canary-audit` (`--mac`), o una dirección que tiene una sola MAC (`--ip`),

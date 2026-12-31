@@ -38,16 +38,17 @@ global:
   # SQLite database where every run of a LAN audit records what it found, and the monitor its events, for
   # "netbrida net history" to search. An entry stays for retention after its last report.
   # history:
-  #   path: /var/lib/netbrida/history.db   # default history.db in the state directory
+  #   path: /var/lib/netbrida/state/history.db   # default history.db in the state directory
   #   retention: 8760h                     # default 365 days, 24h to 87600h
   #   disabled: false                      # true records nothing; what was recorded can still be read
   # What "netbrida monitor" runs and where it notifies. Without channels it only keeps the history that
   # "netbrida net monitor-events" shows.
   # monitor:
   #   every: 5m
-  #   # The LAN audits to run, with the parameters of each. When unset, every one, but rogue-audit only
-  #   # when one of lan.dhcp_servers, dns_servers, ipv6_routers, dhcpv6_servers, gateways or prefixes is
-  #   # set, even empty, and management-audit only when listed.
+  #   # A nonempty audits map replaces the defaults of arp-watch, arp-audit, loop-audit and poison-audit.
+  #   # The defaults also include unifi-audit for UniFi devices and rogue-audit when any of lan.dhcp_servers,
+  #   # dns_servers, ipv6_routers, dhcpv6_servers, gateways or prefixes is set, even to an empty list.
+  #   # List management-audit explicitly to run it. Canary ports always enable canary-audit.
   #   audits:
   #     arp-watch: {starvation: 100}
   #     arp-audit: {}
@@ -100,9 +101,9 @@ global:
     uplinks:
       - switch: core-switch
         port: '24'
-    # Switch ports where several hosts hang on purpose, such as an access point: arp-audit reports neither
-    # their new devices nor how many MAC addresses they hold, but a flood of 256 or more. Any other access
-    # port with more than max_port_macs, 4 by default, is a warning.
+    # Several hosts can share these ports, for example behind an access point. arp-audit skips new-device
+    # and crowded-port there. On any access port, mac-flood needs at least 256 MAC addresses and more
+    # than max_port_macs. Other access ports get a warning above max_port_macs (4 by default).
     shared_ports:
       - switch: core-switch
         port: '8'
@@ -129,8 +130,9 @@ global:
     known: [192.0.2.192/27]
     # Stations arp-audit checks on every run, as alerts: another MAC address on the address (mac), the MAC
     # address on another address (ip), no answer for offline_after, 10m by default (offline), and, with switch
-    # and port, the MAC address learned on another switch port (port). To know who holds each address now, it
-    # sends a byte to UDP port 9 of those on the networks of this host.
+    # and port, the MAC address learned on another access port (port). An uplink alone leaves host-port
+    # unchecked, as does a missing forwarding table on the expected switch. To learn who holds each local
+    # address now, arp-audit sends a byte to UDP port 9.
     hosts:
       - description: Office printer
         ip: 192.0.2.45
@@ -144,7 +146,7 @@ global:
         offline_after: 30m
     # DHCP and DNS servers rogue-audit allows, as addresses or prefixes, and DHCP servers also by MAC
     # address: any other that offers an address, answers DNS or is announced by a DHCP server, an IPv6
-    # router or a DHCPv6 server is an alert. Set, they make netbrida monitor run rogue-audit. A list set but
+    # router or a DHCPv6 server is an alert. Setting a list enables rogue-audit in the defaults. A list set but
     # empty allows none.
     dhcp_servers: [192.0.2.3]
     dns_servers: [192.0.2.3, 192.0.2.4, '2001:db8:1::53']

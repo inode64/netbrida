@@ -82,8 +82,9 @@ Use these instead of writing them again:
 - **MCP prompt.** Caught: how many there are, and a tool that does not exist if it is of a switch, UPS, BMC, radio or
   the network; the pattern of that test leaves out the other types. Silent: `instructions` and README.md.
 - **Metric.** Caught, for those of the monitor: `internal/monitor/testdata/metrics.prom`. Silent: its row in README.md.
-- **Exit status.** All silent. Monitoring outside reads it: 0 right, 1 failed, 2 wrong command line, 3 problems found
-  with `strict` (`action.ErrFindings`).
+- **Exit status.** Check the binary as well as the returned error. Monitoring reads 0 for success, 1 for failure
+  (including `action.ErrArguments` from a function), 2 for `cli.ErrUsage` and 3 for `action.ErrFindings`
+  from a strict check or `monitor --once` with open problems.
 - **Output.** `net clock`, `net time-sync` and `contain` read back the text of `clock` and `interfaces`
   (`uniform.Drift`, `RuleDiffers`, `ReadPorts`), and the monitor the JSON of the audits. Add fields; do not
   rename them.

@@ -65,7 +65,7 @@ func TestHelpSucceeds(t *testing.T) {
 	}
 
 	if stdout != "" || !strings.Contains(stderr, "-version") || !strings.Contains(stderr, "DEVICE FUNCTION") ||
-		!strings.Contains(stderr, "monitor [--once] [--test-notify]") {
+		!strings.Contains(stderr, "monitor [--once | --test-notify]") {
 		t.Fatalf("Run(-h) stdout = %q, stderr = %q; want usage on stderr only", stdout, stderr)
 	}
 }

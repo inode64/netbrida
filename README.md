@@ -91,8 +91,8 @@ the destination using `PREFIX` and `BINDIR`; `DESTDIR` supports package staging.
 for a client and how to read the [metrics](#metrics).
 
 Make uses `GOAMD64=v1` by default to maintain compatibility with older x86-64 CPUs.
-You can identify a build with `make build VERSION=v1.2.3` and check the result
-using `netbrida --version`.
+After `make build VERSION=v1.2.3`, run `bin/netbrida --version` to check that build.
+After installation, run `netbrida --version` to check the copy on your path.
 
 ## Configuration
 
@@ -262,8 +262,10 @@ repeated, and a required list that is missing is read from standard input, one i
 printf '%s\n' '2|Warehouse AP' '9|Uplink' | netbrida core-switch ports
 ```
 
-netbrida exits with status 2 on a wrong command line, 3 when a run with `--strict` worked and found
-problems, and 1 on any other failure.
+netbrida exits with status 0 on success. A command line the parser rejects, such as an unknown option,
+returns 2. A function that fails, including one that rejects a value such as `net history --limit 0`,
+returns 1. A successful `--strict` run that finds problems returns 3, as does `monitor --once` with open
+problems and no failed audits.
 
 `netbrida completion bash|zsh|fish` prints a completion script for that shell: it completes the commands, the
 device names of the configuration, the functions the family of each device offers, their parameters, and the
@@ -277,20 +279,21 @@ netbrida completion fish | source        # ~/.config/fish/config.fish
 
 ## Monitor
 
-`netbrida monitor` runs the LAN audits on its own, `arp-watch`, `arp-audit`, `loop-audit`, `poison-audit` and,
-when `global.lan.dhcp_servers`, `dns_servers`, `ipv6_routers`, `dhcpv6_servers`, `gateways` or `prefixes` is
-set, even empty, `rogue-audit` one after the other, every `global.monitor.every`; `management-audit` runs too,
-only when `audits` lists it, and `canary-audit`, after `arp-audit`, whenever `canary` has ports.
-With UniFi devices configured, the default set also includes `unifi-audit`. It
-follows the problems they find, notifies
-them by Slack and mail when they start, last and end, and keeps a history in `monitor.json` in the `state`
-directory, owner-only:
+`netbrida monitor` runs the selected audits in sequence at the interval set by `global.monitor.every`.
+By default it runs `arp-watch`, `arp-audit`, `loop-audit` and `poison-audit`. It adds `unifi-audit`
+when UniFi devices are configured and `rogue-audit` when any of `global.lan.dhcp_servers`, `dns_servers`,
+`ipv6_routers`, `dhcpv6_servers`, `gateways` or `prefixes` is set, even to an empty list.
+
+A nonempty `global.monitor.audits` replaces that selection. Include `management-audit` there to run it.
+Whenever `canary.ports` is set to a nonempty list, `canary-audit` also runs, just after `arp-audit` in
+the schedule. The monitor records problems in the owner-only file `monitor.json` in the state directory
+and can send Slack and email notifications when they start, persist or end.
 
 ```yaml
 global:
   monitor:
     every: 5m                    # default; 1m to 24h
-    audits:                      # without it, those above with their defaults
+    audits:                      # this selection replaces the defaults
       arp-watch: {}
       arp-audit: {}
       loop-audit: {interval: 10s}
@@ -355,12 +358,12 @@ netbrida monitor --once          # one cycle: status 1 if an audit failed, 3 wit
 netbrida monitor --test-notify   # a test message on every channel
 ```
 
-`netbrida net monitor-events` shows what the monitor keeps, read only, and MCP clients with `read` access
-call it as `network_monitor_events`: how the last run of each audit went, the open problems and the events
-of the last `--since` (24h by default), newest first, `--limit` at most (50). `--audit` and `--severity
-alert` narrow them, `--open` leaves the events out and `--json` prints one object. With `--strict` it
-exits with status 3 when a problem is open, an audit fails, or the monitor has not saved its state for two
-periods, so other monitoring can watch the monitor.
+`netbrida net monitor-events` reads the last run of each audit, open problems and recent events.
+MCP clients with `read` access call `network_monitor_events`. Events appear newest first. `--since`
+defaults to 24h and `--limit` to 50 events (1 to 500). Filter with `--audit` and `--severity alert`,
+omit events with `--open` or print a JSON object with `--json`. With `--strict`, the command exits
+with status 3 if a problem is open, an audit is failing, or the monitor has never saved its state
+or last saved it more than two periods ago.
 
 The log goes to standard error, one line per run, failure and delivery. One monitor runs per state
 directory; `--once` takes the lock too. Before each cycle the monitor reads the configuration file again
@@ -383,7 +386,7 @@ another. `global.history` sets it up:
 ```yaml
 global:
   history:
-    path: /var/lib/netbrida/history.db   # default history.db in the state directory
+    path: /var/lib/netbrida/state/history.db   # default history.db in the state directory
     retention: 8760h                     # how long an entry stays after its last report, 24h to 87600h
     disabled: false                      # true records nothing; what was recorded can still be read
 ```
@@ -392,13 +395,14 @@ The first run that finds something creates the database, owner-only, and writes 
 secrets of the configuration masked, as the output shows them; the monitor, the command line and the MCP
 server may write it at once. A run that cannot write it adds a note and still reports.
 
-`netbrida net history` searches it, read only, and MCP clients with `read` access call it as
-`network_history`: the findings reported from `--since` to `--until` (by default the 24h before
-`--until`, or before now), latest first, `--limit` at most (100). `--since` and `--until` take a duration
-back from now or a local date and time, `--ip` and `--mac` match the address or MAC address of an entry or
-the previous one it names, `--where` part of its switch port or device, `--kind`, `--audit` and `--severity`
-narrow them, `--events` shows the events of the monitor instead, and `--json` prints one object. Reading
-never creates the database.
+`netbrida net history` searches the database without creating or changing it. MCP clients with `read`
+access can use `network_history`. Results appear newest first. By default the query covers the 24h
+before `--until` or, if omitted, before now. `--limit` defaults to 100 entries (1 to 10000).
+
+`--since` and `--until` take a duration back from now or a local date and time. `--ip` and `--mac`
+match the current or previous address in an entry. `--where` matches part of a switch port or device
+name. Filter further with `--kind`, `--audit` and `--severity`. Use `--events` for monitor events
+or `--json` for a single JSON object.
 
 ```sh
 netbrida net history --mac 00:00:5e:00:53:66 --since 720h   # what one device did in 30 days
@@ -1238,12 +1242,14 @@ switch would take the devices behind it for new; later, a MAC address first lear
 with its port, its maker or that it is random or locally administered, and its address when the ARP table of
 this host has it, reported for `--recent`. An access port with more MAC addresses than
 `global.lan.max_port_macs` (4 by default) is a warning, `crowded-port`: a small switch, a hub or a host with
-virtual machines where one host was expected. One with 256 or more is an alert, `mac-flood`: a flood of made-up
-MAC addresses, such as macof sends, fills the forwarding table of a switch, which then sends every frame out of
-every port, where anyone can listen. `global.lan.shared_ports` lists the ports where several hosts hang on
-purpose, such as an access point: their new devices and how many MAC addresses they hold are not reported, but a
-flood is, and the MAC addresses of a flooded port are not kept. While a switch does not answer, the MAC
-addresses behind it hang from the port toward it, so the ports are not counted.
+virtual machines where one host was expected. A port with at least 256 MAC addresses and more than
+`max_port_macs` raises a `mac-flood` alert. A flood of made-up MAC addresses can fill the forwarding
+table of a switch, causing it to send traffic for unknown destinations to every port.
+`global.lan.shared_ports` lists ports that serve several hosts on purpose, such as an access point.
+Those ports can still raise `mac-flood`, but the audit skips `new-device` and `crowded-port` on them.
+The audit discards the MAC addresses of a flooded port.
+If a switch fails to answer, its devices can appear on the link to it. The audit skips port counts
+for that run.
 
 `arp-learn` builds an inventory of the stations, as arpwatch learns its own, and once it exists a MAC
 address `arp-audit` or `arp-watch` sees that the inventory does not hold is a warning, `new-station`, with
@@ -1301,14 +1307,15 @@ unless `global.lan.expected` allows it; its MAC address holding another address 
 one unseen for longer than `offline_after` (`host-offline`, 10 minutes by default, 1m to 24h); and, for one
 that names the access port it hangs from with `switch` and `port`, its MAC address learned on another port
 (`host-port`): a device that takes the MAC address of another hangs elsewhere, and the switch learns it where
-it last sent from. Without `switch` and `port` the port of a host is only shown, and while a switch does not
-answer, or the switch of the host gives no forwarding table to rely on, it is not checked. `watch` limits a
-host to some of `ip`, `mac`, `offline` and `port`. To know who holds those addresses now, not what an old ARP
-entry remembers, `arp-audit` sends one byte to UDP port 9 (discard) of each one on the networks of this host,
-and of the addresses where an ARP table puts its MAC address, which makes the kernel ask by ARP; it waits for
-the answers in `ip neigh`, a few seconds and 12 at most, without privileges. A host on another network is
-checked with the ARP and forwarding tables of the switches, and is reported offline only when every switch
-answered. [`netbrida monitor`](#monitor) follows these alerts as the others, so it notifies a host that
+it last sent from. Without `switch` and `port` the audit only shows the port. It skips this check if a
+switch fails to answer, if the expected switch gives no usable forwarding table or if the MAC address
+can only be located on a configured uplink. `watch` limits the checks to any of `ip`, `mac`, `offline`
+and `port`. To check who holds each address now, `arp-audit` sends one byte to UDP port 9 (discard)
+of each local host and each local address where an ARP table lists its MAC address. The kernel asks
+by ARP and the audit waits up to 12 seconds for answers in `ip neigh` without special privileges.
+For a host on another network, the audit uses the ARP and forwarding tables of the switches.
+It reports the host offline only if every switch answered.
+[`netbrida monitor`](#monitor) follows these alerts as the others, so it notifies a host that
 changes address or MAC address or goes offline, and when it is back.
 
 `arp-watch` listens to the ARP frames and the IPv6 neighbor discovery that reach this host for
@@ -1633,6 +1640,10 @@ when the SNMP agent of a switch restarted between the two readings.
 When switches are configured but none gives a usable forwarding table, `arp-audit` lists `host-port`,
 `new-device`, `crowded-port` and `mac-flood` as unchecked, and `loop-audit` lists `own-mac` and `mac-flap`.
 The latter needs two readings of the same switch.
+Even when other switches supply tables, `arp-audit` marks `host-port` as `unchecked` if a watched
+host can only be located on an uplink or its switch was skipped or gave no usable table. This keeps
+open `host-port` problems from counting that run as clean. The audit still reports wrong access
+ports it can verify.
 
 `contain` goes from a finding to the switch port. It takes the MAC address a finding of `rogue-audit`,
 `poison-audit`, `arp-audit` or `canary-audit` gives (`--mac`), or an address a single MAC address holds
