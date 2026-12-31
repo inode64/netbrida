@@ -1273,7 +1273,9 @@ Las tablas de reenvío de los switches dicen además qué equipos hay aunque est
 Cada MAC cuelga del puerto de acceso que tiene menos, uno sin vecino LLDP y que no está en `global.lan.uplinks`,
 y `arp-audit` guarda las que vio en `lan.json` durante 30 días. No se dan los equipos para los que un puerto
 listado es el que tiene menos, como este servidor y sus máquinas virtuales; de dos puertos con las mismas, el
-que no está listado es el de acceso. La primera pasada que lee los switches, todos ellos, registra la línea
+que no está listado es el de acceso. Si solo se ve la estación por un enlace de subida, se desconoce su puerto
+de acceso actual. La auditoría conserva el último puerto de acceso conocido y avisa de un traslado solo cuando
+aprende otro distinto. La primera pasada que lee los switches, todos ellos, registra la línea
 base, ya que sin uno tomaría por nuevos los equipos que cuelgan de él; después, una MAC aprendida por primera
 vez es un aviso, `new-device`, con su puerto, su fabricante o que es aleatoria o administrada localmente, y su
 dirección si la tiene la tabla ARP de este servidor, que se muestra durante `--recent`. Un puerto de acceso con
@@ -1685,6 +1687,9 @@ en `management-audit` los equipos, y en `hardening-audit` los switches cuya conf
 lista los tipos de hallazgo que la pasada no pudo buscar: `no-lease` sin las concesiones DHCP, `host-mac`, `host-ip`
 y `host-offline` cuando falló la pregunta por ARP, y `storm`, `multicast-storm` y `reflection` cuando el agente SNMP
 de un switch se reinició entre las dos lecturas.
+Si hay switches configurados y ninguno da una tabla de reenvío utilizable, `arp-audit` marca como pendientes
+`host-port`, `new-device`, `crowded-port` y `mac-flood`. En ese caso `loop-audit` marca `own-mac` y `mac-flap`.
+Este último necesita dos lecturas del mismo switch.
 
 `contain` lleva de un hallazgo al puerto del switch. Toma la MAC que da un hallazgo de `rogue-audit`,
 `poison-audit`, `arp-audit` o `canary-audit` (`--mac`), o una dirección que tiene una sola MAC (`--ip`),

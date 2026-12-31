@@ -494,6 +494,7 @@ func TestArpAuditWithEmptyCommunityFile(t *testing.T) {
 	audit.read("arp-audit", map[string]any{paramStrict: true}, &report)
 
 	if len(report.Stations) != 1 || report.Stations[0].IP != testPrinter ||
+		!slices.Equal(report.Unchecked, []string{kindHostPort, kindNewDevice, kindCrowdedPort, kindMACFlood}) ||
 		!slices.Contains(report.Notes, "no SNMP community: the switches are not read") {
 		t.Fatalf("local audit with empty community = %+v", report)
 	}

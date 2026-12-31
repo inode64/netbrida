@@ -694,3 +694,48 @@ func TestLoopAuditTakesNoRestartForATopologyChange(t *testing.T) {
 		t.Errorf("an agent that restarted = %v\n%s", err, output)
 	}
 }
+
+func TestAuditsWithNoForwardingTableDoNotClearPortProblems(t *testing.T) {
+	t.Parallel()
+
+	audit, agent := newLoopAudit(t)
+	agent.Set(fdbPrinter, "0")
+	agent.Set(fdbLaptop, "0")
+	agent.Set(fdbOwn, "0")
+
+	audit.agents[testSwitchBAddress] = learnedOn("2")
+	audit.table()
+
+	arp := audit.report()
+	if !slices.Equal(arp.Unchecked, []string{kindHostPort, kindNewDevice, kindCrowdedPort, kindMACFlood}) {
+		t.Errorf("arp-audit unchecked = %q", arp.Unchecked)
+	}
+
+	var report loopReport
+
+	audit.read("loop-audit", map[string]any{}, &report)
+
+	if !slices.Equal(report.Unchecked, []string{kindMACFlap, kindOwnMAC}) {
+		t.Errorf("loop-audit unchecked = %q", report.Unchecked)
+	}
+
+	agent.Set(fdbPrinter, "1")
+
+	var next loopReport
+
+	audit.read("loop-audit", map[string]any{}, &next)
+
+	if len(next.Unchecked) != 0 {
+		t.Errorf("working forwarding table: unchecked = %q", next.Unchecked)
+	}
+
+	audit.between = func() { agent.Set(fdbPrinter, "0") }
+
+	var firstOnly loopReport
+
+	audit.read("loop-audit", map[string]any{}, &firstOnly)
+
+	if !slices.Equal(firstOnly.Unchecked, []string{kindMACFlap}) {
+		t.Errorf("empty second table: unchecked = %q", firstOnly.Unchecked)
+	}
+}

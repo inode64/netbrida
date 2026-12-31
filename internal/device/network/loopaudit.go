@@ -274,16 +274,33 @@ func (f *functions) loopAudit(ctx context.Context, req *action.Request) error {
 		lanReport: f.settle("loop-audit", append(all, f.hostBridges(now)...), unanswered),
 	}
 
+	report.Unchecked = loopUnchecked(read)
+
+	return report.finish(ctx, req, report, notes, func() error { return printPorts(req, report.Ports) }, stateFile)
+}
+
+// A single forwarding table can show a MAC address of this host. A move needs two readings of the same switch.
+func loopUnchecked(read []loopSwitch) []string {
+	var unchecked []string
+
+	if !slices.ContainsFunc(read, func(item loopSwitch) bool { return len(item.later) > 0 }) {
+		unchecked = append(unchecked, kindMACFlap)
+	}
+
+	if !slices.ContainsFunc(read, func(item loopSwitch) bool { return len(item.found.macs) > 0 }) {
+		unchecked = append(unchecked, kindOwnMAC)
+	}
+
 	// The counters of an agent that restarted start again from 0, so a storm of its switch does not show.
 	if slices.ContainsFunc(read, func(item loopSwitch) bool {
 		_, restarted := item.elapsed()
 
 		return restarted
 	}) {
-		report.Unchecked = []string{kindStorm, kindMulticast, kindReflection}
+		unchecked = append(unchecked, kindStorm, kindMulticast, kindReflection)
 	}
 
-	return report.finish(ctx, req, report, notes, func() error { return printPorts(req, report.Ports) }, stateFile)
+	return unchecked
 }
 
 // readLoops reads every switch twice, interval apart. A switch that does not answer the first reading is

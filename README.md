@@ -1231,7 +1231,9 @@ The forwarding tables of the switches also tell the devices this host never talk
 from the access port that holds the fewest, one without an LLDP neighbor and not in `global.lan.uplinks`, and
 `arp-audit` keeps those it saw in `lan.json` for 30 days. The devices for which a listed port holds the fewest,
 such as this host and its guests, are not told; of two ports that hold as many, the one that is not listed is
-the access port. The first run that reads the switches, all of them, records a baseline, since one without a
+the access port. When only an uplink locates a station, the station has no current access port. The audit
+keeps the last access port it knew and reports a move only when it learns a different one.
+The first run that reads the switches, all of them, records a baseline, since one without a
 switch would take the devices behind it for new; later, a MAC address first learned is a warning, `new-device`,
 with its port, its maker or that it is random or locally administered, and its address when the ARP table of
 this host has it, reported for `--recent`. An access port with more MAC addresses than
@@ -1628,6 +1630,9 @@ second, for `management-audit` the devices, and for `hardening-audit` the switch
 not read. `unchecked` lists the kinds of findings the run could not look for: `no-lease` without the DHCP leases,
 `host-mac`, `host-ip` and `host-offline` when asking by ARP failed, and `storm`, `multicast-storm` and `reflection`
 when the SNMP agent of a switch restarted between the two readings.
+When switches are configured but none gives a usable forwarding table, `arp-audit` lists `host-port`,
+`new-device`, `crowded-port` and `mac-flood` as unchecked, and `loop-audit` lists `own-mac` and `mac-flap`.
+The latter needs two readings of the same switch.
 
 `contain` goes from a finding to the switch port. It takes the MAC address a finding of `rogue-audit`,
 `poison-audit`, `arp-audit` or `canary-audit` gives (`--mac`), or an address a single MAC address holds

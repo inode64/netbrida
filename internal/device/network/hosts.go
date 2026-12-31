@@ -258,7 +258,7 @@ func (w *hostWatch) foreignMACs(host *config.Host, holders []string, view *switc
 
 		found = append(found, finding{
 			At: now, Severity: severityAlert, Kind: kindHostMAC, IP: host.Addr().String(), MAC: holder,
-			Previous: host.HardwareAddr(), Interface: "", Where: view.where[holder].place,
+			Previous: host.HardwareAddr(), Interface: "", Where: view.accessPlace(holder),
 			Detail: host.Name() + " is held by " + holder + ", not by its MAC address " + host.HardwareAddr(),
 		})
 	}
@@ -286,7 +286,7 @@ func (w *hostWatch) otherAddresses(host *config.Host, addrs []netip.Addr, view *
 
 		found = append(found, finding{
 			At: now, Severity: severityAlert, Kind: kindHostIP, IP: addr.String(), MAC: mac, Previous: "",
-			Interface: "", Where: view.where[mac].place,
+			Interface: "", Where: view.accessPlace(mac),
 			Detail: host.Name() + " holds " + addr.String() + " instead of its address",
 		})
 	}

@@ -127,7 +127,7 @@ func (f *functions) arpAudit(ctx context.Context, req *action.Request) error {
 
 		// What arp-watch kept knows no switch port: the switches tell it now, else earlier runs.
 		recent := state.recentEvents(now, scope, view.asked)
-		locate(recent, func(mac string) string { return cmp.Or(view.where[mac].place, state.placeOf(mac)) })
+		locate(recent, func(mac string) string { return cmp.Or(view.accessPlace(mac), state.placeOf(mac)) })
 
 		found = slices.Concat(onlyInfo(fresh), recent, view.findings(batch, scope, now),
 			pools.findings(batch, scope, now), watch.findings(batch, view, state, now), f.accessFindings(state, run),
@@ -145,7 +145,7 @@ func (f *functions) arpAudit(ctx context.Context, req *action.Request) error {
 	}
 
 	report := &arpReport{Frames: nil, Stations: stations, lanReport: f.settle("arp-audit", once(found), view.unread())}
-	report.Unchecked = slices.Concat(watch.unchecked(), pools.unchecked())
+	report.Unchecked = slices.Concat(watch.unchecked(), pools.unchecked(), view.unchecked(req))
 
 	return report.finish(ctx, req, notes)
 }
@@ -236,7 +236,7 @@ func observations(entries []neighbour, scope *lanScope, view *switchView) []obse
 	for _, entry := range entries {
 		if scope.interfaces[entry.device] {
 			batch = append(batch, observation{
-				ip: entry.ip, mac: entry.mac, iface: entry.device, where: view.where[entry.mac].place,
+				ip: entry.ip, mac: entry.mac, iface: entry.device, where: view.accessPlace(entry.mac),
 			})
 		}
 	}
@@ -359,6 +359,17 @@ func readableSwitch(req *action.Request) bool {
 	})
 }
 
+// An uplink can see the same station on many switches. A change in which one learned fewer addresses
+// must not move the station or replace its last known access port.
+func (v *switchView) accessPlace(mac string) string {
+	port := v.where[mac]
+	if port.uplink {
+		return ""
+	}
+
+	return port.place
+}
+
 // missing records that the ARP table of a switch was not read whole. Its ports are told all the same.
 func (v *switchView) missing(name string, err error, notes *noter) {
 	if err != nil {
@@ -366,6 +377,15 @@ func (v *switchView) missing(name string, err error, notes *noter) {
 
 		v.partial = append(v.partial, name)
 	}
+}
+
+// A LAN without switches only checks local ARP. When switches are configured, their tables can go missing.
+func (v *switchView) unchecked(req *action.Request) []string {
+	if len(v.learned) == 0 && readableSwitch(req) {
+		return []string{kindHostPort, kindNewDevice, kindCrowdedPort, kindMACFlood}
+	}
+
+	return nil
 }
 
 // unread are the switches that did not tell all this run asked: it must not count as one that saw no problem there.

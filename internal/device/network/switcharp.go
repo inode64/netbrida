@@ -55,7 +55,7 @@ func (s *lanState) mergeTables(view *switchView, scope *lanScope, now time.Time)
 			if noted && !scope.own[addr] && !scope.expects(addr, sight.mac) &&
 				!scope.exempts(addr, sight.mac, item.Previous) {
 				item.Detail = portsOf(item.MAC, item.Previous, func(mac string) string {
-					return cmp.Or(view.where[mac].place, s.placeOf(mac))
+					return cmp.Or(view.accessPlace(mac), s.placeOf(mac))
 				})
 				found = append(found, item)
 			}

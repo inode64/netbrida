@@ -172,3 +172,35 @@ func TestFleetTakesNoTablesForNotRead(t *testing.T) {
 		t.Errorf("a switch with a VLAN interface alone = %q, unread %t", text, unread)
 	}
 }
+
+// An uplink sees traffic from across the LAN. It cannot tell that a station moved or replace its last access port.
+func TestArpAuditTracksMovesBetweenAccessPortsAcrossAnUplinkSighting(t *testing.T) {
+	t.Parallel()
+
+	audit := tiedAudit(t, "")
+	audit.agents = map[string]*snmpfake.Agent{
+		testSwitchAddress: learnedOn("1", tieNeighbor), testSwitchBAddress: learnedOn("2", tieHost),
+	}
+	audit.table(resolveIP + " " + resolveMAC + " eth0")
+	audit.report()
+
+	audit.clock = audit.clock.Add(time.Minute)
+	audit.agents[testSwitchAddress] = learnedOn("1", tieHost)
+	audit.agents[testSwitchBAddress] = learnedOn("2", tieNeighbor)
+
+	report := audit.report()
+	if len(report.Stations) != 1 || report.Stations[0].Where != "" ||
+		slices.ContainsFunc(report.Findings, func(item reportedFinding) bool { return item.Kind == kindMoved }) {
+		t.Fatalf("seen only on the uplink: stations %+v, findings %+v", report.Stations, report.Findings)
+	}
+
+	audit.clock = audit.clock.Add(time.Minute)
+	audit.agents[testSwitchBAddress] = learnedOn("3", tieHost)
+
+	report = audit.report()
+	if !slices.ContainsFunc(report.Findings, func(item reportedFinding) bool {
+		return item.Kind == kindMoved && item.Where == "sw-b gi3" && item.Detail == "was on sw-b gi2"
+	}) {
+		t.Fatalf("move to another access port: %+v", report.Findings)
+	}
+}
