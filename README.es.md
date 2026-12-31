@@ -611,7 +611,9 @@ configuración, así que el agente SNMP del switch debe estar activo:
 - `diagnose-port --port IFNAME_O_INDICE [--interval 1s]`: diagnóstico de lectura de un puerto
   Ethernet, también disponible como MCP `switch_diagnose_port`. Reúne estado administrativo y de
   enlace, velocidad, contadores antes/después y crecimiento, VLAN, LLDP, MAC aprendidas, PoE y
-  óptica. Usa el `ifName` SNMP exacto o el `ifIndex` numérico, que puede diferir del número del panel.
+  óptica. Un guion (`-`) indica que falta la lectura de un contador, que es inválida o que no se
+  pudo calcular el crecimiento. Usa el `ifName` SNMP exacto o el `ifIndex` numérico, que puede
+  diferir del número del panel.
   El intervalo predeterminado es un segundo, que es el mínimo, y el máximo es cinco minutos. Un
   reinicio o una discontinuidad invalida el crecimiento; se avisa si faltan los marcadores. Los
   apartados opcionales que fallen o no se soporten aparecen como no disponibles. LLDP vacío no
@@ -620,7 +622,9 @@ configuración, así que el agente SNMP del switch debe estar activo:
   de una caída.
   Ejemplo: `netbrida sw1 diagnose-port --port 7 --interval 10s`.
 - `errors` muestra por puerto Ethernet los errores CRC (FCS) y los errores y descartes de entrada
-  y salida acumulados desde el arranque o la puesta a cero. Con `--interval` toma dos muestras.
+  y salida acumulados desde el arranque o la puesta a cero. Con una sola muestra, el resumen cuenta
+  un puerto solo si al menos un contador válido es positivo. Las lecturas ausentes o inválidas
+  aparecen como `-`. Con `--interval` toma dos muestras.
   El intervalo admite de `1s` a `5m` y los números sin unidad se leen como segundos. La tabla muestra
   los puertos donde crecieron los errores o descartes o el tráfico en algún sentido alcanzó el
   porcentaje de velocidad indicado por `--saturation` (de 1 a 100, 80 por defecto). Este umbral solo
@@ -1060,15 +1064,29 @@ comparan, leyendo y escribiendo solo en el directorio de copias.
 llevar todas las etiquetas dadas. Por MCP solo toman los equipos que el
 cliente puede leer.
 
-`fleet` resume los equipos configurados en una línea cada uno: si responden por SNMP, o si
-no por TCP 443 u 80 (nunca el puerto de consola, porque los switches TP-Link cuentan las conexiones telnet sin
-login como intentos fallidos), familia, uptime, en los switches los puertos Ethernet activos y los puertos
-habilitados con descripción que están caídos, diciendo de cuántos no se leyó la descripción, y en los SAI las
-alarmas de PowerNet-MIB y UPS-MIB. Un switch o una tarjeta que responde por SNMP y no da el estado de sus
-puertos o sus alarmas es `unread` en el objeto JSON, y un problema para `--strict`. A los teléfonos se les
-pregunta en su lugar por SIP OPTIONS, y muestran el modelo y el firmware que dan: uno que no contesta SIP sale
-caído aunque responda su web, porque no puede sonar. `--devices` elige equipos y `--parallel` cuántos se
-consultan a la vez (8 por defecto, 32 como mucho). Por MCP muestra solo los equipos que el cliente puede leer.
+`fleet` muestra en una línea por equipo si responde, su familia y el tiempo que lleva encendido.
+`--parallel` fija cuántos equipos consulta a la vez (8 por defecto, 32 como máximo). Para los equipos
+UniFi consulta al controlador. Los teléfonos indican su modelo y firmware por SIP OPTIONS en `sip.port`
+(5060 por defecto). Si un teléfono no contesta por SIP, figura como caído aunque tenga el puerto web
+abierto. Para los demás equipos, `fleet` prueba primero por SNMP y después por el puerto TCP de la
+dirección o, si se omite, por el 443 y luego el 80. Evita la consola porque algunos switches cuentan
+una conexión telnet sin login como intento fallido. Solo SNMP aporta el estado de los puertos del
+switch y las alarmas del SAI (PowerNet-MIB y UPS-MIB).
+
+En un switch, `fleet` cuenta los enlaces Ethernet activos. `ports_down` cuenta los puertos habilitados
+con descripción cuyo enlace está caído. También incluye los puertos habilitados con caída confirmada
+cuando falló la consulta de sus descripciones. El detalle indica cuántos son estos últimos.
+
+Si una columna SNMP de tipo de interfaz, estado administrativo o estado de enlace está vacía o
+falla su lectura, el detalle muestra `ports not read`. Si solo faltan valores individuales o son
+inválidos o desconocidos, muestra `incomplete port states` con el número de puertos Ethernet
+afectados. Esos puertos quedan fuera de `ports_down`. Los demás siguen contando.
+
+En `netbrida net fleet --json --strict`, una lectura incompleta deja `unread` a `true` en el equipo.
+El total `unread` del informe cuenta equipos afectados, de modo que dos puertos incompletos del mismo
+switch cuentan una vez. También cuentan las alarmas de SAI sin leer y los estados desconocidos de UniFi.
+Ante estos problemas, la orden imprime el informe y termina con estado 3. Sin `--strict` muestra el
+mismo informe y termina con estado 0.
 
 `check` ejecuta el `check` de cada equipo configurado por la web y por la consola, y pide `sysName` a su agente
 SNMP con la comunidad de la configuración; imprime una línea por equipo y después los fallos, como una
@@ -1840,9 +1858,14 @@ probado con cámaras simuladas; su respuesta sin credenciales (el desafío Diges
 
 ## Seguridad
 
-- Contraseñas, tokens de sesión y comunidades SNMP se sustituyen por `<PASSWORD>`, `<TOKEN>` y
-  `<COMMUNITY>` en toda la salida y en los mensajes de error, también con la forma que les da una URL, JSON o
-  una página web, y cuando la tabla de una consola las parte en la línea siguiente.
+- Netbrida sustituye las contraseñas, los tokens de sesión y las comunidades SNMP por `<PASSWORD>`,
+  `<TOKEN>` y `<COMMUNITY>` en la salida y los mensajes de error. Esto incluye los formatos de URL,
+  JSON y HTML y los valores partidos entre líneas de una tabla de consola. Los valores que ocupan
+  menos de tres bytes tras quitar los espacios de los extremos quedan visibles.
+- Los informes JSON ocultan los secretos en los textos y las claves dinámicas antes de codificarlos.
+  Los nombres de campos fijos, los números y los booleanos se conservan aunque coincidan con un
+  secreto. Si dos claves quedan iguales, la orden falla antes de imprimir el objeto. Lee las etiquetas
+  con un analizador JSON porque los signos de menor y mayor pueden aparecer como secuencias de escape.
 - netbrida lee las contraseñas de la configuración o de ficheros accesibles solo por su dueño, no de la línea
   de órdenes. La única excepción es `--password` del `user-add` de Sharp, que `--password-file` evita.
 - El canario de `netbrida monitor` abre los puertos que lista `global.monitor.canary` y no sirve nada en

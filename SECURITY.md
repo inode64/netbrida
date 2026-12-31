@@ -21,7 +21,9 @@ Fixes go into the latest release, and into the `main` branch until there is one.
   machine that runs netbrida. netbrida refuses a file that its group or others can access, so only root and the owner
   of the file can read them.
 - The output, the errors, the call log of the MCP server and the history show `<PASSWORD>`, `<TOKEN>` or `<COMMUNITY>`
-  in their place. A value of one or two characters is too short to hide.
+  in their place. Values shorter than three bytes after trimming whitespace stay visible.
+- JSON reports mask text values and dynamic keys before encoding. Fixed field names, numbers and booleans
+  are preserved. If masking would give two keys the same name, the command fails before printing the object.
 - An MCP client gets the answers of the functions and not the files. One that can also run commands on that machine
   with the same account can read them, so give its SSH key [nothing but the MCP server](README.md#mcp-server).
 - The backups of the devices hold passwords and keys of those devices. Only their owner and root can read the files, and

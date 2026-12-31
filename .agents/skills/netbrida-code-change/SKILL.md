@@ -114,7 +114,9 @@ each have one package that may import them: go through it.
   `ctx.Err()` before reading a failure as an answer.
 - **Letting a secret out.** `req.Password` and `req.Community` register what they read. A session token, a key found
   in a page or a password the device sends back needs `req.Masker.Add` before the first output. Mask before
-  truncating, and write JSON in one piece with `uniform.PrintJSON`.
+  truncating, and write JSON in one piece with `uniform.PrintJSON`. Use plain Go `string` for text from a
+  device, including map keys. Defined string types, custom marshalers and `json.RawMessage` can bypass
+  the string masker. Mask them explicitly and test the encoded report if you need them.
 - **Showing devices the client may not see.** A network function filters with `req.Reads(device)`, or
   `req.Allows(device, config.LevelBackup)` when it reads backups. That includes the names in a note or a finding, and
   needs its test, as `TestLoopAuditDoesNotNameASwitchTheCallerMayNotRead`.
@@ -153,6 +155,8 @@ with comments, move the fields by hand, pointers and strings first, small number
 - A fix has a test that failed before it. Run that test without the fix and see it fail.
 - Fake the device, not the function: an `httptest` server or a console that answers as the device did and records what
   it was sent. Check both what was printed and what was sent, and that a refused run sent nothing.
+- For a connection refusal, keep the port reserved without listening through the last retry, as in
+  `TestWaitVersionTellsWhyItDidNotReadIt`. A parallel test can claim a closed server's port.
 - Cover the refused change, the answer cut short, the device that stops answering and the cancelled `ctx`, not only
   the change that works.
 - No test waits for real time: `testing/synctest`, or the `now` and `wait` of the package. No test asks the network of

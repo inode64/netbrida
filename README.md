@@ -594,7 +594,8 @@ switch's SNMP agent must be enabled:
   POWER-ETHERNET-MIB reports the ports that deliver power as searching.
 - `diagnose-port --port IFNAME_OR_INDEX [--interval 1s]`: a read-only diagnosis of one Ethernet
   port, also available as MCP `switch_diagnose_port`. Reports administrative/link state, speed,
-  before/after error counters and their growth, VLANs, LLDP, learned MACs, PoE and optics. Use the
+  before/after error counters and their growth, VLANs, LLDP, learned MACs, PoE and optics.
+  A dash (`-`) marks a missing or invalid counter reading or an unavailable change. Use the
   exact SNMP `ifName` or numeric `ifIndex` (not a front-panel number). The interval defaults to one
   second, the least it accepts, and goes up to five minutes. A reset/discontinuity invalidates the growth; missing
   markers are noted. Optional sections that fail or are unsupported remain explicitly unavailable.
@@ -602,7 +603,9 @@ switch's SNMP agent must be enabled:
   database ID (`FDB`), which need not equal a VLAN ID. This is current evidence, not a historical
   explanation of an outage. For example: `netbrida sw1 diagnose-port --port 7 --interval 10s`.
 - `errors` shows each Ethernet port's CRC (FCS) errors and input and output errors and discards
-  since startup or the last counter reset. With `--interval` it takes two samples, `1s` to `5m` apart.
+  since startup or the last counter reset. With one sample, the summary counts a port only if at
+  least one valid counter is positive. Missing or invalid readings appear as `-`.
+  With `--interval` it takes two samples, `1s` to `5m` apart.
   A bare number means seconds. The table shows ports where errors or discards increased or traffic
   in either direction reached `--saturation` percent of the port speed (1 to 100, default 80).
   The threshold applies only with `--interval`. If Netbrida detects an agent restart, an uptime wrap
@@ -1024,15 +1027,27 @@ and `inventory`, and `--devices` and `--tag` the switches of `locate`, `resolve`
 device must carry every tag given. Through MCP they take only the devices the client
 may read.
 
-`fleet` summarizes the configured devices in one line each: whether they answer SNMP,
-or else TCP 443 or 80 (never the console port, as TP-Link switches count bare telnet connections as failed
-logins), family, uptime, on switches the Ethernet ports up and the enabled ports with a description that are
-down, saying of how many the description was not read, and on UPS cards the PowerNet-MIB and UPS-MIB alarms. A
-switch or a card that answers SNMP and does not tell the state of its ports or its alarms is `unread` in the
-JSON object, and a problem for `--strict`. Phones are asked by SIP OPTIONS instead, and show the model and
-firmware they name: one that does not answer SIP is down even if its web answers, since it cannot ring.
-`--devices` picks devices and `--parallel` sets how many are asked at once (8 by default, at most 32). Through
-MCP it shows only the devices the client may read.
+`fleet` shows reachability, family and uptime on one line per device. `--parallel` sets how many devices
+it asks at once (8 by default, at most 32). It asks the controller about UniFi devices. Phones report
+their model and firmware by SIP OPTIONS on `sip.port` (default 5060). A phone that does not answer SIP
+is down even if its web port is open. For other devices, `fleet` tries SNMP first, then the TCP port in
+the address or, if none is given, 443 then 80. It skips the console because some switches count a bare
+telnet connection as a failed login. Only SNMP supplies switch port states and UPS alarms (PowerNet-MIB
+and UPS-MIB).
+
+On a switch, `fleet` counts Ethernet links up. `ports_down` counts enabled ports with a description
+whose links are down. It also includes enabled ports known to be down when the request for their
+descriptions failed. The detail gives that count separately.
+
+If a whole SNMP column for the interface type, administrative state or link state is empty or fails
+to load, the detail reports `ports not read`. If only individual states are missing, invalid or
+unknown, it reports `incomplete port states` with the number of affected Ethernet ports. Those ports
+do not contribute to `ports_down`. Other ports still count.
+
+In `netbrida net fleet --json --strict`, an incomplete reading sets `unread` to `true` on the device.
+The top-level `unread` counts affected devices, so two incomplete ports on one switch count once.
+Unread UPS alarms and unknown UniFi states also count. The command prints the report and exits
+with status 3 for these findings. Without `--strict` the same report exits with status 0.
 
 `check` runs the `check` of every configured device through the web and through the console, and asks its SNMP
 agent for `sysName` with the configured community; it prints one line per device and then the failures, such as
@@ -1777,9 +1792,12 @@ answer without credentials (the Digest challenge) comes from a real one.
 
 ## Security
 
-- Passwords, session tokens and SNMP communities are replaced by `<PASSWORD>`, `<TOKEN>` and
-  `<COMMUNITY>` in all output and error messages, also in the forms a URL, JSON or a web page gives them, and
-  when a table of a console wraps them into the next line.
+- Netbrida replaces passwords, session tokens and SNMP communities in output and error messages with
+  `<PASSWORD>`, `<TOKEN>` and `<COMMUNITY>`. This includes URL, JSON and HTML encodings and values wrapped
+  across lines in a console table. Values shorter than three bytes after trimming whitespace stay visible.
+- JSON reports mask text values and dynamic keys before encoding. Fixed field names, numbers and booleans
+  keep their meaning even when they match a secret. If two keys become identical, the command fails
+  before printing the object. Use a JSON parser to read the labels, as angle brackets may be escaped.
 - netbrida reads passwords from the configuration or from owner-only files, not from the command line. The one
   exception is `--password` of the Sharp `user-add`, which `--password-file` avoids.
 - The canary of `netbrida monitor` opens the ports `global.monitor.canary` lists and serves nothing on them:
