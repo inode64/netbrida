@@ -185,7 +185,7 @@ func managementSettings(req *action.Request) (*managementRun, time.Duration, int
 		}
 	}
 
-	recent, err := duration(req, paramRecent, defaultRecent, leastRecent, mostRecent)
+	recent, err := recentWindow(req)
 	if err != nil {
 		return nil, 0, 0, err
 	}

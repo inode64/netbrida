@@ -50,7 +50,7 @@ type canarySeen struct {
 }
 
 func (f *functions) canaryAudit(ctx context.Context, req *action.Request) error {
-	recent, err := duration(req, paramRecent, defaultRecent, leastRecent, mostRecent)
+	recent, err := recentWindow(req)
 	if err != nil {
 		return err
 	}
@@ -88,33 +88,29 @@ func (f *functions) canaryAudit(ctx context.Context, req *action.Request) error 
 			"keeps", uniform.LocalTime(state.MissedAt))
 	}
 
-	hits := slices.DeleteFunc(slices.Clone(state.Hits), func(hit canary.Hit) bool { return now.Sub(hit.Last) > recent })
+	state.KeepRecent(now, recent)
 
-	sources, err := f.canarySources(req, hits)
+	lan, err := loadState(req.State())
 	if err != nil {
 		return err
 	}
 
-	found := canaryFindings(hits, sources, &scanners, notes)
-	report := &canaryReport{Listening: state.Listening, Hits: hits, lanReport: f.settle("canary-audit", found, nil)}
+	macs, err := lan.canaryMACs(f.arp)
+	if err != nil {
+		return err
+	}
+
+	found := lan.canaryFindings(state.Hits, macs, &scanners, notes)
+	report := &canaryReport{
+		Listening: state.Listening, Hits: state.Hits, lanReport: f.settle("canary-audit", found, nil),
+	}
 
 	return report.finish(ctx, req, report, notes, nil, canary.File)
 }
 
-// canarySource is what this host knows of an address: its MAC address and the switch port it hangs on.
-type canarySource struct {
-	mac, where string
-}
-
-// canarySources tells the MAC address of the source of each hit, from the ARP table of this host and else the
-// newest one arp-audit recorded, and where arp-audit last learned that MAC address.
-func (f *functions) canarySources(req *action.Request, hits []canary.Hit) (map[string]canarySource, error) {
-	lan, err := loadState(req.State())
-	if err != nil {
-		return nil, err
-	}
-
-	entries, err := neighbours(f.arp)
+// The current ARP table takes precedence over the newest pairing recorded by arp-audit.
+func (s *lanState) canaryMACs(path string) (map[netip.Addr]string, error) {
+	entries, err := neighbours(path)
 	if err != nil {
 		return nil, err
 	}
@@ -122,7 +118,7 @@ func (f *functions) canarySources(req *action.Request, hits []canary.Hit) (map[s
 	macs := map[netip.Addr]string{}
 	seen := map[netip.Addr]time.Time{}
 
-	for _, known := range lan.Pairs {
+	for _, known := range s.Pairs {
 		addr, parseErr := netip.ParseAddr(known.IP)
 		// A link-local source comes with its interface, which arp-audit records apart from the address.
 		addr = onLink(addr, known.Interface)
@@ -136,22 +132,13 @@ func (f *functions) canarySources(req *action.Request, hits []canary.Hit) (map[s
 		macs[entry.ip] = entry.mac
 	}
 
-	sources := map[string]canarySource{}
-
-	for _, hit := range hits {
-		addr, parseErr := netip.ParseAddr(hit.Source)
-		if mac := macs[addr]; parseErr == nil && mac != "" {
-			sources[hit.Source] = canarySource{mac: mac, where: lan.placeOf(mac)}
-		}
-	}
-
-	return sources, nil
+	return macs, nil
 }
 
 // canaryFindings is one alert for each source that connected, whatever ports it tried, but the scanners the
 // configuration allows.
-func canaryFindings(
-	hits []canary.Hit, sources map[string]canarySource, scanners *config.Allowed, notes *noter,
+func (s *lanState) canaryFindings(
+	hits []canary.Hit, macs map[netip.Addr]string, scanners *config.Allowed, notes *noter,
 ) []finding {
 	found := []finding{}
 	order := []string{}
@@ -168,19 +155,24 @@ func canaryFindings(
 	var allowed []string
 
 	for _, source := range order {
-		known := sources[source]
-
 		addr, err := netip.ParseAddr(source)
-		if err == nil && scanners.Allows(addr, known.mac) {
+		mac := macs[addr]
+
+		if err == nil && scanners.Allows(addr, mac) {
 			allowed = append(allowed, source)
 
 			continue
 		}
 
+		where := ""
+		if mac != "" {
+			where = s.placeOf(mac)
+		}
+
 		first, detail := canaryDetail(bySource[source])
 		found = append(found, finding{
-			At: first, Severity: severityAlert, Kind: kindCanary, IP: source, MAC: known.mac, Previous: "",
-			Interface: "", Where: known.where, Detail: detail,
+			At: first, Severity: severityAlert, Kind: kindCanary, IP: source, MAC: mac, Previous: "",
+			Interface: "", Where: where, Detail: detail,
 		})
 	}
 

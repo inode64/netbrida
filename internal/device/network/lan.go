@@ -359,7 +359,7 @@ type lanScope struct {
 
 // scope reads the interfaces and recent parameters and the expected pairings of the configuration.
 func (f *functions) scope(req *action.Request) (*lanScope, error) {
-	recent, err := duration(req, paramRecent, defaultRecent, leastRecent, mostRecent)
+	recent, err := recentWindow(req)
 	if err != nil {
 		return nil, err
 	}
@@ -539,6 +539,10 @@ func interfaceParam() action.Param {
 
 func warningsParam() action.Param {
 	return param(paramWarnings, action.Boolean, false, "With strict, fail on warnings too, not only on alerts.")
+}
+
+func recentWindow(req *action.Request) (time.Duration, error) {
+	return duration(req, paramRecent, defaultRecent, leastRecent, mostRecent)
 }
 
 // duration returns the duration parameter name, fallback when absent, refusing values outside low..high.

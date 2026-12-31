@@ -67,6 +67,11 @@ func Load(dir string) (State, error) {
 	return read, nil
 }
 
+// KeepRecent discards a group only once its last connection falls outside the window.
+func (s *State) KeepRecent(now time.Time, window time.Duration) {
+	s.Hits = slices.DeleteFunc(s.Hits, func(hit Hit) bool { return now.Sub(hit.Last) > window })
+}
+
 // Update reads the state in dir, lets change update it and writes it back without the connections older than
 // the retention, under a lock of the file.
 func Update(dir string, now time.Time, change func(*State)) error {
@@ -74,7 +79,7 @@ func Update(dir string, now time.Time, change func(*State)) error {
 		change(state)
 
 		state.Updated = now
-		state.Hits = slices.DeleteFunc(state.Hits, func(hit Hit) bool { return now.Sub(hit.Last) > retention })
+		state.KeepRecent(now, retention)
 		state.Hits = state.Hits[max(len(state.Hits)-MostHits, 0):]
 	})
 }
