@@ -254,6 +254,7 @@ netbrida net poison-audit --strict       # equipos que contestan por LLMNR, NBT-
 netbrida net management-audit --strict   # comunidades SNMP de fábrica, telnet o HTTP abiertos, claves SSH cambiadas
 netbrida net hardening-audit             # protecciones que la configuración guardada de cada switch deja apagadas
 netbrida net canary-audit --strict       # quién se conectó a los puertos que el monitor escucha como canario
+netbrida net canary-audit --recent 1h --json
 netbrida net contain --mac 00:00:5e:00:53:66  # el puerto de switch del que cuelga un equipo, y cómo apagarlo
 netbrida net monitor-events --open       # lo que encontró netbrida monitor y sigue abierto
 netbrida net history --mac 00:00:5e:00:53:66 --since 720h  # lo que registraron las auditorías de un equipo
@@ -335,16 +336,20 @@ MCP. El monitor lee el objeto JSON y rechaza `json`, `strict`, `warnings`, `stat
 ser al menos el doble de `every`; si no se da y el periodo pasa de media hora, pasa a ser el doble de
 `every`.
 
-`canary` hace que el monitor escuche, mientras esté en marcha, en puertos TCP (`ports`) de este servidor que
-nada sirve: ningún equipo tiene motivo para conectarse a ellos, así que el que lo hace está barriendo la red, es
-un gusano o busca un servicio que no está. El monitor cuenta cada conexión y la cierra sin leer ni enviar un
-byte. `addresses` son las direcciones de este servidor en las que escucha, como una reservada para esto a la
-que no apunta ningún nombre, que añades tú a la interfaz; sin ellas escucha en todas. En cada ciclo guarda
-quién se conectó en `canary.json` del directorio `state` y `canary-audit` lo informa, así que una conexión se
-avisa dentro de un periodo. Los puertos por debajo de 1024 necesitan root o `CAP_NET_BIND_SERVICE`, y un
-cortafuegos en este servidor debe dejarlos entrar. Si un puerto no se puede abrir, como uno que tiene un
-servicio de este servidor, el monitor no abre ninguno, `canary-audit` falla con el motivo, que se avisa como
-cualquier auditoría que falla, y lo vuelve a intentar en cada ciclo. `netbrida monitor --once` no escucha.
+Configura `global.monitor.canary` para escuchar en puertos TCP (`ports`) sin servicio. El monitor
+cuenta las conexiones y las cierra sin intercambiar datos. Una conexión puede indicar un barrido,
+un gusano o un cliente mal configurado. Para limitar la escucha, indica en `addresses` direcciones
+IP ya asignadas a este servidor. Si omites `addresses`, escucha en todas las direcciones locales.
+Permite el tráfico en el cortafuegos del servidor. Los puertos inferiores a 1024 requieren root
+o `CAP_NET_BIND_SERVICE`. Si falla la apertura de alguna dirección o puerto, el monitor cierra
+todas las escuchas, indica el motivo en `canary-audit` y lo reintenta en cada ciclo.
+
+El monitor guarda las conexiones en `canary.json` dentro de `global.state` antes de cada
+`canary-audit`. También guarda el último lote al sustituir o desactivar las escuchas durante una
+recarga y al parar con SIGTERM o SIGINT. Para ello necesita poder escribir el estado. La parada
+no inicia otra auditoría. Para consultar las conexiones guardadas tras parar el monitor, usa
+`netbrida net canary-audit --recent 1h --json`. `netbrida monitor --once` ejecuta las auditorías
+configuradas sin abrir puertos de escucha.
 
 Una alerta o un aviso de `arp-audit`, `canary-audit`, `loop-audit`, `poison-audit`, `rogue-audit`,
 `unifi-audit` o `management-audit` abre un problema. El monitor lo sigue por su nombre `problem`.
@@ -401,8 +406,15 @@ fichero de configuración si cambió; un fichero que no carga deja el que está 
 reiniciarlo. `arp-watch` y `rogue-audit` necesitan root o `CAP_NET_RAW`. El monitor, el servidor MCP y cualquier otra
 vigilancia que ejecute las auditorías sobre el mismo estado funcionan a la vez, pero con el mismo usuario,
 porque el estado es solo del propietario, y con el mismo fichero de configuración y `recent`.
-`examples/netbrida-monitor.openrc` y `examples/netbrida-monitor.service` lo ejecutan como servicio. Ningún
-equipo puede llamarse `monitor`.
+Ningún equipo puede llamarse `monitor`.
+
+Instala el servicio por separado después de `make install`. Ambos ejemplos presuponen las rutas
+`/usr/bin/netbrida` y `/etc/netbrida/netbrida.yaml`. Revísalas antes de habilitar uno de ellos.
+
+| Gestor de servicios | Destino de la copia del ejemplo | Activación en el arranque |
+| --- | --- | --- |
+| [systemd](examples/netbrida-monitor.service) | `/etc/systemd/system/netbrida-monitor.service` (0644) | `systemctl enable --now netbrida-monitor` también lo inicia de inmediato |
+| [OpenRC](examples/netbrida-monitor.openrc) | `/etc/init.d/netbrida-monitor` (0755) | `rc-update add netbrida-monitor default` y después `rc-service netbrida-monitor start` para iniciarlo ahora |
 
 ## Historial
 
@@ -1759,15 +1771,22 @@ devices:
     open_services: [http]        # su única web
 ```
 
-`canary-audit` informa, de solo lectura, de quién se conectó al canario de `netbrida monitor`, los puertos de
-`global.monitor.canary`: cada origen que se conectó dentro de `--recent` (1 hora por defecto) es una alerta,
-`canary`, probara los puertos que probara, con los puertos, cuántas veces y hasta cuándo. Su MAC sale de la
-tabla ARP de este servidor, o si no de la que `arp-audit` guardó para la dirección, y `where` es el puerto de
-switch donde `arp-audit` aprendió esa MAC por última vez; un origen de detrás de un router no tiene ninguna de
-las dos. Los equipos de `global.lan.scanners`, como una monitorización que prueba todos los puertos, se dejan
-fuera con una nota. Su objeto JSON añade `listening`, dónde escucha el monitor, y `hits`, las conexiones por
-origen y puerto. De una avalancha de más de 1024 orígenes y puertos entre dos ciclos se guardan esos, lo que
-dice una nota, y `canary.json` conserva las conexiones siete días.
+`canary-audit` consulta las conexiones guardadas por el canario del [monitor](#monitor). Cada
+origen visto dentro de `--recent` (1h por defecto, de 1m a 168h) genera una alerta `canary`.
+El detalle agrupa los puertos por dirección local e indica el total de conexiones y la hora de
+la última. La MAC procede de la tabla ARP local o del último par registrado por `arp-audit`.
+`where` muestra el último puerto del switch registrado para esa MAC. Un origen detrás de un
+router normalmente carece de ambos datos.
+
+En JSON, `listening` recoge las últimas escuchas registradas. Queda vacío tras una parada ordenada
+o si no hay puertos configurados. `hits` contiene un registro por origen, dirección local y puerto
+TCP en cada lote. El mismo grupo puede aparecer en varios lotes. Se muestra mientras su última
+conexión esté dentro de `--recent`. Los orígenes permitidos en `global.lan.scanners` siguen en
+`hits` y generan una nota en lugar de una alerta. La herramienta MCP `network_canary_audit`
+acepta `{"recent":"1h","json":true}`.
+
+Cada lote admite hasta 1.024 grupos distintos. Una nota indica si se omitieron conexiones.
+`canary.json` guarda hasta 4.096 registros y al actualizarse descarta los grupos de más de siete días.
 
 `hardening-audit` dice qué protecciones tiene encendidas cada switch, sin preguntar a ninguno: lee la copia de
 configuración más reciente de cada uno, las que guarda `net backup`, de los switches que eligen `--devices` y
