@@ -13,11 +13,10 @@ import (
 	"github.com/inode64/netbrida/internal/transport/snmpclient"
 )
 
-// IF-MIB traffic counters and the speed of each interface in Mbit/s.
+// IF-MIB traffic counters.
 const (
 	ifHCInOctets  = ".1.3.6.1.2.1.31.1.1.1.6"
 	ifHCOutOctets = ".1.3.6.1.2.1.31.1.1.1.10"
-	ifHighSpeed   = ".1.3.6.1.2.1.31.1.1.1.15"
 )
 
 // Positions of the traffic columns after errorColumns in a reading.
@@ -31,7 +30,6 @@ const (
 	defaultSaturation = 80
 	mostInterval      = 5 * time.Minute
 	percent           = 100
-	megabit           = 1e6
 	unknownGrowth     = "growth unknown: counters reset or agent uptime wrapped/restarted during sampling"
 )
 

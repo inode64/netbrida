@@ -28,6 +28,7 @@ const (
 	missing = "-"
 	// megabits follows the speed of a port and the traffic through it.
 	megabits = " Mbit/s"
+	megabit  = 1e6
 )
 
 // The parameters of counters and diagnose.
@@ -41,12 +42,14 @@ const (
 const (
 	ifDescr      = ".1.3.6.1.2.1.2.2.1.2"
 	ifType       = ".1.3.6.1.2.1.2.2.1.3"
+	ifSpeed      = ".1.3.6.1.2.1.2.2.1.5"
 	ifOperStatus = ".1.3.6.1.2.1.2.2.1.8"
 	ifInDiscards = ".1.3.6.1.2.1.2.2.1.13"
 	ifInErrors   = ".1.3.6.1.2.1.2.2.1.14"
 	ifOutDiscard = ".1.3.6.1.2.1.2.2.1.19"
 	ifOutErrors  = ".1.3.6.1.2.1.2.2.1.20"
 	ifName       = ".1.3.6.1.2.1.31.1.1.1.1"
+	ifHighSpeed  = ".1.3.6.1.2.1.31.1.1.1.15"
 	ifAlias      = ".1.3.6.1.2.1.31.1.1.1.18"
 	fcsErrors    = ".1.3.6.1.2.1.10.7.2.1.3"
 )
@@ -340,16 +343,7 @@ func (f *functions) counters(ctx context.Context, req *action.Request) error {
 	withErrors := 0
 
 	for _, item := range list {
-		row := []string{item.name, item.status}
-		counted := false
-
-		key := strconv.Itoa(item.index)
-		for _, column := range counters {
-			value := validCounter(column[key].Value)
-			counted = counted || (value != missing && value != "0")
-			row = append(row, value)
-		}
-
+		row, counted := appendErrorCounts([]string{item.name, item.status}, counters, item.index)
 		if counted {
 			withErrors++
 		}
@@ -360,4 +354,22 @@ func (f *functions) counters(ctx context.Context, req *action.Request) error {
 	req.Printf("%s: %d of %d Ethernet ports have errors or discards", req.Name, withErrors, len(list))
 
 	return uniform.PrintTable(req, append([][]string{append(errorHeader(), headDescription)}, rows...))
+}
+
+// Both tables keep the five counter columns even when a port or an individual reading is missing.
+func appendErrorCounts(row []string, values []table, index int) ([]string, bool) {
+	key := strconv.Itoa(index)
+	counted := false
+
+	for column := range errorColumns() {
+		value := missing
+		if column < len(values) {
+			value = validCounter(values[column][key].Value)
+		}
+
+		counted = counted || (value != missing && value != "0")
+		row = append(row, value)
+	}
+
+	return row, counted
 }

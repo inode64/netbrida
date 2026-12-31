@@ -118,16 +118,12 @@ func interfaceRow(item uniform.Port, matched port, data interfaceData) []string 
 		speed = interfaceSpeed(data.values, matched.index)
 	}
 
-	row := []string{item.Name, item.Status, valueOr(speed), valueOr(connection)}
-
-	for column := range len(errorColumns()) {
-		count := missing
-		if column < len(data.values) && matched.index > 0 {
-			count = validCounter(data.values[column][strconv.Itoa(matched.index)].Value)
-		}
-
-		row = append(row, count)
+	if matched.index <= 0 {
+		data.values = nil
 	}
+
+	row, _ := appendErrorCounts([]string{item.Name, item.Status, valueOr(speed), valueOr(connection)},
+		data.values, matched.index)
 
 	return append(row, valueOr(description))
 }
@@ -152,19 +148,27 @@ func interfaceSpeed(values []table, index int) string {
 	return linkSpeed(values[first][key].Value, values[first+1][key].Value)
 }
 
-// linkSpeed is the speed of a link as ifHighSpeed tells it, in Mbit/s, or else as ifSpeed does, in bit/s;
-// empty when neither tells one.
 func linkSpeed(highSpeed, speed string) string {
+	bits := linkBitsPerSecond(highSpeed, speed)
+	if bits == 0 {
+		return ""
+	}
+
+	return strconv.FormatFloat(float64(bits)/megabit, 'f', -1, 64) + megabits
+}
+
+// ifHighSpeed reports Mbit/s. Older agents may only have ifSpeed, in bit/s.
+func linkBitsPerSecond(highSpeed, speed string) uint64 {
 	high, err := strconv.ParseUint(highSpeed, 10, 32)
 	if err == nil && high > 0 {
-		return strconv.FormatUint(high, 10) + megabits
+		return high * megabit
 	}
 
 	low, err := strconv.ParseUint(speed, 10, 32)
 	// ifSpeed saturates at UINT32_MAX; that sentinel is not a measured link speed.
-	if err != nil || low == 0 || low == 1<<32-1 {
-		return ""
+	if err != nil || low == 1<<32-1 {
+		return 0
 	}
 
-	return strconv.FormatFloat(float64(low)/megabit, 'f', -1, 64) + megabits
+	return low
 }

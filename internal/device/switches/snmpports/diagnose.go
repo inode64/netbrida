@@ -17,7 +17,6 @@ import (
 
 const (
 	ifAdminStatus   = ".1.3.6.1.2.1.2.2.1.7"
-	ifSpeed         = ".1.3.6.1.2.1.2.2.1.5"
 	ifDiscontinuity = ".1.3.6.1.2.1.31.1.1.1.19"
 	sysUpTime       = ".1.3.6.1.2.1.1.3.0"
 	diagnoseName    = "diagnose-port"
