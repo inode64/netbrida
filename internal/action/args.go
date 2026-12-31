@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"strconv"
 	"strings"
 )
 
@@ -181,7 +182,7 @@ func decodeValue(param Param, raw json.RawMessage) (any, error) {
 			return 0, err
 		}
 
-		if number != math.Trunc(number) || math.Abs(number) > math.MaxInt32 {
+		if !wholeNumber(raw, number) {
 			return 0, fmt.Errorf("%w: %s must be a whole number", ErrArguments, param.Name)
 		}
 
@@ -193,25 +194,59 @@ func decodeValue(param Param, raw json.RawMessage) (any, error) {
 
 		return flag, err
 	case Lines:
-		if raw.Kind() == jsontext.KindString {
-			var text string
-
-			err := decodeInto(param, raw, &text)
-			if err != nil {
-				return nil, err
-			}
-
-			return strings.Split(strings.TrimRight(text, "\n"), "\n"), nil
-		}
-
-		var lines []string
-
-		err := decodeInto(param, raw, &lines)
-
-		return lines, err
+		return decodeLines(param, raw)
 	default:
 		return nil, fmt.Errorf("%w: %s has an unknown type", ErrArguments, param.Name)
 	}
+}
+
+func wholeNumber(raw json.RawMessage, number float64) bool {
+	if number != math.Trunc(number) || math.Abs(number) > math.MaxInt32 {
+		return false
+	}
+
+	// A fraction can round to an integer, even zero. Moving the decimal point for an
+	// exponent preserves all digits between the first and last nonzero ones.
+	mantissa := strings.TrimSpace(string(raw))
+	if index := strings.IndexAny(mantissa, "eE"); index >= 0 {
+		mantissa = mantissa[:index]
+	}
+
+	digits := strings.Replace(mantissa, ".", "", 1)
+
+	return strings.Trim(digits, "-0") == strings.Trim(strconv.Itoa(int(number)), "-0")
+}
+
+func decodeLines(param Param, raw json.RawMessage) ([]string, error) {
+	if raw.Kind() == jsontext.KindString {
+		var text string
+
+		err := decodeInto(param, raw, &text)
+		if err != nil {
+			return nil, err
+		}
+
+		return strings.Split(strings.TrimRight(text, "\n"), "\n"), nil
+	}
+
+	// Unmarshaling into []string silently turns a null command into an empty line.
+	var items []*string
+
+	err := decodeInto(param, raw, &items)
+	if err != nil {
+		return nil, err
+	}
+
+	lines := make([]string, len(items))
+	for index, item := range items {
+		if item == nil {
+			return nil, fmt.Errorf("%w: %s[%d] must be a string", ErrArguments, param.Name, index)
+		}
+
+		lines[index] = *item
+	}
+
+	return lines, nil
 }
 
 func decodeInto(param Param, raw json.RawMessage, target any) error {

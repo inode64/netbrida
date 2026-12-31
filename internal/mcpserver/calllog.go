@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"bytes"
 	"encoding/json"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
@@ -56,7 +57,8 @@ func (t *toolset) record(
 	// Truncating first would leave a partial secret at the boundary that the masker cannot recognize.
 	safeOutput := secrets.Mask(output)
 	line := entry{
-		Time: started.Format(time.RFC3339), Client: cfg.ClientName(), Tool: tool, Device: device,
+		Time: started.Format(time.RFC3339), Client: secrets.Mask(cfg.ClientName()),
+		Tool: secrets.Mask(tool), Device: secrets.Mask(device),
 		Arguments: logArguments(secrets, params, raw),
 		Result:    "ok", Error: "", Output: safeOutput[:min(len(safeOutput), logOutput)], Bytes: len(output),
 		Seconds: time.Since(started).Round(time.Millisecond).Seconds(),
@@ -75,8 +77,15 @@ func (t *toolset) record(
 // logArguments hides secret parameters even when the call failed validation. If the tool takes a
 // secret, only an object lets us identify which values to hide.
 func logArguments(secrets *secret.Masker, params []action.Param, raw json.RawMessage) any {
+	if raw == nil {
+		return nil
+	}
+
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+
 	var decoded any
-	if len(raw) == 0 || json.Unmarshal(raw, &decoded) != nil {
+	if decoder.Decode(&decoded) != nil || len(bytes.TrimSpace(raw[decoder.InputOffset():])) != 0 {
 		return nil
 	}
 
@@ -109,9 +118,20 @@ func masked(secrets *secret.Masker, value any) any {
 			typed[index] = masked(secrets, item)
 		}
 	case map[string]any:
+		fields := make(map[string]any, len(typed))
 		for key, item := range typed {
-			typed[key] = masked(secrets, item)
+			name := secrets.Mask(key)
+			if _, duplicate := fields[name]; duplicate {
+				// Neither value can be attributed to the masked name unambiguously.
+				fields[name] = "<HIDDEN>"
+
+				continue
+			}
+
+			fields[name] = masked(secrets, item)
 		}
+
+		return fields
 	}
 
 	return value

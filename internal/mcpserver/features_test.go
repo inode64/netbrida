@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -610,5 +611,41 @@ func TestBackupResourceChecksFileSizeBeforeTrimmingNULs(t *testing.T) {
 	files, err := readResource(t, session, backupURI)
 	if err != nil || len(files) != 1 || !strings.HasPrefix(files[0].Text, name+": 1048577 bytes, too long to show") {
 		t.Fatalf("expected a size notice for the oversized file, got %d files, %v", len(files), err)
+	}
+}
+
+func TestCallLogMasksRejectedDeviceAndArgumentNames(t *testing.T) {
+	t.Parallel()
+
+	session, dir := serveFile(t, "")
+
+	const password = "<PASSWORD>"
+
+	for _, args := range []map[string]any{
+		{deviceKey: fixturePassword, textParam: false},
+		{fixtureCommunity: []any{map[string]any{fixturePassword: "value"}}},
+		{textParam: map[string]any{fixturePassword: "first", password: "second"}},
+	} {
+		_, failed := call(t, session, showTool, args)
+		if !failed {
+			t.Fatal("accepted invalid arguments")
+		}
+	}
+
+	lines := logLines(t, dir)
+	want := []map[string]any{
+		{deviceKey: password, textParam: false},
+		{"<COMMUNITY>": []any{map[string]any{password: "value"}}},
+		{textParam: map[string]any{password: "<HIDDEN>"}},
+	}
+
+	if len(lines) != len(want) || lines[0][deviceKey] != password {
+		t.Errorf("logged device missing or unmasked in %d calls", len(lines))
+	}
+
+	for index, line := range lines {
+		if index >= len(want) || !reflect.DeepEqual(line["arguments"], want[index]) {
+			t.Errorf("call %d has incorrect masked arguments", index)
+		}
 	}
 }

@@ -3,6 +3,8 @@ package mcpserver
 import (
 	"encoding/json"
 	"testing"
+
+	"github.com/inode64/netbrida/internal/secret"
 )
 
 func TestEveryResultHasAJSONObject(t *testing.T) {
@@ -40,5 +42,18 @@ func TestEveryResultHasAJSONObject(t *testing.T) {
 				t.Errorf("content %v, error %t; want the text too", answer.Content, answer.IsError)
 			}
 		})
+	}
+}
+
+func TestLoggedNumbersKeepTheirOriginalValue(t *testing.T) {
+	t.Parallel()
+
+	const input = `{"count":1.0000000000000001,"items":[9007199254740993,1e-500]}`
+
+	args := logArguments(new(secret.Masker), nil, []byte(input))
+
+	data, err := json.Marshal(args)
+	if err != nil || string(data) != input {
+		t.Fatalf("logged %s, %v; want %s", data, err, input)
 	}
 }

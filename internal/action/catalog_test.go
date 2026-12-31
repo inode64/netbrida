@@ -409,3 +409,48 @@ func TestSelectionsTellAClientNoReasonForAMissingDevice(t *testing.T) {
 		t.Errorf("the command line asking for a device that does not exist = %v; want the reason", err)
 	}
 }
+
+func TestDecodeJSONRequiresExactWholeNumbers(t *testing.T) {
+	t.Parallel()
+
+	const name = "limit"
+
+	params := []action.Param{{Name: name, Description: "", Type: action.Integer, Required: false}}
+	for _, value := range []string{
+		"1.0000000000000001", "0.99999999999999999", "1e-500", "-1e-999999999",
+		"2147483647.0000001", "2147483648", "-2147483648", "2.5", "1e999999999", `"2"`,
+	} {
+		args, err := action.DecodeJSON(params, []byte(`{"limit":`+value+`}`))
+		if !errors.Is(err, action.ErrArguments) || args.Has(name) {
+			t.Errorf("limit %s = %v, %v; want ErrArguments", value, args, err)
+		}
+	}
+
+	for value, want := range map[string]int{
+		"3.0": 3, "3.10e1": 31, "1e2": 100, "-20E-1": -2, "0.00100e4": 10, "-0e-500": 0,
+		"2147483647": 2147483647, "-2147483647": -2147483647,
+	} {
+		args, err := action.DecodeJSON(params, []byte(`{"limit":`+value+`}`))
+		if err != nil || !args.Has(name) || args.Int(name) != want {
+			t.Errorf("limit %s = %v, %v; want %d", value, args, err, want)
+		}
+	}
+}
+
+func TestDecodeJSONDistinguishesNullFromAnEmptyLine(t *testing.T) {
+	t.Parallel()
+
+	const name = "commands"
+
+	params := []action.Param{{Name: name, Description: "", Type: action.Lines, Required: true}}
+
+	args, err := action.DecodeJSON(params, []byte(`{"commands":["first",null,"last"]}`))
+	if !errors.Is(err, action.ErrArguments) || args.Has(name) {
+		t.Errorf("null command = %v, %v; want ErrArguments", args, err)
+	}
+
+	args, err = action.DecodeJSON(params, []byte(`{"commands":["first","","last"]}`))
+	if err != nil || strings.Join(args.Lines(name), ",") != "first,,last" {
+		t.Errorf("empty line = %v, %v; want the three lines", args, err)
+	}
+}
