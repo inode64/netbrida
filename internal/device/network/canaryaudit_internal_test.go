@@ -269,3 +269,36 @@ func TestCanaryAuditGivesTheLatestSwitchPort(t *testing.T) {
 		t.Fatalf("findings = %+v; want the port of today", report.Findings)
 	}
 }
+
+func TestCanaryAuditNamesEachDestinationInOneAlert(t *testing.T) {
+	t.Parallel()
+
+	audit := intruded(t)
+
+	err := canary.Update(audit.cfg.Global.State, audit.clock, func(state *canary.State) {
+		state.Hits[1].Local = "192.0.2.251"
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	report := audit.canaryReport(map[string]any{})
+	want := "connected to tcp/445 of " + canaryAddress + " and tcp/23 of 192.0.2.251, 3 times until "
+
+	if len(report.Findings) != 1 || report.Findings[0].Problem != "canary|"+canaryIntruder ||
+		!strings.HasPrefix(report.Findings[0].Detail, want) {
+		t.Fatalf("findings = %+v", report.Findings)
+	}
+}
+
+func TestCanaryAuditOmitsPreviousListenersWhenDisabled(t *testing.T) {
+	t.Parallel()
+
+	audit := intruded(t)
+	audit.cfg.Global.Monitor.Canary.Ports = nil
+
+	report := audit.canaryReport(map[string]any{})
+	if len(report.Listening) != 0 || len(report.Findings) != 1 {
+		t.Fatalf("listening = %v, findings = %v", report.Listening, report.Findings)
+	}
+}

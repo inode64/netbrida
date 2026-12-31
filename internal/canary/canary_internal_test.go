@@ -11,7 +11,10 @@ import (
 	"time"
 )
 
-const loopback = "127.0.0.1"
+const (
+	loopback    = "127.0.0.1"
+	listeningIP = "192.0.2.250"
+)
 
 // connect connects to address and tells what the canary sent before it closed.
 func connect(t *testing.T, address string) []byte {
@@ -121,7 +124,7 @@ func TestTrapKeepsABoundedNumberOfSources(t *testing.T) {
 
 	hits, missed := trap.Take()
 	if len(hits) != mostSources || missed != 3 || hits[0].Source != "198.51.0.0" || hits[0].Count != 2 ||
-		hits[0].Port != 23 || hits[0].Local != "192.0.2.250" {
+		hits[0].Port != 23 || hits[0].Local != listeningIP {
 		t.Fatalf("hits = %d, missed %d, first %+v", len(hits), missed, hits[0])
 	}
 }
@@ -132,7 +135,7 @@ func TestUpdateKeepsTheHitsOfTheLastDaysAndRefusesAStrangeFile(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "state")
 	now := time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC)
 	hit := func(last time.Time) Hit {
-		return Hit{First: last, Last: last, Source: "192.0.2.50", Local: "192.0.2.250", Port: 23, Count: 1}
+		return Hit{First: last, Last: last, Source: "192.0.2.50", Local: listeningIP, Port: 23, Count: 1}
 	}
 
 	err := Update(dir, now, func(state *State) {
@@ -162,5 +165,25 @@ func TestUpdateKeepsTheHitsOfTheLastDaysAndRefusesAStrangeFile(t *testing.T) {
 	_, err = Load(dir)
 	if !errors.Is(err, ErrState) {
 		t.Fatalf("strange file = %v", err)
+	}
+}
+
+func TestTrapCountsConnectionsToEachLocalAddress(t *testing.T) {
+	t.Parallel()
+
+	trap := &Trap{
+		now: func() time.Time { return time.Unix(1, 0) }, hits: map[hitKey]*Hit{}, done: nil, listeners: nil,
+		group: sync.WaitGroup{}, lock: sync.Mutex{}, missed: 0,
+	}
+	source := &net.TCPAddr{IP: net.IPv4(192, 0, 2, 50), Port: 40000, Zone: ""}
+
+	for _, last := range []byte{251, 250, 250} {
+		trap.record(source, &net.TCPAddr{IP: net.IPv4(192, 0, 2, last), Port: 23, Zone: ""})
+	}
+
+	hits, missed := trap.Take()
+	if len(hits) != 2 || missed != 0 || hits[0].Local != listeningIP || hits[0].Count != 2 ||
+		hits[1].Local != "192.0.2.251" || hits[1].Count != 1 {
+		t.Fatalf("hits = %+v, missed %d", hits, missed)
 	}
 }

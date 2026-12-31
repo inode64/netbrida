@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"slices"
 	"strconv"
@@ -75,6 +76,8 @@ func (f *functions) canaryAudit(ctx context.Context, req *action.Request) error 
 
 	switch {
 	case !wanted:
+		state.Listening = []string{}
+
 		notes.notef("global.monitor.canary lists no port: nothing listens")
 	case len(state.Listening) == 0:
 		notes.notef("nothing listens: netbrida monitor listens on the ports of global.monitor.canary while it runs")
@@ -191,7 +194,7 @@ func canaryDetail(hits []canary.Hit) (time.Time, string) {
 
 	first, last := hits[0].First, hits[0].Last
 	count := 0
-	ports := make([]int, 0, len(hits))
+	ports := map[string][]int{}
 
 	for _, hit := range hits {
 		if hit.First.Before(first) {
@@ -203,14 +206,20 @@ func canaryDetail(hits []canary.Hit) (time.Time, string) {
 		}
 
 		count += hit.Count
-		ports = append(ports, hit.Port)
+		ports[hit.Local] = append(ports[hit.Local], hit.Port)
 	}
 
-	slices.Sort(ports)
+	destinations := make([]string, 0, len(ports))
+	for _, local := range slices.Sorted(maps.Keys(ports)) {
+		numbers := ports[local]
+		slices.Sort(numbers)
 
-	names := make([]string, 0, len(ports))
-	for _, port := range slices.Compact(ports) {
-		names = append(names, "tcp/"+strconv.Itoa(port))
+		names := make([]string, 0, len(numbers))
+		for _, port := range slices.Compact(numbers) {
+			names = append(names, "tcp/"+strconv.Itoa(port))
+		}
+
+		destinations = append(destinations, listed(names)+" of "+local)
 	}
 
 	times := "once"
@@ -218,6 +227,6 @@ func canaryDetail(hits []canary.Hit) (time.Time, string) {
 		times = strconv.Itoa(count) + " times until " + uniform.LocalTime(last)
 	}
 
-	return first, "connected to " + listed(names) + " of " + hits[0].Local + ", " + times + ", where nothing " +
-		"serves: a scan, a worm or a host looking for a service that is not there"
+	return first, "connected to " + listed(destinations) + ", " + times + ", where nothing serves: a scan, " +
+		"a worm or a host looking for a service that is not there"
 }

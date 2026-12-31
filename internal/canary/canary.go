@@ -17,15 +17,15 @@ import (
 )
 
 const (
-	// mostSources bounds the connections kept between two calls of Take, as source and port: a flood from
-	// forged or many addresses cannot grow the memory without end.
+	// mostSources bounds the connections kept between calls of Take. Counting distinct sources and
+	// destinations bounds memory even when many addresses connect.
 	mostSources = 1024
 	// acceptPause is how long a listener waits after it could not take a connection, as when this process
 	// is out of descriptors, so it does not spin until it can.
 	acceptPause = 100 * time.Millisecond
 )
 
-// Hit is the connections a source made to one port.
+// Hit is the connections a source made to one local address and port.
 type Hit struct {
 	First time.Time `json:"first"`
 	Last  time.Time `json:"last"`
@@ -49,8 +49,8 @@ type Trap struct {
 }
 
 type hitKey struct {
-	source netip.Addr
-	port   int
+	source, local netip.Addr
+	port          int
 }
 
 // Open listens on every port at each address, or at every address of this host when addresses is empty. It
@@ -113,8 +113,8 @@ func (t *Trap) Close() {
 	t.group.Wait()
 }
 
-// Take returns the connections taken since the last call, by source and port, and how many more were left
-// out because too many sources connected; it forgets both.
+// Take returns the connections taken since the last call, by source and destination, and the number
+// left out. It forgets both.
 func (t *Trap) Take() ([]Hit, int) {
 	t.lock.Lock()
 	defer t.lock.Unlock()
@@ -126,7 +126,7 @@ func (t *Trap) Take() ([]Hit, int) {
 
 	slices.SortFunc(hits, func(left, right Hit) int {
 		return cmp.Or(left.First.Compare(right.First), cmp.Compare(left.Source, right.Source),
-			cmp.Compare(left.Port, right.Port))
+			cmp.Compare(left.Port, right.Port), cmp.Compare(left.Local, right.Local))
 	})
 
 	missed := t.missed
@@ -167,7 +167,9 @@ func (t *Trap) record(remote, local net.Addr) {
 		return
 	}
 
-	key := hitKey{source: source.AddrPort().Addr().Unmap(), port: target.Port}
+	key := hitKey{
+		source: source.AddrPort().Addr().Unmap(), local: target.AddrPort().Addr().Unmap(), port: target.Port,
+	}
 	now := t.now()
 
 	t.lock.Lock()
@@ -182,8 +184,7 @@ func (t *Trap) record(remote, local net.Addr) {
 		}
 
 		hit = &Hit{
-			First: now, Last: now, Source: key.source.String(), Local: target.AddrPort().Addr().Unmap().String(),
-			Port: key.port, Count: 0,
+			First: now, Last: now, Source: key.source.String(), Local: key.local.String(), Port: key.port, Count: 0,
 		}
 		t.hits[key] = hit
 	}

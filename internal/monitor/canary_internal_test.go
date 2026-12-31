@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/inode64/netbrida/internal/canary"
 	"github.com/inode64/netbrida/internal/config"
@@ -71,6 +72,12 @@ func (m *monitorTest) canaryState() canary.State {
 	return state
 }
 
+func (m *monitorTest) canaryHits(count int) []canary.Hit {
+	return []canary.Hit{{
+		First: m.clock, Last: m.clock, Source: "192.0.2.50", Local: "192.0.2.250", Port: 23, Count: count,
+	}}
+}
+
 func TestMonitorRecordsCanaryConnectionsBeforeItsAuditReadsThem(t *testing.T) {
 	t.Parallel()
 
@@ -83,9 +90,7 @@ func TestMonitorRecordsCanaryConnectionsBeforeItsAuditReadsThem(t *testing.T) {
 		t.Fatalf("opened %d, state %+v", len(fakes.opened), test.canaryState())
 	}
 
-	fakes.opened[0].hits = []canary.Hit{{
-		First: test.clock, Last: test.clock, Source: "192.0.2.50", Local: "192.0.2.250", Port: 23, Count: 1,
-	}}
+	fakes.opened[0].hits = test.canaryHits(1)
 
 	fakes.opened[0].missed = 2
 
@@ -95,9 +100,11 @@ func TestMonitorRecordsCanaryConnectionsBeforeItsAuditReadsThem(t *testing.T) {
 	test.audits.during = func() { recorded = append(recorded, len(test.canaryState().Hits)) }
 	test.cycle()
 
+	const connection = `msg="canary connection" source=192.0.2.50 port=23 count=1 local=192.0.2.250`
+
 	if names := test.plan.names(); names != "arp-watch,arp-audit,canary-audit,loop-audit,poison-audit" ||
 		!slices.Equal(recorded, []int{0, 0, 1, 1, 1}) ||
-		!strings.Contains(test.log.String(), `msg="canary connection" source=192.0.2.50 port=23 count=1`) {
+		!strings.Contains(test.log.String(), connection) {
 		t.Fatalf("audits %s recorded %v\n%s", names, recorded, test.log)
 	}
 
@@ -181,9 +188,7 @@ func TestMonitorKeepsWhatTheCanaryStateCouldNotTake(t *testing.T) {
 	fakes := test.listening(nil)
 	test.daemon.watch(t.Context())
 
-	fakes.opened[0].hits = []canary.Hit{{
-		First: test.clock, Last: test.clock, Source: "192.0.2.50", Local: "192.0.2.250", Port: 23, Count: 1,
-	}}
+	fakes.opened[0].hits = test.canaryHits(1)
 	fakes.opened[0].missed = 2
 
 	test.spoiled(test.daemon.collect)
@@ -203,5 +208,47 @@ func TestMonitorKeepsWhatTheCanaryStateCouldNotTake(t *testing.T) {
 
 	if on := test.canaryState().Listening; !slices.Equal(on, []string{"192.0.2.251:23"}) || len(fakes.opened) != 2 {
 		t.Fatalf("listening on %q after opening %d\n%s", on, len(fakes.opened), test.log)
+	}
+}
+
+func TestMonitorSavesCanaryConnectionsOnStop(t *testing.T) {
+	t.Parallel()
+
+	test := newMonitorTest(t, canaryMonitor)
+	fakes := test.listening(nil)
+	test.daemon.wait = func(context.Context, time.Duration) error {
+		fakes.opened[0].hits = test.canaryHits(2)
+
+		return context.Canceled
+	}
+
+	err := test.daemon.serve(t.Context(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	state := test.canaryState()
+	if !fakes.opened[0].closed || len(state.Listening) != 0 || len(state.Hits) != 1 || state.Hits[0].Count != 2 {
+		t.Fatalf("state after stop = %+v", state)
+	}
+}
+
+func TestMonitorKeepsCanaryConnectionsWhenPortsAreRemoved(t *testing.T) {
+	t.Parallel()
+
+	test := newMonitorTest(t, canaryMonitor)
+	fakes := test.listening(nil)
+	test.daemon.watch(t.Context())
+	fakes.opened[0].hits = test.canaryHits(1)
+	fakes.opened[0].missed = 3
+
+	test.daemon.cfg.Global.Monitor.Canary.Ports = nil
+	test.spoiled(func() { test.daemon.watch(t.Context()) })
+	test.daemon.watch(t.Context())
+	test.daemon.watch(t.Context())
+
+	state := test.canaryState()
+	if len(state.Listening) != 0 || len(state.Hits) != 1 || state.Hits[0].Count != 1 || state.Missed != 3 {
+		t.Fatalf("state after disabling the canary = %+v", state)
 	}
 }

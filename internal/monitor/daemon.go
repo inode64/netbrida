@@ -186,7 +186,12 @@ func (d *daemon) serve(ctx context.Context, once bool) error {
 		return d.once(ctx, d.reload(current))
 	}
 
-	defer d.unwatch()
+	defer func() {
+		if d.canary != nil || !d.told {
+			d.unwatch()
+			d.tell()
+		}
+	}()
 
 	for {
 		started := d.now()
@@ -513,64 +518,60 @@ func (d *daemon) watch(ctx context.Context) {
 	d.tell()
 }
 
-// tell writes in the state where the canary listens, or why it does not.
+// tell saves the listener state and pending connections together. A disabled canary will never
+// run another audit, so retries must also work without a listener.
 func (d *daemon) tell() {
 	listening := []string{}
 	if d.canary != nil {
 		listening = d.canary.Listening()
 	}
 
-	d.told = d.keep(d.now(), func(kept *canary.State) { kept.Listening, kept.Error = listening, d.unheard })
-}
-
-// keep updates the state of the canary, which canary-audit reads, and tells whether it did. One that cannot be
-// saved is logged and tried again at the next cycle, as the state of the monitor is.
-func (d *daemon) keep(now time.Time, change func(*canary.State)) bool {
-	err := canary.Update(d.dir, now, change)
-	if err != nil {
-		d.log.Error("canary state not saved", "error", err.Error())
-	}
-
-	return err == nil
-}
-
-func (d *daemon) unwatch() {
-	if d.canary != nil {
-		d.canary.Close()
-		d.canary = nil
-	}
-}
-
-// collect records the connections the canary took since the last cycle, for canary-audit to report.
-func (d *daemon) collect() {
-	if d.canary == nil {
-		return
-	}
-
-	hits, missed := d.canary.Take()
 	now := d.now()
-
-	for _, hit := range hits {
-		d.log.Warn("canary connection", "source", hit.Source, "port", hit.Port, "count", hit.Count)
-	}
-
-	d.hits, d.missed = append(d.hits, hits...), d.missed+missed
-
-	saved := d.keep(now, func(kept *canary.State) {
+	err := canary.Update(d.dir, now, func(kept *canary.State) {
+		kept.Listening, kept.Error = listening, d.unheard
 		kept.Hits = append(kept.Hits, d.hits...)
 
 		if d.missed > 0 {
 			kept.Missed, kept.MissedAt = kept.Missed+d.missed, now
 		}
 	})
-	if saved {
-		d.hits, d.missed = nil, 0
+
+	d.told = err == nil
+	if err != nil {
+		d.log.Error("canary state not saved", "error", err.Error())
+		d.hits = d.hits[max(len(d.hits)-canary.MostHits, 0):]
 
 		return
 	}
 
-	// The state would keep no more than these either.
-	d.hits = d.hits[max(len(d.hits)-canary.MostHits, 0):]
+	d.hits, d.missed = nil, 0
+}
+
+func (d *daemon) unwatch() {
+	if d.canary != nil {
+		// Close waits for the accept loops, so the final Take includes every accepted connection.
+		d.canary.Close()
+		d.take()
+		d.canary = nil
+	}
+}
+
+func (d *daemon) take() {
+	hits, missed := d.canary.Take()
+	for _, hit := range hits {
+		d.log.Warn("canary connection", "source", hit.Source, "port", hit.Port, "count", hit.Count,
+			"local", hit.Local)
+	}
+
+	d.hits, d.missed = append(d.hits, hits...), d.missed+missed
+}
+
+// collect records the connections the canary took since the last cycle, for canary-audit to report.
+func (d *daemon) collect() {
+	if d.canary != nil {
+		d.take()
+		d.tell()
+	}
 }
 
 // audit runs one audit and reads its JSON object.
