@@ -204,3 +204,43 @@ func TestArpAuditTracksMovesBetweenAccessPortsAcrossAnUplinkSighting(t *testing.
 		t.Fatalf("move to another access port: %+v", report.Findings)
 	}
 }
+
+// Learning a watched host on the way to its switch does not establish which access port it uses.
+func TestArpAuditWaitsForAnAccessPortToCheckAHost(t *testing.T) {
+	t.Parallel()
+
+	audit := tiedAudit(t, "    hosts: [{ip: "+resolveIP+", mac: '"+resolveMAC+"', switch: sw-b, port: gi2}]\n")
+	audit.table(resolveIP + " " + resolveMAC + " eth0")
+	audit.agents = map[string]*snmpfake.Agent{
+		testSwitchAddress: learnedOn("1", tieHost), testSwitchBAddress: learnedOn("2", tieNeighbor),
+	}
+
+	report := audit.report()
+	if report.Alerts != 0 || !slices.Equal(report.Unchecked, []string{kindHostPort}) {
+		t.Errorf("uplink alone: findings %+v, unchecked %q", report.Findings, report.Unchecked)
+	}
+
+	audit.agents[testSwitchAddress] = learnedOn("4", tieHost)
+	audit.agents[testSwitchBAddress] = learnedOn("2")
+
+	report = audit.report()
+	if report.Alerts != 0 || !slices.Equal(report.Unchecked, []string{kindHostPort}) {
+		t.Errorf("no table on the expected switch: findings %+v, unchecked %q", report.Findings, report.Unchecked)
+	}
+
+	audit.agents[testSwitchAddress] = learnedOn("1", tieHost)
+	audit.agents[testSwitchBAddress] = learnedOn("3", tieHost)
+
+	report = audit.report()
+	if report.Alerts != 1 || report.Findings[0].Kind != kindHostPort || report.Findings[0].Where != "sw-b gi3" ||
+		len(report.Unchecked) != 0 {
+		t.Errorf("wrong access port: findings %+v, unchecked %q", report.Findings, report.Unchecked)
+	}
+
+	audit.agents[testSwitchBAddress] = learnedOn("2", tieHost)
+
+	report = audit.report()
+	if report.Alerts != 0 || len(report.Unchecked) != 0 {
+		t.Errorf("expected access port: findings %+v, unchecked %q", report.Findings, report.Unchecked)
+	}
+}

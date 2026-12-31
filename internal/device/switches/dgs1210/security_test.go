@@ -278,7 +278,9 @@ func newForgetfulSwitch(t *testing.T, lost int) (*fakeSwitch, *httptest.Server) 
 	t.Helper()
 
 	fake := newFake(t, "Current1")
-	answers := 0
+
+	var answers atomic.Int64
+
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		fake.serve(writer, request)
 
@@ -286,8 +288,7 @@ func newForgetfulSwitch(t *testing.T, lost int) (*fakeSwitch, *httptest.Server) 
 			return
 		}
 
-		answers++
-		if answers == lost+1 {
+		if answers.Add(1) == int64(lost)+1 {
 			panic(http.ErrAbortHandler)
 		}
 	}))

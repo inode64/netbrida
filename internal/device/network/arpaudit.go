@@ -385,6 +385,14 @@ func (v *switchView) unchecked(req *action.Request) []string {
 		return []string{kindHostPort, kindNewDevice, kindCrowdedPort, kindMACFlood}
 	}
 
+	// Other switches can still supply usable tables when a watched port cannot be checked.
+	if len(v.unanswered) == 0 && slices.ContainsFunc(req.Config.Global.LAN.Hosts, func(host config.Host) bool {
+		return host.Switch != "" && host.Watches(config.WatchPort) &&
+			(!v.tells(&host) || v.where[host.HardwareAddr()].uplink)
+	}) {
+		return []string{kindHostPort}
+	}
+
 	return nil
 }
 

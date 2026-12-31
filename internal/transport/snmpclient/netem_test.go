@@ -43,14 +43,18 @@ func TestNetemCancellation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
 	defer cancel()
 
+	deadline, _ := ctx.Deadline()
 	started := time.Now()
 
 	_, err = client.Get(ctx, ".1.3.6.1.2.1.1.1.0")
-	if err == nil || !errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		t.Fatalf("loss did not cancel: %v", err)
+	finished := time.Now()
+
+	// The socket can reach the context deadline before the context timer publishes ctx.Err().
+	if !errors.Is(err, context.DeadlineExceeded) || finished.Before(deadline) {
+		t.Fatalf("expected the context deadline under loss, got %v after %s", err, finished.Sub(started))
 	}
 
-	if time.Since(started) > time.Second {
-		t.Fatalf("cancellation took %s", time.Since(started))
+	if elapsed := finished.Sub(started); elapsed > time.Second {
+		t.Fatalf("cancellation took %s", elapsed)
 	}
 }
