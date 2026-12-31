@@ -143,6 +143,21 @@ func Open(host string, options *Options) Agent {
 	return New(host, options)
 }
 
+// ReadText returns trimmed text keyed by OID with its leading dot. Missing objects stay absent.
+func ReadText(ctx context.Context, client Agent, oids ...string) (map[string]string, error) {
+	variables, err := client.Get(ctx, oids...)
+	if err != nil {
+		return nil, err
+	}
+
+	values := make(map[string]string, len(variables))
+	for _, variable := range variables {
+		values["."+variable.OID] = strings.TrimSpace(variable.Text())
+	}
+
+	return values, nil
+}
+
 // Get reads oids; objects the agent does not have are left out of the result.
 func (c *Client) Get(ctx context.Context, oids ...string) ([]Variable, error) {
 	var snmp gosnmp.GoSNMP

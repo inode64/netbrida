@@ -126,21 +126,25 @@ func (c *cgi) logout(ctx context.Context) error {
 	return err
 }
 
+func loginCGI(ctx context.Context, req *action.Request) (*cgi, error) {
+	session, err := newCGI(req)
+	if err != nil {
+		return nil, err
+	}
+
+	err = session.login(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+
+	return session, nil
+}
+
 // withCGI runs work logged in to the BMC web, with the session an earlier run left when the process keeps
 // them: firmware 3.78.04 refuses the fifth login within about 20 minutes, logged out or not.
 func withCGI(ctx context.Context, req *action.Request, work func(*cgi) error) error {
 	return action.Keep(ctx, req, "web", func(ctx context.Context) (*cgi, error) {
-		session, err := newCGI(req)
-		if err != nil {
-			return nil, err
-		}
-
-		err = session.login(ctx, req)
-		if err != nil {
-			return nil, err
-		}
-
-		return session, nil
+		return loginCGI(ctx, req)
 	}, work)
 }
 
@@ -188,12 +192,7 @@ func webGet(ctx context.Context, req *action.Request) error {
 		width = defaultWidth
 	}
 
-	session, err := newCGI(req)
-	if err != nil {
-		return err
-	}
-
-	err = session.login(ctx, req)
+	session, err := loginCGI(ctx, req)
 	if err != nil {
 		return err
 	}

@@ -62,12 +62,7 @@ func (s *lanState) mergeTables(view *switchView, scope *lanScope, now time.Time)
 		}
 	}
 
-	for _, item := range found {
-		if item.Severity != severityInfo {
-			s.Events = append(s.Events, item)
-		}
-	}
-
+	s.recordEvents(found)
 	s.prune(now)
 
 	return found

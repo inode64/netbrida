@@ -255,9 +255,7 @@ func (f *functions) watchReport(req *action.Request, scope *lanScope, watch *wat
 			locate(found, state.placeOf)
 		}
 
-		state.Events = append(state.Events, slices.DeleteFunc(slices.Clone(found), func(item finding) bool {
-			return item.Severity == severityInfo
-		})...)
+		state.recordEvents(found)
 		seen = slices.Concat(found, state.merge(batch, scope, now))
 		stations = f.stations(state, batch)
 

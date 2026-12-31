@@ -149,14 +149,10 @@ func read(ctx context.Context, client snmpclient.Agent) (*reading, error) {
 		device = indexes[0]
 	}
 
-	variables, err := client.Get(ctx, hrDeviceDescr+"."+device, hrDeviceStatus+"."+device, prtSerial+"."+device)
+	values, err := snmpclient.ReadText(ctx, client, hrDeviceDescr+"."+device,
+		hrDeviceStatus+"."+device, prtSerial+"."+device)
 	if err != nil {
 		return nil, fmt.Errorf("by SNMP: %w", err)
-	}
-
-	values := map[string]string{}
-	for _, variable := range variables {
-		values["."+variable.OID] = strings.TrimSpace(variable.Text())
 	}
 
 	tables := printerTables{}

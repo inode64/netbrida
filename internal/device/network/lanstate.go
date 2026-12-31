@@ -183,15 +183,19 @@ func (s *lanState) merge(batch []observation, scope *lanScope, now time.Time) []
 
 	s.Updated = now
 
+	s.recordEvents(found)
+	s.prune(now)
+
+	return found
+}
+
+// Informational findings belong only to the current report.
+func (s *lanState) recordEvents(found []finding) {
 	for _, item := range found {
 		if item.Severity != severityInfo {
 			s.Events = append(s.Events, item)
 		}
 	}
-
-	s.prune(now)
-
-	return found
 }
 
 // observe records one observation and returns the finding it makes, if any.

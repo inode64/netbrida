@@ -61,15 +61,10 @@ func Specs() []*action.Spec {
 
 // Read reads the state of a Synology NAS from its agent.
 func Read(ctx context.Context, client snmpclient.Agent) (*nas.State, error) {
-	variables, err := client.Get(ctx, systemStatus, temperature, powerStatus, systemFanStatus, cpuFanStatus,
-		modelName, serialNumber, version, upgradeAvailable)
+	values, err := snmpclient.ReadText(ctx, client, systemStatus, temperature, powerStatus, systemFanStatus,
+		cpuFanStatus, modelName, serialNumber, version, upgradeAvailable)
 	if err != nil {
 		return nil, fmt.Errorf("by SNMP: %w", err)
-	}
-
-	values := map[string]string{}
-	for _, variable := range variables {
-		values["."+variable.OID] = strings.TrimSpace(variable.Text())
 	}
 
 	if len(values) == 0 {

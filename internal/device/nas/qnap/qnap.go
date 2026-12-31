@@ -47,14 +47,9 @@ func Specs() []*action.Spec {
 
 // Read reads the state of a QNAP NAS from its agent.
 func Read(ctx context.Context, client snmpclient.Agent) (*nas.State, error) {
-	variables, err := client.Get(ctx, modelName, systemTemperature)
+	values, err := snmpclient.ReadText(ctx, client, modelName, systemTemperature)
 	if err != nil {
 		return nil, fmt.Errorf("by SNMP: %w", err)
-	}
-
-	values := map[string]string{}
-	for _, variable := range variables {
-		values["."+variable.OID] = strings.TrimSpace(variable.Text())
 	}
 
 	disks, err := nas.Table(ctx, client, hdEntry)

@@ -163,12 +163,7 @@ func restoreConfig(ctx context.Context, req *action.Request, wait func(context.C
 		return fmt.Errorf("%w: %s is a web page, not a configuration", action.ErrArguments, name)
 	}
 
-	session, err := newCGI(req)
-	if err != nil {
-		return err
-	}
-
-	err = session.login(ctx, req)
+	session, err := loginCGI(ctx, req)
 	if err != nil {
 		return err
 	}
