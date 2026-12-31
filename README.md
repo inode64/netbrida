@@ -223,6 +223,7 @@ netbrida devices [--type ups] [--tag rack-1]   # configured devices, families an
 netbrida functions [switch|ups|bmc|radio|camera|printer|nas|phone|unifi|network]
 netbrida core-switch check               # log in to the web and out again
 netbrida core-switch backup              # download the configuration to the backups directory
+netbrida core-switch errors              # cumulative error and discard counters
 netbrida core-switch errors --interval 10s --saturation 80
 netbrida ups-1 download --remote event.txt --via scp
 netbrida core-switch console --commands 'show switch' --commands logout
@@ -660,11 +661,17 @@ switch's SNMP agent must be enabled:
 - `errors` shows each Ethernet port's CRC (FCS) errors and input and output errors and discards
   since startup or the last counter reset. With one sample, the summary counts a port only if at
   least one valid counter is positive. Missing or invalid readings appear as `-`.
-  With `--interval` it takes two samples, `1s` to `5m` apart.
-  A bare number means seconds. The table shows ports where errors or discards increased or traffic
-  in either direction reached `--saturation` percent of the port speed (1 to 100, default 80).
-  The threshold applies only with `--interval`. If Netbrida detects an agent restart, an uptime wrap
-  or a change in a port's discontinuity marker, it reports `growth unknown`. Sample that port again.
+  With `--interval` it takes two samples (`1s` to `5m`, bare numbers mean seconds). The table shows
+  ports where errors or discards increased or traffic reached `--saturation` percent of the link
+  speed in either direction (1 to 100, default 80). This threshold applies only with `--interval`.
+  Netbrida uses the elapsed time between the starts of the two samples and checks each direction
+  separately, before rounding for display. On a 100 Mbit/s link, 80 Mbit/s inbound meets the
+  default threshold. A port with 40 Mbit/s in each direction falls below it.
+  Each rate needs two valid readings of its counter (`ifHCInOctets` or `ifHCOutOctets`).
+  If the second sample lacks a usable link speed, only growing errors or discards can put the
+  port in the table. Available rates then appear in Mbit/s without a percentage.
+  If Netbrida detects an agent restart, an uptime wrap or a change in a port's discontinuity
+  marker, it reports `growth unknown`. Sample that port again.
 - `optics`: transceiver diagnostics (DOM/DDM), with temperature, voltage, bias and transmitted and
   received power in dBm, from the TP-Link, D-Link and FS tables.
 - `vlans`: each VLAN with its name and how many ports carry it, then each port with its PVID and the
@@ -691,13 +698,12 @@ medium; an SFP port is not assumed to be fiber.
 SNMP supplements the listing with cumulative counters since reset and missing descriptions/speeds.
 It uses the configured community, matches unambiguous interface names and never equates a front-panel
 number with `ifIndex`. Combo media sharing an undifferentiated SNMP interface remain unmatched.
-Missing, invalid or ambiguous readings show `-`, distinct from a measured zero. A speed read from SNMP,
-here and in `diagnose-port`, comes from `ifHighSpeed` when the agent sets it, otherwise from `ifSpeed`.
-The value 4294967295 in `ifSpeed` is that object's maximum, which an agent reports for a link faster
-than the counter can express, and is not a measured speed: without `ifHighSpeed` the speed stays missing.
+Missing, invalid or ambiguous readings show `-`, distinct from a measured zero. For SNMP speeds,
+`interfaces`, `diagnose-port` and `errors --interval` use a positive `ifHighSpeed` (Mbit/s) first,
+then `ifSpeed` (bit/s). Agents can report the maximum `ifSpeed` value (4294967295) on faster links.
+If `ifSpeed` is zero or at that maximum and `ifHighSpeed` is unusable, the speed stays unknown.
 If SNMP fails or is not configured, the native listing remains available with a diagnostic note.
-Supplemental reads have
-a total timeout of 15 seconds. The counters are not error rates or evidence of a current fault;
+Supplemental reads have a total timeout of 15 seconds. The counters are not error rates or evidence of a current fault;
 use `errors --interval 10s` for growth over an interval.
 
 Control one port with the exact name printed by `interfaces`:

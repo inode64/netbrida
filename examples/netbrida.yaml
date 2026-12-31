@@ -81,6 +81,7 @@ global:
   #     from: netbrida <netbrida@example.net>
   #     to: [ops@example.net]
   # Read-only community the security function leaves on switches and SNMP functions use.
+  # With this community, compare two samples using netbrida core-switch errors --interval 10s --saturation 80.
   snmp:
     community_file: /etc/netbrida/secrets/snmp.community
   # Addresses allowed to manage switches after the security function; this host first.

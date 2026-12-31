@@ -228,6 +228,7 @@ netbrida devices [--type ups] [--tag rack-1]   # equipos, familias y niveles de 
 netbrida functions [switch|ups|bmc|radio|camera|printer|nas|phone|unifi|network]
 netbrida core-switch check               # entra en la web y sale
 netbrida core-switch backup              # descarga la configuración al directorio de copias
+netbrida core-switch errors              # contadores acumulados de errores y descartes
 netbrida core-switch errors --interval 10s --saturation 80
 netbrida ups-1 download --remote event.txt --via scp
 netbrida core-switch console --commands 'show switch' --commands logout
@@ -690,12 +691,19 @@ configuración, así que el agente SNMP del switch debe estar activo:
 - `errors` muestra por puerto Ethernet los errores CRC (FCS) y los errores y descartes de entrada
   y salida acumulados desde el arranque o la puesta a cero. Con una sola muestra, el resumen cuenta
   un puerto solo si al menos un contador válido es positivo. Las lecturas ausentes o inválidas
-  aparecen como `-`. Con `--interval` toma dos muestras.
-  El intervalo admite de `1s` a `5m` y los números sin unidad se leen como segundos. La tabla muestra
-  los puertos donde crecieron los errores o descartes o el tráfico en algún sentido alcanzó el
-  porcentaje de velocidad indicado por `--saturation` (de 1 a 100, 80 por defecto). Este umbral solo
-  se aplica con `--interval`. Si Netbrida detecta un reinicio del agente, un retroceso del
-  contador de tiempo o un cambio en la marca de discontinuidad del puerto, muestra `growth unknown`.
+  aparecen como `-`. Con `--interval` toma dos muestras (de `1s` a `5m`, en segundos si se omite la
+  unidad). La tabla muestra los puertos donde crecieron los errores o descartes o el tráfico en
+  algún sentido alcanzó el porcentaje de velocidad indicado por `--saturation` (de 1 a 100, 80 por
+  defecto). Este umbral solo se aplica con `--interval`.
+  Netbrida mide el tiempo entre los inicios de ambas muestras y comprueba cada sentido por
+  separado antes de redondear los resultados. En un enlace de 100 Mbit/s, 80 Mbit/s de entrada
+  alcanzan el umbral predeterminado. Con 40 Mbit/s de entrada y 40 de salida, ambos sentidos
+  quedan por debajo del umbral.
+  Cada tasa requiere dos lecturas válidas de su contador (`ifHCInOctets` o `ifHCOutOctets`).
+  Si la segunda muestra carece de una velocidad de enlace válida, el puerto solo aparece en la
+  tabla si aumentan los errores o descartes. Las tasas disponibles se muestran en Mbit/s sin porcentaje.
+  Si Netbrida detecta un reinicio del agente, un retroceso del contador de tiempo o un cambio en
+  la marca de discontinuidad del puerto, muestra `growth unknown`.
   Repite la medición para ese puerto.
 - `optics`: diagnóstico de los transceptores (DOM/DDM), con temperatura, tensión, corriente de
   polarización y potencia transmitida y recibida en dBm, de las tablas de TP-Link, D-Link y FS.
@@ -724,12 +732,12 @@ SNMP completa el listado con contadores acumulados desde el reinicio o puesta a 
 o velocidades que falten. Usa la comunidad configurada, asocia los nombres de interfaz sin ambigüedad
 y no confunde el número de la boca con `ifIndex`. Los medios combo que comparten una interfaz SNMP
 sin distinguirse quedan sin asociar. Un dato ausente, inválido o ambiguo se muestra como `-`, distinto
-de un cero medido. Una velocidad leída por SNMP, aquí y en `diagnose-port`, sale de `ifHighSpeed` cuando
-el agente la da, y si no de `ifSpeed`. El valor 4294967295 de `ifSpeed` es el máximo de ese objeto, que
-un agente informa cuando el enlace es más rápido de lo que el contador puede expresar, y no es una
-velocidad medida: sin `ifHighSpeed` la velocidad queda ausente. Si SNMP falla o no está configurado,
-se conserva el listado web/consola y se indica el motivo. Las lecturas complementarias tienen un límite
-total de 15 segundos. Los contadores no son
+de un cero medido. Para obtener la velocidad por SNMP, `interfaces`, `diagnose-port` y
+`errors --interval` usan primero `ifHighSpeed` (Mbit/s) si es positivo y en su defecto `ifSpeed`
+(bit/s). Los agentes pueden indicar el máximo de `ifSpeed` (4294967295) en enlaces más rápidos.
+Si `ifSpeed` vale cero o ese máximo y falta un `ifHighSpeed` válido, la velocidad queda indeterminada.
+Si SNMP falla o no está configurado, se conserva el listado web/consola y se indica el motivo.
+Las lecturas complementarias tienen un límite total de 15 segundos. Los contadores no son
 tasas de error ni demuestran un fallo actual; `errors --interval 10s` permite comprobar si aumentan.
 
 Control de una boca con el nombre exacto que muestra `interfaces`:
