@@ -93,13 +93,14 @@ func (d *dahua) clock(ctx context.Context) (uniform.Answer, error) {
 
 // setTime takes the time by NTP from server in Central European time and sets the clock to this host's.
 func (d *dahua) setTime(ctx context.Context, server string) error {
-	err := d.showTime(ctx, "before")
+	_, err := d.timeSettings(ctx, "before")
 	if err != nil {
 		return err
 	}
 
 	for _, settings := range []web.Form{
-		web.Values("NTP.Enable", "true", "NTP.Address", server, "NTP.Port", ntpPort, "NTP.TimeZone", dahuaZone),
+		web.Values("NTP.Enable", "true", "NTP.Address", server, "NTP.Port", strconv.Itoa(ntpPort),
+			"NTP.TimeZone", dahuaZone),
 		dahuaSummerTime(),
 	} {
 		err = d.set(ctx, dahuaConfig+"setConfig&"+settings.Encode())
@@ -115,10 +116,11 @@ func (d *dahua) setTime(ctx context.Context, server string) error {
 		return err
 	}
 
-	d.req.Printf("%s: NTP from %s, UTC+01:00 with summer time, clock set to %s", d.req.Name, server,
-		now.Format(time.DateTime))
+	printTimeSet(d.req, server, now)
 
-	return d.showTime(ctx, "after")
+	_, err = d.timeSettings(ctx, "after")
+
+	return err
 }
 
 // dahuaSummerTime is the Locales table of Central European summer time.
@@ -148,30 +150,30 @@ func (d *dahua) set(ctx context.Context, path string) error {
 	return nil
 }
 
-// showTime prints the NTP and Locales tables, one line each.
-func (d *dahua) showTime(ctx context.Context, when string) error {
-	for _, table := range []string{"NTP", "Locales"} {
-		pairs, err := d.table(ctx, table)
-		if err != nil {
-			return err
-		}
-
-		d.req.Printf("%s: %s: %s %s", d.req.Name, when, table, strings.Join(pairs, " "))
-	}
-
-	return nil
-}
-
 // rule compares NTP.TimeZone and the Locales table with those setTime sets. A Locales table set by date, as the
 // cameras come, holds one year's dates: it differs in its Week, and in its Month or Day when they are not the
 // rule's.
 func (d *dahua) rule(ctx context.Context) (uniform.Rule, error) {
+	have, err := d.timeSettings(ctx, "")
+	if err != nil {
+		return uniform.Rule{}, err
+	}
+
+	return uniform.CompareRule(append(web.Values("NTP.TimeZone", dahuaZone), dahuaSummerTime()...), have), nil
+}
+
+// timeSettings reads both tables in order. Only time shows the raw settings before and after the change.
+func (d *dahua) timeSettings(ctx context.Context, when string) (map[string]string, error) {
 	have := map[string]string{}
 
 	for _, table := range []string{"NTP", "Locales"} {
 		pairs, err := d.table(ctx, table)
 		if err != nil {
-			return uniform.Rule{}, err
+			return nil, err
+		}
+
+		if when != "" {
+			d.req.Printf("%s: %s: %s %s", d.req.Name, when, table, strings.Join(pairs, " "))
 		}
 
 		for _, pair := range pairs {
@@ -180,7 +182,7 @@ func (d *dahua) rule(ctx context.Context) (uniform.Rule, error) {
 		}
 	}
 
-	return uniform.CompareRule(append(web.Values("NTP.TimeZone", dahuaZone), dahuaSummerTime()...), have), nil
+	return have, nil
 }
 
 // table reads a configuration table as its Key=Value pairs, without the table. prefix.

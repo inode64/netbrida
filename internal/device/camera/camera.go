@@ -75,7 +75,7 @@ type ruleReader interface {
 	rule(ctx context.Context) (uniform.Rule, error)
 }
 
-const ntpPort = "123"
+const ntpPort = 123
 
 // summerEdge is a change of summer time: the last Sunday of month, at hour. Central European summer time, as
 // the switches take it, starts at 02:00 of the last Sunday of March and ends at 03:00 of the last Sunday of
@@ -199,6 +199,11 @@ func setClock(ctx context.Context, req *action.Request, camera api) error {
 	}
 
 	return nil
+}
+
+func printTimeSet(req *action.Request, server string, now time.Time) {
+	req.Printf("%s: NTP from %s, UTC+01:00 with summer time, clock set to %s", req.Name, server,
+		now.Format(time.DateTime))
 }
 
 // hostNow is this host's time in its zone, the one the camera clocks are compared in.

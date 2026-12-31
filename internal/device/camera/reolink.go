@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/device/uniform"
@@ -263,12 +262,7 @@ func (r *reolink) setTime(ctx context.Context, server string) error {
 			return err
 		}
 
-		port, err := strconv.Atoi(ntpPort)
-		if err != nil {
-			return fmt.Errorf("NTP port: %w", err)
-		}
-
-		maps.Copy(settings.Ntp, map[string]any{"enable": reolinkOn, "server": server, "port": port})
+		maps.Copy(settings.Ntp, map[string]any{"enable": reolinkOn, "server": server, "port": ntpPort})
 
 		var done struct{ RspCode int }
 
@@ -290,8 +284,7 @@ func (r *reolink) setTime(ctx context.Context, server string) error {
 			return err
 		}
 
-		r.req.Printf("%s: NTP from %s, UTC+01:00 with summer time, clock set to %s", r.req.Name, server,
-			now.Format(time.DateTime))
+		printTimeSet(r.req, server, now)
 
 		_, err = r.showTime(ctx, "after")
 
