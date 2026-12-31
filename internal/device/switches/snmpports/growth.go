@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"math/bits"
 	"slices"
 	"strconv"
 	"time"
@@ -23,6 +24,7 @@ const (
 const (
 	columnIn = iota
 	columnOut
+	columnHighSpeed
 	columnSpeed
 )
 
@@ -118,7 +120,7 @@ func (f *functions) growth(ctx context.Context, req *action.Request) error {
 
 	indexes := portIndexes(list)
 
-	columns := []string{ifHCInOctets, ifHCOutOctets, ifHighSpeed}
+	columns := []string{ifHCInOctets, ifHCOutOctets, ifHighSpeed, ifSpeed}
 
 	started := time.Now()
 
@@ -135,7 +137,7 @@ func (f *functions) growth(ctx context.Context, req *action.Request) error {
 	}
 
 	// Between the two readings of a counter there is the interval and what the switch took to give all of them.
-	elapsed := max(time.Since(started).Round(100*time.Millisecond), wait) //nolint:mnd // Enough to read.
+	elapsed := max(time.Since(started), wait)
 
 	after, err := sampleErrors(ctx, client, indexes, columns...)
 	if err != nil {
@@ -189,7 +191,7 @@ func printGrowth(
 	}
 
 	req.Printf("%s: in %s, %d of %d Ethernet ports grew errors or discards, %d reached %d%% of their speed",
-		req.Name, wait, grew, len(list), saturated, saturation)
+		req.Name, wait.Round(time.Millisecond), grew, len(list), saturated, saturation)
 
 	if untold > 0 {
 		req.Printf("%s: the switch did not tell the traffic of %d ports", req.Name, untold)
@@ -208,7 +210,7 @@ func bothWays(before, after []table, key string, wait time.Duration, saturation 
 	before, after = before[first:], after[first:]
 
 	// A missing speed is no speed: the traffic shows without its share.
-	speed, _ := strconv.ParseFloat(after[columnSpeed][key].Value, 64) //nolint:errcheck // See above.
+	speed := linkBitsPerSecond(after[columnHighSpeed][key].Value, after[columnSpeed][key].Value)
 	inbound, inFull := traffic(before[columnIn][key], after[columnIn][key], wait, speed, saturation)
 	outbound, outFull := traffic(before[columnOut][key], after[columnOut][key], wait, speed, saturation)
 
@@ -235,22 +237,27 @@ func errorGrowth(before, after []table, key string) ([]string, bool) {
 	return row, grown
 }
 
-// traffic shows the rate of an octet counter over wait, with the share of speed (Mbit/s) when known, and
+// traffic shows the rate of an octet counter over wait, with the share of the link speed when known, and
 // reports whether it reached saturation percent.
-func traffic(first, second snmpclient.Variable, wait time.Duration, speed float64, saturation int) (string, bool) {
+func traffic(first, second snmpclient.Variable, wait time.Duration, speed uint64, saturation int) (string, bool) {
 	octets, known := snmpclient.Increase(first, second)
-	if !known {
+	if !known || wait <= 0 {
 		return missing, false
 	}
 
-	bits := float64(octets) * bitsPerOctet / wait.Seconds()
-	rate := strconv.FormatFloat(bits/megabit, 'f', 1, 64) + megabits
+	bps := float64(octets) * bitsPerOctet / wait.Seconds()
+	rate := strconv.FormatFloat(bps/megabit, 'f', 1, 64) + megabits
 
-	if speed <= 0 {
+	if speed == 0 || saturation <= 0 {
 		return rate, false
 	}
 
-	share := bits / (speed * megabit) * percent
+	// Compare without rounding the rate or the threshold. The products with nanoseconds can exceed
+	// 64 bits, but a 32-bit ifHighSpeed in Mbit/s times a percentage fits in 64 bits.
+	usedHigh, usedLow := bits.Mul64(octets, bitsPerOctet*percent*uint64(time.Second))
+	limitHigh, limitLow := bits.Mul64(speed*uint64(saturation), uint64(wait))
+	full := usedHigh > limitHigh || usedHigh == limitHigh && usedLow >= limitLow
+	share := bps * percent / float64(speed)
 
-	return fmt.Sprintf("%d%% %s", int(math.Round(share)), rate), share >= float64(saturation)
+	return fmt.Sprintf("%.0f%% %s", math.Round(share), rate), full
 }

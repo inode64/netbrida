@@ -337,3 +337,118 @@ func TestErrorsWithIntervalTellsTheTrafficItCouldNotRead(t *testing.T) {
 		t.Fatalf("errors = %v\n%s", err, output)
 	}
 }
+
+func TestErrorsChecksSaturationWithTheAvailableLinkSpeed(t *testing.T) {
+	t.Parallel()
+
+	const outbound = "90% 90.0 Mbit/s"
+
+	for _, sample := range []struct {
+		high, low, want string
+	}{
+		{"", "100000000", outbound},
+		{"0", "100000000", outbound},
+		{"NaN", "100000000", outbound},
+		{"1000", "100000000", ""},
+		{"0", "4294967295", ""},
+		{"", "", ""},
+	} {
+		t.Run(sample.high+"_"+sample.low, func(t *testing.T) {
+			t.Parallel()
+
+			data := []string{ifType + ".1 6", ifName + `.1 "Gi1"`, ifHCInOctets + ".1 0", ifHCOutOctets + ".1 0"}
+
+			if sample.high != "" {
+				data = append(data, ifHighSpeed+".1 "+sample.high)
+			}
+
+			if sample.low != "" {
+				data = append(data, ifSpeed+".1 "+sample.low)
+			}
+
+			agent := snmpfake.Lines(data...)
+			args := action.NewArgs()
+			args.Set(paramInterval, "10")
+
+			output, err := runWith(t, agent, testCommunity, "errors", args, func(context.Context, time.Duration) error {
+				agent.Set(ifHCOutOctets+".1", "112500000")
+
+				return nil
+			})
+
+			full := sample.want != ""
+			if err != nil || strings.Contains(output, "1 reached 80%") != full ||
+				strings.Contains(output, "Gi1") != full || !strings.Contains(output, sample.want) {
+				t.Fatalf("outbound traffic at 90 Mbit/s = %v:\n%s", err, output)
+			}
+		})
+	}
+}
+
+func TestErrorsComparesRatesBeforeRounding(t *testing.T) {
+	t.Parallel()
+
+	for _, sample := range []struct {
+		octets, speed, want string
+		elapsed             time.Duration
+		threshold           int
+	}{
+		{"10270000", "100", "", 1040 * time.Millisecond, 80}, // 79 Mbit/s over 1.04s.
+		{"10732500", "100", "81% 81.0 Mbit/s", 1060 * time.Millisecond, 80},
+		{"3625000", "100", "29% 29.0 Mbit/s", time.Second, 29},
+		{"4405500", "100", "33% 33.0 Mbit/s", 1068 * time.Millisecond, 33},
+		{"11000000", "100", "80% 80.0 Mbit/s", 1100 * time.Millisecond, 80},
+		{"10999999", "100", "", 1100 * time.Millisecond, 80},
+		// At 10 Gbit/s the low 64 bits alone put these samples on the wrong side of 80%.
+		{"1062500000", "10000", "85% 8500.0 Mbit/s", time.Second, 80},
+		{"987500000", "10000", "", time.Second, 80},
+		{"18447412500", "10000", "99% 9900.0 Mbit/s", 14907 * time.Millisecond, 99},
+		{"18447412499", "10000", "", 14907 * time.Millisecond, 99},
+	} {
+		t.Run(sample.octets, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				agent := snmpfake.Lines(ifType+".1 6", ifName+`.1 "Gi1"`, ifHCInOctets+".1 0",
+					ifHCOutOctets+".1 0", ifHighSpeed+".1 "+sample.speed)
+				args := action.NewArgs()
+				args.Set(paramInterval, sample.elapsed.Truncate(time.Second).String())
+				args.Set(paramSaturation, sample.threshold)
+
+				wait := func(context.Context, time.Duration) error {
+					time.Sleep(sample.elapsed)
+					agent.Set(ifHCInOctets+".1", sample.octets)
+
+					return nil
+				}
+
+				output, err := runWith(t, agent, testCommunity, "errors", args, wait)
+
+				full := sample.want != ""
+				if err != nil || strings.Contains(output, "1 reached") != full ||
+					strings.Contains(output, "Gi1") != full || !strings.Contains(output, sample.want) {
+					t.Fatalf("errors at %d%% saturation = %v:\n%s", sample.threshold, err, output)
+				}
+			})
+		})
+	}
+}
+
+func TestErrorsKeepsRatesWithoutAValidSpeed(t *testing.T) {
+	t.Parallel()
+
+	agent := snmpfake.Lines(ifType+".1 6", ifName+`.1 "Gi1"`, fcsErrors+".1 0", ifHCInOctets+".1 0",
+		ifHCOutOctets+".1 0", ifHighSpeed+".1 NaN", ifSpeed+".1 4294967295")
+	args := action.NewArgs()
+	args.Set(paramInterval, "10")
+
+	output, err := runWith(t, agent, testCommunity, "errors", args, func(context.Context, time.Duration) error {
+		agent.Set(fcsErrors+".1", "1")
+		agent.Set(ifHCOutOctets+".1", "112500000")
+
+		return nil
+	})
+	if err != nil || !strings.Contains(strings.Join(strings.Fields(output), " "), "0.0 Mbit/s 90.0 Mbit/s") ||
+		!strings.Contains(output, "0 reached 80%") {
+		t.Fatalf("traffic without a usable link speed = %v:\n%s", err, output)
+	}
+}
