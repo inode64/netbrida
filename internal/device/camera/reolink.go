@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/inode64/netbrida/internal/action"
 	"github.com/inode64/netbrida/internal/device/uniform"
@@ -255,14 +256,17 @@ type reolinkTime struct {
 
 // setTime takes the time by NTP from server in Central European time and sets the clock to this host's, in one
 // session.
-func (r *reolink) setTime(ctx context.Context, server string) error {
-	return r.with(ctx, func() error {
+func (r *reolink) setTime(ctx context.Context, server string) (time.Time, error) {
+	var now time.Time
+
+	err := r.with(ctx, func() error {
 		settings, err := r.showTime(ctx, "before")
 		if err != nil {
 			return err
 		}
 
-		maps.Copy(settings.Ntp, map[string]any{"enable": reolinkOn, "server": server, "port": ntpPort})
+		ntp := map[string]any{"enable": reolinkOn, "server": server, "port": ntpPort}
+		maps.Copy(settings.Ntp, ntp)
 
 		var done struct{ RspCode int }
 
@@ -273,7 +277,7 @@ func (r *reolink) setTime(ctx context.Context, server string) error {
 
 		maps.Copy(settings.Dst, reolinkSummerTime())
 
-		now := hostNow()
+		now = hostNow()
 		maps.Copy(settings.Time, map[string]any{
 			"year": now.Year(), "mon": int(now.Month()), "day": now.Day(), "hour": now.Hour(), "min": now.Minute(),
 			"sec": now.Second(), reolinkZoneKey: reolinkZone,
@@ -284,12 +288,21 @@ func (r *reolink) setTime(ctx context.Context, server string) error {
 			return err
 		}
 
-		printTimeSet(r.req, server, now)
+		have, err := r.showTime(ctx, "after")
+		if err != nil {
+			return err
+		}
 
-		_, err = r.showTime(ctx, "after")
+		for _, key := range slices.Sorted(maps.Keys(ntp)) {
+			if fmt.Sprint(have.Ntp[key]) != fmt.Sprint(ntp[key]) {
+				return fmt.Errorf("%w: %s: NTP %s was not applied", errUnexpected, r.req.Name, key)
+			}
+		}
 
-		return err
+		return nil
 	})
+
+	return now, err
 }
 
 // rule compares the timeZone and Dst of the GetTime the clock read with those setTime sends.
@@ -342,10 +355,9 @@ func (r *reolink) showTime(ctx context.Context, when string) (reolinkTime, error
 		return reolinkTime{}, err
 	}
 
-	for _, table := range []*map[string]any{&settings.Ntp, &settings.Dst, &settings.Time} {
-		if *table == nil {
-			*table = map[string]any{}
-		}
+	// SetNtp and SetTime replace whole objects, including fields only the camera knows.
+	if len(settings.Ntp) == 0 || len(settings.Time) == 0 || len(settings.Dst) == 0 {
+		return reolinkTime{}, fmt.Errorf("%w: need Ntp, Time and Dst from GetNtp and GetTime", errUnexpected)
 	}
 
 	ntp, ntpErr := json.Marshal(settings.Ntp)

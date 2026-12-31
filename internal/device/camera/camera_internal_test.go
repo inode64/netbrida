@@ -22,7 +22,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/inode64/netbrida/internal/action"
@@ -33,6 +35,9 @@ import (
 )
 
 const (
+	getNTP        = "GetNtp"
+	getTime       = "GetTime"
+	summerOff     = "table.Locales.DSTEnable=false\r\n"
 	rightPassword = "Right-Passw0rd"
 	testToken     = "TokenOfTheTest"
 	testServer    = "192.0.2.254"
@@ -419,6 +424,10 @@ type fakeReolink struct {
 	lock        sync.Mutex
 }
 
+func newFakeReolink() *fakeReolink {
+	return &fakeReolink{sets: map[string]string{}, detail: "", logouts: 0, tokenLogins: 0, lock: sync.Mutex{}}
+}
+
 func (f *fakeReolink) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	var commands []struct {
 		Cmd   string
@@ -459,16 +468,16 @@ func (f *fakeReolink) ServeHTTP(writer http.ResponseWriter, request *http.Reques
 	case command.Cmd == "GetDevInfo":
 		answer = `[{"cmd":"GetDevInfo","code":0,"value":{"DevInfo":{"firmVer":"v3.0.0.4867_2505072124",` +
 			`"hardVer":"IPC_NT13NA68MP","model":"RLC-510A","name":"Patio","serial":"00000000000000"}}}]`
-	case command.Cmd == "GetTime":
+	case command.Cmd == getTime:
 		// As an RLC-820A 3.1 gives it, with its factory settings or those SetTime sent.
-		answer = `[{"cmd":"GetTime","code":0,"value":{"Dst":` + f.set("Dst", `{"enable":0,"endHour":2,`+
+		answer = `[{"cmd":"GetTime","code":0,"value":{"Dst":` + f.set("SetTime", "Dst", `{"enable":0,"endHour":2,`+
 			`"endMin":0,"endMon":10,"endSec":0,"endWeek":5,"endWeekday":0,"offset":1,"startHour":2,"startMin":0,`+
-			`"startMon":3,"startSec":0,"startWeek":2,"startWeekday":0}`) + `,"Time":` + f.set("Time", `{"day":5,`+
+			`"startMon":3,"startSec":0,"startWeek":2,"startWeekday":0}`) + `,"Time":` + f.set("SetTime", "Time", `{"day":5,`+
 			`"hour":21,"hourFmt":0,"isDst":0,"min":17,"mon":12,"sec":28,"timeFmt":"DD/MM/YYYY","timeZone":-3600,`+
 			`"year":2026}`) + `}}]`
-	case command.Cmd == "GetNtp":
-		answer = `[{"cmd":"GetNtp","code":0,"value":{"Ntp":{"enable":1,"interval":1440,"port":123,` +
-			`"server":"198.51.100.254"}}}]`
+	case command.Cmd == getNTP:
+		answer = `[{"cmd":"GetNtp","code":0,"value":{"Ntp":` + f.set("SetNtp", "Ntp",
+			`{"enable":1,"interval":1440,"port":123,"server":"198.51.100.254"}`) + `}}]`
 	case command.Cmd == "SetNtp" || command.Cmd == "SetTime":
 		answer = f.keep(command.Cmd, command.Param)
 	default:
@@ -478,14 +487,14 @@ func (f *fakeReolink) ServeHTTP(writer http.ResponseWriter, request *http.Reques
 	_, _ = io.WriteString(writer, answer) //nolint:errcheck // Test server.
 }
 
-// set is what SetTime sent under key, or factory before it.
-func (f *fakeReolink) set(key, factory string) string {
+// set is what command sent under key, or factory before it.
+func (f *fakeReolink) set(command, key, factory string) string {
 	f.lock.Lock()
 	defer f.lock.Unlock()
 
 	var set map[string]json.RawMessage
 
-	if decode([]byte(f.sets["SetTime"]), &set) == nil && len(set[key]) > 0 {
+	if decode([]byte(f.sets[command]), &set) == nil && len(set[key]) > 0 {
 		return string(set[key])
 	}
 
@@ -543,7 +552,7 @@ func (f *fakeReolink) count() int {
 func TestReolinkLogsInReadsAndLogsOut(t *testing.T) {
 	t.Parallel()
 
-	camera := &fakeReolink{sets: map[string]string{}, detail: "", logouts: 0, tokenLogins: 0, lock: sync.Mutex{}}
+	camera := newFakeReolink()
 	endpoint := serve(t, camera, true)
 
 	req, out := request(t, serverAddress(endpoint), Reolink, rightPassword, nil)
@@ -582,13 +591,8 @@ func TestReolinkTellsARefusedPasswordFromALockout(t *testing.T) {
 	t.Parallel()
 
 	for detail, want := range map[string]error{"": errLogin, "Login has been locked": errBlocked} {
-		camera := &fakeReolink{
-			sets:        map[string]string{},
-			detail:      detail,
-			logouts:     0,
-			tokenLogins: 0,
-			lock:        sync.Mutex{},
-		}
+		camera := newFakeReolink()
+		camera.detail = detail
 		endpoint := serve(t, camera, true)
 
 		req, out := request(t, serverAddress(endpoint), Reolink, "Wrong-Passw0rd", nil)
@@ -667,11 +671,17 @@ func TestOnlyARefusedConnectionCountsAsRefused(t *testing.T) {
 // The settings time sends a Dahua camera, in the syntax of DAHUA HTTP API FOR IPC 1.40, and the tables it shows.
 func TestDahuaTimeTakesNTPAndSummerTimeAndSetsTheClock(t *testing.T) {
 	t.Parallel()
+	// The camera echoes the exact second it received. Keep the host on that second during the readback.
+	synctest.Test(t, dahuaTimeRoundTrip)
+}
+
+func dahuaTimeRoundTrip(t *testing.T) {
+	t.Helper()
 
 	camera := digestCamera(map[string]string{
 		dahuaConfig + "getConfig&name=NTP": "table.NTP.Address=192.0.2.254\r\ntable.NTP.Enable=false\r\n" +
 			"table.NTP.Port=123\r\ntable.NTP.TimeZone=1\r\ntable.NTP.UpdatePeriod=10\r\n",
-		dahuaConfig + "getConfig&name=Locales": "table.Locales.DSTEnable=false\r\n",
+		dahuaConfig + "getConfig&name=Locales": summerOff,
 		dahuaTime:                              oldClock + "\r\n",
 	})
 	endpoint := serve(t, camera, false)
@@ -748,8 +758,14 @@ func checkReolinkSetTime(t *testing.T, param string) {
 // Reolink takes the settings back as GetNtp and GetTime gave them, with the keys netbrida does not change.
 func TestReolinkTimeTakesNTPAndSummerTimeAndSetsTheClock(t *testing.T) {
 	t.Parallel()
+	// The camera echoes the exact second it received. Keep the host on that second during the readback.
+	synctest.Test(t, reolinkTimeRoundTrip)
+}
 
-	camera := &fakeReolink{sets: map[string]string{}, detail: "", logouts: 0, tokenLogins: 0, lock: sync.Mutex{}}
+func reolinkTimeRoundTrip(t *testing.T) {
+	t.Helper()
+
+	camera := newFakeReolink()
 	endpoint := serve(t, camera, true)
 
 	req, out := request(t, serverAddress(endpoint), Reolink, rightPassword, nil)
@@ -770,7 +786,8 @@ func TestReolinkTimeTakesNTPAndSummerTimeAndSetsTheClock(t *testing.T) {
 
 	for _, line := range []string{
 		`cam1: before: Ntp {"enable":1,"interval":1440,"port":123,"server":"198.51.100.254"} timeZone -3600 Dst `,
-		"cam1: NTP from " + server + ", UTC+01:00 with summer time", "cam1: after: Ntp ",
+		"cam1: NTP from " + server + ", UTC+01:00 with summer time",
+		`cam1: after: Ntp {"enable":1,"interval":1440,"port":123,"server":"` + server + `"}`,
 		"\ndrift:  none beyond the margin", "\nrule:   Central European time with its summer time\n",
 	} {
 		if !strings.Contains(output, line) {
@@ -786,13 +803,153 @@ func TestReolinkTimeTakesNTPAndSummerTimeAndSetsTheClock(t *testing.T) {
 	}
 }
 
+// A camera can accept a write and then report a stale or incomplete setting. Change just one successful
+// response, keeping the real requests, authentication and logout of each fake.
+type changedReply struct {
+	command, from, to string
+	number            int32
+}
+
+func (reply changedReply) serve(t *testing.T, camera http.Handler, secure bool) *httptest.Server {
+	t.Helper()
+
+	var count atomic.Int32
+
+	t.Cleanup(func() {
+		if count.Load() < reply.number {
+			t.Errorf("never reached %s reply %d", reply.command, reply.number)
+		}
+	})
+
+	return serve(t, http.HandlerFunc(func(writer http.ResponseWriter, req *http.Request) {
+		query := req.URL.Query()
+		if query.Get("cmd") != reply.command && query.Get("name") != reply.command {
+			camera.ServeHTTP(writer, req)
+
+			return
+		}
+
+		response := httptest.NewRecorder()
+		camera.ServeHTTP(response, req)
+		body := response.Body.String()
+
+		if response.Code == http.StatusOK && count.Add(1) == reply.number {
+			if !strings.Contains(body, reply.from) {
+				t.Errorf("%s lacks %q", reply.command, reply.from)
+			}
+
+			body = strings.Replace(body, reply.from, reply.to, 1)
+		}
+
+		maps.Copy(writer.Header(), response.Header())
+		writer.WriteHeader(response.Code)
+
+		_, err := io.WriteString(writer, body)
+		if err != nil {
+			t.Error(err)
+		}
+	}), secure)
+}
+
+func TestDahuaTimeVerifiesNTP(t *testing.T) {
+	t.Parallel()
+
+	const table = "NTP"
+
+	for _, reply := range []changedReply{
+		{table, "Enable=true", "Enable=false", 2},
+		{table, "Address=" + testServer, "Address=198.51.100.254", 2},
+		{table, "Port=123", "Port=124", 2},
+		{table, "Port=123", "Other=123", 2},
+	} {
+		t.Run(reply.to, func(t *testing.T) {
+			t.Parallel()
+
+			camera := digestCamera(map[string]string{
+				dahuaConfig + "getConfig&name=NTP":     "table.NTP.Enable=false\r\n",
+				dahuaConfig + "getConfig&name=Locales": summerOff,
+			})
+			endpoint := reply.serve(t, camera, false)
+			req, out := request(t, serverAddress(endpoint), Dahua, rightPassword, nil)
+
+			output, err := run(t, req, out, "time")
+			if !errors.Is(err, errUnexpected) || !strings.Contains(err.Error(), table) ||
+				!strings.Contains(output, reply.to) || strings.Contains(output, "clock set to") ||
+				len(camera.sets) != 3 {
+				t.Fatalf("time = %v after %d writes\n%s", err, len(camera.sets), output)
+			}
+		})
+	}
+}
+
+func TestReolinkTimeVerifiesSettings(t *testing.T) {
+	t.Parallel()
+
+	for _, reply := range []changedReply{
+		{getNTP, `"enable":1`, `"enable":0`, 2},
+		{getNTP, testServer, "198.51.100.254", 2},
+		{getNTP, `"port":123`, `"port":124`, 2},
+		{getNTP, `"port"`, `"other"`, 2},
+		{getTime, `"Dst"`, `"unread"`, 3},
+		{getTime, `"timeZone":-3600`, `"timeZone":0`, 3},
+		{getTime, `"endHour":3`, `"endHour":2`, 3},
+	} {
+		t.Run(reply.to, func(t *testing.T) {
+			t.Parallel()
+
+			camera := newFakeReolink()
+			endpoint := reply.serve(t, camera, true)
+			req, out := request(t, serverAddress(endpoint), Reolink, rightPassword, nil)
+			trustServer(t, req, endpoint)
+
+			output, err := run(t, req, out, "time")
+
+			logouts := 1
+			if reply.command == getTime {
+				logouts++
+			}
+
+			if !errors.Is(err, errUnexpected) || !strings.Contains(output, "after: Ntp") ||
+				strings.Contains(output, "clock set to") || len(camera.sets) != 2 || camera.count() != logouts {
+				t.Fatalf("time = %v after %d writes and %d logouts\n%s", err, len(camera.sets), camera.count(), output)
+			}
+		})
+	}
+}
+
+func TestReolinkTimeNeedsTheOriginalSettings(t *testing.T) {
+	t.Parallel()
+
+	const missing = `"missing"`
+
+	for _, reply := range []changedReply{
+		{getNTP, `"Ntp"`, missing, 1},
+		{getTime, `"Dst"`, missing, 1},
+		{getTime, `"Time"`, missing, 1},
+	} {
+		t.Run(reply.from, func(t *testing.T) {
+			t.Parallel()
+
+			camera := newFakeReolink()
+			endpoint := reply.serve(t, camera, true)
+			req, out := request(t, serverAddress(endpoint), Reolink, rightPassword, nil)
+			trustServer(t, req, endpoint)
+
+			output, err := run(t, req, out, "time")
+			if !errors.Is(err, errUnexpected) || len(camera.sets) != 0 || camera.count() != 1 {
+				t.Fatalf("time = %v after %d writes and %d logouts\n%s", err, len(camera.sets), camera.count(), output)
+			}
+		})
+	}
+}
+
 // A camera answers OK and keeps the clock it had.
 func TestTimeFailsWhenTheCameraKeepsItsClock(t *testing.T) {
 	t.Parallel()
 
 	camera := digestCamera(map[string]string{
 		dahuaConfig + "getConfig&name=NTP":     "table.NTP.Enable=false\r\n",
-		dahuaConfig + "getConfig&name=Locales": "table.Locales.DSTEnable=false\r\n",
+		dahuaConfig + "getConfig&name=Locales": summerOff,
 		dahuaTime:                              oldClock + "\r\n",
 	})
 	camera.keepsClock = true
@@ -800,7 +957,8 @@ func TestTimeFailsWhenTheCameraKeepsItsClock(t *testing.T) {
 	req, out := request(t, serverAddress(serve(t, camera, false)), Dahua, rightPassword, nil)
 
 	output, err := run(t, req, out, "time")
-	if !errors.Is(err, errUnexpected) || !strings.Contains(output, "shown:  "+oldClock) {
+	if !errors.Is(err, errUnexpected) || !strings.Contains(output, "shown:  "+oldClock) ||
+		strings.Contains(output, "clock set to") {
 		t.Fatalf("time of a camera that keeps its clock = %v\n%s", err, output)
 	}
 }
@@ -831,7 +989,7 @@ func TestCheckAtAnHTTPSPort(t *testing.T) {
 func TestReolinkCancelledWorkStillLogsOut(t *testing.T) {
 	t.Parallel()
 
-	fake := &fakeReolink{sets: map[string]string{}, detail: "", logouts: 0, tokenLogins: 0, lock: sync.Mutex{}}
+	fake := newFakeReolink()
 	endpoint := serve(t, fake, true)
 	req, _ := request(t, serverAddress(endpoint), Reolink, rightPassword, nil)
 	trustServer(t, req, endpoint)

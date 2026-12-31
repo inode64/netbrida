@@ -92,20 +92,18 @@ func (d *dahua) clock(ctx context.Context) (uniform.Answer, error) {
 }
 
 // setTime takes the time by NTP from server in Central European time and sets the clock to this host's.
-func (d *dahua) setTime(ctx context.Context, server string) error {
+func (d *dahua) setTime(ctx context.Context, server string) (time.Time, error) {
 	_, err := d.timeSettings(ctx, "before")
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
 
-	for _, settings := range []web.Form{
-		web.Values("NTP.Enable", "true", "NTP.Address", server, "NTP.Port", strconv.Itoa(ntpPort),
-			"NTP.TimeZone", dahuaZone),
-		dahuaSummerTime(),
-	} {
+	ntp := web.Values("NTP.Enable", "true", "NTP.Address", server, "NTP.Port", strconv.Itoa(ntpPort),
+		"NTP.TimeZone", dahuaZone)
+	for _, settings := range []web.Form{ntp, dahuaSummerTime()} {
 		err = d.set(ctx, dahuaConfig+"setConfig&"+settings.Encode())
 		if err != nil {
-			return err
+			return time.Time{}, err
 		}
 	}
 
@@ -113,14 +111,19 @@ func (d *dahua) setTime(ctx context.Context, server string) error {
 
 	err = d.set(ctx, dahuaSetTime+now.Format("2006-1-2")+"%20"+now.Format(time.TimeOnly))
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
 
-	printTimeSet(d.req, server, now)
+	have, err := d.timeSettings(ctx, "after")
+	if err != nil {
+		return time.Time{}, err
+	}
 
-	_, err = d.timeSettings(ctx, "after")
+	if rule := uniform.CompareRule(ntp, have); len(rule.Differs) > 0 {
+		return time.Time{}, fmt.Errorf("%w: %s: %s", errUnexpected, d.req.Name, strings.Join(rule.Differs, "; "))
+	}
 
-	return err
+	return now, nil
 }
 
 // dahuaSummerTime is the Locales table of Central European summer time.

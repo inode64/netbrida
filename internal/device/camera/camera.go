@@ -64,8 +64,8 @@ type api interface {
 // of it has been at hand to try the ISAPI writes on.
 type timeSetter interface {
 	// setTime points the NTP of the camera at server, sets Central European time with summer time and sets the
-	// clock to this host's, showing the settings before and after.
-	setTime(ctx context.Context, server string) error
+	// clock to this host's, showing the settings before and after. It returns the time sent.
+	setTime(ctx context.Context, server string) (time.Time, error)
 }
 
 // ruleReader is the API of a family whose time zone and summer time netbrida compares with those setTime sets:
@@ -107,8 +107,8 @@ func Specs() []*action.Spec {
 			Change: nil, Params: nil, Level: config.LevelWrite,
 			Summary: "Take the time by NTP from the address the camera reaches this host by, in " +
 				uniform.CentralEuropean + ", and set the clock to this host's local time at once, since the " +
-				"camera asks NTP only every few minutes or once a day; then read the clock back. Dahua by " +
-				"configManager.cgi and global.cgi setCurrentTime, Reolink by SetNtp and SetTime.",
+				"camera asks NTP only every few minutes or once a day. Verify NTP, the clock and the rule. " +
+				"Dahua by configManager.cgi and global.cgi setCurrentTime, Reolink by SetNtp and SetTime.",
 		},
 	}
 }
@@ -183,7 +183,7 @@ func setClock(ctx context.Context, req *action.Request, camera api) error {
 		return err
 	}
 
-	err = setter.setTime(ctx, server)
+	sent, err := setter.setTime(ctx, server)
 	if err != nil {
 		return err
 	}
@@ -193,17 +193,20 @@ func setClock(ctx context.Context, req *action.Request, camera api) error {
 		return err
 	}
 
+	if reading.Rule != nil && reading.Rule.Err != nil {
+		return fmt.Errorf("%w: %s: cannot verify time zone and summer time: %w", errUnexpected, req.Name,
+			reading.Rule.Err)
+	}
+
 	if reading.Drift().Abs() > setMargin || reading.Rule != nil && len(reading.Rule.Differs) > 0 {
 		return fmt.Errorf("%w: %s took the time and kept its clock, or its time zone and summer time", errUnexpected,
 			req.Name)
 	}
 
-	return nil
-}
-
-func printTimeSet(req *action.Request, server string, now time.Time) {
 	req.Printf("%s: NTP from %s, UTC+01:00 with summer time, clock set to %s", req.Name, server,
-		now.Format(time.DateTime))
+		sent.Format(time.DateTime))
+
+	return nil
 }
 
 // hostNow is this host's time in its zone, the one the camera clocks are compared in.
