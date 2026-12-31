@@ -413,16 +413,23 @@ server may write it at once. A run that cannot write it adds a note and still re
 access can use `network_history`. Results appear newest first. By default the query covers the 24h
 before `--until` or, if omitted, before now. `--limit` defaults to 100 entries (1 to 10000).
 
-`--since` and `--until` take a duration back from now or a local date and time. `--ip` and `--mac`
-match the current or previous address in an entry. `--where` matches part of a switch port or device
-name. Filter further with `--kind`, `--audit` and `--severity`. Use `--events` for monitor events
-or `--json` for a single JSON object.
+`--since` and `--until` accept a duration back from now, a local date and time or an RFC 3339 timestamp
+with an offset. A date alone means local midnight. The interval includes both ends. A finding matches
+when its first sighting is at or before `--until` and its latest report is at or after `--since`.
+With `--events` the event itself must fall in the interval.
+
+`--ip` and `--mac` match the current or previous address. `--where` searches for a case-sensitive
+substring of the device name or port, so `sw-a` also matches `sw-ab`. For MCP clients only the visible
+text counts. A port can match even when the device name is hidden. The limit applies after this check.
+`--severity` sets the minimum level (`info`, `warning` or `alert`). Use `--kind` and `--audit` to narrow
+the results and `--json` for a single JSON object.
 
 ```sh
 netbrida net history --mac 00:00:5e:00:53:66 --since 720h   # what one device did in 30 days
 netbrida net history --ip 192.0.2.80 --since 2026-12-01 --until "2026-12-02 08:00"
-netbrida net history --where sw-a --severity warning        # warnings and alerts of one switch
-netbrida net history --events --since 168h                  # what the monitor opened and resolved
+netbrida net history --where sw-a --severity warning        # places containing sw-a, warning or higher
+netbrida net history --events --since 168h                  # monitor events in the last week
+netbrida net history --events --where gi1 --limit 1 --json # latest event with gi1 in the place
 ```
 
 `netbrida net monitor-events` still shows the open problems and the latest events the monitor keeps in its

@@ -50,8 +50,8 @@ func (r *reader) spec() *action.Spec {
 	param := func(name string, kind action.ParamType, description string) action.Param {
 		return action.Param{Name: name, Description: description, Type: kind, Required: false}
 	}
-	when := "a duration back from now, such as 6h, or a date and local time, such as 2026-12-01 or " +
-		"\"2026-12-01 08:00\""
+	when := "a duration back from now such as 6h, a local date such as 2026-12-01 (midnight) or " +
+		"\"2026-12-01 08:00\", or an RFC 3339 timestamp"
 
 	return &action.Spec{
 		Run: r.run, Kind: config.KindNetwork, Name: "history", Families: nil, Change: nil, Level: config.LevelRead,
@@ -69,8 +69,8 @@ func (r *reader) spec() *action.Spec {
 			param(paramMAC, action.String, "Only this MAC address, as the MAC address or the previous one."),
 			param(paramKind, action.String, "Only this kind of finding, such as changed or new-station."),
 			param(paramAudit, action.String, "Only what this audit found, such as arp-audit."),
-			param(paramWhere, action.String, "Only entries whose switch port or device holds this text, such "+
-				"as a switch name."),
+			param(paramWhere, action.String, "Match part of the visible device name or port, case-sensitive. "+
+				"The limit counts matching entries."),
 			param(paramSeverity, action.String, "Lowest severity shown: info (default), warning or alert."),
 			param(paramEvents, action.Boolean, "Show the events of netbrida monitor instead of the findings."),
 			param(paramLimit, action.Integer, "Most entries shown, the latest first (default 100, at most 10000)."),

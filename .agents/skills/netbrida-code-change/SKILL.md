@@ -125,7 +125,9 @@ each have one package that may import them: go through it.
 - **Showing devices the client may not see.** A network function filters with `req.Reads(device)`, or
   `req.Allows(device, config.LevelBackup)` when it reads backups. That includes the names in a note or a finding, and
   needs its test, as `TestLoopAuditDoesNotNameASwitchTheCallerMayNotRead`. For stored reports, apply
-  `req.HideUnread()` to delivery errors too. Check the table and JSON with a restricted client.
+  `req.HideUnread()` to delivery errors too. Check the table and JSON with a restricted client. In history,
+  test both findings and events with `--where` and `--limit 1`. A word shared by a hidden name and its
+  replacement must never match on its own. The visible port must remain searchable.
 - **Connecting before checking.** Refuse a wrong argument before the login, with `action.ErrArguments` and the values
   it takes. An argument that `Change.Asked` does not know counts as a change.
 - **Writing from a function that reads.** `LevelRead` changes nothing on the device. The state of the audits on this

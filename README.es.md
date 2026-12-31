@@ -430,16 +430,25 @@ y sigue informando.
 abarca por defecto las 24h anteriores a `--until` o, si se omite, al momento actual. `--limit` muestra
 100 entradas por defecto (de 1 a 10000).
 
-`--since` y `--until` admiten una duración hacia atrás desde ahora o una fecha y hora local. `--ip` y
-`--mac` buscan la dirección actual o la anterior de una entrada. `--where` busca parte del nombre de un
-puerto de switch o de un equipo. Puedes acotar la búsqueda con `--kind`, `--audit` y `--severity`.
-Usa `--events` para consultar los eventos del monitor o `--json` para obtener un objeto JSON.
+`--since` y `--until` admiten una duración hacia atrás desde ahora, una fecha y hora locales o una marca
+de tiempo RFC 3339 con zona horaria. Una fecha sin hora indica la medianoche local. El intervalo incluye
+ambos extremos. Un hallazgo aparece si se vio por primera vez antes de `--until` o justo entonces y se
+notificó por última vez a partir de `--since`. Con `--events`, la fecha del propio evento debe estar
+dentro del intervalo.
+
+`--ip` y `--mac` buscan la dirección actual o la anterior. `--where` busca parte del nombre del equipo
+o del puerto y distingue mayúsculas de minúsculas. Por ejemplo, `sw-a` también coincide con `sw-ab`.
+Para los clientes MCP solo cuenta el texto visible. Se puede encontrar un puerto aunque el nombre del
+equipo esté oculto. El límite se aplica después de esta comprobación. `--severity` fija el nivel mínimo
+(`info`, `warning` o `alert`). Usa `--kind` y `--audit` para acotar la búsqueda y `--json` para obtener
+un solo objeto JSON.
 
 ```sh
 netbrida net history --mac 00:00:5e:00:53:66 --since 720h   # lo que hizo un equipo en 30 días
 netbrida net history --ip 192.0.2.80 --since 2026-12-01 --until "2026-12-02 08:00"
-netbrida net history --where sw-a --severity warning        # avisos y alertas de un switch
-netbrida net history --events --since 168h                  # lo que abrió y resolvió el monitor
+netbrida net history --where sw-a --severity warning        # lugares que contienen sw-a, desde aviso
+netbrida net history --events --since 168h                  # eventos del monitor de la última semana
+netbrida net history --events --where gi1 --limit 1 --json # último evento con gi1 en la ubicación
 ```
 
 `netbrida net monitor-events` sigue mostrando los problemas abiertos y los últimos eventos que el monitor
