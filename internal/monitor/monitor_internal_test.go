@@ -169,7 +169,11 @@ func (m *monitorTest) cycle() {
 	m.t.Helper()
 
 	m.clock = m.clock.Add(5 * time.Minute)
-	m.daemon.cycle(m.t.Context(), m.plan)
+
+	err := m.daemon.cycle(m.t.Context(), m.plan)
+	if err != nil {
+		m.t.Fatal(err)
+	}
 }
 
 // report sets what an audit finds from now on.
@@ -536,7 +540,11 @@ func TestMonitorRecordsNothingForARunCutShort(t *testing.T) {
 
 	test.audits.during = cancel
 	test.audits.errs[auditARPWatch] = context.Canceled
-	test.daemon.cycle(ctx, test.plan)
+
+	err := test.daemon.cycle(ctx, test.plan)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	if len(test.daemon.state.Runs) != 0 || len(test.daemon.state.Events) != 0 {
 		t.Fatalf("a cut run left runs %+v, events %+v", test.daemon.state.Runs, test.daemon.state.Events)
@@ -563,6 +571,66 @@ func TestMonitorOnceTellsFailuresThenOpenProblems(t *testing.T) {
 	if err == nil || !errors.Is(err, action.ErrFindings) || !strings.Contains(err.Error(), "1 open problems") {
 		t.Errorf("outcome with an open alert = %v", err)
 	}
+}
+
+func TestMonitorOnceReportsAnUnwritableState(t *testing.T) {
+	t.Parallel()
+
+	test := newMonitorTest(t, monitorConfig)
+	path := filepath.Join(test.daemon.dir, stateFile)
+
+	// Block replacement after the monitor has loaded the state, even when running as root.
+	test.audits.during = func() {
+		err := os.MkdirAll(path, 0o700)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	err := test.daemon.serve(t.Context(), true)
+	if err == nil || !strings.Contains(err.Error(), "write monitor state") {
+		t.Fatalf("monitor --once with a failed save = %v, want the write error", err)
+	}
+}
+
+func TestMonitorRetriesSavingOnTheNextCycle(t *testing.T) {
+	t.Parallel()
+
+	test := newMonitorTest(t, monitorConfig)
+	path := filepath.Join(test.daemon.dir, stateFile)
+	test.report(auditARPAudit, nil, problemFinding(config.SeverityAlert, problemClaim))
+	test.audits.during = func() {
+		err := os.Mkdir(path, 0o700)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		test.audits.during = func() {}
+	}
+
+	test.daemon.wait = func(_ context.Context, pause time.Duration) error {
+		err := os.Remove(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		test.clock = test.clock.Add(pause)
+		test.daemon.wait = func(context.Context, time.Duration) error { return context.Canceled }
+
+		return nil
+	}
+
+	err := test.daemon.serve(t.Context(), false)
+	if err != nil || !strings.Contains(test.log.String(), "monitor state not saved") {
+		t.Fatalf("serve = %v, log = %s", err, test.log)
+	}
+
+	saved, err := loadState(path, true)
+	if err != nil || len(saved.Open) != 1 || !saved.Updated.Equal(test.clock) {
+		t.Fatalf("state after retry = %+v, %v", saved, err)
+	}
+
+	test.wantSubjects(test.slack, "1 new alert")
 }
 
 func TestMonitorServeRefusesAStrangeStateAndASecondMonitor(t *testing.T) {
@@ -726,6 +794,28 @@ func TestMonitorTellsAnOpenProblemToTheFirstChannel(t *testing.T) {
 	}
 }
 
+func TestMonitorKeepsTheResolutionOfAnUnsentProblemInHistoryOnly(t *testing.T) {
+	t.Parallel()
+
+	test := newMonitorTest(t, monitorConfig)
+	test.plan.senders, test.plan.rules.channels = nil, nil
+	test.report(auditARPAudit, nil, problemFinding(config.SeverityAlert, problemClaim))
+	test.cycle()
+
+	test.plan.senders, test.plan.rules.channels = []sender{test.slack}, []string{test.slack.Name()}
+	test.report(auditARPAudit, nil)
+
+	for range cleanRuns {
+		test.cycle()
+	}
+
+	if got := strings.Join(types(test.daemon.state.Events), ","); got != "opened arp-audit,resolved arp-audit" {
+		t.Fatalf("events = %q, want both the opening and resolution", got)
+	}
+
+	test.wantSubjects(test.slack)
+}
+
 // ending ends the run of the monitor once it has sent the message, and fails with fail.
 type ending struct {
 	*fakeSender
@@ -763,7 +853,11 @@ func TestMonitorForgetsTheNoticesAChannelTook(t *testing.T) {
 
 			test.plan.senders = []sender{&ending{fakeSender: test.slack, end: end, fail: fail}}
 			test.report(auditARPAudit, nil, problemFinding(config.SeverityAlert, problemClaim))
-			test.daemon.cycle(ctx, test.plan)
+
+			err := test.daemon.cycle(ctx, test.plan)
+			if err != nil {
+				t.Fatal(err)
+			}
 
 			box := test.daemon.state.channel(test.slack.Name())
 			if len(test.slack.sent) != 1 || len(box.Pending) != 0 || box.Failures != 0 {

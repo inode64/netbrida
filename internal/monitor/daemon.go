@@ -181,26 +181,22 @@ func (d *daemon) serve(ctx context.Context, once bool) error {
 
 	d.log.Info("monitor started", "audits", current.names(), "every", current.every.String(), "state", d.dir)
 
+	// A single cycle would close the canary before anyone connects.
+	if once {
+		return d.once(ctx, d.reload(current))
+	}
+
 	defer d.unwatch()
 
 	for {
 		started := d.now()
 		current = d.reload(current)
 
-		// A single cycle would close the canary before anyone connects.
-		if !once {
-			d.watch(ctx)
-		}
+		d.watch(ctx)
 
-		d.cycle(ctx, current)
-
-		if once {
-			// The audits a signal cut short say nothing about the network.
-			if ctx.Err() != nil {
-				return fmt.Errorf("monitor stopped: %w", ctx.Err())
-			}
-
-			return d.outcome(current)
+		err = d.cycle(ctx, current)
+		if err != nil {
+			d.log.Error("monitor state not saved", "error", err.Error())
 		}
 
 		err = d.wait(ctx, started.Add(current.every).Sub(d.now()))
@@ -210,6 +206,19 @@ func (d *daemon) serve(ctx context.Context, once bool) error {
 			return nil
 		}
 	}
+}
+
+func (d *daemon) once(ctx context.Context, current *plan) error {
+	err := d.cycle(ctx, current)
+	if ctx.Err() != nil {
+		return fmt.Errorf("monitor stopped: %w", ctx.Err())
+	}
+
+	if err != nil {
+		return err
+	}
+
+	return d.outcome(current)
 }
 
 // plan reads what the configuration asks: the audits with their parameters, the channels and the policy.
@@ -413,9 +422,9 @@ func (d *daemon) reload(current *plan) *plan {
 	return next
 }
 
-// cycle runs every audit once, delivers what they found and keeps the state. A run that ctx ends is neither
-// a result nor a failure: the state keeps what came before it.
-func (d *daemon) cycle(ctx context.Context, current *plan) {
+// cycle returns the final save error. A successful final save covers any failed intermediate saves.
+// A run that ctx ends is neither a result nor a failure.
+func (d *daemon) cycle(ctx context.Context, current *plan) error {
 	for _, item := range current.audits {
 		if ctx.Err() != nil {
 			break
@@ -446,8 +455,10 @@ func (d *daemon) cycle(ctx context.Context, current *plan) {
 	d.deliver(ctx, current)
 	d.state.prune(now, current.kept)
 	d.state.EverySeconds = current.every.Seconds()
-	d.save()
+	err := d.state.save(d.dir, d.now())
 	d.record(ctx)
+
+	return err
 }
 
 // record copies the events of the cycle to the history database. Those it cannot take wait for the next

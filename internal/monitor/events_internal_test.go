@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -221,6 +222,7 @@ func TestWhatTheMonitorKeepsDoesNotNameASwitchTheCallerMayNotRead(t *testing.T) 
 	}
 
 	test.report(auditLoopAudit, []string{hidden}, open)
+	test.email.fail = fmt.Errorf("%w: %s", ErrNotDelivered, hidden)
 	test.cycle()
 
 	err := historydb.Keep(t.Context(), test.daemon.cfg, auditLoopAudit, []finding{open}, test.clock)

@@ -252,6 +252,11 @@ func (v *view) events(all []event, asked *query, now time.Time) {
 func (v *view) hideUnread(req *action.Request) {
 	hide := req.HideUnread()
 
+	for name, box := range v.Channels {
+		box.Error = hide(box.Error)
+		v.Channels[name] = box
+	}
+
 	for _, last := range v.Runs {
 		last.Error = hide(last.Error)
 

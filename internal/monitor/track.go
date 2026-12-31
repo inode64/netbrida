@@ -307,7 +307,7 @@ func (s *state) clear(audit string, seen map[string]finding, unchecked []string,
 			return false
 		}
 
-		s.note(open.event(eventResolved, now), rules, open.NotifiedSeverity != "")
+		s.note(open.event(eventResolved, now), rules, !open.Notified.IsZero())
 
 		return true
 	})
