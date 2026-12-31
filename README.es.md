@@ -231,6 +231,8 @@ netbrida devices [--type ups] [--tag rack-1]   # equipos, familias y niveles de 
 netbrida functions [switch|ups|bmc|radio|camera|printer|nas|phone|unifi|network]
 netbrida core-switch check               # entra en la web y sale
 netbrida core-switch backup              # descarga la configuración al directorio de copias
+netbrida core-switch errors --interval 10s --saturation 80
+netbrida ups-1 download --remote event.txt --via scp
 netbrida core-switch console --commands 'show switch' --commands logout
 netbrida core-switch time --name core-switch
 netbrida core-switch web --help          # parámetros de una función
@@ -617,11 +619,14 @@ configuración, así que el agente SNMP del switch debe estar activo:
   (`FDB`), que no tiene por qué ser una VLAN. Son evidencias actuales, no la explicación histórica
   de una caída.
   Ejemplo: `netbrida sw1 diagnose-port --port 7 --interval 10s`.
-- `errors`: por puerto Ethernet, errores CRC (FCS) y errores y descartes de entrada y salida. Son
-  contadores desde que arrancó el switch o se pusieron a cero. `--interval 10s` los lee dos veces con
-  esa separación (5 minutos como mucho) y muestra solo los puertos cuyos errores o descartes crecieron,
-  o cuyo tráfico llegó al `--saturation` por ciento de su velocidad (80 por defecto), con el crecimiento
-  y el tráfico.
+- `errors` muestra por puerto Ethernet los errores CRC (FCS) y los errores y descartes de entrada
+  y salida acumulados desde el arranque o la puesta a cero. Con `--interval` toma dos muestras.
+  El intervalo admite de `1s` a `5m` y los números sin unidad se leen como segundos. La tabla muestra
+  los puertos donde crecieron los errores o descartes o el tráfico en algún sentido alcanzó el
+  porcentaje de velocidad indicado por `--saturation` (de 1 a 100, 80 por defecto). Este umbral solo
+  se aplica con `--interval`. Si Netbrida detecta un reinicio del agente, un retroceso del
+  contador de tiempo o un cambio en la marca de discontinuidad del puerto, muestra `growth unknown`.
+  Repite la medición para ese puerto.
 - `optics`: diagnóstico de los transceptores (DOM/DDM), con temperatura, tensión, corriente de
   polarización y potencia transmitida y recibida en dBm, de las tablas de TP-Link, D-Link y FS.
 - `vlans`: cada VLAN con su nombre y cuántos puertos la llevan, y después cada puerto con su PVID y las
@@ -817,6 +822,14 @@ En las tarjetas APC, `status` lee el SAI por SNMP con acceso read: modelo, núme
 red, como boost, trim o un modo de ahorro, no es una alarma. `self-test` lanza un autotest desde la consola de
 la tarjeta (`ups -s start`) y necesita write; `status` muestra su resultado un minuto después. El
 `password_file` de la tarjeta guarda solo la contraseña: el usuario sale de `user`.
+
+En las tarjetas APC, `files` lista por FTP el directorio raíz o el indicado con `--dir`. Con acceso
+`backup`, `download --remote event.txt` guarda el fichero en el directorio de copias con permisos
+solo para el propietario. `upload --file RUTA` requiere acceso `admin` y usa el nombre del fichero local
+salvo que se indique `--remote`. Subir una configuración aplica sus ajustes y subir firmware puede
+reiniciar la tarjeta. Ambas transferencias usan FTP por defecto. Elige `--via scp` si la tarjeta solo
+ofrece SCP. Para guardar `config.ini` como copia de configuración, usa `backup`. Este comprueba si el
+puerto FTP responde y elige SCP si no responde. Las descargas manuales quedan fuera de `backup://`.
 
 En impresoras, `status` lee por SNMP con acceso read las MIB estándar Printer-MIB y HOST-RESOURCES-MIB,
 así que vale para impresoras de cualquier marca: modelo y número de serie, si está en reposo o
@@ -1066,20 +1079,31 @@ defecto, 16 como mucho. `fleet` y `check` admiten `--json`, que imprime un objet
 `--strict`, que termina con estado 3 cuando el resumen encuentra un problema (un equipo que no responde, o no a
 todo lo que se le pide, un puerto caído, una alarma de SAI, un login fallido), para la monitorización.
 
-`clock` lee el reloj de cada equipo con su propia función `clock` y los ordena por su deriva respecto a este
-servidor, primero los que pasan de `--max-drift` (5s por defecto); su columna RULE dice si su zona horaria y su
-horario de verano son los de Europa central (`ok`, `wrong`, `unread` si el equipo no los dijo, o `-` donde la
-familia no los lee). `time-sync` hace lo mismo y después ejecuta `time` en los que pasan del límite o tienen la
-regla mal, lo que necesita write: los switches toman la hora por SNTP de este servidor y guardan, y las cámaras
-Dahua y Reolink la toman por NTP y se les pone ya el reloj. Un switch `tplink-legacy` pide la hora cada hora, el
-intervalo más corto que acepta, porque el reloj de un TL-SG5428 perdía 7 segundos por hora entre peticiones. Los
-equipos cuya familia no tiene `time` se listan para ponerles la hora a mano. `backup` hace la copia de cada equipo
-pedido, con acceso backup, y lista los fallos y las familias sin copia. Las dos terminan con estado 1, después de
-acabar con los demás, cuando falla alguno: un reloj o una copia que no se pudo leer, o un `time` que no se aplicó;
-en `time-sync`, también una regla que no se pudo leer. Una familia sin la función no es un fallo. `inventory`
-lista modelo, número de serie y firmware por SNMP (la información de sistema de TP-Link, PowerNet-MIB, ENTITY-MIB
-y si no `sysDescr`) y, con acceso backup, la fecha de la última copia; admite `--json`. Un equipo cuyo agente no
-responde, como una cámara o una radio airOS sin SNMP, toma el modelo, el número de serie y el firmware de su
+`clock` lee el reloj de cada equipo y ordena los resultados por la magnitud de la deriva respecto a
+este servidor. `--max-drift` acepta una duración como `2m` o un número de segundos. Con el límite
+predeterminado de `5s`, un adelanto o retraso de cinco segundos queda dentro del margen. La columna
+RULE compara la zona horaria y el horario de verano con los de Europa central. `ok` indica que
+coinciden, `wrong` que difieren, `unread` que falló la lectura y `-` que la familia no lee la regla.
+
+`time-sync` requiere acceso `write` y ejecuta `time` si la deriva supera el límite o la regla es `wrong`.
+Los switches toman la hora de este servidor por SNTP y guardan la configuración. Las cámaras Dahua y
+Reolink usan NTP y ajustan la hora de inmediato. Los switches `tplink-legacy` consultan la hora cada
+hora, el intervalo más corto que admiten, porque un TL-SG5428 perdía siete segundos por hora entre
+consultas. Los switches pueden tardar unos minutos en sincronizarse. Vuelve a comprobarlos con `clock`.
+
+Si falla la lectura del reloj o de la regla, o falla `time`, `time-sync` termina con código 1 tras
+procesar los demás equipos. Con `unread` y una deriva excesiva se intenta el ajuste y se mantiene el
+código 1 aunque funcione. Cada equipo fallido cuenta una vez. Si hace falta corregir la hora y la familia
+carece de `time`, el programa avisa para que la ajustes a mano.
+
+`backup` requiere acceso `backup`, hace las copias solicitadas y enumera los fallos y las familias
+sin función de copia. Si alguna copia falla, termina con código 1 tras procesar los demás equipos.
+En ambas órdenes, la ausencia de una función en la familia no cuenta como fallo.
+
+`inventory` lista modelo, número de serie y firmware por SNMP (la información de sistema de TP-Link,
+PowerNet-MIB, ENTITY-MIB y, en último caso, `sysDescr`) y, con acceso `backup`, la fecha de la última copia.
+Admite `--json`. Un equipo cuyo agente no responde, como una cámara o una radio airOS sin SNMP, toma
+el modelo, el número de serie y el firmware de su
 `uptime`, que entra en él, unos pocos equipos a la vez; uno cuyo agente no publica el número de serie, como un
 switch D-Link DGS-1210, toma el de su `uptime` (en el DGS-1210, de la información del equipo de su web).
 

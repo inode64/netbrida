@@ -226,6 +226,8 @@ netbrida devices [--type ups] [--tag rack-1]   # configured devices, families an
 netbrida functions [switch|ups|bmc|radio|camera|printer|nas|phone|unifi|network]
 netbrida core-switch check               # log in to the web and out again
 netbrida core-switch backup              # download the configuration to the backups directory
+netbrida core-switch errors --interval 10s --saturation 80
+netbrida ups-1 download --remote event.txt --via scp
 netbrida core-switch console --commands 'show switch' --commands logout
 netbrida core-switch time --name core-switch
 netbrida core-switch web --help          # parameters of one function
@@ -599,10 +601,12 @@ switch's SNMP agent must be enabled:
   An empty LLDP table does not prove that no device is connected. MAC entries show the filtering
   database ID (`FDB`), which need not equal a VLAN ID. This is current evidence, not a historical
   explanation of an outage. For example: `netbrida sw1 diagnose-port --port 7 --interval 10s`.
-- `errors`: per Ethernet port, CRC (FCS) errors and input and output errors and discards. They are
-  counters since the switch started or they were cleared. `--interval 10s` reads them twice that far
-  apart (5 minutes at most) and shows only the ports whose errors or discards grew, or whose traffic
-  reached `--saturation` percent of their speed (80 by default), with the growth and the traffic.
+- `errors` shows each Ethernet port's CRC (FCS) errors and input and output errors and discards
+  since startup or the last counter reset. With `--interval` it takes two samples, `1s` to `5m` apart.
+  A bare number means seconds. The table shows ports where errors or discards increased or traffic
+  in either direction reached `--saturation` percent of the port speed (1 to 100, default 80).
+  The threshold applies only with `--interval`. If Netbrida detects an agent restart, an uptime wrap
+  or a change in a port's discontinuity marker, it reports `growth unknown`. Sample that port again.
 - `optics`: transceiver diagnostics (DOM/DDM), with temperature, voltage, bias and transmitted and
   received power in dBm, from the TP-Link, D-Link and FS tables.
 - `vlans`: each VLAN with its name and how many ports carry it, then each port with its PVID and the
@@ -793,6 +797,14 @@ the alarms, from PowerNet-MIB and else UPS-MIB. An output that feeds the load fr
 trim or an economy mode, is no alarm. `self-test` starts a self-test from the card console (`ups -s start`) and
 needs write access; `status` shows its result about a minute later. The card's `password_file` holds only the
 password: the user comes from `user`.
+
+On APC cards, `files` lists the root directory or the directory given by `--dir` over FTP. With
+`backup` access, `download --remote event.txt` saves the file in the backups directory with owner-only
+permissions. `upload --file PATH` requires `admin` access and uses the local file name unless you give
+`--remote`. Uploading a configuration applies its settings and uploading firmware can restart the card.
+Both transfers default to FTP. Use `--via scp` on cards that offer only SCP. To save `config.ini` as a
+configuration backup, run `backup`. It checks whether the FTP port responds and uses SCP if it does
+not. Manual downloads are excluded from `backup://`.
 
 On printers, `status` reads the standard Printer-MIB and HOST-RESOURCES-MIB by SNMP with read access,
 so it works with printers of any brand: model and serial, whether the printer is idle or printing, the
@@ -1031,18 +1043,28 @@ when it is a phone, is a failure too. Each device takes one or two logins: `--pa
 ends with status 3 when the summary finds a problem (a device that does not answer, or not everything it is
 asked, a port down, a UPS alarm, a failed login), for monitoring.
 
-`clock` reads the clock of every device with its own `clock` function and lists them by their drift from this
-host's, those beyond `--max-drift` (5s by default) first; its RULE column tells whether their time zone and
-summer time are Central European time's (`ok`, `wrong`, `unread` where the device did not tell them, or `-`
-where the family does not read them). `time-sync` does the same and then runs `time` on the devices beyond the
-limit or with a wrong rule, which needs write access: switches take the time by SNTP from this host and save,
-and Dahua and Reolink cameras take it by NTP and get their clock set at once. A `tplink-legacy` switch asks for
-the time every hour, the shortest interval it takes, since the clock of a TL-SG5428 lost 7 seconds an hour
-between requests. Devices whose family has no `time` are listed to set by hand. `backup` takes the backup of
-every device asked for, with backup access, and lists the failures and the families without one. Both end with
-status 1, once the other devices are done, when one failed: a clock or a backup that could not be read, or a
-`time` that was not applied; for `time-sync`, a rule that could not be read too. A family without the function
-is not a failure. `inventory` lists model, serial and firmware by SNMP (the TP-Link system information,
+`clock` reads each device's clock and sorts the results by the size of the drift from this host.
+`--max-drift` takes a duration such as `2m` or a number of seconds. With the default of `5s`, a clock
+exactly five seconds ahead or behind is within the limit. The RULE column compares the time zone and
+summer time settings with those of Central Europe. It shows `ok` for a match, `wrong` for a difference,
+`unread` for a failed reading and `-` when the family does not read the rule.
+
+`time-sync` requires `write` access and runs `time` when the drift exceeds the limit or the rule is
+`wrong`. Switches take the time from this host over SNTP and save the configuration. Dahua and Reolink
+cameras use NTP and set the clock immediately. A `tplink-legacy` switch requests the time every hour,
+the shortest interval it accepts, because a TL-SG5428 lost seven seconds an hour between requests.
+Switches can take a few minutes to synchronize. Check them again with `clock`.
+
+If a clock or rule reading fails or `time` fails, `time-sync` exits with status 1 after processing the
+other devices. With `unread` and excessive drift, it still attempts the correction and returns status 1
+even if the correction succeeds. Each failed device counts once. If a device needs correction
+and its family lacks `time`, the output lists it for manual adjustment.
+
+`backup` requires `backup` access, saves the requested backups and lists failures and families without
+a backup function. If a backup fails, it exits with status 1 after processing the other devices.
+For both commands, a family without the function does not count as a failure.
+
+`inventory` lists model, serial and firmware by SNMP (the TP-Link system information,
 PowerNet-MIB, ENTITY-MIB, else `sysDescr`) and, with backup access, the date of the latest backup; it takes
 `--json`. A device whose agent does not answer, such as a camera or an airOS radio without SNMP, gets the model,
 serial and firmware of its `uptime`, which logs in to it, a few devices at a time; one whose agent publishes no
