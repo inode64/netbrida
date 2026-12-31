@@ -257,8 +257,10 @@ netbrida net clock --type switch --max-drift 5s
 netbrida net fleet --json --strict       # exit status 3 when the summary finds a problem
 ```
 
-Parameters are `--name value`; dashes and underscores are interchangeable. A list parameter can be
-repeated, and a required list that is missing is read from standard input, one item per line:
+Use `--name value` or `--name=value` for function parameters. Dashes and underscores in parameter
+names are interchangeable. A flag such as `--json` means true. To turn it off explicitly, use
+`--json=false`. Repeat a list parameter once per item. If a required list is missing, netbrida reads
+the first such list from standard input, one item per line, skipping blank lines.
 
 ```sh
 printf '%s\n' '2|Warehouse AP' '9|Uplink' | netbrida core-switch ports
@@ -499,6 +501,19 @@ The server offers `list_devices` and one tool per function, named `<type>_<funct
 reaches the function's level, and functions no device allows are not offered at all. Tool
 annotations mark read-only and destructive tools.
 
+Use the names and types in each tool's `inputSchema`. Send `device` for a device tool and omit
+it for network tools. `list_devices` takes no arguments. Use underscores in parameter names and
+send lists as arrays of strings. A `null` item is invalid, even where an empty string is allowed.
+Integer parameters accept whole numbers such as `3.0` but reject fractions, even those that would
+round to an integer. Send numbers and booleans without quotes.
+
+For example, these `params` for `tools/call` ask for up to five findings, just like
+`netbrida net history --limit=5 --json`.
+
+```json
+{"name": "network_history", "arguments": {"limit": 5, "json": true}}
+```
+
 Some functions only read unless their arguments ask for a change, such as `bmc power` with `show` or
 with `on`. They are offered at the reading level, and a call that asks for the change needs the
 higher level; their annotations and description follow the higher level.
@@ -546,13 +561,17 @@ they do not hold, with `monitor-events`, `loop-audit`, `arp-audit`, `arp-watch`,
 `poison-audit` and the ports they name) are short read-only procedures that name the tools to call in
 order.
 
-With `global.mcp.log` set to an absolute path, or the `log` of the client, the server appends one JSON
-line per call to that file, on the host it runs on: time, client, tool, device, arguments, result or
-error, the first 4 KiB of the output, its size and the duration. Every configured password and the
-community are hidden in all of them, also in the arguments, which runs do not mask. A secret given as an
-argument, such as the `password` of `user-add`, is logged as `<SECRET>`, and the run hides it in its
-output and errors. The file is created with mode `0600`. Reloads are logged too, and so are the reads of
-`backup://NAME/latest`, with that address as the tool.
+To log calls, set `global.mcp.log` to an absolute path on the server. A client's own `log` takes
+precedence. With neither path set, the server writes no call log. It creates the file with mode
+`0600` and appends one JSON line per call, including rejected calls. Each line records the time,
+client, tool, device, arguments, result or error, the first 4 KiB of output, its size and the
+duration. The log also records reloads and reads of `backup://NAME/latest`, with the URI as the tool.
+
+The log preserves JSON numbers and masks configured secrets in text, including argument names,
+client and device names and resource URIs. The [minimum length](#security) applies here too.
+If two argument names become identical after masking, the log keeps one entry with the value
+`<HIDDEN>`. The log replaces the value of a secret parameter such as `password` in `user-add`
+with `<SECRET>` regardless of length. The minimum length still applies to output and errors.
 
 The server reads the configuration file again before a request when the file changed, so a device added to it is
 offered without a new session: the lists of tools and resources follow, and the client is told they changed. A

@@ -24,6 +24,9 @@ Fixes go into the latest release, and into the `main` branch until there is one.
   in their place. Values shorter than three bytes after trimming whitespace stay visible.
 - JSON reports mask text values and dynamic keys before encoding. Fixed field names, numbers and booleans
   are preserved. If masking would give two keys the same name, the command fails before printing the object.
+- The [MCP call log](README.md#mcp-server) masks argument names and text values, including those
+  in rejected calls. If two names in an argument object coincide after masking, the log records a
+  single `<HIDDEN>` value for that name. Keep the log private.
 - netbrida creates backup files with mode `0600`. Limit write access to the backups directory because
   netbrida identifies the device and time from the file name.
 - An MCP client needs `backup` access to a device to make a backup or request its

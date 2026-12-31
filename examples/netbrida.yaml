@@ -13,8 +13,9 @@ global:
   # Both can hold passwords and keys. The backup:// resource shows only the latest configuration backup.
   mcp:
     access: read
-    # File where the MCP server appends one JSON line per call (tool, device, arguments, result and the
-    # start of the output), with passwords and the community hidden; created owner-only. Unset logs nothing.
+    # Absolute path for the owner-only JSON call log. A client's log takes precedence.
+    # With neither path set, calls are not logged. Keep the log private. Configured secrets
+    # shorter than three bytes after trimming whitespace stay visible in text.
     # log: /var/log/netbrida/mcp-calls.log
   # Address devices use to reach this host for syslog, SNTP and TFTP; when unset, the source address of
   # the route to each device.

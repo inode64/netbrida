@@ -262,9 +262,11 @@ netbrida net clock --type switch --max-drift 5s
 netbrida net fleet --json --strict       # termina con estado 3 si el resumen encuentra un problema
 ```
 
-Los parámetros son `--nombre valor`; guiones y guiones bajos son equivalentes. Un parámetro de lista
-se puede repetir, y una lista obligatoria que falte se lee de la entrada estándar, un elemento por
-línea:
+Usa `--nombre valor` o `--nombre=valor` para los parámetros de las funciones. Los guiones y los
+guiones bajos son equivalentes en los nombres. Una opción como `--json` activa la salida JSON.
+Para desactivarla explícitamente, usa `--json=false`. Repite un parámetro de lista una vez por
+elemento. Si falta alguna lista obligatoria, netbrida lee la primera que falte de la entrada
+estándar, un elemento por línea, y omite las líneas en blanco.
 
 ```sh
 printf '%s\n' '2|AP almacén' '9|Enlace' | netbrida core-switch ports
@@ -519,6 +521,20 @@ El servidor ofrece `list_devices` y una herramienta por función, con el nombre 
 nivel de acceso alcanza el de la función, y las funciones que ningún equipo permite no se ofrecen.
 Las anotaciones marcan las herramientas de solo lectura y las destructivas.
 
+Usa los nombres y los tipos del `inputSchema` de cada herramienta. Incluye `device` en las
+herramientas de equipo y omítelo en las de red. `list_devices` no recibe argumentos. Usa guiones
+bajos en los nombres de los parámetros y envía las listas como arrays de cadenas. Un elemento
+`null` es inválido incluso donde se admite una cadena vacía. Los parámetros enteros admiten
+valores como `3.0` y rechazan las fracciones, aunque se redondeen a un entero. Envía los números
+y los booleanos sin comillas.
+
+Por ejemplo, estos `params` de `tools/call` piden hasta cinco hallazgos, igual que
+`netbrida net history --limit=5 --json`.
+
+```json
+{"name": "network_history", "arguments": {"limit": 5, "json": true}}
+```
+
 Algunas funciones solo leen salvo que sus argumentos pidan un cambio, como `bmc power` con `show` o
 con `on`. Se ofrecen con el nivel de lectura, y una llamada que pide el cambio necesita el nivel
 superior; sus anotaciones y su descripción siguen el nivel superior.
@@ -567,14 +583,19 @@ DNS y DHCPv6 y routers IPv6 no permitidos, equipos que contestan por nombres que
 `monitor-events`, `loop-audit`, `arp-audit`, `arp-watch`, `rogue-audit`, `poison-audit` y los puertos que
 señalan) son procedimientos cortos de solo lectura que nombran las herramientas a llamar en orden.
 
-Con `global.mcp.log` apuntando a una ruta absoluta, o el `log` del cliente, el servidor añade a ese
-fichero una línea JSON por llamada, en el host donde corre: hora, cliente, herramienta, equipo,
-argumentos, resultado o error, los primeros 4 KiB de la salida, su tamaño y la duración. Todas las
-contraseñas configuradas y la comunidad se ocultan en todos ellos, también en los argumentos, que las
-ejecuciones no enmascaran. Un secreto dado como argumento, como el `password` de `user-add`, se registra
-como `<SECRET>`, y la ejecución lo oculta en su salida y sus errores. El fichero se crea con modo `0600`.
-También se registran las recargas, y las lecturas de `backup://NOMBRE/latest`, con esa dirección como
-herramienta.
+Para registrar las llamadas, indica una ruta absoluta del servidor en `global.mcp.log`. Si el
+cliente tiene su propio `log`, esa ruta tiene prioridad. Sin ninguna de las dos rutas, el servidor
+no registra las llamadas. Crea el fichero con modo `0600` y añade una línea JSON por llamada,
+incluidas las rechazadas. Cada línea recoge la hora, el cliente, la herramienta, el equipo, los
+argumentos, el resultado o error, los primeros 4 KiB de la salida, su tamaño y la duración.
+También registra las recargas y las lecturas de `backup://NOMBRE/latest`, con la URI como herramienta.
+
+El registro conserva los números JSON y oculta los secretos configurados en los textos, incluidos
+los nombres de argumentos, clientes y equipos y las URI de los recursos. También se aplica la
+[longitud mínima](#seguridad). Si dos nombres de argumentos quedan iguales tras ocultar un secreto,
+el registro guarda una sola entrada con el valor `<HIDDEN>`. El registro sustituye el valor de un
+parámetro secreto como `password` de `user-add` por `<SECRET>`, tenga la longitud que tenga.
+En la salida y los errores se sigue aplicando la longitud mínima.
 
 El servidor vuelve a leer el fichero de configuración antes de una petición cuando ha cambiado, así que un
 equipo añadido se ofrece sin abrir otra sesión: las listas de herramientas y resources lo siguen, y se avisa al
