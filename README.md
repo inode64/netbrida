@@ -1229,22 +1229,25 @@ addresses (Netlink), the IPv4 ARP cache, switch neighbor tables by SNMP (IP-MIB)
 saved observations. Each match includes its source, interface, status, hostname and available dates.
 Routes show the selected interface, source IP and gateway separately: a gateway's MAC is never assigned
 to a remote destination. The SNMP interface is an `ifIndex`, not the PC's access port; use `locate` for that.
-`--local-only` skips SNMP; `--devices` and `--tag` select switches. `--json` returns `matches`, `routes`,
+`--local-only` skips SNMP and cannot be combined with `--devices` or `--tag`. DNS queries still run
+unless `global.dns.disabled` is true. `--json` returns `matches`, `routes`,
 `dhcp`, `dns`, `dns_responses` and `notes`, including unavailable sources. Conflicting associations remain visible.
 
 DHCP defaults to `auto`, inspecting standard ISC DHCP and dnsmasq lease paths. Select the format and
 database with `--dhcp-type isc-dhcpd|dnsmasq --dhcp-db /absolute/path`, or persist them in
 `global.dhcp.type` and `global.dhcp.db`. `--dhcp-type none` excludes DHCP, including its saved history.
-Overriding the configured type clears its database path unless `--dhcp-db` is also given. Only local
-text lease files are supported, not remote servers, SQL or binary databases. The readers never modify
-leases or restart DHCP. ISC journal order determines the current declaration; superseded, free and
-expired leases remain searchable. dnsmasq IPv6 DUIDs are not guessed to be MAC addresses.
+Repeating the configured type keeps its database path. Changing the type clears that path for the
+query unless you also supply `--dhcp-db`. Use local text lease files. Remote servers, SQL and binary
+databases are unsupported. Netbrida never modifies leases or restarts DHCP.
+ISC journal order determines the current declaration. Superseded, free
+and expired leases remain searchable. dnsmasq IPv6 DUIDs are not guessed to be MAC addresses.
 
 ```sh
 netbrida net resolve --ip 192.0.2.80 --local-only
 netbrida net resolve --mac 00:53:01 --dhcp-type isc-dhcpd --dhcp-db /var/lib/dhcp/dhcpd.leases
 netbrida net resolve --mac 00:53:01 --dhcp-type dnsmasq --dhcp-db /var/lib/misc/dnsmasq.leases --json
 netbrida net resolve --name office-pc --local-only
+netbrida net resolve --mac 00:00:5e:00:53:01 --local-only --json
 netbrida net resolve --regex '(?i)^office-(pc|laptop)[0-9]+$' --local-only
 netbrida net resolve --regex '^192\.0\.2\.(5[0-9]|60)$' --local-only --json
 netbrida net resolve --regex '^00:00:5e:00:53:' --local-only
@@ -1255,9 +1258,18 @@ or `regex`. For example, `{"name":"office-pc","local_only":true,"json":true}`.
 
 Local associations are remembered in `global.state/resolve.json` (default `/var/lib/netbrida/state`),
 atomically, mode 0600, capped at 16,384 associations and 16 MiB. Lookups also read the LAN audit history
-without changing its baseline. Historical results retain their original dates; repeated searches do
-not refresh their last-seen time. `latest` marks the newest known observation/transaction per IP (or
-per MAC in a MAC search), preserving ties. Name and regex searches also group `latest` by IP.
+without changing its baseline.
+
+To see a DHCP rename, look up the MAC before and after the change. If `office-pc` becomes `office-pc2`
+on the same IP and the old name disappears from the lease file, the MAC query above shows both names.
+The saved `office-pc` match has `"historical": true` and `"status": "history"`. Case changes and a
+trailing dot do not create new names. `wake` never uses saved names.
+
+If a lease file contains an invalid dnsmasq IP or an unterminated ISC lease field, `resolve` reports
+the error in `notes` and omits that file from `dhcp`. Other sources and saved matches remain available.
+Historical results retain their original dates. Repeated searches do not refresh their last-seen time.
+`latest` marks the newest known observation or transaction per IP, or per MAC in a MAC search,
+preserving ties. Name and regex searches also group `latest` by IP.
 `last_seen` is a cache observation time or ISC `cltt`
 (falling back to `starts`); `observed_at` records when netbrida read the source. dnsmasq lacks a last
 transaction time, so that date remains absent. Expiry is not a last-seen time. A lease, cached neighbor
@@ -1368,18 +1380,18 @@ netbrida net arp-learn --macs 00:00:5e:00:53:66  # accept a new station
 netbrida net arp-learn --list
 ```
 
-`global.lan.dhcp_ranges` lists the ranges the DHCP server of this host leases, as `first-last`, an address
-or a prefix, IPv4. Every run reads the lease database of `global.dhcp` (by default the usual paths of
-isc-dhcpd and dnsmasq), read only, and reports as a warning, `no-lease`, an address of those ranges that a
-MAC address uses while no lease of the database ever gave it that address: a fixed address set by hand in
-the range, which DHCP will lease to another host, or one taken without asking DHCP. The detail tells when
-the address is leased to another MAC address now. An expired lease still counts, since the ARP table keeps
-an entry long after its host has gone. `global.lan.dhcp_exempt` lists the hosts that may use those
-addresses without a lease, by MAC address or IPv4 address or prefix. Without a database it can read whole,
-or with `global.dhcp.type: none`, the ranges are not checked and a note says why: a lease it did not read
-would make a host look like a fixed address. [`netbrida monitor`](#monitor) follows `readdressed` and
-`no-lease` as the other findings of `arp-audit`; as warnings, it notifies them with
-`global.monitor.severity: warning`.
+`global.lan.dhcp_ranges` lists the IPv4 ranges leased by the local DHCP server. Use `first-last`,
+a single address or a prefix. Each audit reads the lease files selected by `global.dhcp`. It reports
+`no-lease` when a MAC uses an address in those ranges and the files contain no lease for that pair.
+For example, a manually assigned address could later be leased to another host. The warning indicates
+whether another MAC holds the lease now. Expired leases count because ARP entries can outlast them.
+Use `global.lan.dhcp_exempt` to allow exceptions by MAC, IPv4 address or prefix.
+
+If the database is missing or a read or parse error occurs, `arp-audit` and `arp-watch` skip the
+ranges, explain why in `notes` and list `no-lease` in `unchecked`. [`netbrida monitor`](#monitor)
+keeps existing `no-lease` warnings open during those checks. Setting `global.dhcp.type: none`
+deliberately skips the ranges with a note and leaves `no-lease` out of `unchecked`. To receive
+notifications for `readdressed` and `no-lease`, set `global.monitor.severity: warning`.
 
 ```yaml
 global:

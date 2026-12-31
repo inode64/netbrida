@@ -25,7 +25,7 @@ global:
   # Where LAN audits and address lookups keep observations (default /var/lib/netbrida/state).
   # state: /var/lib/netbrida/state
   # Local DHCP lease discovery and automatic name resolution: auto (default), none, isc-dhcpd or dnsmasq.
-  # An explicit db requires isc-dhcpd or dnsmasq. The database is only read, never modified.
+  # Set db to an absolute path with type isc-dhcpd or dnsmasq. Netbrida only reads the file.
   # dhcp:
   #   type: isc-dhcpd
   #   db: /var/lib/dhcp/dhcpd.leases
@@ -122,9 +122,9 @@ global:
     # address or prefix: an address taking another MAC address and a MAC address taking another address or
     # holding several are not reported for them.
     change_exempt: ['00:00:5e:00:53:40', 192.0.2.240/28]
-    # Ranges the DHCP server of this host leases, first-last, an address or a prefix: arp-audit and arp-watch
-    # warn of an address of them that a MAC address uses without any lease of global.dhcp giving it that
-    # address (no-lease), such as a fixed one, but for the hosts of dhcp_exempt.
+    # IPv4 ranges leased by this host (first-last, address or prefix). Except for dhcp_exempt, arp-audit
+    # and arp-watch warn when a MAC uses an address never leased to it (no-lease). A missing or unreadable
+    # database puts no-lease in unchecked. Setting global.dhcp.type to none disables the check.
     dhcp_ranges: [192.0.2.100-192.0.2.199]
     dhcp_exempt: ['00:00:5e:00:53:41']
     # Hosts never reported as new stations once arp-learn built the inventory, by MAC address or IPv4 or IPv6

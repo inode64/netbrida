@@ -1284,23 +1284,26 @@ Combina los vecinos IPv4/IPv6 y las direcciones locales de Linux
 locales y el historial guardado. Cada asociación muestra fuente, interfaz, estado, nombre y fechas
 disponibles. Las rutas muestran por separado interfaz, IP de origen y puerta de enlace: la MAC del
 router nunca se asigna al destino remoto. La interfaz SNMP es un `ifIndex`, no la boca del PC; para eso
-se usa `locate`. `--local-only` omite SNMP; `--devices` y `--tag` seleccionan switches. `--json` devuelve
+se usa `locate`. `--local-only` omite SNMP y es incompatible con `--devices` y `--tag`. Las consultas
+DNS siguen activas salvo que `global.dns.disabled` sea `true`. `--json` devuelve
 `matches`, `routes`, `dhcp`, `dns`, `dns_responses` y `notes`, incluidas las fuentes no disponibles.
 Conserva los conflictos.
 
 DHCP usa `auto` por defecto y busca las rutas habituales de ISC DHCP y dnsmasq. Selecciona formato y
 base con `--dhcp-type isc-dhcpd|dnsmasq --dhcp-db /ruta/absoluta`, o déjalos configurados mediante
-`global.dhcp.type` y `global.dhcp.db`. `--dhcp-type none` excluye DHCP y su historial guardado. Cambiar
-el tipo configurado descarta su ruta, salvo que también se indique `--dhcp-db`. Admite ficheros locales
-de concesiones en texto, no servidores remotos, SQL ni bases binarias. Nunca modifica las concesiones
-ni reinicia DHCP. En ISC manda la última declaración de cada IP; las concesiones reemplazadas, libres
-y caducadas siguen siendo consultables. No intenta deducir una MAC de los DUID IPv6 de dnsmasq.
+`global.dhcp.type` y `global.dhcp.db`. `--dhcp-type none` excluye DHCP y su historial guardado. Repetir
+el tipo configurado conserva su ruta. Cambiarlo descarta la ruta para esa consulta, salvo que también
+se indique `--dhcp-db`. Usa ficheros de texto locales. No se admiten servidores remotos, SQL ni bases
+binarias. Netbrida nunca modifica las concesiones ni reinicia DHCP. En ISC manda la última declaración
+de cada IP. Las concesiones reemplazadas, libres y caducadas siguen siendo consultables. Netbrida no
+intenta deducir una MAC de los DUID IPv6 de dnsmasq.
 
 ```sh
 netbrida net resolve --ip 192.0.2.80 --local-only
 netbrida net resolve --mac 00:53:01 --dhcp-type isc-dhcpd --dhcp-db /var/lib/dhcp/dhcpd.leases
 netbrida net resolve --mac 00:53:01 --dhcp-type dnsmasq --dhcp-db /var/lib/misc/dnsmasq.leases --json
 netbrida net resolve --name office-pc --local-only
+netbrida net resolve --mac 00:00:5e:00:53:01 --local-only --json
 netbrida net resolve --regex '(?i)^office-(pc|laptop)[0-9]+$' --local-only
 netbrida net resolve --regex '^192\.0\.2\.(5[0-9]|60)$' --local-only --json
 netbrida net resolve --regex '^00:00:5e:00:53:' --local-only
@@ -1311,9 +1314,19 @@ La herramienta MCP `network_resolve` acepta los mismos selectores como argumento
 
 Guarda asociaciones locales en `global.state/resolve.json` (por defecto `/var/lib/netbrida/state`),
 de forma atómica, con permisos 0600 y límites de 16.384 asociaciones y 16 MiB. También consulta el
-historial de las auditorías LAN sin cambiar su referencia inicial. Los resultados históricos conservan
-sus fechas; repetir la búsqueda no actualiza la última observación. `latest` señala la observación o
-transacción más reciente conocida por IP, o por MAC al buscar una MAC, y conserva los empates.
+historial de las auditorías LAN sin cambiar su referencia inicial.
+
+Para ver un cambio de nombre DHCP, consulta la MAC antes y después del cambio. Si `office-pc` pasa a
+llamarse `office-pc2` con la misma IP y el nombre anterior desaparece del fichero de concesiones, la
+consulta por MAC del ejemplo muestra ambos nombres. La entrada guardada de `office-pc` lleva
+`"historical": true` y `"status": "history"`. Los cambios de mayúsculas y el punto final no crean
+nombres nuevos. `wake` nunca utiliza nombres del historial.
+
+Si un fichero contiene una IP de dnsmasq inválida o un campo de concesión ISC sin terminar, `resolve`
+indica el error en `notes` y omite ese fichero de `dhcp`. Las demás fuentes y las coincidencias
+guardadas siguen disponibles. Los resultados históricos conservan sus fechas. Repetir la búsqueda
+no actualiza la última observación. `latest` señala la observación o transacción más reciente
+conocida por IP, o por MAC al buscar una MAC, y conserva los empates.
 Las búsquedas por nombre o expresión regular también agrupan `latest` por IP.
 `last_seen` es la observación de caché o el `cltt` de ISC (en su defecto, `starts`); `observed_at` indica
 cuándo netbrida leyó la fuente. dnsmasq no guarda la última transacción, por lo que esa fecha queda
@@ -1427,18 +1440,19 @@ netbrida net arp-learn --macs 00:00:5e:00:53:66  # acepta una estación nueva
 netbrida net arp-learn --list
 ```
 
-`global.lan.dhcp_ranges` lista los rangos que reparte el servidor DHCP de este servidor, como
-`primera-última`, una dirección o un prefijo, IPv4. Cada pasada lee, solo leyendo, la base de concesiones de
-`global.dhcp` (por defecto las rutas habituales de isc-dhcpd y dnsmasq) y avisa, `no-lease`, de una dirección
-de esos rangos que usa una MAC a la que ninguna concesión de la base dio nunca esa dirección: una dirección
-fija puesta a mano dentro del rango, que el DHCP acabará dando a otro equipo, o una tomada sin pedirla al
-DHCP. El detalle dice si ahora la dirección está concedida a otra MAC. Una concesión caducada sigue contando,
-porque la tabla ARP guarda la entrada mucho después de que su equipo se fuera. `global.lan.dhcp_exempt` lista
-los equipos que pueden usar esas direcciones sin concesión, por MAC o por dirección o prefijo IPv4. Sin una
-base que pueda leer entera, o con `global.dhcp.type: none`, los rangos no se comprueban y una nota dice por
-qué: una concesión que no leyó haría pasar a un equipo por dirección fija.
-[`netbrida monitor`](#monitor) sigue `readdressed` y `no-lease` como los demás hallazgos de `arp-audit`; al ser
-avisos, los notifica con `global.monitor.severity: warning`.
+`global.lan.dhcp_ranges` enumera los rangos IPv4 que reparte el servidor DHCP local. Usa
+`primera-última`, una dirección o un prefijo. Cada auditoría lee los ficheros que selecciona
+`global.dhcp`. Emite el aviso `no-lease` cuando una MAC usa una dirección de esos rangos y los
+ficheros no contienen ninguna concesión para ese par. Por ejemplo, el servidor podría asignar a otro
+equipo una IP configurada a mano. El aviso indica si otra MAC tiene ahora esa concesión. Cuentan las
+concesiones caducadas porque las entradas ARP pueden durar más. Usa `global.lan.dhcp_exempt` para
+autorizar excepciones por MAC, dirección IPv4 o prefijo.
+
+Si falta la base o hay un error de lectura o de formato, `arp-audit` y `arp-watch` omiten los rangos,
+explican el motivo en `notes` e incluyen `no-lease` en `unchecked`. [`netbrida monitor`](#monitor)
+mantiene abiertos los avisos `no-lease` durante esas comprobaciones. Con `global.dhcp.type: none`,
+los rangos se omiten por configuración, se indica el motivo y `no-lease` queda fuera de `unchecked`.
+Para recibir avisos de `readdressed` y `no-lease`, configura `global.monitor.severity: warning`.
 
 ```yaml
 global:
