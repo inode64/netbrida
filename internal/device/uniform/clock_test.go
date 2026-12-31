@@ -67,6 +67,19 @@ func TestFindClockReadsDeviceLayouts(t *testing.T) {
 	}
 }
 
+func TestFindClockAcceptsTheExtremeUTCOffsets(t *testing.T) {
+	t.Parallel()
+
+	for _, text := range []string{"2026-12-05T00:00:00-1200", "2026-12-06T02:00:00+14:00"} {
+		answer, err := uniform.FindClock(text, time.Now())
+		want := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+
+		if err != nil || !answer.Zoned || !answer.Time.Equal(want) {
+			t.Errorf("FindClock(%q) = %v, %v, want %v", text, answer.Time, err, want)
+		}
+	}
+}
+
 func TestFindClockRefusesUnclearAnswers(t *testing.T) {
 	t.Parallel()
 
@@ -74,6 +87,10 @@ func TestFindClockRefusesUnclearAnswers(t *testing.T) {
 		"% Invalid input detected\n",
 		"Last sync : 2026-12-05 09:00:00\nBoot : 2026-12-01 08:00:00\n",
 		"Date : 2026-02-30 10:00:00\n",
+		"2026-12-05T09:32:24-12:01",
+		"2026-12-05T09:32:24-1300",
+		"2026-12-05T09:32:24+14:01",
+		"2026-12-05T09:32:24+01:60",
 	} {
 		_, err := uniform.FindClock(text, time.Now())
 		if !errors.Is(err, uniform.ErrNoClock) {

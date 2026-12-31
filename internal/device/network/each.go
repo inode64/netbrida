@@ -192,7 +192,7 @@ func (*functions) timeSync(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	wrong, failed := toCorrect(readings, limit)
+	wrong, unread, failed := toCorrect(readings, limit)
 	if len(wrong) == 0 {
 		req.Printf("no device beyond %s or with a wrong time zone or summer time: nothing to correct", limit)
 
@@ -206,7 +206,9 @@ func (*functions) timeSync(ctx context.Context, req *action.Request) error {
 		case errors.Is(result.err, action.ErrUnsupported):
 			req.Printf("%s: no time function for its family; set its time by hand", wrong[index].name)
 		case result.err != nil:
-			failed++
+			if !unread[index] {
+				failed++
+			}
 
 			req.Printf("%s: time failed: %v", wrong[index].name, result.err)
 		default:
@@ -224,23 +226,29 @@ func (*functions) timeSync(ctx context.Context, req *action.Request) error {
 	return undone("time-sync", failed, len(readings))
 }
 
-// toCorrect returns the devices whose time function is to run, and how many clocks or rules were not read.
-func toCorrect(readings []reading, limit time.Duration) ([]member, int) {
-	var wrong []member
-
+// A clock beyond the limit still needs correction when its rule was unread. Count that device
+// only once if setting the time also fails.
+func toCorrect(readings []reading, limit time.Duration) ([]member, []bool, int) {
+	wrong := []member{}
+	unread := []bool{}
 	failed := 0
 
 	for _, item := range readings {
-		switch {
-		case errors.Is(item.err, action.ErrUnsupported):
-		case item.err == nil && (item.drift.Abs() > limit || item.rule == ruleWrong):
-			wrong = append(wrong, item.item)
-		case item.err != nil || item.rule == ruleUnread:
+		if errors.Is(item.err, action.ErrUnsupported) {
+			continue
+		}
+
+		if item.err != nil || item.rule == ruleUnread {
 			failed++
+		}
+
+		if item.err == nil && (item.drift.Abs() > limit || item.rule == ruleWrong) {
+			wrong = append(wrong, item.item)
+			unread = append(unread, item.rule == ruleUnread)
 		}
 	}
 
-	return wrong, failed
+	return wrong, unread, failed
 }
 
 // readClocks reads the drift of every device asked for, sorted by how far it is, failures last.

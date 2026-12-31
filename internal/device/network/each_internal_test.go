@@ -152,21 +152,23 @@ func TestTimeSyncCorrectsTheDevicesBeyondTheLimitOrWithAnotherRule(t *testing.T)
 	}
 }
 
+func unreadClock(drift time.Duration) *action.Spec {
+	return uniform.ClockSpec(config.KindSwitch, []string{famX}, "", func(_ context.Context, req *action.Request) error {
+		now := time.Now()
+		uniform.PrintClock(req, &uniform.Reading{
+			Rule: &uniform.Rule{Err: errFixture, Differs: nil}, Before: now, After: now,
+			Answer: uniform.Answer{Time: now.Add(drift), Shown: "", Note: "", Zoned: true},
+		})
+
+		return nil
+	})
+}
+
 // A device whose family reads the rule and could not this time is not one whose family does not read it.
 func TestAClockWithoutItsRuleIsToldAndFailsTheSync(t *testing.T) {
 	t.Parallel()
 
-	specs := []*action.Spec{
-		uniform.ClockSpec(config.KindSwitch, []string{famX}, "", func(_ context.Context, req *action.Request) error {
-			now := time.Now()
-			uniform.PrintClock(req, &uniform.Reading{
-				Rule: &uniform.Rule{Err: errFixture, Differs: nil}, Before: now, After: now,
-				Answer: uniform.Answer{Time: now, Shown: "", Note: "", Zoned: true},
-			})
-
-			return nil
-		}),
-	}
+	specs := []*action.Spec{unreadClock(0)}
 	switches := map[string]any{paramType: string(config.KindSwitch)}
 
 	output, err := runInFleet(t, new(functions), specs, "clock", config.LevelRead, switches, nil)
@@ -177,6 +179,39 @@ func TestAClockWithoutItsRuleIsToldAndFailsTheSync(t *testing.T) {
 	output, err = runInFleet(t, new(functions), specs, "time-sync", config.LevelWrite, switches, nil)
 	if !errors.Is(err, errUndone) {
 		t.Fatalf("time-sync without the rule = %v; want errUndone\n%s", err, output)
+	}
+}
+
+func TestTimeSyncCountsAnUnreadRuleOnceEvenBeyondTheLimit(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		err  error
+		name string
+	}{
+		{name: "time applied", err: nil},
+		{name: "time failed", err: errFixture},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			specs := []*action.Spec{unreadClock(time.Minute), {
+				Run: func(_ context.Context, req *action.Request) error {
+					req.Printf("%s: time applied", req.Name)
+
+					return test.err
+				},
+				Kind: config.KindSwitch, Name: timeFunction, Summary: "Set the time.", Families: []string{famX},
+				Params: nil, Change: nil, Level: config.LevelWrite,
+			}}
+			switches := map[string]any{paramType: string(config.KindSwitch)}
+
+			output, err := runInFleet(t, new(functions), specs, "time-sync", config.LevelWrite, switches, nil)
+			if !errors.Is(err, errUndone) || !strings.Contains(err.Error(), "1 of 1 failed") ||
+				!strings.Contains(output, test.name) {
+				t.Fatalf("time-sync with unread rule = %v, want one failed device\n%s", err, output)
+			}
+		})
 	}
 }
 

@@ -437,18 +437,23 @@ func parseOffset(text string) (int, bool) {
 		return 0, false
 	}
 
+	const (
+		minutesPerHour = 60
+		minOffset      = -12 * secondsPerHour
+		maxOffset      = 14 * secondsPerHour
+	)
+
 	hours, minutes := number(digits[:2]), number(digits[2:])
-	// UTC offsets go from -12:00 to +14:00.
-	if hours > 14 || minutes > 59 {
+	if minutes >= minutesPerHour {
 		return 0, false
 	}
 
-	offset := hours*3600 + minutes*60 //nolint:mnd // Seconds per hour and per minute.
+	offset := hours*secondsPerHour + minutes*secondsPerMin
 	if text[0] == '-' {
 		offset = -offset
 	}
 
-	return offset, true
+	return offset, offset >= minOffset && offset <= maxOffset
 }
 
 // number converts digits the expressions above matched; they never fail.
