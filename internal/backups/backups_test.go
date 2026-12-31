@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/inode64/netbrida/internal/action"
@@ -94,5 +95,79 @@ func TestLookupSharesOneListingUntilTheNextRun(t *testing.T) {
 	files, _, err = backups.Latest(dir, "sw2")
 	if err != nil || len(files) != 1 || files[0] != second {
 		t.Fatalf("next run = %v, %v; want %s", files, err, second)
+	}
+}
+
+func TestLatestSkipsFilesThatAreNotBackups(t *testing.T) {
+	t.Parallel()
+
+	const valid = "sw1-20260228-120000.cfg"
+
+	for _, other := range []string{
+		"sw1-20260229-120000.cfg",
+		"sw1-20260301-240000.cfg",
+		"sw1-20260301-1200000.cfg",
+		"sw1-20260301-120000.cfg.tmp",
+		"sw1-20260301-120000.snmprec",
+		"sw1-20260301-120000-20260301-130000.cfg",
+		"sw1-download-20260301-120000-config.ini",
+	} {
+		dir := t.TempDir()
+
+		for _, name := range []string{valid, other} {
+			err := os.WriteFile(filepath.Join(dir, name), []byte("hostname sw1"), 0o600)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		files, stamp, err := backups.Latest(dir, "sw1")
+		if err != nil || len(files) != 1 || files[0] != valid ||
+			stamp.Format(backups.StampLayout) != "20260228-120000" {
+			t.Errorf("with %s, latest = %v, %v, %v; want %s and its time", other, files, stamp, err, valid)
+		}
+	}
+}
+
+func TestLatestGroupsAllBackupFormatsByTime(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+
+	suffixes := []string{
+		"-config.ini", "-config_1.bin", "-config_2.bin", "-startup-config", "-system.cfg", ".bin", ".cfg", ".swb",
+	}
+	want := make([]string, 0, len(suffixes))
+
+	for _, suffix := range suffixes {
+		name := "sw1-20260228-120000" + suffix
+
+		err := os.WriteFile(filepath.Join(dir, name), []byte("config"), 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		want = append(want, name)
+	}
+
+	files, _, err := backups.Latest(dir, "sw1")
+	if err != nil || !slices.Equal(files, want) {
+		t.Fatalf("latest = %v, %v; want %v", files, err, want)
+	}
+}
+
+func TestLatestSkipsAnEmptyConfiguration(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+
+	err := os.WriteFile(filepath.Join(dir, "sw1-20261206-100000.cfg"), nil, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	files, stamp, err := backups.Latest(dir, "sw1")
+	if err != nil || len(files) != 0 || !stamp.IsZero() {
+		t.Errorf("empty configuration counted as a backup: %v, %v, %v", files, stamp, err)
 	}
 }

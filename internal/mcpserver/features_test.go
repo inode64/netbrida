@@ -576,3 +576,39 @@ func TestCallLogHidesAPasswordChangedWhileServing(t *testing.T) {
 		t.Fatalf("call log shows the new password, or fails (%v):\n%s", err, data)
 	}
 }
+
+func TestBackupResourceKeepsDevicesWithOverlappingNamesSeparate(t *testing.T) {
+	t.Parallel()
+
+	const hidden = copyDevice + "-20261206-100000"
+
+	session, dir := serveFile(t, "  "+copyDevice+": {address: 192.0.2.4, type: switch, family: fam-b, "+
+		"mcp: {access: backup}}\n  "+hidden+": {address: 192.0.2.5, type: switch, family: fam-b, "+
+		"mcp: {access: none}}\n")
+	writeBackups(t, dir)
+	writeFile(t, filepath.Join(dir, "backups", hidden+"-20261207-100000.cfg"), "hostname private\n")
+
+	files, err := readResource(t, session, backupURI)
+	if err != nil || len(files) != 2 || !strings.HasPrefix(files[1].Text, "hostname sw\n") {
+		t.Errorf("backup of %s did not return its two files, got %d files, %v", copyDevice, len(files), err)
+	}
+
+	entry, err := readResource(t, session, copyURI)
+	if err != nil || len(entry) != 1 || strings.Contains(entry[0].Text, hidden) {
+		t.Errorf("device resource gave the wrong backup for %s, %v", copyDevice, err)
+	}
+}
+
+func TestBackupResourceChecksFileSizeBeforeTrimmingNULs(t *testing.T) {
+	t.Parallel()
+
+	const name = "sw-copy-20261206-100000.cfg"
+
+	session, dir := serveBackups(t)
+	writeFile(t, filepath.Join(dir, "backups", name), "x"+strings.Repeat("\x00", 1<<20))
+
+	files, err := readResource(t, session, backupURI)
+	if err != nil || len(files) != 1 || !strings.HasPrefix(files[0].Text, name+": 1048577 bytes, too long to show") {
+		t.Fatalf("expected a size notice for the oversized file, got %d files, %v", len(files), err)
+	}
+}

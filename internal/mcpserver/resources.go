@@ -3,7 +3,9 @@ package mcpserver
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -154,32 +156,61 @@ func (t *toolset) latestBackup(uri string) (*mcp.ReadResourceResult, error) {
 	secrets := cfg.Masker()
 
 	for _, file := range files {
-		data, readErr := root.ReadFile(file)
+		opened, readErr := root.Open(file)
+		if readErr != nil {
+			return nil, fmt.Errorf("open %s: %w", file, readErr)
+		}
+
+		text, readErr := readBackupText(opened, file, secrets)
+
+		readErr = errors.Join(readErr, opened.Close())
 		if readErr != nil {
 			return nil, fmt.Errorf("read %s: %w", file, readErr)
 		}
 
 		result.Contents = append(result.Contents,
-			contents(backupText(file, data, secrets), backupScheme+name+"/"+file).Contents...)
+			contents(text, backupScheme+name+"/"+file).Contents...)
 	}
 
 	return result, nil
 }
 
-// backupText is a backup as text without its secrets, or why it is not shown.
-func backupText(file string, data []byte, secrets *secret.Masker) string {
-	// D-Link DGS-1510 configurations end with a NUL, as a C string; inside, a NUL means binary.
-	plain := bytes.TrimRight(data, "\x00")
-	reason := "too long to show"
-
-	switch {
-	case !utf8.Valid(plain) || bytes.ContainsRune(plain, 0):
-		reason = "not text"
-	case len(plain) <= maxOutput:
-		return secret.HideValues(secrets.Mask(string(plain)))
+func readBackupText(src *os.File, name string, secrets *secret.Masker) (string, error) {
+	info, err := src.Stat()
+	if err != nil {
+		return "", fmt.Errorf("stat: %w", err)
 	}
 
-	return fmt.Sprintf("%s: %d bytes, %s; restore takes it back by this name\n", file, len(data), reason)
+	if info.Size() > maxOutput {
+		return oversizedBackup(name, info.Size()), nil
+	}
+
+	// The file may still be growing after Stat.
+	data, err := io.ReadAll(io.LimitReader(src, maxOutput+1))
+	if err != nil {
+		return "", fmt.Errorf("read backup: %w", err)
+	}
+
+	return backupText(name, data, secrets), nil
+}
+
+func oversizedBackup(file string, size int64) string {
+	return fmt.Sprintf("%s: %d bytes, too long to show; restore takes it back by this name\n", file, size)
+}
+
+// backupText is a backup as text without its secrets, or why it is not shown.
+func backupText(file string, data []byte, secrets *secret.Masker) string {
+	if len(data) > maxOutput {
+		return oversizedBackup(file, int64(len(data)))
+	}
+
+	// D-Link DGS-1510 configurations end with a NUL, as a C string; inside, a NUL means binary.
+	plain := bytes.TrimRight(data, "\x00")
+	if !utf8.Valid(plain) || bytes.ContainsRune(plain, 0) {
+		return fmt.Sprintf("%s: %d bytes, not text; restore takes it back by this name\n", file, len(data))
+	}
+
+	return secret.HideValues(secrets.Mask(string(plain)))
 }
 
 func contents(text, uri string) *mcp.ReadResourceResult {

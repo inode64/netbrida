@@ -3,8 +3,8 @@ package backups
 import (
 	"fmt"
 	"os"
-	"regexp"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -13,9 +13,6 @@ import (
 // StampLayout is the time backup functions put after the device name, where Latest reads it:
 // name-20260102-150405.cfg.
 const StampLayout = "20060102-150405"
-
-// backupStamp matches StampLayout at the start of what follows the device name.
-var backupStamp = regexp.MustCompile(`^\d{8}-\d{6}`)
 
 // Latest names the files of the newest backup of the device in dir, those named after it with the newest
 // time, and that time; none when dir does not exist. A D-Link DGS-1210 leaves two files of one backup.
@@ -41,46 +38,71 @@ func NewLookup(dir string) Lookup {
 			return nil, time.Time{}, fmt.Errorf("backups directory: %w", err)
 		}
 
-		files, stamp := latest(entries, name)
-
-		return files, stamp, nil
+		return latest(entries, name)
 	}
 }
 
-func latest(entries []os.DirEntry, name string) ([]string, time.Time) {
-	// os.ReadDir sorts by name, so all candidates are together and already in filename order.
+func latest(entries []os.DirEntry, name string) ([]string, time.Time, error) {
+	// os.ReadDir sorts by name. Start at the end of the device's range to inspect newer files first.
 	prefix := name + "-"
-	start, _ := slices.BinarySearchFunc(entries, prefix, func(entry os.DirEntry, key string) int {
-		return strings.Compare(entry.Name(), key)
+	end := sort.Search(len(entries), func(i int) bool {
+		file := entries[i].Name()
+
+		return file > prefix && !strings.HasPrefix(file, prefix)
 	})
 
-	var files []string
+	var (
+		files  []string
+		newest string
+		stamp  time.Time
+	)
 
-	newest := ""
-
-	for _, item := range entries[start:] {
+	for _, item := range slices.Backward(entries[:end]) {
 		rest, found := strings.CutPrefix(item.Name(), prefix)
-		if !found {
+		if !found || (newest != "" && !strings.HasPrefix(rest, newest)) {
 			break
 		}
 
-		when := backupStamp.FindString(rest)
-		if when == "" || !item.Type().IsRegular() || when < newest {
+		if !item.Type().IsRegular() || !backupName(rest) {
 			continue
 		}
 
-		if when > newest {
-			newest, files = when, files[:0]
+		when := rest[:len(StampLayout)]
+		// The backup functions write the stamp from time.Now in this host's zone.
+		parsed, err := time.ParseInLocation(StampLayout, when, time.Local) //nolint:gosmopolitan // See above.
+		if err != nil {
+			continue
 		}
+
+		info, err := item.Info()
+		if err != nil {
+			return nil, time.Time{}, fmt.Errorf("backup %s: %w", item.Name(), err)
+		}
+
+		if info.Size() == 0 {
+			continue
+		}
+
+		newest, stamp = when, parsed
 
 		files = append(files, item.Name())
 	}
 
-	// The backup functions write the stamp from time.Now in this host's zone.
-	stamp, err := time.ParseInLocation(StampLayout, newest, time.Local) //nolint:gosmopolitan // See above.
-	if err != nil {
-		stamp = time.Time{}
+	slices.Reverse(files)
+
+	return files, stamp, nil
+}
+
+// A device name can itself end in a timestamp. Only accept the complete suffixes written by SaveBackup.
+func backupName(rest string) bool {
+	if len(rest) <= len(StampLayout) {
+		return false
 	}
 
-	return files, stamp
+	switch rest[len(StampLayout):] {
+	case ".cfg", ".bin", ".swb", "-config_1.bin", "-config_2.bin", "-startup-config", "-system.cfg", "-config.ini":
+		return true
+	}
+
+	return false
 }

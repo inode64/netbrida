@@ -753,3 +753,19 @@ func TestADownloadIsNotTheLatestBackup(t *testing.T) {
 		t.Fatalf("a card never backed up has the latest backup %v of %s, %v", files, stamp, err)
 	}
 }
+
+func TestADownloadCannotBeAnotherDevicesBackup(t *testing.T) {
+	t.Parallel()
+
+	req := request(t, nil)
+
+	_, err := saveDownload(req, configINI, []byte("[Network]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	files, _, err := backups.Latest(req.Backups(), req.Name+"-download")
+	if err != nil || len(files) != 0 {
+		t.Fatalf("download of config.ini taken for another device's backup: %v, %v", files, err)
+	}
+}

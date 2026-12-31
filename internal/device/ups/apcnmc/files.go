@@ -222,7 +222,8 @@ func saveDownload(req *action.Request, name string, data []byte) (string, error)
 
 	defer files.Close() //nolint:errcheck // The file is closed.
 
-	return files.Create(req.Name+"-download-"+time.Now().Format(backups.StampLayout)+"-"+name, data)
+	// A second device may be named NAME-download. Neither a device name nor a backup suffix can contain @.
+	return files.Create(req.Name+"-download-"+time.Now().Format(backups.StampLayout)+"@"+name, data)
 }
 
 func upload(ctx context.Context, req *action.Request) error {
