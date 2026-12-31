@@ -147,7 +147,7 @@ func (f *functions) rogueAudit(ctx context.Context, req *action.Request) error {
 // withHeard adds the alerts and warnings arp-watch made of the servers it heard within recent, but those the
 // report already tells. An alert replaces a warning of the same problem.
 func (r *rogueReport) withHeard(heard []finding) {
-	found := make([]finding, 0, len(r.Findings)+len(heard))
+	found := make([]reportedFinding, 0, len(r.Findings)+len(heard))
 	known, alerted := map[string]bool{}, map[string]bool{}
 
 	for _, item := range heard {
@@ -162,21 +162,21 @@ func (r *rogueReport) withHeard(heard []finding) {
 			continue
 		}
 
-		found = append(found, item.finding)
+		found = append(found, item)
 		known[item.Problem] = true
 	}
 
-	for _, item := range heard {
-		if name := problem(&item); !known[name] && (item.Severity == severityAlert || !alerted[name]) {
-			known[name] = true
+	for index := range heard {
+		item := heard[index].reported()
+		if !known[item.Problem] && (item.Severity == severityAlert || !alerted[item.Problem]) {
+			known[item.Problem] = true
 
 			found = append(found, item)
 		}
 	}
 
-	audit, at := r.audit, r.at
-	r.lanReport = settled(found, r.Unanswered)
-	r.audit, r.at = audit, at
+	r.Findings = found
+	r.summarize()
 }
 
 // status tells whether list allows the server of address addr and MAC address mac.

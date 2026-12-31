@@ -175,7 +175,7 @@ func once(found []finding) []finding {
 	seen := map[reportedFinding]int{}
 
 	for _, item := range found {
-		same := reportedFinding{finding: item, Problem: problem(&item)}
+		same := item.reported()
 		same.At, same.Where = time.Time{}, ""
 
 		index, repeated := seen[same]

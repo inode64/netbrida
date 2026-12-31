@@ -305,7 +305,7 @@ func TestTheARPAuditsTellAnAddressOfTheDHCPRangesUsedWithoutALease(t *testing.T)
 		t.Fatalf("address leased to another = %+v in %s", taken, kindsOf(found))
 	}
 
-	if countKind(asFindings(found), kindNoLease) != 2 {
+	if countNoLease(found) != 2 {
 		t.Fatalf("no-lease beyond the fixed and the taken address: %s", kindsOf(found))
 	}
 
@@ -348,7 +348,7 @@ func TestAProblemThatLastsIsToldOnce(t *testing.T) {
 	audit.clock = audit.clock.Add(time.Minute)
 
 	found := audit.auditFindings("arp-audit")
-	if countKind(asFindings(found), kindNoLease) != 2 {
+	if countNoLease(found) != 2 {
 		t.Fatalf("two lasting problems = %s", kindsOf(found))
 	}
 
@@ -375,7 +375,7 @@ func TestTheDHCPRangesNeedALeaseDatabase(t *testing.T) {
 
 		audit.read("arp-audit", map[string]any{}, &report)
 
-		if !slices.Contains(report.Notes, want) || countKind(asFindings(report.Findings), kindNoLease) != 0 {
+		if !slices.Contains(report.Notes, want) || countNoLease(report.Findings) != 0 {
 			t.Errorf("type %q: notes %q, findings %s", kind, report.Notes, kindsOf(report.Findings))
 		}
 
@@ -385,11 +385,14 @@ func TestTheDHCPRangesNeedALeaseDatabase(t *testing.T) {
 	}
 }
 
-func asFindings(found []reportedFinding) []finding {
-	plain := make([]finding, 0, len(found))
+func countNoLease(found []reportedFinding) int {
+	count := 0
+
 	for _, item := range found {
-		plain = append(plain, item.finding)
+		if item.Kind == kindNoLease {
+			count++
+		}
 	}
 
-	return plain
+	return count
 }

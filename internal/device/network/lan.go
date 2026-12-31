@@ -66,12 +66,15 @@ type finding struct {
 	Detail    string    `json:"detail,omitempty"`
 }
 
-// reportedFinding is a finding as a LAN audit reports it, with the problem it tells. The state keeps findings
-// without it, so its file keeps its format.
-type reportedFinding struct {
-	finding
+// The monitor and history consume the same report. The LAN state keeps findings without the problem key.
+type reportedFinding = history.Finding
 
-	Problem string `json:"problem"`
+func (item *finding) reported() reportedFinding {
+	return reportedFinding{
+		At: item.At, Severity: item.Severity, Kind: item.Kind, IP: item.IP, MAC: item.MAC,
+		Previous: item.Previous, Interface: item.Interface, Where: item.Where, Detail: item.Detail,
+		Problem: problem(item),
+	}
 }
 
 // lanReport starts the JSON object of every LAN audit: its notes, its findings, alerts first, the switches
@@ -93,18 +96,23 @@ type lanReport struct {
 // settled sorts what a run found, alerts first, names the problem of each finding and counts the alerts and
 // the warnings.
 func settled(found []finding, unanswered []string) lanReport {
-	sortFindings(found)
-	alerts, warnings := tally(found)
 	reported := make([]reportedFinding, 0, len(found))
-
-	for _, item := range found {
-		reported = append(reported, reportedFinding{finding: item, Problem: problem(&item)})
+	for index := range found {
+		reported = append(reported, found[index].reported())
 	}
 
-	return lanReport{
+	report := lanReport{
 		Notes: nil, Findings: reported, Unanswered: unanswered, Unchecked: nil, at: time.Time{}, audit: "",
-		Alerts: alerts, Warnings: warnings,
+		Alerts: 0, Warnings: 0,
 	}
+	report.summarize()
+
+	return report
+}
+
+func (r *lanReport) summarize() {
+	sortFindings(r.Findings)
+	r.Alerts, r.Warnings = tally(r.Findings)
 }
 
 // settle is settled for a run of audit, now, as the history records it.
@@ -122,14 +130,10 @@ func (r *lanReport) record(ctx context.Context, req *action.Request, notes *note
 		return
 	}
 
-	kept := make([]history.Finding, 0, len(r.Findings))
-	for _, item := range r.Findings {
-		kept = append(kept, history.Finding{
-			At: item.At, Severity: item.Severity, Kind: item.Kind, IP: item.IP, MAC: item.MAC,
-			Previous: item.Previous, Interface: item.Interface, Where: item.Where, Detail: item.Detail,
-			Problem: item.Problem,
-		})
-		kept[len(kept)-1].Rewrite(req.Masker.Mask)
+	// Mask the stored copy independently of the caller's access to device names.
+	kept := slices.Clone(r.Findings)
+	for index := range kept {
+		kept[index].Rewrite(req.Masker.Mask)
 	}
 
 	err := history.Keep(ctx, req.Config, r.audit, kept, r.at)
@@ -144,9 +148,7 @@ func (r *lanReport) hideUnread(req *action.Request) {
 	hide := req.HideUnread()
 
 	for index := range r.Findings {
-		item := &r.Findings[index]
-		item.Previous, item.Where = hide(item.Previous), hide(item.Where)
-		item.Detail, item.Problem = hide(item.Detail), hide(item.Problem)
+		r.Findings[index].Rewrite(hide)
 	}
 }
 
@@ -555,8 +557,8 @@ func duration(req *action.Request, name string, fallback, low, high time.Duratio
 }
 
 // sortFindings orders findings with the alerts first, then by when.
-func sortFindings(found []finding) {
-	slices.SortStableFunc(found, func(left, right finding) int {
+func sortFindings(found []reportedFinding) {
+	slices.SortStableFunc(found, func(left, right reportedFinding) int {
 		return cmp.Or(config.SeverityRank(right.Severity)-config.SeverityRank(left.Severity), left.At.Compare(right.At),
 			strings.Compare(left.Kind, right.Kind), addrOrder(left.IP, right.IP), strings.Compare(left.MAC, right.MAC),
 			strings.Compare(left.Where, right.Where))
@@ -576,7 +578,7 @@ func addrOrder(left, right string) int {
 }
 
 // tally counts the alerts and the warnings.
-func tally(found []finding) (int, int) {
+func tally(found []reportedFinding) (int, int) {
 	var alerts, warnings int
 
 	for _, item := range found {
