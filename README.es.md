@@ -476,6 +476,13 @@ La última abarca los equipos cuya familia tiene `backup`; un teléfono sin `fam
 tiene una copia. Lo que no se puede leer se omite y se avisa por la salida de error; si no se puede leer nada, o
 no hay nada que contar, la orden falla. Ningún equipo puede llamarse `metrics`.
 
+`metrics`, `net inventory` y `net hardening-audit` listan el directorio de copias una vez por ejecución.
+Repite la orden para incluir los ficheros añadidos después de ese listado. Estas órdenes y MCP eligen la
+última copia por la fecha y hora locales del nombre, por ejemplo `sw1-20260105-101010.cfg`. Agrupan los
+ficheros que comparten nombre de equipo, fecha y hora. Omiten los ficheros vacíos, los enlaces simbólicos,
+las fechas y horas inválidas y los ficheros cuyo sufijo difiere de los que escribe `backup` (`.cfg`, `.bin`,
+`.swb`, `-config_1.bin`, `-config_2.bin`, `-startup-config`, `-system.cfg` o `-config.ini`).
+
 ## Servidor MCP
 
 `netbrida mcp` sirve MCP por la entrada y la salida estándar. Se ejecuta en el servidor que llega a
@@ -531,16 +538,19 @@ cambio no. La consola de APC, que admite una sola sesión que puede necesitar un
 demás familias de switch siguen entrando y saliendo en cada llamada. La línea de órdenes siempre cierra la
 sesión.
 
-El servidor ofrece también resources y prompts. `device://NOMBRE` es la entrada de `list_devices` de un equipo,
-con acceso `backup` también el nombre de su última copia, y `backup://NOMBRE/latest` es esa copia: los ficheros
-más recientes que la función de copia dejó para el equipo en el directorio de copias, no los que `download` trae
-de una tarjeta de SAI (`NOMBRE-download-…`). Los ficheros de texto se muestran con las contraseñas y la
-comunidad de la configuración ocultas, y con el valor que sigue a cualquier clave o palabra que nombre una
-contraseña, secreto, clave, PSK o comunidad, y lo que sigue a la dirección de `snmp-server host` y a `auth`,
-`md5` o `sha` de `snmp-server user`, como los oculta `console` en la transcripción de un switch; los
-binarios, como el `.bin` de Supermicro, y los de más de 1 MiB solo se nombran. `device://` necesita acceso
-`read` al equipo y `backup://`, acceso `backup`. Los prompts `port_down` (equipo y puerto), `maintenance_window`
-(equipos, opcional), `ups_review` (equipo), `server_down` (BMC y, opcionales, la MAC del servidor y su SAI:
+El servidor ofrece también recursos y prompts. `device://NOMBRE` necesita acceso `read` y muestra la entrada
+del equipo en `list_devices`. Con acceso `backup` también enumera los ficheros de la [última copia](#métricas).
+`backup://NOMBRE/latest` necesita acceso `backup` y devuelve una entrada por fichero. Cada petición vuelve a
+consultar el directorio. Para los binarios y los ficheros de más de 1 MiB, la entrada indica el nombre, el
+tamaño y el motivo por el que se omite el contenido. El tamaño incluye los bytes nulos del final.
+
+En los ficheros de texto, netbrida oculta las contraseñas y la comunidad de la configuración. Como en las
+transcripciones de `console`, también oculta los valores que siguen a claves o palabras que designan
+contraseñas, secretos, claves, PSK o comunidades, los que siguen a la dirección en `snmp-server host` y los
+que siguen a `auth`, `md5` o `sha` en `snmp-server user`.
+
+Los prompts `port_down` (equipo y puerto), `maintenance_window` (equipos, opcional),
+`ups_review` (equipo), `server_down` (BMC y, opcionales, la MAC del servidor y su SAI:
 alimentación, eventos, sensores, puerto de switch y SAI), `radio_link_check` (las radios de los dos extremos: el
 enlace de cada una, y los errores y el PoE de los puertos de switch que las alimentan) y `lan_problem`
 (opcional, la interfaz de este servidor: bucles, ARP spoofing y direcciones usadas dos veces, servidores DHCP,
@@ -850,7 +860,13 @@ solo para el propietario. `upload --file RUTA` requiere acceso `admin` y usa el 
 salvo que se indique `--remote`. Subir una configuración aplica sus ajustes y subir firmware puede
 reiniciar la tarjeta. Ambas transferencias usan FTP por defecto. Elige `--via scp` si la tarjeta solo
 ofrece SCP. Para guardar `config.ini` como copia de configuración, usa `backup`. Este comprueba si el
-puerto FTP responde y elige SCP si no responde. Las descargas manuales quedan fuera de `backup://`.
+puerto FTP responde y elige SCP si no responde.
+
+`download` guarda los ficheros como `NOMBRE-download-AAAAMMDD-HHMMSS@FICHERO`. La `@` los deja fuera de
+`backup://`. Las versiones anteriores usaban un guion en su lugar. Antes de dar a un cliente acceso a las
+copias de un equipo llamado `ups1-download`, revisa los antiguos `ups1-download-AAAAMMDD-HHMMSS-config.ini`.
+Una descarga manual de `ups1` y una copia de `ups1-download` seguían el mismo patrón. Comprueba su origen y
+mueve las descargas manuales fuera del directorio de copias.
 
 En impresoras, `status` lee por SNMP con acceso read las MIB estándar Printer-MIB y HOST-RESOURCES-MIB,
 así que vale para impresoras de cualquier marca: modelo y número de serie, si está en reposo o

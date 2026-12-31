@@ -9,8 +9,8 @@ global:
   # A file holding only the password (mode 0600); "password: ..." inline also works.
   password_file: /etc/netbrida/secrets/switches.pass
   # Access MCP clients get to every device that does not set its own, and to the network functions:
-  # none (default), read, backup, write or admin. backup adds copying configurations and files of the
-  # device, which hold its passwords and keys, and reading them through the backup:// resource.
+  # none (default), read, backup, write or admin. backup allows configuration backups and UPS downloads.
+  # Both can hold passwords and keys. The backup:// resource shows only the latest configuration backup.
   mcp:
     access: read
     # File where the MCP server appends one JSON line per call (tool, device, arguments, result and the

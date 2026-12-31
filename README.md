@@ -459,6 +459,13 @@ The last one covers the devices whose family has `backup`; a phone without a con
 has a backup. What cannot be read is left out and told on standard error; when nothing can be read, or there is
 nothing to tell, the command fails. No device may be named `metrics`.
 
+`metrics`, `net inventory` and `net hardening-audit` each list the backups directory once per run.
+Run the command again to include files added after that listing. These commands and MCP pick the newest
+backup by the local time in its name, for example `sw1-20260105-101010.cfg`. They group files with the same
+device name and timestamp. They skip empty files, symbolic links, invalid dates and times, and files whose
+suffix differs from those written by `backup` (`.cfg`, `.bin`, `.swb`, `-config_1.bin`, `-config_2.bin`,
+`-startup-config`, `-system.cfg` or `-config.ini`).
+
 ## MCP server
 
 `netbrida mcp` serves MCP over standard input and output. Run it on the host that reaches the
@@ -512,15 +519,18 @@ read does. A read that fails with a kept session is tried once more with a new l
 console, which allows a single session that an operator may need, and the consoles of the other switch families
 still log in and out on every call. The command line always logs out.
 
-The server also offers resources and prompts. `device://NAME` is the `list_devices` entry of a device, with
-`backup` access also the name of its latest backup, and `backup://NAME/latest` is that backup: the newest
-files the backup function left for the device in the backups directory, not those `download` copies from a
-UPS card (`NAME-download-…`). Text files are shown with the configured passwords and community hidden, and
-with the value after any key or keyword that names a password, secret, key, PSK or community, and what follows
-the address of `snmp-server host` and `auth`, `md5` or `sha` of `snmp-server user`, as `console` hides them in the
-transcript of a switch; binary files, such as a Supermicro `.bin`, and those over 1 MiB are only named.
-`device://` needs `read` access to the device and `backup://` needs `backup`. The prompts `port_down`
-(device and port), `maintenance_window` (optional devices), `ups_review` (device), `server_down` (BMC, and
+The server also offers resources and prompts. `device://NAME` needs `read` access and shows the device's
+`list_devices` entry. With `backup` access it also lists the files of the [latest backup](#metrics).
+`backup://NAME/latest` needs `backup` access and returns one entry per file. Each request checks the directory
+again. For binary files and files over 1 MiB, the entry gives the name, size and reason for omitting the
+contents. The size includes any trailing NUL bytes.
+
+For text files, netbrida hides the configured passwords and community. As in `console` transcripts, it also
+hides values after keys or keywords for passwords, secrets, keys, PSKs and communities, values after the
+address in `snmp-server host` and values after `auth`, `md5` or `sha` in `snmp-server user`.
+
+The prompts `port_down` (device and port),
+`maintenance_window` (optional devices), `ups_review` (device), `server_down` (BMC, and
 optionally the MAC address of the server and its UPS: power, events, sensors, switch port and UPS),
 `radio_link_check` (the radios at both ends: the link of each, and the errors and PoE of the switch ports
 that feed them) and `lan_problem` (optionally the interface of this host: loops, ARP spoofing and addresses
@@ -819,7 +829,13 @@ permissions. `upload --file PATH` requires `admin` access and uses the local fil
 `--remote`. Uploading a configuration applies its settings and uploading firmware can restart the card.
 Both transfers default to FTP. Use `--via scp` on cards that offer only SCP. To save `config.ini` as a
 configuration backup, run `backup`. It checks whether the FTP port responds and uses SCP if it does
-not. Manual downloads are excluded from `backup://`.
+not.
+
+`download` saves files as `NAME-download-YYYYMMDD-HHMMSS@FILE`. The `@` keeps them out of `backup://`.
+Earlier versions used a hyphen there. Before giving a client backup access to a device called `ups1-download`,
+check for old `ups1-download-YYYYMMDD-HHMMSS-config.ini` files. A manual download from `ups1` and a backup
+of `ups1-download` had the same naming pattern. Verify their origin and move any manual downloads out of
+the backups directory.
 
 On printers, `status` reads the standard Printer-MIB and HOST-RESOURCES-MIB by SNMP with read access,
 so it works with printers of any brand: model and serial, whether the printer is idle or printing, the

@@ -106,6 +106,9 @@ each have one package that may import them: go through it.
   middle of a prompt. Look only at `switches.Answers` or after the last echo.
 - **Saving what is no backup.** A login page, an error page, an empty body or one cut short is not a configuration.
   Check what every configuration of that family has before saving, and refuse the same in `restore`.
+- **Adding a backup format.** Keep `backupName` in `internal/backups/latest.go`, the format test and both
+  READMEs in sync with the suffix passed to `uniform.SaveBackup`. Check that the name cannot select a backup
+  of another device or a manual download. Device names can end in a timestamp or `-download`.
 - **Taking a part for the whole.** A walk that ends with an error is not a table, a switch that did not answer is not
   a switch without the port, and an empty table may be an agent that did not fill it yet. Return the error, or put
   the device in `unanswered` and leave a note. Never close a problem or report an absence from a partial reading.

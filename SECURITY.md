@@ -24,10 +24,12 @@ Fixes go into the latest release, and into the `main` branch until there is one.
   in their place. Values shorter than three bytes after trimming whitespace stay visible.
 - JSON reports mask text values and dynamic keys before encoding. Fixed field names, numbers and booleans
   are preserved. If masking would give two keys the same name, the command fails before printing the object.
-- An MCP client gets the answers of the functions and not the files. One that can also run commands on that machine
-  with the same account can read them, so give its SSH key [nothing but the MCP server](README.md#mcp-server).
-- The backups of the devices hold passwords and keys of those devices. Only their owner and root can read the files, and
-  an MCP client needs the level `backup` to make or read one.
+- netbrida creates backup files with mode `0600`. Limit write access to the backups directory because
+  netbrida identifies the device and time from the file name.
+- An MCP client needs `backup` access to a device to make a backup or request its
+  [latest backup](README.md#metrics) through `backup://`. Text configurations can still contain sensitive data.
+- An MCP client that can also run commands under the same account can read the original files, including
+  passwords and keys. Give its SSH key [nothing but the MCP server](README.md#mcp-server).
 
 ## What counts
 
