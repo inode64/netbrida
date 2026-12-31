@@ -267,11 +267,7 @@ func (s *Session) snmpResult(ctx context.Context, req *action.Request, state str
 
 	req.Printf("%s: SNMP %s", req.Name, current)
 
-	if state != uniform.StateShow && current != state+"d" {
-		return fmt.Errorf("%w: SNMP is %s after %s", switches.ErrUnexpected, current, state)
-	}
-
-	return nil
+	return switches.VerifySNMP(state, current)
 }
 
 // SNMPState reads sysSNMPGlobalState of the companySNMP answer: enabled or disabled.

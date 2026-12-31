@@ -193,11 +193,7 @@ func (c *CLI) SNMP(ctx context.Context) error {
 
 	c.req.Printf("%s: SNMP agent %s", c.req.Name, match[1])
 
-	if state != uniform.StateShow && match[1] != switches.EnabledText(state == uniform.StateEnable) {
-		return fmt.Errorf("%w: SNMP is %s after %s", switches.ErrUnexpected, match[1], state)
-	}
-
-	return nil
+	return switches.VerifySNMP(state, match[1])
 }
 
 // Community adds the read-only community of the configuration when the switch lacks it, and saves.

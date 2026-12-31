@@ -220,11 +220,7 @@ func snmp(ctx context.Context, req *action.Request) error {
 
 	req.Printf("%s: SNMP %s", req.Name, current)
 
-	if state != uniform.StateShow && current != state+"d" {
-		return fmt.Errorf("%w: SNMP is %s after %s", switches.ErrUnexpected, current, state)
-	}
-
-	return nil
+	return switches.VerifySNMP(state, current)
 }
 
 // SNMPCommands are the console commands that show the agent state, after changing and saving it unless state

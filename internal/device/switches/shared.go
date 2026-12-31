@@ -116,6 +116,15 @@ func SNMPSpec(family string, run Run) *action.Spec {
 		"agent and only show its state.", run)
 }
 
+// VerifySNMP checks the agent state read back from the switch after a change.
+func VerifySNMP(state, current string) error {
+	if state != uniform.StateShow && current != EnabledText(state == uniform.StateEnable) {
+		return fmt.Errorf("%w: SNMP is %s after %s", ErrUnexpected, current, state)
+	}
+
+	return nil
+}
+
 // ConfigureSpec sets the name and sends syslog to this host.
 func ConfigureSpec(family string, run Run) *action.Spec {
 	return shared("configure", "Set the system name, when given, and send syslog to the address the switch "+

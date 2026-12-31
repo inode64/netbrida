@@ -227,7 +227,7 @@ func snmp(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	if state != uniform.StateShow && mode != state+"d" {
+	if state != uniform.StateShow && mode != switches.EnabledText(state == uniform.StateEnable) {
 		transcript, err = console(ctx, req, snmpCommands(state == uniform.StateEnable)...)
 		if err != nil {
 			return err
@@ -238,8 +238,9 @@ func snmp(ctx context.Context, req *action.Request) error {
 			return err
 		}
 
-		if mode != state+"d" {
-			return fmt.Errorf("%w: SNMP is %s after %s", switches.ErrUnexpected, mode, state)
+		err = switches.VerifySNMP(state, mode)
+		if err != nil {
+			return err
 		}
 	}
 
