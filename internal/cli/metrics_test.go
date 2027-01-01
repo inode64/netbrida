@@ -42,6 +42,7 @@ func TestMetricsTellTheLatestBackupOfEachDevice(t *testing.T) {
 	path, dir := metricsConfig(t, "devices:\n"+
 		"  sw1: {address: 192.0.2.1, type: switch}\n"+
 		"  sw2: {address: 192.0.2.2, type: switch, family: dlink-dgs1210}\n"+
+		"  sw3: {address: 192.0.2.6, type: switch, disabled: true}\n"+
 		"  cam: {address: 192.0.2.3, type: camera, family: dahua}\n"+
 		"  phone: {address: 192.0.2.4, type: phone}\n"+
 		"  sip: {address: 192.0.2.5, type: phone, family: sip}\n")

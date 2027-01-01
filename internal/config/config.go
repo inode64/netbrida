@@ -354,6 +354,16 @@ type Device struct {
 	TLS          TLS      `yaml:"tls"`
 	SSH          SSH      `yaml:"ssh"`
 	SIP          SIP      `yaml:"sip"`
+	Disabled     bool     `yaml:"disabled"`
+}
+
+// DisplayDescription marks paused devices in the inventory without changing their configured description.
+func (d *Device) DisplayDescription() string {
+	if d.Disabled {
+		return strings.TrimSpace("[disabled] " + d.Description)
+	}
+
+	return d.Description
 }
 
 // HostPort separates the host of the address, without the brackets of an IPv6 one, from the port of its web, port

@@ -203,6 +203,8 @@ devices:
     family: dlink-dgs1210
     description: Core switch, rack 1
     # Words that --tag selects on the functions over several devices, such as net fleet --tag rack-1.
+    # Set to true to pause device commands and skip this switch in group operations.
+    disabled: false
     tags: [core, rack-1]
     mcp:
       access: write

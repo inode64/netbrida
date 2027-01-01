@@ -74,7 +74,7 @@ func (c *command) backupMetrics(ctx context.Context, cfg *config.Config) ([]*met
 		}
 
 		families := c.catalog.Implementers(device.Type, uniform.Backup)
-		if len(families) == 0 || device.Family != "" && !slices.Contains(families, device.Family) {
+		if device.Disabled || len(families) == 0 || device.Family != "" && !slices.Contains(families, device.Family) {
 			continue
 		}
 

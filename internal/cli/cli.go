@@ -494,7 +494,7 @@ func devices(cfg *config.Config, words []string, streams IO) error {
 		tags := cmp.Or(strings.Join(device.Tags, ","), "-")
 
 		_, err = fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", name, device.Type, family, device.Address,
-			cfg.Access(device), tags, device.Description)
+			cfg.Access(device), tags, device.DisplayDescription())
 	}
 
 	if err == nil {

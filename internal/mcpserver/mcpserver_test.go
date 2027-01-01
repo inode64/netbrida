@@ -109,6 +109,11 @@ devices:
     address: 192.0.2.2
     type: switch
     family: fam-b
+  sw-paused:
+    address: 192.0.2.4
+    type: switch
+    family: fam-a
+    disabled: true
   sw-hidden:
     address: 192.0.2.3
     type: switch
@@ -257,6 +262,7 @@ func TestCallsCheckDevicesAndArguments(t *testing.T) {
 
 	for _, args := range []map[string]any{
 		{deviceKey: hidden, textParam: "hi"},
+		{deviceKey: "sw-paused", textParam: "hi"},
 		{deviceKey: readDevice},
 		{deviceKey: readDevice, textParam: "hi", "other": 1},
 		{textParam: "hi"},
@@ -301,6 +307,8 @@ func TestListDevicesAnswersAnObject(t *testing.T) {
 	}
 
 	want := `{"devices":[` +
+		`{"access":"read","address":"192.0.2.4","description":"[disabled]","family":"fam-a","functions":[],` +
+		`"name":"sw-paused","type":"switch"},` +
 		`{"access":"read","address":"192.0.2.2","family":"fam-b","functions":["switch_show","switch_led"],` +
 		`"name":"sw-read","type":"switch"},` +
 		`{"access":"write","address":"192.0.2.1","family":"fam-a","functions":["switch_show","switch_led"],` +

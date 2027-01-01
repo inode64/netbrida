@@ -155,6 +155,13 @@ clients:
   cuya entrada tiene `password` o `password_file` propios se lee en su lugar por su web, y la libreta de
   direcciones de una Kyocera y las funciones web de un teléfono también los necesitan. La contraseña global,
   pensada para los demás tipos, nunca se prueba en su web.
+- Para pausar un equipo, añade **`disabled: true`** en su entrada. `devices` y MCP lo muestran como
+  `[disabled]`. Se rechazan las órdenes directas, las operaciones en grupo lo omiten aunque lo nombres y
+  queda fuera de las métricas de copias. Se sigue validando su configuración y se conservan las copias.
+  Quita la clave o ponla a `false` para reactivarlo. `net backup` enumera aparte los equipos omitidos.
+  Si todos los seleccionados están desactivados, termina correctamente con cero copias. Si un equipo
+  activo está apagado, guarda las demás copias, indica cuál falló y sale con código 1 para que el
+  programador pueda avisar.
 - **`unifi`** agrupa conexiones a UniFi Network por nombre. Cada una lleva la `address` HTTPS de la
   controladora (host y puerto opcional), el identificador interno `site` y la ruta absoluta `api_key_file`
   a una clave de la API de integración. Para Network independiente usa `standalone: true` (sin el prefijo

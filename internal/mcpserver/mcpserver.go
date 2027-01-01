@@ -221,7 +221,7 @@ func (t *toolset) devices(spec *action.Spec) []string {
 
 	for _, name := range cfg.Names() {
 		device, err := cfg.Device(name)
-		if err != nil || device.Type != spec.Kind || cfg.Access(device) < spec.Level {
+		if err != nil || device.Disabled || device.Type != spec.Kind || cfg.Access(device) < spec.Level {
 			continue
 		}
 
@@ -415,7 +415,7 @@ func (t *toolset) describe(cfg *config.Config, name string, device *config.Devic
 
 	return deviceEntry{
 		Name: name, Type: device.Type, Family: device.Family, Address: device.Address, Access: level.String(),
-		Description: device.Description, Functions: t.allowed(device, level),
+		Description: device.DisplayDescription(), Functions: t.allowed(device, level),
 	}
 }
 
@@ -432,6 +432,9 @@ func (e *deviceEntry) text() string {
 
 func (t *toolset) allowed(device *config.Device, level config.Level) []string {
 	names := []string{}
+	if device.Disabled {
+		return names
+	}
 
 	for _, spec := range t.catalog.Functions(device.Type) {
 		families := t.catalog.Implementers(device.Type, spec.Name)

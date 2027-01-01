@@ -82,7 +82,7 @@ func (f *functions) fleetSpec() *action.Spec {
 // by tags and, when typed, by type. plural names the devices, such as "devices" or "switches", and what one of them.
 func selection(what, plural string, typed bool) []action.Param {
 	params := []action.Param{
-		param(paramDevices, action.Lines, false, "Names of the "+plural+", one per line (default every "+what+
+		param(paramDevices, action.Lines, false, "Names of the "+plural+", one per line (default every enabled "+what+
 			" you may read)."),
 		param(paramTag, action.Lines, false, "Only "+plural+" with every one of these tags of the configuration."),
 	}
@@ -185,10 +185,41 @@ func (p parallel) members(req *action.Request) ([]member, int, error) {
 	return members, workers, err
 }
 
-// fleetMembers lists the devices asked for, in that order, or every one the caller may read, by name, keeping
+func fleetMembers(req *action.Request) ([]member, error) {
+	members, _, err := selectedMembers(req)
+	if err == nil && len(members) == 0 {
+		return nil, fmt.Errorf("%w: every selected device is disabled", action.ErrArguments)
+	}
+
+	return members, err
+}
+
+// Split the selection only after checking access and filters, so the list of skipped devices
+// cannot reveal a name hidden from an MCP client.
+func selectedMembers(req *action.Request) ([]member, []string, error) {
+	matches, err := matchingMembers(req)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	var disabled []string
+
+	active := matches[:0]
+	for _, item := range matches {
+		if item.device.Disabled {
+			disabled = append(disabled, item.name)
+		} else {
+			active = append(active, item)
+		}
+	}
+
+	return active, disabled, nil
+}
+
+// matchingMembers lists the devices asked for, in that order, or every one the caller may read, by name, keeping
 // those of the type and tags asked for. A device the caller may not read is reported as unknown, as the MCP
 // server hides it.
-func fleetMembers(req *action.Request) ([]member, error) {
+func matchingMembers(req *action.Request) ([]member, error) {
 	kind := config.Kind(req.Args.String(paramType))
 	if kind != "" && !slices.Contains(config.Kinds(), kind) {
 		return nil, fmt.Errorf("%w: type %q is not one of %v", action.ErrArguments, kind, config.Kinds())

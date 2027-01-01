@@ -46,6 +46,10 @@ devices:
   bmc-a:
     address: 192.0.2.23
     type: bmc
+  sw-paused:
+    address: 192.0.2.25
+    type: switch
+    disabled: true
   sw-hidden:
     address: 192.0.2.24
     type: switch

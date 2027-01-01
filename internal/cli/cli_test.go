@@ -306,3 +306,28 @@ func TestHelpAskedForGoesToTheOutput(t *testing.T) {
 		t.Fatalf("Run(help) = %v, stdout %q, stderr %q; want the usage on stdout", err, stdout, stderr)
 	}
 }
+
+func TestDisabledDeviceStaysListedWithoutBeingContacted(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("contacted a disabled device")
+	}))
+	defer server.Close()
+
+	address := strings.TrimPrefix(server.URL, "http://")
+	path, _ := metricsConfig(t, "devices:\n  sw1: {type: switch, address: "+address+
+		", disabled: true, description: Test switch}\n")
+
+	out, _, err := run(t, "", "-c", path, devicesCommand)
+	if err != nil || !strings.Contains(out, "[disabled] Test switch") {
+		t.Fatalf("devices = %q, %v", out, err)
+	}
+
+	for _, device := range []string{"sw1", "127.0.0.1"} {
+		_, _, err = run(t, "", "-c", path, device, "detect")
+		if err == nil || !strings.Contains(err.Error(), "disabled") {
+			t.Errorf("detect %s error = %v", device, err)
+		}
+	}
+}

@@ -152,6 +152,12 @@ clients:
   `password_file` of its own is read through its web instead, and the address book of a Kyocera printer and the
   web functions of a phone need one too. The global password, meant
   for the other types, is never tried on their web.
+- Set **`disabled: true`** on a device to pause it. `devices` and MCP list it as `[disabled]`. Device
+  commands refuse it, group operations skip it even when named, and backup metrics leave it out. Its
+  configuration is still validated and its saved backups remain available. Remove the key or set it to
+  `false` to resume. `net backup` lists skipped devices separately. If all matches are disabled it succeeds
+  with zero copies. If an enabled device is offline, it saves the others, names the failure and exits with
+  status 1 so the scheduler can notify you.
 - **`unifi`** lists named UniFi Network connections. Give each the controller HTTPS `address` (host and
   optional port), the internal `site` reference and the absolute `api_key_file` path to an Integration API key.
   For standalone Network set `standalone: true` (omit the UniFi OS prefix) or use a local account with

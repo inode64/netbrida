@@ -72,7 +72,7 @@ func byDefault(cfg *config.Config, name string) bool {
 	switch name {
 	case auditUniFi:
 		for _, device := range cfg.Devices {
-			if device != nil && device.Type == config.KindUniFi {
+			if device != nil && !device.Disabled && device.Type == config.KindUniFi {
 				return true
 			}
 		}

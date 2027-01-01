@@ -229,6 +229,7 @@ func TestBackupTakesEveryBackupAndListsTheFailures(t *testing.T) {
 		`^  bmc-a: .*needs a family$`,
 		`^  ups-a: fixture error$`,
 		`^  ups-b: fixture error$`,
+		`^  disabled: sw-paused$`,
 	})
 
 	_, err = runEachFunction(t, "backup", config.LevelBackup, map[string]any{paramType: string(config.KindSwitch)})
@@ -267,5 +268,61 @@ func TestBackupThatIsCancelledTellsWhatItSaved(t *testing.T) {
 		`^  bmc-a: .*needs a family$`,
 		`^  ups-a: context canceled$`,
 		`^  ups-b: not started`,
+		`^  disabled: sw-paused$`,
 	})
+}
+
+func TestBackupSkipsDisabledDevicesAndContinuesAfterAFailure(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := config.Parse([]byte(`global: {user: admin}
+devices:
+  sw1: {type: switch, address: 192.0.2.1, tags: [rack]}
+  sw2: {type: switch, address: 192.0.2.2, tags: [rack], disabled: true}
+  sw3: {type: switch, address: 192.0.2.3, tags: [rack]}
+  sw4: {type: switch, address: 192.0.2.4, disabled: true}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var called []string
+
+	kinds := []action.Kind{{Resolve: fixedFamily(famX), Kind: config.KindSwitch, Families: []string{famX}}}
+	specs := []*action.Spec{
+		new(functions).backupSpec(),
+		uniform.BackupSpec(config.KindSwitch, []string{famX}, "", func(_ context.Context, req *action.Request) error {
+			called = append(called, req.Name)
+			if req.Name == "sw1" {
+				return errFixture
+			}
+
+			req.Printf("saved %s", req.Name)
+
+			return nil
+		}),
+	}
+	inv := &action.Invocation{
+		Config: cfg, Out: nil, Progress: nil, Access: nil, Device: "", Function: "backup", Limit: config.LevelBackup,
+		Args: testArgs(map[string]any{paramParallel: 1, paramTag: []string{"rack"}}),
+	}
+
+	output, err := invokeIn(t.Context(), t, kinds, specs, inv)
+	if !errors.Is(err, errUndone) || strings.Join(called, ",") != "sw1,sw3" {
+		t.Fatalf("called %v, error %v, output %s", called, err, output)
+	}
+
+	matchLines(t, output, []string{
+		"^saved sw3$",
+		"^2 devices: 1 backed up, 1 failed, 0 without a backup function$",
+		"^  sw1: .+$",
+		"^  disabled: sw2$",
+	})
+
+	inv.Args = testArgs(map[string]any{paramDevices: []string{"sw2"}})
+
+	output, err = invokeIn(t.Context(), t, kinds, specs, inv)
+	if err != nil || len(called) != 2 || !strings.Contains(output, "disabled: sw2") {
+		t.Fatalf("disabled selection: called %v, error %v, output %s", called, err, output)
+	}
 }

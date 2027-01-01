@@ -76,14 +76,20 @@ func eachParams(what string) []action.Param {
 func (f *functions) backupSpec() *action.Spec {
 	backup := spec("backup", "Take the backup of every device asked for, as the backup function of each "+
 		"does, into the backups directory, and list the devices whose backup failed or whose family has "+
-		"none. The run fails, after the others are saved, when a backup failed.", f.backup, eachParams("backed up")...)
+		"none. Disabled devices are listed and skipped. A failed backup fails the run after the others are saved.",
+		f.backup, eachParams("backed up")...)
 	backup.Level = config.LevelBackup
 
 	return backup
 }
 
 func (*functions) backup(ctx context.Context, req *action.Request) error {
-	members, workers, err := eachParallel().members(req)
+	workers, err := eachParallel().workers(req)
+	if err != nil {
+		return err
+	}
+
+	members, disabled, err := selectedMembers(req)
 	if err != nil {
 		return err
 	}
@@ -117,6 +123,10 @@ func (*functions) backup(ctx context.Context, req *action.Request) error {
 
 	if len(without) > 0 {
 		req.Printf("  no backup function: %s", strings.Join(without, ", "))
+	}
+
+	if len(disabled) > 0 {
+		req.Printf("  disabled: %s", strings.Join(disabled, ", "))
 	}
 
 	if ctx.Err() != nil {

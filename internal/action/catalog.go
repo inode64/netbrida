@@ -269,6 +269,10 @@ func resolveTarget(inv *Invocation) (config.Kind, *config.Device, error) {
 		return "", nil, err
 	}
 
+	if device.Disabled {
+		return "", nil, fmt.Errorf("%w: device %s is disabled", ErrDenied, inv.Device)
+	}
+
 	return device.Type, device, nil
 }
 

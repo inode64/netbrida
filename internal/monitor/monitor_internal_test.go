@@ -939,6 +939,12 @@ unifi:
 devices:
   ap1: {type: unifi, family: ap, address: 192.0.2.2, unifi: {controller: primary, mac: '00:00:5e:00:53:01'}}
 `
+
+	disabled := strings.Replace(devices, "type: unifi", "type: unifi, disabled: true", 1)
+	if names := newMonitorTest(t, monitorConfig+disabled).plan.names(); strings.Contains(names, auditUniFi) {
+		t.Errorf("audits with only a disabled AP = %s", names)
+	}
+
 	for extra, want := range map[string]string{
 		"": "arp-watch,arp-audit,loop-audit,poison-audit,unifi-audit",
 		"  monitor:\n    audits:\n      loop-audit: {}\n":  "loop-audit",

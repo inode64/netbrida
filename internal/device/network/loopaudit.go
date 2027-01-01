@@ -658,7 +658,7 @@ func unreadSwitches(req *action.Request, read []loopSwitch) []string {
 	return slices.DeleteFunc(req.Config.Names(), func(name string) bool {
 		device, err := req.Config.Device(name)
 
-		return err != nil || device.Type != config.KindSwitch || !req.Reads(device) ||
+		return err != nil || device.Disabled || device.Type != config.KindSwitch || !req.Reads(device) ||
 			slices.ContainsFunc(read, func(item loopSwitch) bool { return item.name == name && item.found.err == nil })
 	})
 }
