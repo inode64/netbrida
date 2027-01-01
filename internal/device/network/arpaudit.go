@@ -122,6 +122,7 @@ func (f *functions) arpAudit(ctx context.Context, req *action.Request) error {
 	run := &portAudit{lan: &req.Config.Global.LAN, view: view, notes: notes, batch: batch, scope: scope, now: now}
 
 	err = updateState(req.State(), func(state *lanState) {
+		state.forgetUplinks(view.uplinks, view.names)
 		baseline := state.Updated.IsZero()
 		fresh := slices.Concat(state.merge(batch, scope, now), state.mergeTables(view, scope, now))
 
@@ -252,7 +253,7 @@ type switchView struct {
 	where map[string]edge
 	arp   map[netip.Addr][]arpSighting
 	// names are the interfaces SNMP names on the bridge ports of each switch.
-	names map[string][]string
+	names map[string]map[int]string
 	// learned are the MAC addresses in the forwarding tables, those behind an LLDP neighbor too.
 	learned map[string]bool
 	// asked are the switches this run asked, unanswered those that did not answer all, and blind those that
@@ -290,7 +291,7 @@ func (f *functions) readSwitches(
 	ctx context.Context, req *action.Request, notes *noter, function string,
 ) (*switchView, error) {
 	view := &switchView{
-		where: map[string]edge{}, arp: map[netip.Addr][]arpSighting{}, names: map[string][]string{},
+		where: map[string]edge{}, arp: map[netip.Addr][]arpSighting{}, names: map[string]map[int]string{},
 		asked: map[string]bool{}, unanswered: nil, blind: nil, partial: nil, learned: map[string]bool{},
 		held: map[string][]string{}, uplinks: req.Config.Global.LAN.Uplinks,
 	}
@@ -432,7 +433,7 @@ func (v *switchView) add(name string, found *bridge, table map[netip.Addr]string
 	}
 
 	_, counts := learned(found.macs)
-	v.names[name] = slices.Sorted(maps.Values(found.ports))
+	v.names[name] = found.ports
 
 	for _, seen := range found.macs {
 		if len(peersOn(found, seen.port, seen.mac)) > 0 {

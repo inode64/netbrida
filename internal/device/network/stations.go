@@ -394,6 +394,7 @@ func (f *functions) learnLAN(ctx context.Context, req *action.Request, report *l
 			state.LearnUntil = until
 		}
 
+		state.forgetUplinks(view.uplinks, view.names)
 		state.expireAddresses(now)
 		current := state.sightings(batch, view.accessPorts(lan.Uplinks), lan)
 		past := state.history()

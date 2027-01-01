@@ -130,6 +130,48 @@ func listedPort(list []config.Uplink, device, name string, number int) bool {
 	})
 }
 
+// A port listed as an uplink since the last run is no longer evidence of a station's location.
+// Keep the stations and their dates so learning an access port does not make them new or moved.
+func (s *lanState) forgetUplinks(links []config.Uplink, names map[string]map[int]string) {
+	if len(links) == 0 {
+		return
+	}
+
+	places := make(map[string]bool, len(links))
+	for _, link := range links {
+		prefix := link.Switch + " "
+		places[prefix+link.Port] = true
+
+		number, err := strconv.Atoi(link.Port)
+		if err != nil || strconv.Itoa(number) != link.Port {
+			continue
+		}
+
+		places[prefix+"port "+link.Port] = true
+		if name := names[link.Switch][number]; name != "" {
+			places[prefix+name] = true
+		}
+	}
+
+	clearPlace := func(place *string) {
+		if places[*place] {
+			*place = ""
+		}
+	}
+
+	for index := range s.Pairs {
+		clearPlace(&s.Pairs[index].Where)
+	}
+
+	for index := range s.Devices {
+		clearPlace(&s.Devices[index].Where)
+	}
+
+	for index := range s.Known {
+		clearPlace(&s.Known[index].Where)
+	}
+}
+
 // portLimit is how many MAC addresses an access port takes: more make it a crowded one.
 func portLimit(lan *config.LAN) int { return cmp.Or(lan.MaxPortMACs, defaultPortMACs) }
 

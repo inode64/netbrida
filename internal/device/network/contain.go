@@ -419,7 +419,7 @@ func (c *contained) name(ctx context.Context, req *action.Request, view *switchV
 		states[port.Name] = port.Status
 	}
 
-	native, found := snmpports.NativePort(names, view.names[c.at.device], c.at.port)
+	native, found := snmpports.NativePort(names, slices.Sorted(maps.Values(view.names[c.at.device])), c.at.port)
 	if !found {
 		return refuse("%s hangs from %s, which is no single port of those the interfaces function of %s lists: %s",
 			c.mac, c.at.place, c.at.device, byHand)

@@ -1366,6 +1366,8 @@ from the access port that holds the fewest, one without an LLDP neighbor and not
 such as this host and its guests, are not told; of two ports that hold as many, the one that is not listed is
 the access port. When only an uplink locates a station, the station has no current access port. The audit
 keeps the last access port it knew and reports a move only when it learns a different one.
+If you add that port to `uplinks`, the audits forget the saved location but keep the station and its
+dates. Learning its first access port after that does not count as a move.
 The first run that reads the switches, all of them, records a baseline, since one without a
 switch would take the devices behind it for new; later, a MAC address first learned is a warning, `new-device`,
 with its port, its maker or that it is random or locally administered, and its address when the ARP table of

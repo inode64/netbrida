@@ -1435,7 +1435,9 @@ y `arp-audit` guarda las que vio en `lan.json` durante 30 días. No se dan los e
 listado es el que tiene menos, como este servidor y sus máquinas virtuales; de dos puertos con las mismas, el
 que no está listado es el de acceso. Si solo se ve la estación por un enlace de subida, se desconoce su puerto
 de acceso actual. La auditoría conserva el último puerto de acceso conocido y avisa de un traslado solo cuando
-aprende otro distinto. La primera pasada que lee los switches, todos ellos, registra la línea
+aprende otro distinto. Si añades ese puerto a `uplinks`, las auditorías olvidan la ubicación guardada y
+conservan la estación y sus fechas. El primer puerto de acceso que se aprende después no cuenta como traslado.
+La primera pasada que lee los switches, todos ellos, registra la línea
 base, ya que sin uno tomaría por nuevos los equipos que cuelgan de él; después, una MAC aprendida por primera
 vez es un aviso, `new-device`, con su puerto, su fabricante o que es aleatoria o administrada localmente, y su
 dirección si la tiene la tabla ARP de este servidor, que se muestra durante `--recent`. Un puerto de acceso con

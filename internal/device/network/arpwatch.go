@@ -243,6 +243,8 @@ func (f *functions) watchReport(req *action.Request, scope *lanScope, watch *wat
 	var seen []finding
 
 	err = updateState(req.State(), func(state *lanState) {
+		state.forgetUplinks(req.Config.Global.LAN.Uplinks, nil)
+
 		if state.Updated.IsZero() {
 			notes.notef("first run: baseline of %d stations recorded; later runs report the changes", len(batch))
 		}

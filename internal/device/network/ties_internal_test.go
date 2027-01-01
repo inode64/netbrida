@@ -244,3 +244,67 @@ func TestArpAuditWaitsForAnAccessPortToCheckAHost(t *testing.T) {
 		t.Errorf("expected access port: findings %+v, unchecked %q", report.Findings, report.Unchecked)
 	}
 }
+
+func TestArpAuditStopsUsingAStoredPortOnceListedAsAnUplink(t *testing.T) {
+	t.Parallel()
+
+	for _, check := range []struct{ command, port string }{
+		{"arp-audit", containPortB}, {"arp-audit", "2"}, {"arp-watch", containPortB}, {learnName, "2"},
+	} {
+		t.Run(check.command+"/"+check.port, func(t *testing.T) {
+			t.Parallel()
+
+			checkStoredUplink(t, check.command, check.port)
+		})
+	}
+}
+
+func checkStoredUplink(t *testing.T, command, port string) {
+	t.Helper()
+
+	audit := tiedAudit(t, "")
+	audit.agents = map[string]*snmpfake.Agent{
+		testSwitchAddress: learnedOn("1", tieNeighbor), testSwitchBAddress: learnedOn("2", tieHost),
+	}
+	audit.table(resolveIP + " " + resolveMAC + " eth0")
+	audit.report()
+
+	_, err := audit.learn(map[string]any{paramDuration: "0s"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	lan := &audit.cfg.Global.LAN
+	lan.Uplinks = append(lan.Uplinks, config.Uplink{Switch: resolveSwitchB, Port: port})
+	audit.clock = audit.clock.Add(time.Minute)
+
+	if command == learnName {
+		_, err = audit.learn(map[string]any{paramDuration: "0s"})
+		if err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		var captured arpReport
+
+		audit.played[testInterface] = nil
+		audit.read(command, map[string]any{}, &captured)
+	}
+
+	state, err := loadState(audit.cfg.Global.State)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(state.Pairs) != 1 || len(state.Devices) != 1 || len(state.Known) != 1 ||
+		state.placeOf(resolveMAC) != "" || state.Known[0].Where != "" {
+		t.Errorf("%v: pairs %+v, devices %+v, inventory %+v", port, state.Pairs, state.Devices, state.Known)
+	}
+
+	audit.clock = audit.clock.Add(time.Minute)
+	audit.agents[testSwitchAddress] = learnedOn("4", tieHost)
+
+	report := audit.report()
+	if len(report.Stations) != 1 || report.Stations[0].Where != "sw-a gi4" || len(report.Findings) != 0 {
+		t.Errorf("first access port after %v: %+v, findings %+v", port, report.Stations, report.Findings)
+	}
+}
