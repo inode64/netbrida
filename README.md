@@ -93,6 +93,8 @@ It installs `/usr/bin/netbrida`, the description for other tools and the [monito
 neither enables nor starts. Write `/etc/netbrida/netbrida.yaml` as in the [quick start](#quick-start): a commented
 example is in `/usr/share/doc/netbrida-*`.
 
+That installs the latest release. To build the current `main` branch instead, accept `net-analyzer/netbrida **`.
+
 ## Building from source
 
 ```sh

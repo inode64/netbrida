@@ -95,6 +95,8 @@ Instala `/usr/bin/netbrida`, la descripción para otras herramientas y los servi
 activa ni arranca. Escribe `/etc/netbrida/netbrida.yaml` como en el [inicio rápido](#inicio-rápido): hay un ejemplo
 comentado en `/usr/share/doc/netbrida-*`.
 
+Eso instala la última versión. Para compilar en su lugar la rama `main` actual, acepta `net-analyzer/netbrida **`.
+
 ## Compilar desde el código fuente
 
 ```sh
