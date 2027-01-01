@@ -42,7 +42,8 @@ that log in to a device need its password: see [Configuration](#configuration). 
 there is for a switch, and [MCP server](#mcp-server) tells how to connect an assistant.
 
 The [releases](https://github.com/inode64/netbrida/releases/latest) also have a package for arm64 and an archive
-with the program for other distributions, and you can [build it from source](#building-from-source).
+with the program for other distributions. You can also [install it on Gentoo](#gentoo) or
+[build it from source](#building-from-source).
 
 netbrida holds the passwords of your network. They are in its configuration, on the machine where it runs, in files
 that it refuses to use if anyone but their owner can read them, and its output shows `<PASSWORD>` in their place. An
@@ -56,6 +57,7 @@ to report a vulnerability in private.
 ## Contents
 
 - [Requirements](#requirements)
+- [Gentoo](#gentoo)
 - [Building from source](#building-from-source)
 - [Configuration](#configuration)
 - [Command line](#command-line)
@@ -73,6 +75,23 @@ to report a vulnerability in private.
 - **Go 1.27.5 or later and Make** to build from source. Binaries are built without CGO
   and do not require Go to be installed at runtime.
 - **Python 3, Node.js and pnpm 12** only to install the analysis tools used by `make check`.
+
+## Gentoo
+
+The [inode64 overlay](https://github.com/inode64/inode64-overlay), which is in the official list of repositories, has
+the latest release. As root (on arm64, write `~arm64`):
+
+```sh
+emerge --ask --noreplace app-eselect/eselect-repository dev-vcs/git
+eselect repository enable inode64-overlay
+emaint sync -r inode64-overlay
+echo 'net-analyzer/netbrida ~amd64' >> /etc/portage/package.accept_keywords/netbrida
+emerge --ask net-analyzer/netbrida
+```
+
+It installs `/usr/bin/netbrida`, the description for other tools and the [monitor](#monitor) services, which it
+neither enables nor starts. Write `/etc/netbrida/netbrida.yaml` as in the [quick start](#quick-start): a commented
+example is in `/usr/share/doc/netbrida-*`.
 
 ## Building from source
 
@@ -395,8 +414,8 @@ if it changed; a file that does not load leaves the one in use, and moving `stat
 monitoring that runs the audits on the same state run together, but as the same user, as the state is
 owner-only, and with the same configuration file and `recent`. No device may be named `monitor`.
 
-Install the service separately after `make install`. Both examples assume `/usr/bin/netbrida` and
-`/etc/netbrida/netbrida.yaml`. Check the paths before enabling one of them.
+The [Gentoo package](#gentoo) already installs both services. With any other installation, copy the one you need. Both
+examples assume `/usr/bin/netbrida` and `/etc/netbrida/netbrida.yaml`. Check the paths before enabling one of them.
 
 | Service manager | Copy the example to | Enable at boot |
 | --- | --- | --- |

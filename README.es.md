@@ -43,7 +43,8 @@ funciones que inician sesión en un equipo necesitan su contraseña: consulta [C
 asistente.
 
 En las [versiones publicadas](https://github.com/inode64/netbrida/releases/latest) hay también un paquete para arm64 y
-un archivo con el programa para otras distribuciones, y puedes [compilarlo](#compilar-desde-el-código-fuente).
+un archivo con el programa para otras distribuciones. También puedes [instalarlo en Gentoo](#gentoo) o
+[compilarlo](#compilar-desde-el-código-fuente).
 
 netbrida guarda las contraseñas de tu red. Están en su configuración, en la máquina donde se ejecuta, en ficheros que
 se niega a usar si los puede leer alguien más que su dueño, y su salida muestra `<PASSWORD>` en su lugar. Un asistente
@@ -58,6 +59,7 @@ familias, y la mayoría de las funciones que cambian un equipo, solo se han prob
 ## Contenido
 
 - [Requisitos](#requisitos)
+- [Gentoo](#gentoo)
 - [Compilar desde el código fuente](#compilar-desde-el-código-fuente)
 - [Configuración](#configuración)
 - [Línea de órdenes](#línea-de-órdenes)
@@ -75,6 +77,23 @@ familias, y la mayoría de las funciones que cambian un equipo, solo se han prob
 - **Go 1.27.5 o posterior y Make** para compilar. Los binarios se generan sin CGO y no
   necesitan Go instalado para ejecutarse.
 - **Python 3, Node.js y pnpm 12** solo para instalar las herramientas de análisis que usa `make check`.
+
+## Gentoo
+
+El [overlay inode64](https://github.com/inode64/inode64-overlay), que está en la lista oficial de repositorios, tiene
+la última versión. Como root (en arm64, escribe `~arm64`):
+
+```sh
+emerge --ask --noreplace app-eselect/eselect-repository dev-vcs/git
+eselect repository enable inode64-overlay
+emaint sync -r inode64-overlay
+echo 'net-analyzer/netbrida ~amd64' >> /etc/portage/package.accept_keywords/netbrida
+emerge --ask net-analyzer/netbrida
+```
+
+Instala `/usr/bin/netbrida`, la descripción para otras herramientas y los servicios del [monitor](#monitor), que no
+activa ni arranca. Escribe `/etc/netbrida/netbrida.yaml` como en el [inicio rápido](#inicio-rápido): hay un ejemplo
+comentado en `/usr/share/doc/netbrida-*`.
 
 ## Compilar desde el código fuente
 
@@ -413,8 +432,9 @@ vigilancia que ejecute las auditorías sobre el mismo estado funcionan a la vez,
 porque el estado es solo del propietario, y con el mismo fichero de configuración y `recent`.
 Ningún equipo puede llamarse `monitor`.
 
-Instala el servicio por separado después de `make install`. Ambos ejemplos presuponen las rutas
-`/usr/bin/netbrida` y `/etc/netbrida/netbrida.yaml`. Revísalas antes de habilitar uno de ellos.
+El [paquete de Gentoo](#gentoo) ya instala los dos servicios. Con cualquier otra instalación, copia el que necesites.
+Ambos ejemplos presuponen las rutas `/usr/bin/netbrida` y `/etc/netbrida/netbrida.yaml`. Revísalas antes de habilitar
+uno de ellos.
 
 | Gestor de servicios | Destino de la copia del ejemplo | Activación en el arranque |
 | --- | --- | --- |
