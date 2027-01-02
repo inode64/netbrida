@@ -49,10 +49,13 @@ const (
 )
 
 // communityPrivate is the factory community that often writes too.
-const communityPrivate = "private"
+const (
+	communityPublic  = "public"
+	communityPrivate = "private"
+)
 
 // factoryCommunities are the communities devices come with.
-func factoryCommunities() []string { return []string{"public", communityPrivate} }
+func factoryCommunities() []string { return []string{communityPublic, communityPrivate} }
 
 func managementChecks() []string { return []string{checkSNMP, checkSSH, checkHTTPS, checkServices} }
 
@@ -113,9 +116,7 @@ type managedDevices struct {
 // managementRun is what every device of a run is checked with.
 type managementRun struct {
 	options *snmpclient.Options
-	// community is the configured one, which is not asked as a factory one.
-	community string
-	checks    []string
+	checks  []string
 }
 
 func (f *functions) managementAudit(ctx context.Context, req *action.Request) error {
@@ -130,7 +131,7 @@ func (f *functions) managementAudit(ctx context.Context, req *action.Request) er
 	}
 
 	notes := &noter{req: req, notes: []string{}}
-	run.notes(req, notes)
+	run.notes(req, members, notes)
 
 	devices := make([]managedDevice, len(members))
 	step := max(len(members)/statusSteps, 1)
@@ -195,20 +196,13 @@ func managementSettings(req *action.Request) (*managementRun, time.Duration, int
 		return nil, 0, 0, err
 	}
 
-	// Without a community the factory ones are still asked.
-	community, err := req.SNMPCommunity()
-	if err != nil {
-		community = ""
-	}
-
 	if len(checks) == 0 {
 		checks = managementChecks()
 	}
 
 	run := &managementRun{
-		options:   &snmpclient.Options{Community: "", Timeout: fleetTimeout, Retries: 1, Port: 0},
-		checks:    checks,
-		community: community,
+		options: &snmpclient.Options{Community: "", Timeout: fleetTimeout, Retries: 1, Port: 0},
+		checks:  checks,
 	}
 
 	return run, recent, workers, nil
@@ -217,9 +211,19 @@ func managementSettings(req *action.Request) (*managementRun, time.Duration, int
 func (r *managementRun) has(check string) bool { return slices.Contains(r.checks, check) }
 
 // notes tells what the run leaves unchecked whatever the devices answer.
-func (r *managementRun) notes(req *action.Request, notes *noter) {
-	if r.has(checkSNMP) && slices.Contains(factoryCommunities(), r.community) {
-		notes.notef("global.snmp.community is the factory community %s: it is not reported", r.community)
+func (r *managementRun) notes(req *action.Request, members []member, notes *noter) {
+	if r.has(checkSNMP) {
+		if community := configuredCommunity(req, nil); slices.Contains(factoryCommunities(), community) {
+			notes.notef("global.snmp.community is the factory community %s: it is not reported", community)
+		}
+
+		for _, item := range members {
+			community := configuredCommunity(req, item.device)
+			if item.device.OwnCommunity() && slices.Contains(factoryCommunities(), community) {
+				notes.notef("%s: its snmp.community is the factory community %s: it is not reported", item.name,
+					community)
+			}
+		}
 	}
 
 	if r.has(checkServices) && len(req.Config.Global.ClosedServices) == 0 {
@@ -227,16 +231,28 @@ func (r *managementRun) notes(req *action.Request, notes *noter) {
 	}
 }
 
+// configuredCommunity is the community netbrida reads device with, which is not asked as a factory one; that of the
+// network without a device. It is empty when there is none: the factory ones are still asked.
+func configuredCommunity(req *action.Request, device *config.Device) string {
+	community, err := req.SNMPCommunityOf(device)
+	if err != nil {
+		return ""
+	}
+
+	return community
+}
+
 // manage checks one device.
 func (f *functions) manage(ctx context.Context, req *action.Request, item member, run *managementRun) managedDevice {
 	host, webPort := item.device.HostPort("")
+	community := configuredCommunity(req, item.device)
 	result := managedDevice{
 		Expires: time.Time{}, Name: item.name, Address: host, SSHKey: "", SSHType: "", Certificate: "", Subject: "",
 		Issuer: "", Factory: []string{}, Open: []string{}, notes: nil, Answered: false,
 	}
 
 	if run.has(checkSNMP) {
-		result.Factory = f.factory(ctx, host, run)
+		result.Factory = f.factory(ctx, host, community, run)
 	}
 
 	if run.has(checkSSH) {
@@ -257,18 +273,18 @@ func (f *functions) manage(ctx context.Context, req *action.Request, item member
 	}
 
 	result.Answered = len(result.Factory) > 0 || result.SSHKey != "" || result.Certificate != "" ||
-		len(result.Open) > 0 || len(result.notes) > 0 || f.reached(ctx, host, webPort, run)
+		len(result.Open) > 0 || len(result.notes) > 0 || f.reached(ctx, host, webPort, community, run)
 
 	return result
 }
 
-// factory asks the agent of host for sysObjectID with each factory community but the configured one, and
-// returns those it answered.
-func (f *functions) factory(ctx context.Context, host string, run *managementRun) []string {
+// factory asks the agent of host for sysObjectID with each factory community but configured, and returns those it
+// answered.
+func (f *functions) factory(ctx context.Context, host, configured string, run *managementRun) []string {
 	answered := []string{}
 
 	for _, community := range factoryCommunities() {
-		if community == run.community {
+		if community == configured {
 			continue
 		}
 
@@ -325,12 +341,12 @@ func (f *functions) openServices(ctx context.Context, host string, closed []stri
 	return open
 }
 
-// reached tells whether a device that answered none of the checks answers SNMP with the configured community
+// reached tells whether a device that answered none of the checks answers SNMP with community, the configured one,
 // or takes connections on its web port.
-func (f *functions) reached(ctx context.Context, host, webPort string, run *managementRun) bool {
-	if run.community != "" {
+func (f *functions) reached(ctx context.Context, host, webPort, community string, run *managementRun) bool {
+	if community != "" {
 		options := *run.options
-		options.Community = run.community
+		options.Community = community
 
 		_, err := f.connect(host, &options).Get(ctx, sysObjectID)
 		if err == nil || errors.Is(err, snmpclient.ErrAgent) {

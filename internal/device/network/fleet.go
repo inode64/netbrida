@@ -140,14 +140,11 @@ func (f *functions) fleet(ctx context.Context, req *action.Request) error {
 	notes := &noter{req: req, notes: []string{}} // JSON shows no notes as [], not null.
 
 	// Without a community the summary still tells which devices answer, by their web port.
-	secret, err := selectedCommunity(req, members)
+	options, err := agentOptions(req, members)
 	if err != nil {
 		notes.notef("no SNMP community (%v): reachability by web port only", err)
-
-		secret = ""
 	}
 
-	options := &snmpclient.Options{Community: secret, Timeout: fleetTimeout, Retries: 1, Port: 0}
 	summaries := make([]summary, len(members))
 	step := max(len(members)/statusSteps, 1)
 
@@ -159,7 +156,7 @@ func (f *functions) fleet(ctx context.Context, req *action.Request) error {
 		if device, ok := managed[members[index].name]; ok {
 			summaries[index] = device.summary(members[index].device.Family)
 		} else {
-			summaries[index] = f.summarize(ctx, req, members[index], options)
+			summaries[index] = f.summarize(ctx, req, members[index], options[index])
 		}
 
 		if done := finished.Add(1); done%int64(step) == 0 {
@@ -172,6 +169,32 @@ func (f *functions) fleet(ctx context.Context, req *action.Request) error {
 	}
 
 	return printFleet(req, notes, members, summaries)
+}
+
+// agentOptions are the SNMP options of each of members, with the community of its entry or else the global one.
+// Those of a device without either have no community, and neither have those of a UniFi device, which its controller
+// tells of. The error is that of the first device without one, for the functions that read them all.
+func agentOptions(req *action.Request, members []member) ([]*snmpclient.Options, error) {
+	var missing error
+
+	options := make([]*snmpclient.Options, len(members))
+
+	for index, item := range members {
+		options[index] = &snmpclient.Options{Community: "", Timeout: fleetTimeout, Retries: 1, Port: 0}
+
+		if item.device.Type == config.KindUniFi {
+			continue
+		}
+
+		community, err := req.SNMPCommunityOf(item.device)
+		if err != nil && missing == nil {
+			missing = fmt.Errorf("%s: %w", item.name, err)
+		}
+
+		options[index].Community = community
+	}
+
+	return options, missing
 }
 
 func (p parallel) members(req *action.Request) ([]member, int, error) {

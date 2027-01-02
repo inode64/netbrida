@@ -385,6 +385,41 @@ func TestClosedOnLeavesOutTheOpenServicesOfTheDevice(t *testing.T) {
 	}
 }
 
+func TestCommunityOfADeviceReplacesTheGlobalOne(t *testing.T) {
+	t.Parallel()
+
+	file := filepath.Join(t.TempDir(), "own.community")
+
+	err := os.WriteFile(file, []byte("fixture-own\n"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := config.Parse([]byte("global: {user: admin, snmp: {community: fixture-ro}}\ndevices:\n" +
+		"  sw-a: {address: 192.0.2.10, type: switch}\n" +
+		"  sw-b: {address: 192.0.2.11, type: switch, snmp: {community_file: " + file + "}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for name, want := range map[string]string{"": "fixture-ro", "sw-a": "fixture-ro", "sw-b": "fixture-own"} {
+		community, readErr := cfg.Community(cfg.Devices[name])
+		if readErr != nil || community != want {
+			t.Errorf("community of %q = %q, %v; want %q", name, community, readErr, want)
+		}
+	}
+
+	if hidden := cfg.Masker().Mask("fixture-ro fixture-own"); hidden != "<COMMUNITY> <COMMUNITY>" {
+		t.Errorf("masked = %q", hidden)
+	}
+
+	_, err = config.Parse([]byte("devices:\n  nas1: {address: 192.0.2.10, type: nas, family: qnap, " +
+		"snmp: {community: fixture-own, community_file: " + file + "}}\n"))
+	if !errors.Is(err, config.ErrInvalid) || strings.Contains(err.Error(), "fixture-own") {
+		t.Errorf("both community and community_file = %v; want refused without quoting it", err)
+	}
+}
+
 func TestLoadRefusesReadableFiles(t *testing.T) {
 	t.Parallel()
 

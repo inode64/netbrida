@@ -96,16 +96,6 @@ func readSite(
 	return action.Logout(ctx, err, client.Close)
 }
 
-func selectedCommunity(req *action.Request, members []member) (string, error) {
-	for _, item := range members {
-		if item.device.Type != config.KindUniFi {
-			return req.SNMPCommunity()
-		}
-	}
-
-	return "", nil
-}
-
 func (m managed) problem() string {
 	if m.err != nil {
 		return m.err.Error()

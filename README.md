@@ -165,7 +165,8 @@ clients:
   is `printer-mib`, and `sharp` reads a Sharp through its web; a `phone` without it takes `yealink`,
   `grandstream`, `panasonic` or `sip` from the maker its SIP answer names), `description`, `tags` (words in
   lowercase, such as a rack, site or role, that `--tag` selects on the functions acting on several devices), its
-  own `user` and `password`/`password_file`, its own `mcp.access`, `ssh.known_hosts`, `tls.ca_file` or
+  own `user` and `password`/`password_file`, its own `snmp` with the `community` or `community_file` of a device
+  that does not take the global one, its own `mcp.access`, `ssh.known_hosts`, `tls.ca_file` or
   `tls.skip_verify`, `telnet.eol` or `ssh` algorithm overrides for consoles that need them, the `sip.port` of a
   phone that does not answer SIP on 5060 and the `sip.user` of one that answers only to its own, and the
   `open_services` of `closed_services` it may keep open. Printers and NAS are read by SNMP with the community,
@@ -199,7 +200,8 @@ clients:
   runs with `admin`.
 
 The configuration and every password or community file must be mode `0600` or `0400`; netbrida
-refuses to read them otherwise. An empty `community_file` leaves SNMP unconfigured. `arp-audit` still
+refuses to read them otherwise. An empty `community_file` leaves SNMP unconfigured, for all the devices when it
+is that of `global.snmp` or for the one whose entry names it. If a switch has no community, `arp-audit` still
 checks the local ARP table and `resolve` skips SNMP neighbor lookup. Both report the omission.
 Commands that require SNMP still fail. A missing or unreadable file remains an error.
 
@@ -868,13 +870,12 @@ applies it some seconds later (about 4 on firmware 1.68), so netbrida waits up t
 sensor to read `Normal`; a chassis that is still open asserts it again, and netbrida then fails saying so.
 The entries of `events` stay, with one more for the re-arm.
 
-On TP-Link switches, `community` adds the read-only SNMP community of `global.snmp` when the switch lacks
-it, with the default view, keeps the communities it has and saves the startup configuration; it needs
-admin access. TP-Link legacy switches take it through the community page of the web (at most 16
-characters), and TP-Link new switches and the T2600G through the console (`snmp-server community`). A
-community of that name with other access is left as it is, and the community never shows in the output.
-Without one the switches answer no SNMP: `fleet`, `poe`, `errors`, `vlans`, `locate` and `inventory` need
-it.
+On TP-Link switches, `community` adds the read-only SNMP community of the `snmp` of its entry, or else of
+`global.snmp`, when the switch lacks it, with the default view, keeps the communities it has and saves the startup
+configuration; it needs admin access. TP-Link legacy switches take it through the community page of the web (at most
+16 characters), and TP-Link new switches and the T2600G through the console (`snmp-server community`). A community of
+that name with other access is left as it is, and the community never shows in the output. Without one the switches
+answer no SNMP: `fleet`, `poe`, `errors`, `vlans`, `locate` and `inventory` need it.
 
 On TP-Link new switches, `poe-cycle --port Gi1/0/5` turns the PoE of a port off and on again through the
 console (5 seconds by default, `--off` up to 60), to restart the camera or access point it feeds, and
@@ -1123,7 +1124,7 @@ answers its CGI pages with two status lines, the web server's and the page's, an
 an error of the page's shell between them; netbrida skips all before the page's.
 
 The network functions, `netbrida net FUNCTION`, need no device: `sadp` finds Hikvision devices by
-multicast, `snmp-sweep` and `snmp-walk` read SNMP agents with the configured community, and
+multicast, `snmp-sweep` and `snmp-walk` read SNMP agents, by their address, with the community of `global.snmp`, and
 `snmprec`, `sanitize`, `snmp-gap` and `snmp-gap-defs` turn walks into snmprec files and compare them,
 reading and writing only in the backups directory.
 
@@ -1708,11 +1709,11 @@ the configured device name. If the controller fails, the device is missing or it
 and `--tag` choose, by default every one, `--parallel` at once (8 by default). `--checks` picks among the four
 checks, by default all of them:
 
-- `snmp`: it asks the agent of each device for sysObjectID with the factory communities `public` and
-  `private`, a GET and nothing else, and reports one it answers as an alert, `factory-community`: anyone on the
-  network can read the device with it, and with `private` often change its configuration. The community of
-  `global.snmp` is not asked, with a note when it is one of them. A device counts each community it refuses as a
-  failed SNMP request, and may send an `authenticationFailure` trap.
+- `snmp`: it asks the agent of each device for sysObjectID with the factory communities `public` and `private`, a GET
+  and nothing else, and reports one it answers as an alert, `factory-community`: anyone on the network can read the
+  device with it, and with `private` often change its configuration. The community netbrida reads the device with is
+  not asked, with a note when it is one of them. A device counts each community it refuses as a failed SNMP request,
+  and may send an `authenticationFailure` trap.
 - `services`: telnet (tcp/23) and HTTP (tcp/80) taking connections on a device `global.closed_services` tells
   to keep them closed, but those its `open_services` lists, as a UPS card whose only web is HTTP, are alerts,
   `telnet-open` and `http-open`: their logins cross the network in clear. A port 80 that answers `GET /` only

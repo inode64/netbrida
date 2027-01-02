@@ -59,14 +59,11 @@ func (f *functions) check(ctx context.Context, req *action.Request) error {
 
 	notes := &noter{req: req, notes: []string{}} // JSON shows no notes as [], not null.
 
-	secret, err := selectedCommunity(req, members)
+	options, err := agentOptions(req, members)
 	if err != nil {
 		notes.notef("no SNMP community (%v): SNMP is not checked", err)
-
-		secret = ""
 	}
 
-	options := &snmpclient.Options{Community: secret, Timeout: fleetTimeout, Retries: 1, Port: 0}
 	verdicts := make([]verdict, len(members))
 
 	managed := uniFiReadings(ctx, req, members, uniform.Check)
@@ -77,7 +74,7 @@ func (f *functions) check(ctx context.Context, req *action.Request) error {
 		if device, ok := managed[members[index].name]; ok {
 			verdicts[index] = device.verdict(members[index].device.Family)
 		} else {
-			verdicts[index] = f.verify(ctx, req, members[index], options)
+			verdicts[index] = f.verify(ctx, req, members[index], options[index])
 		}
 
 		req.Statusf("check: %d of %d devices", finished.Add(1), len(members))

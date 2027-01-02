@@ -34,7 +34,8 @@ var (
 	ErrUnsupported = errors.New("function not supported")
 	ErrArguments   = errors.New("invalid arguments")
 	// ErrNoCommunity stops a function that reads by SNMP when the configuration has no community.
-	ErrNoCommunity = errors.New("no SNMP community: set global.snmp.community or community_file")
+	ErrNoCommunity = errors.New("no SNMP community: set community or community_file in global.snmp or in " +
+		"the snmp of the device")
 	// ErrFindings ends a run that worked and found problems it was asked to fail on, such as devices down,
 	// for monitoring that only reads the exit status.
 	ErrFindings = errors.New("problems found")
@@ -273,33 +274,26 @@ func (r *Request) OwnPassword() (string, error) {
 	return r.Password()
 }
 
-// Community reads the SNMP community of the network and hides it in the output.
-func (r *Request) Community() (string, error) {
-	community, err := r.Config.Community()
+// SNMPCommunity reads the SNMP community of the device of the function, or that of the network for one without a
+// device, and hides it in the output. It is ErrNoCommunity when the configuration has none.
+func (r *Request) SNMPCommunity() (string, error) { return r.SNMPCommunityOf(r.Device) }
+
+// SNMPCommunityOf is SNMPCommunity for a function that asks several devices.
+func (r *Request) SNMPCommunityOf(device *config.Device) (string, error) {
+	community, err := r.Config.Community(device)
+	if errors.Is(err, config.ErrEmptySecret) {
+		return "", fmt.Errorf("%w: snmp community: %w", ErrNoCommunity, err)
+	}
+
 	if err != nil {
 		return "", fmt.Errorf("snmp community: %w", err)
-	}
-
-	r.Masker.Add(community, "<COMMUNITY>")
-
-	return community, nil
-}
-
-// SNMPCommunity is Community for a function that cannot work without one: ErrNoCommunity when the
-// configuration has none.
-func (r *Request) SNMPCommunity() (string, error) {
-	community, err := r.Community()
-	if errors.Is(err, config.ErrEmptySecret) {
-		return "", fmt.Errorf("%w: %w", ErrNoCommunity, err)
-	}
-
-	if err != nil {
-		return "", err
 	}
 
 	if community == "" {
 		return "", ErrNoCommunity
 	}
+
+	r.Masker.Add(community, "<COMMUNITY>")
 
 	return community, nil
 }

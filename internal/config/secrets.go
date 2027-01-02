@@ -11,7 +11,7 @@ type Secret struct {
 	Value, Label string
 }
 
-// Secrets lists the passwords of global and of every device, the community, the Slack webhook and the
+// Secrets lists the passwords of global and of every device, the communities, the Slack webhook and the
 // password of the monitor's mail login, which arguments, outputs and errors may carry. A value that cannot
 // be read is left out: whatever reads it fails on its own.
 func (c *Config) Secrets() []Secret {
@@ -31,6 +31,9 @@ func (c *Config) Secrets() []Secret {
 		if deviceErr == nil {
 			password, err = c.Password(device)
 			add(password, err, "<PASSWORD>")
+
+			community, communityErr := c.Community(device)
+			add(community, communityErr, "<COMMUNITY>")
 		}
 	}
 
@@ -43,7 +46,7 @@ func (c *Config) Secrets() []Secret {
 		add(value, readErr, "<UNIFI_SECRET>")
 	}
 
-	community, err := c.Community()
+	community, err := c.Community(nil)
 	add(community, err, "<COMMUNITY>")
 
 	webhook, err := c.Global.Monitor.SlackWebhook()

@@ -80,7 +80,8 @@ global:
   #     password_file: /etc/netbrida/secrets/smtp.pass
   #     from: netbrida <netbrida@example.net>
   #     to: [ops@example.net]
-  # Read-only community the security function leaves on switches and SNMP functions use.
+  # Read-only community the security function leaves on switches and SNMP functions use, but for the devices
+  # with an snmp of their own.
   # With this community, compare two samples using netbrida core-switch errors --interval 10s --saturation 80.
   snmp:
     community_file: /etc/netbrida/secrets/snmp.community
@@ -216,6 +217,9 @@ devices:
     # Credentials of its own.
     user: manager
     password_file: /etc/netbrida/secrets/office-switch.pass
+    # A community of its own, when it does not answer to that of global.snmp.
+    snmp:
+      community_file: /etc/netbrida/secrets/office-switch.community
 
   poe-switch:
     address: 192.0.2.30
@@ -300,7 +304,8 @@ devices:
   #   tls:
   #     ca_file: /etc/netbrida/certs/camera.pem
 
-  # Printers and NAS are read by SNMP, with the community of global.snmp: no user or password.
+  # Printers and NAS are read by SNMP, with the community of global.snmp or one of their own: no
+  # user or password.
   office-printer:
     address: 192.0.2.60
     type: printer

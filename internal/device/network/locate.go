@@ -185,18 +185,17 @@ func (f *functions) locateSwitches(
 	addr netip.Addr,
 	workers int,
 ) error {
-	secret, err := req.SNMPCommunity()
+	options, err := agentOptions(req, switches)
 	if err != nil {
 		return err
 	}
 
-	options := &snmpclient.Options{Community: secret, Timeout: fleetTimeout, Retries: 1, Port: 0}
 	bridges := make([]bridge, len(switches))
 
 	var finished atomic.Int64
 
 	forEach(ctx, len(switches), workers, func(index int) {
-		reader := f.openSwitch(req, switches[index], options)
+		reader := f.openSwitch(req, switches[index], options[index])
 		bridges[index] = readBridge(ctx, &reader, addr)
 
 		req.Statusf("locate: %d of %d switches", finished.Add(1), len(switches))
@@ -585,7 +584,7 @@ type row struct {
 
 func (f *functions) printSightings(
 	ctx context.Context, req *action.Request, query string, switches []member, bridges []bridge,
-	options *snmpclient.Options,
+	options []*snmpclient.Options,
 ) error {
 	rows := make([]row, 0, len(switches))
 
@@ -680,7 +679,7 @@ func sightingRows(query string, switchIndex int, name string, found *bridge) []r
 
 // describeRows adds what tells what is connected without asking interfaces: the maker of each address and
 // the state, speed and description of each port.
-func (f *functions) describeRows(ctx context.Context, rows []row, switches []member, options *snmpclient.Options) {
+func (f *functions) describeRows(ctx context.Context, rows []row, switches []member, options []*snmpclient.Options) {
 	macs := make([]string, 0, len(rows))
 	asked := map[int][]int{}
 
@@ -697,7 +696,7 @@ func (f *functions) describeRows(ctx context.Context, rows []row, switches []mem
 
 	for switchIndex, indexes := range asked {
 		host, _ := switches[switchIndex].device.HostPort("")
-		readContext(ctx, f.connect(host, options), contexts, switchIndex, indexes)
+		readContext(ctx, f.connect(host, options[switchIndex]), contexts, switchIndex, indexes)
 	}
 
 	for index := range rows {

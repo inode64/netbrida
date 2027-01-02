@@ -317,7 +317,7 @@ func (f *functions) readLoops(ctx context.Context, req *action.Request, settings
 		return nil, err
 	}
 
-	secret, err := req.SNMPCommunity()
+	options, err := agentOptions(req, switches)
 	if err != nil {
 		return nil, err
 	}
@@ -327,12 +327,11 @@ func (f *functions) readLoops(ctx context.Context, req *action.Request, settings
 		return nil, err
 	}
 
-	options := &snmpclient.Options{Community: secret, Timeout: fleetTimeout, Retries: 1, Port: 0}
 	readers := make([]switchReader, len(switches))
 	read := make([]loopSwitch, len(switches))
 
 	forEach(ctx, len(switches), workers, func(index int) {
-		readers[index] = f.openSwitch(req, switches[index], options)
+		readers[index] = f.openSwitch(req, switches[index], options[index])
 		read[index] = f.firstReading(ctx, &readers[index], switches[index].name)
 	})
 

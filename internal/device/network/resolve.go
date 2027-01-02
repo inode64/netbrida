@@ -169,7 +169,7 @@ func (f *functions) resolveSwitchAddresses(
 		return nil, nil
 	}
 
-	secret, err := req.SNMPCommunity()
+	options, err := agentOptions(req, switches)
 	if errors.Is(err, action.ErrNoCommunity) {
 		notes.notef("no SNMP community: SNMP neighbor lookup skipped")
 
@@ -180,7 +180,6 @@ func (f *functions) resolveSwitchAddresses(
 		return nil, err
 	}
 
-	options := &snmpclient.Options{Community: secret, Timeout: fleetTimeout, Retries: 1, Port: 0}
 	tables := make([]neighborTable, len(switches))
 
 	var finished atomic.Int64
@@ -188,7 +187,7 @@ func (f *functions) resolveSwitchAddresses(
 	forEach(ctx, len(switches), workers, func(index int) {
 		host, _ := switches[index].device.HostPort("")
 		tables[index].source = switches[index].name
-		tables[index].entries, tables[index].err = addressEntries(ctx, f.connect(host, options))
+		tables[index].entries, tables[index].err = addressEntries(ctx, f.connect(host, options[index]))
 
 		req.Statusf("resolve: %d of %d switches", finished.Add(1), len(switches))
 	})

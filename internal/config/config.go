@@ -353,8 +353,10 @@ type Device struct {
 	Telnet       Telnet   `yaml:"telnet"`
 	TLS          TLS      `yaml:"tls"`
 	SSH          SSH      `yaml:"ssh"`
-	SIP          SIP      `yaml:"sip"`
-	Disabled     bool     `yaml:"disabled"`
+	// SNMP is the community of a device that does not take the one of global.snmp.
+	SNMP     SNMP `yaml:"snmp"`
+	SIP      SIP  `yaml:"sip"`
+	Disabled bool `yaml:"disabled"`
 }
 
 // DisplayDescription marks paused devices in the inventory without changing their configured description.
@@ -381,6 +383,11 @@ func (d *Device) HostPort(port string) (string, string) {
 // NAS and phones log in to their web only with one: the global password is the switches'.
 func (d *Device) OwnPassword() bool {
 	return d.Credentials.Password != "" || d.Credentials.PasswordFile != ""
+}
+
+// OwnCommunity reports whether the device sets an SNMP community of its own rather than taking the global one.
+func (d *Device) OwnCommunity() bool {
+	return d.SNMP.Community != "" || d.SNMP.CommunityFile != ""
 }
 
 // Tagged reports whether the device carries every one of tags.
@@ -551,10 +558,10 @@ func (c *Config) Access(device *Device) Level {
 	return LevelNone
 }
 
-// Community reads the SNMP community of the network, empty when none is configured.
-func (c *Config) Community() (string, error) {
-	if c.Global.SNMP.Community == "" && c.Global.SNMP.CommunityFile == "" {
-		return "", nil
+// Community reads the SNMP community of device, else the global one, empty when none is configured.
+func (c *Config) Community(device *Device) (string, error) {
+	if device != nil && device.OwnCommunity() {
+		return secretValue(device.SNMP.Community, device.SNMP.CommunityFile)
 	}
 
 	return secretValue(c.Global.SNMP.Community, c.Global.SNMP.CommunityFile)
@@ -700,8 +707,9 @@ func (g *Global) validate() error {
 		return err
 	}
 
-	if g.SNMP.Community != "" && g.SNMP.CommunityFile != "" {
-		return fmt.Errorf("%w: snmp sets both community and community_file", ErrInvalid)
+	err = g.SNMP.validate()
+	if err != nil {
+		return err
 	}
 
 	for _, path := range []struct{ key, value string }{
@@ -757,6 +765,14 @@ func validateServices(field string, services []string) error {
 func (c *Credentials) validate() error {
 	if c.Password != "" && c.PasswordFile != "" {
 		return fmt.Errorf("%w: both password and password_file are set", ErrInvalid)
+	}
+
+	return nil
+}
+
+func (s *SNMP) validate() error {
+	if s.Community != "" && s.CommunityFile != "" {
+		return fmt.Errorf("%w: snmp sets both community and community_file", ErrInvalid)
 	}
 
 	return nil
@@ -822,6 +838,10 @@ func validateDevice(name string, device *Device) error {
 	}
 
 	err = device.SIP.validate(device.Type)
+	if err == nil {
+		err = device.SNMP.validate()
+	}
+
 	if err != nil {
 		return err
 	}

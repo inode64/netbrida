@@ -168,7 +168,8 @@ clients:
   `printer-mib`, y `sharp` lee una Sharp por su web; un `phone` sin ella toma `yealink`, `grandstream`,
   `panasonic` o `sip` del fabricante que nombra su respuesta SIP), `description`, `tags` (palabras en minúscula,
   como un rack, una sede o una función, que `--tag` selecciona en las funciones que actúan sobre varios
-  equipos), su propio `user` y `password`/`password_file`, su propio `mcp.access`, `ssh.known_hosts`,
+  equipos), su propio `user` y `password`/`password_file`, su propio `snmp` con la `community` o el
+  `community_file` de un equipo que no usa la global, su propio `mcp.access`, `ssh.known_hosts`,
   `tls.ca_file` o `tls.skip_verify`, los ajustes `telnet.eol` o de algoritmos `ssh` para las consolas que los
   necesitan, el `sip.port` de un teléfono que no contesta SIP en el 5060, el `sip.user` de uno que solo
   contesta al suyo y los `open_services` de `closed_services` que puede dejar abiertos. Las impresoras y los NAS
@@ -204,7 +205,9 @@ clients:
   trabaja siempre con `admin`.
 
 La configuración y cada fichero de contraseña o comunidad deben tener modo `0600` o `0400`; si no,
-netbrida se niega a leerlos. Si `community_file` está vacío, `arp-audit` comprueba la tabla ARP local y
+netbrida se niega a leerlos. Un `community_file` vacío deja SNMP sin configurar: para todos los
+equipos si es el de `global.snmp`, o solo para el equipo cuya entrada lo nombra. Si algún switch no tiene
+comunidad, `arp-audit` comprueba la tabla ARP local y
 `resolve` omite la consulta de vecinos por SNMP. Ambos avisan de la omisión. Las órdenes que requieren
 SNMP siguen fallando. Si el fichero falta o no se puede leer, se mantiene el error.
 
@@ -908,13 +911,12 @@ admin. El BMC lo aplica unos segundos después (unos 4 con el firmware 1.68), as
 30 segundos a que el sensor lea `Normal`; un chasis que sigue abierto lo vuelve a activar, y netbrida falla
 diciéndolo. Las entradas de `events` se quedan, con una más por el rearme.
 
-En los switches TP-Link, `community` añade la comunidad SNMP de solo lectura de `global.snmp` si el switch
-no la tiene, con la vista por defecto, conserva las comunidades que tenga y guarda la configuración de
-arranque; necesita acceso admin. Los TP-Link legacy la toman por la página de comunidades de la web (16
-caracteres como mucho), y los TP-Link nuevos y el T2600G por la consola (`snmp-server community`). Una
-comunidad de ese nombre con otro acceso se deja como está, y la comunidad nunca aparece en la salida. Sin
-ella los switches no responden por SNMP: la necesitan `fleet`, `poe`, `errors`, `vlans`, `locate` e
-`inventory`.
+En los switches TP-Link, `community` añade la comunidad SNMP de solo lectura del `snmp` de su entrada, o si no de
+`global.snmp`, si el switch no la tiene, con la vista por defecto, conserva las comunidades que tenga y guarda la
+configuración de arranque; necesita acceso admin. Los TP-Link legacy la toman por la página de comunidades de la web
+(16 caracteres como mucho), y los TP-Link nuevos y el T2600G por la consola (`snmp-server community`). Una comunidad
+de ese nombre con otro acceso se deja como está, y la comunidad nunca aparece en la salida. Sin ella los switches no
+responden por SNMP: la necesitan `fleet`, `poe`, `errors`, `vlans`, `locate` e `inventory`.
 
 En los switches TP-Link nuevos, `poe-cycle --port Gi1/0/5` apaga y vuelve a encender el PoE de un puerto
 por la consola (5 segundos por defecto, `--off` hasta 60), para reiniciar la cámara o el punto de acceso
@@ -1180,7 +1182,7 @@ dos líneas de estado, la del servidor web y la de la página, y desde el firmwa
 de la página entre ellas; netbrida se salta todo lo anterior a la de la página.
 
 Las funciones de red, `netbrida net FUNCIÓN`, no necesitan equipo: `sadp` encuentra equipos Hikvision
-por multicast, `snmp-sweep` y `snmp-walk` leen agentes SNMP con la comunidad de la configuración, y
+por multicast, `snmp-sweep` y `snmp-walk` leen agentes SNMP, por su dirección, con la comunidad de `global.snmp`, y
 `snmprec`, `sanitize`, `snmp-gap` y `snmp-gap-defs` convierten recorridos en ficheros snmprec y los
 comparan, leyendo y escribiendo solo en el directorio de copias.
 
@@ -1792,11 +1794,11 @@ también los avisos en esa decisión.
 `--devices`, `--type` y `--tag`, por defecto todos, `--parallel` a la vez (8 por defecto). `--checks` elige entre
 las cuatro comprobaciones, por defecto todas:
 
-- `snmp`: pide al agente de cada equipo sysObjectID con las comunidades de fábrica `public` y `private`, un GET
-  y nada más, y da como alerta, `factory-community`, una que contesta: con ella cualquiera en la red lee el
-  equipo, y con `private` a menudo cambia su configuración. La comunidad de `global.snmp` no se pregunta, con
-  una nota si es una de ellas. Un equipo cuenta cada comunidad que rechaza como una petición SNMP fallida, y
-  puede enviar un trap `authenticationFailure`.
+- `snmp`: pide al agente de cada equipo sysObjectID con las comunidades de fábrica `public` y `private`, un GET y
+  nada más, y da como alerta, `factory-community`, una que contesta: con ella cualquiera en la red lee el equipo, y
+  con `private` a menudo cambia su configuración. La comunidad con la que netbrida lee el equipo no se pregunta, con
+  una nota si es una de ellas. Un equipo cuenta cada comunidad que rechaza como una petición SNMP fallida, y puede
+  enviar un trap `authenticationFailure`.
 - `services`: telnet (tcp/23) y HTTP (tcp/80) que aceptan conexiones en un equipo que según
   `global.closed_services` debe tenerlos cerrados, salvo los que lista su `open_services`, como una tarjeta de
   SAI cuya única web es HTTP, son alertas, `telnet-open` y `http-open`: sus logins cruzan la red en claro. Un

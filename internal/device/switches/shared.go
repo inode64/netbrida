@@ -172,9 +172,10 @@ func TimeSpec(family string, run Run) *action.Spec {
 
 // CommunitySpec adds the read-only SNMP community of the configuration.
 func CommunitySpec(family string, run Run) *action.Spec {
-	return shared("community", "Add the read-only SNMP community of the configuration (global.snmp) when the "+
-		"switch lacks it, keeping the communities it has, and save the startup configuration. A community of that "+
-		"name with other access is left as it is. The community is hidden in the output.", config.LevelAdmin, nil,
+	return shared("community", "Add the read-only SNMP community of the configuration (snmp of the switch, or "+
+		"else global.snmp) when the switch lacks it, keeping the communities it has, and save the startup "+
+		"configuration. A community of that name with other access is left as it is. The community is hidden in "+
+		"the output.", config.LevelAdmin, nil,
 		family, run)
 }
 

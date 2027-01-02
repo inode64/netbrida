@@ -86,12 +86,11 @@ func (f *functions) inventory(ctx context.Context, req *action.Request) error {
 		return err
 	}
 
-	secret, err := selectedCommunity(req, members)
+	options, err := agentOptions(req, members)
 	if err != nil {
 		return err
 	}
 
-	options := &snmpclient.Options{Community: secret, Timeout: fleetTimeout, Retries: 1, Port: 0}
 	found := make([]identity, len(members))
 
 	managed := uniFiReadings(ctx, req, members, "inventory")
@@ -105,7 +104,7 @@ func (f *functions) inventory(ctx context.Context, req *action.Request) error {
 			found[index] = device.identity()
 		} else {
 			host, _ := item.device.HostPort("")
-			found[index] = identify(ctx, f.connect(host, options))
+			found[index] = identify(ctx, f.connect(host, options[index]))
 		}
 
 		found[index].Name, found[index].Type = item.name, string(item.device.Type)

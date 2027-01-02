@@ -308,7 +308,7 @@ func (f *functions) readSwitches(
 		return view, err
 	}
 
-	secret, err := req.SNMPCommunity()
+	options, err := agentOptions(req, switches)
 	if errors.Is(err, action.ErrNoCommunity) {
 		notes.notef("no SNMP community: the switches are not read")
 
@@ -324,13 +324,12 @@ func (f *functions) readSwitches(
 		return view, err
 	}
 
-	options := &snmpclient.Options{Community: secret, Timeout: fleetTimeout, Retries: 1, Port: 0}
 	bridges := make([]bridge, len(switches))
 	tables := make([]map[netip.Addr]string, len(switches))
 	tableErrs := make([]error, len(switches))
 
 	forEach(ctx, len(switches), workers, func(index int) {
-		reader := f.openSwitch(req, switches[index], options)
+		reader := f.openSwitch(req, switches[index], options[index])
 
 		bridges[index] = readBridge(ctx, &reader, netip.Addr{})
 		if bridges[index].err == nil {
