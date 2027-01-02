@@ -37,9 +37,16 @@ const (
 // TPLINK-DOT1Q-VLAN-MIB, for TP-Link JetStream switches without Q-BRIDGE-MIB VLANs: the ports by ifIndex with
 // their number as 1/0/1 and their PVID, and the VLANs by VLAN ID with their port lists as text, such as
 // "1/0/1-4,1/0/9,LAG1".
+//
+// The published MIB has the link type, the PVID and the LAG after the number, as a T2600G-28TS 2.0 answers. Later
+// firmware, seen from the T2600G 3.0 of 2018 to Omada 6.4.2, has no link type and answers the PVID, the ingress
+// check, the frame types accepted and the LAG: only there is a fifth column.
 const (
-	tplinkVlanPortNumber = ".1.3.6.1.4.1.11863.6.14.1.1.1.1.1"
-	tplinkVlanPortPvid   = ".1.3.6.1.4.1.11863.6.14.1.1.1.1.3"
+	tplinkVlanPort       = ".1.3.6.1.4.1.11863.6.14.1.1.1.1."
+	tplinkVlanPortNumber = tplinkVlanPort + "1"
+	tplinkVlanPortPvid   = tplinkVlanPort + "3"
+	tplinkVlanPortLater  = tplinkVlanPort + "2"
+	tplinkVlanPortLag    = tplinkVlanPort + "5"
 	tplinkVlanName       = ".1.3.6.1.4.1.11863.6.14.1.2.1.1.2"
 	tplinkVlanTagged     = ".1.3.6.1.4.1.11863.6.14.1.2.1.1.3"
 	tplinkVlanUntagged   = ".1.3.6.1.4.1.11863.6.14.1.2.1.1.4"
@@ -323,12 +330,30 @@ func members(list snmpclient.Variable) []int {
 	return ports
 }
 
+// tplinkPvids reads the PVIDs of the TP-Link VLAN MIB, by ifIndex, from the column the firmware keeps them in.
+func tplinkPvids(ctx context.Context, client snmpclient.Agent) (table, error) {
+	columns, err := walk(ctx, client, tplinkVlanPortLag, tplinkVlanPortPvid, tplinkVlanPortLater)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(columns[0]) > 0 {
+		return columns[2], nil
+	}
+
+	return columns[1], nil
+}
+
 // tplinkVlans reads the TP-Link VLAN MIB.
 func tplinkVlans(ctx context.Context, client snmpclient.Agent) (*vlanMap, error) {
 	vlans := newVlanMap()
 
-	columns, err := walk(ctx, client, tplinkVlanPortNumber, tplinkVlanPortPvid, tplinkVlanName, tplinkVlanTagged,
-		tplinkVlanUntagged)
+	columns, err := walk(ctx, client, tplinkVlanPortNumber, tplinkVlanName, tplinkVlanTagged, tplinkVlanUntagged)
+	if err != nil {
+		return nil, err
+	}
+
+	pvids, err := tplinkPvids(ctx, client)
 	if err != nil {
 		return nil, err
 	}
@@ -348,18 +373,18 @@ func tplinkVlans(ctx context.Context, client snmpclient.Agent) (*vlanMap, error)
 		key := strconv.Itoa(index)
 		port := columns[0][key].Display()
 		vlans.ports = append(vlans.ports, port)
-		vlans.pvid[port] = columns[1][key].Value
+		vlans.pvid[port] = pvids[key].Value
 	}
 
-	for index, name := range columns[2] {
+	for index, name := range columns[1] {
 		vlan, convErr := strconv.Atoi(index)
 		if convErr != nil {
 			continue
 		}
 
 		vlans.names[vlan] = name.Display()
-		vlans.tagged[vlan] = expandPorts(columns[3][index].Display())
-		vlans.untagged[vlan] = expandPorts(columns[4][index].Display())
+		vlans.tagged[vlan] = expandPorts(columns[2][index].Display())
+		vlans.untagged[vlan] = expandPorts(columns[3][index].Display())
 	}
 
 	return vlans, nil

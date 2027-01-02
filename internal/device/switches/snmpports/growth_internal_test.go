@@ -242,7 +242,10 @@ func TestVlansReadTheTPLinkTablesWithoutQBridge(t *testing.T) {
 
 	agent := snmpfake.Lines(
 		tplinkVlanPortNumber+`.49153 "1/0/1"`, tplinkVlanPortNumber+`.49154 "1/0/2"`,
+		// The link types, access and general, and the LAG of a T2600G-28TS 2.0.
+		tplinkVlanPort+"2.49153 0", tplinkVlanPort+"2.49154 2",
 		tplinkVlanPortPvid+".49153 1", tplinkVlanPortPvid+".49154 20",
+		tplinkVlanPort+`4.49153 "N/A"`, tplinkVlanPort+`4.49154 "N/A"`,
 		tplinkVlanName+`.1 "System-VLAN"`, tplinkVlanName+`.20 "voice"`,
 		tplinkVlanUntagged+`.1 "1/0/1"`, tplinkVlanTagged+`.20 "1/0/1"`, tplinkVlanUntagged+`.20 "1/0/2"`,
 	)
@@ -277,6 +280,46 @@ func TestVlansReadTheTPLinkTablesWithoutQBridge(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "no VLANs") {
 		t.Fatalf("vlans without VLANs error = %v", err)
 	}
+}
+
+// An SG2210P with firmware 6.4.2 and a T2600G-52TS 3.0 publish the PVID where the MIB has the link type, and
+// the ingress check, 0 or 1, where the MIB has the PVID. Their fifth column is the LAG.
+func TestVlansReadThePVIDOfTheNewerTPLinkTable(t *testing.T) {
+	t.Parallel()
+
+	values := map[string]string{
+		tplinkVlanName + ".1": `"System-VLAN"`, tplinkVlanName + ".5": `"cams"`,
+		tplinkVlanUntagged + ".1": `"1/0/1,1/0/3"`, tplinkVlanUntagged + ".5": `"1/0/2"`,
+		tplinkVlanTagged + ".5": `"1/0/3"`,
+	}
+	// The PVID, the ingress check, the frames accepted and the LAG of each port.
+	for index, row := range map[string][5]string{
+		".49153": {`"1/0/1"`, "1", "0", "0", `"N/A"`},
+		".49154": {`"1/0/2"`, "5", "1", "0", `"N/A"`},
+		".49155": {`"1/0/3"`, "1", "1", "0", `"LAG1"`},
+	} {
+		for column, value := range row {
+			values[tplinkVlanPort+strconv.Itoa(column+1)+index] = value
+		}
+	}
+
+	agent := snmpfake.With(values)
+
+	output, err := run(t, agent, testCommunity, "vlans")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	matchOutput(t, output, []string{
+		vlanHeading,
+		`^1 +System-VLAN +2 +0$`,
+		`^5 +cams +1 +1$`,
+		`^$`,
+		vlanPortHeading,
+		`^1/0/1 +1 +1 +-$`,
+		`^1/0/2 +5 +5 +-$`,
+		`^1/0/3 +1 +1 +5$`,
+	})
 }
 
 // slowAgent takes a second for each answer, while its port receives 40 Mbit/s of its 100.
