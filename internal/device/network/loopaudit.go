@@ -59,6 +59,9 @@ const (
 	defaultMulticast = 200
 	defaultReflected = 10
 	mostRate         = 1_000_000
+	// flapReadings are the readings of a forwarding table that tell a MAC address that keeps moving from one that
+	// moved once. In a loop each finds the address on either port, so it seems to stay one time in four.
+	flapReadings = 2
 	// reflectedShare is how near the broadcast a port sends back must come to what it receives for a
 	// reflection: in a real one, an access port took 26 broadcasts a second and gave back 27.
 	reflectedShare = 0.9
@@ -110,7 +113,7 @@ func (f *functions) loopAuditSpec() *action.Spec {
 		"apart, and reports as alerts a port taking storm broadcasts or multicast multicasts a "+
 		"second or more (multicast-storm: mDNS, SSDP or IGMP flooding), a port without an LLDP "+
 		"neighbor that sends back nearly as many broadcasts as it receives (reflection, the mark of a loop "+
-		"behind it), a MAC address that moved between ports in the interval (mac-flap), a MAC address of this "+
+		"behind it), a MAC address that keeps moving between ports (mac-flap), a MAC address of this "+
 		"host learned on another port than the way toward it (own-mac: global.lan.uplinks, an LLDP neighbor, "+
 		"or the first port seen), a topology change during the interval, a broken STP port and a spanning tree "+
 		"root other than global.lan.stp_root (stp-root: a switch of the configuration or a MAC address; the "+
@@ -118,8 +121,9 @@ func (f *functions) loopAuditSpec() *action.Spec {
 		"instance (IEEE8021-MSTP-MIB, where a switch gives it), and an LLDP neighbor that advertises itself "+
 		"as a bridge or a router on a port global.lan.uplinks and shared_ports do not list, but the switches "+
 		"read and phones "+
-		"(lldp-bridge); as warnings STP off on ports that are up, a topology change within recent, and a "+
-		"bridge of this host with STP off and two ports or more.",
+		"(lldp-bridge); as warnings STP off on ports that are up, a topology change within recent, a "+
+		"bridge of this host with STP off and two ports or more, and a mac-flap of devices that change access "+
+		"point: when an address moved it reads that switch twice more, up to 10s apart.",
 		f.loopAudit,
 		slices.Concat(switchSelection(), []action.Param{
 			param(paramInterval, action.String, false, "Time between the two readings (default 10s, 1s to 5m)."),
@@ -194,7 +198,9 @@ type loopSwitch struct {
 	name          string
 	first, second loopSample
 	later         []sighting
-	mstp          bool
+	// again are the readings after later, taken only when a move may be a loop. One that failed is empty.
+	again [][]sighting
+	mstp  bool
 }
 
 // loopReport is the JSON object of loop-audit.
@@ -235,7 +241,7 @@ func (f *functions) loopAudit(ctx context.Context, req *action.Request) error {
 
 	settings.recent, settings.known = scope.recent, scope.known
 
-	read, err := f.readLoops(ctx, req, settings.interval)
+	read, err := f.readLoops(ctx, req, &settings)
 	if err != nil {
 		return err
 	}
@@ -303,9 +309,9 @@ func loopUnchecked(read []loopSwitch) []string {
 	return unchecked
 }
 
-// readLoops reads every switch twice, interval apart. A switch that does not answer the first reading is
-// left out with a note; none answering is a failure.
-func (f *functions) readLoops(ctx context.Context, req *action.Request, interval time.Duration) ([]loopSwitch, error) {
+// readLoops reads every switch twice, interval apart, and again the tables that show a move which may be a loop. A
+// switch that does not answer the first reading is left out with a note; none answering is a failure.
+func (f *functions) readLoops(ctx context.Context, req *action.Request, settings *loopSettings) ([]loopSwitch, error) {
 	switches, err := switchMembers(req)
 	if err != nil {
 		return nil, err
@@ -330,7 +336,7 @@ func (f *functions) readLoops(ctx context.Context, req *action.Request, interval
 		read[index] = f.firstReading(ctx, &readers[index], switches[index].name)
 	})
 
-	err = f.wait(ctx, interval)
+	err = f.wait(ctx, settings.interval)
 	if err != nil {
 		return nil, fmt.Errorf("loop-audit: %w", err)
 	}
@@ -340,6 +346,11 @@ func (f *functions) readLoops(ctx context.Context, req *action.Request, interval
 			f.secondReading(ctx, &readers[index], &read[index])
 		}
 	})
+
+	err = f.readAgain(ctx, readers, read, workers, settings)
+	if err != nil {
+		return nil, fmt.Errorf("loop-audit: %w", err)
+	}
 
 	if ctx.Err() != nil {
 		return nil, fmt.Errorf("loop-audit: %w", ctx.Err())
@@ -359,7 +370,7 @@ func (f *functions) firstReading(ctx context.Context, reader *switchReader, name
 	item := loopSwitch{
 		first: loopSample{at: time.Time{}, values: nil}, second: loopSample{at: time.Time{}, values: nil},
 		found: readBridge(ctx, reader, netip.Addr{}), stp: map[int][2]string{}, up: map[int]bool{}, missing: nil,
-		later: nil, name: name, instances: nil, mstp: false,
+		later: nil, again: nil, name: name, instances: nil, mstp: false,
 	}
 	if item.found.err != nil {
 		return item
@@ -428,6 +439,45 @@ func (f *functions) secondReading(ctx context.Context, reader *switchReader, ite
 	}
 
 	item.missing = firstError(item.missing, countErr, tableErr)
+}
+
+// readAgain reads the forwarding tables that show a move which may be a loop flapReadings times more.
+func (f *functions) readAgain(
+	ctx context.Context, readers []switchReader, read []loopSwitch, workers int, settings *loopSettings,
+) error {
+	var doubtful []int
+
+	for index := range read {
+		if slices.ContainsFunc(read[index].moves(), func(move macMove) bool { return move.doubtful(settings) }) {
+			doubtful = append(doubtful, index)
+		}
+	}
+
+	if len(doubtful) == 0 {
+		return nil
+	}
+
+	for range flapReadings {
+		err := f.wait(ctx, min(settings.interval, defaultLoopWait))
+		if err != nil {
+			return err
+		}
+
+		forEach(ctx, len(doubtful), workers, func(position int) {
+			index := doubtful[position]
+			item := &read[index]
+
+			// A table that could not be read shows no address where it was, so the move stays an alert.
+			table, tableErr := forwarding(ctx, &readers[index], item.found.interfaces)
+			if tableErr != nil {
+				table = nil
+			}
+
+			item.again = append(item.again, table)
+		})
+	}
+
+	return nil
 }
 
 // sample reads the uptime, the topology changes and the counters of the interfaces of the bridge ports. The
@@ -692,10 +742,59 @@ func forwards(peer *neighbor) bool {
 		!slices.Contains(peer.capabilities, capabilityTelephone)
 }
 
-// flaps finds the MAC addresses the two readings of the forwarding table put on different ports. A loop moves the
-// addresses of all who speak, so when only made-up ones moved it is a warning: phones use them and roam from one
-// access point to another. Virtual machines and hosts have made-up ones too, which another station may steal, so
-// those of QEMU and those the configuration knows stay an alert.
+// macMove is a MAC address the first two readings of a forwarding table put on different ports.
+type macMove struct {
+	seen sighting
+	// from is the port of the first reading.
+	from int
+}
+
+// doubtful tells that a move may be a loop or a station that changed access point, which more readings tell apart.
+// Phones make up their MAC address and roam, so theirs alone is no loop. Virtual machines and hosts have made-up
+// ones too, which another station may steal: one move of those of QEMU and those the configuration knows is enough.
+func (m macMove) doubtful(settings *loopSettings) bool {
+	_, assigned := prefixOf(m.seen.mac)
+
+	return assigned && !m.guarded(settings)
+}
+
+func (m macMove) guarded(settings *loopSettings) bool {
+	return strings.HasPrefix(m.seen.mac, qemuPrefix) || settings.known("", m.seen.mac)
+}
+
+// moves are the MAC addresses the second reading puts on another port. A table that puts them on wrong ones has none.
+func (s *loopSwitch) moves() []macMove {
+	if s.found.aggregate != "" {
+		return nil
+	}
+
+	before := map[[2]string]int{}
+	for _, seen := range s.found.macs {
+		before[[2]string{seen.vlan, seen.mac}] = seen.port
+	}
+
+	var moves []macMove
+
+	for _, seen := range s.later {
+		port, known := before[[2]string{seen.vlan, seen.mac}]
+		if known && port != seen.port {
+			moves = append(moves, macMove{seen: seen, from: port})
+		}
+	}
+
+	return moves
+}
+
+// stayed tells that every reading after the move has the address on the port it moved to.
+func (s *loopSwitch) stayed(seen sighting) bool {
+	return len(s.again) > 0 && !slices.ContainsFunc(s.again, func(table []sighting) bool {
+		return !slices.Contains(table, seen)
+	})
+}
+
+// flaps reports the MAC addresses that moved between the readings of the forwarding table. A loop moves the
+// addresses of all who speak, and keeps moving them, so it is a warning when only made-up ones moved and the
+// others stayed where they moved to, as stations that change access point do.
 func (s *loopSwitch) flaps(settings *loopSettings, notes *noter, now time.Time) []finding {
 	found := []finding{}
 
@@ -712,32 +811,35 @@ func (s *loopSwitch) flaps(settings *loopSettings, notes *noter, now time.Time) 
 		return found
 	}
 
-	before := map[[2]string]int{}
-	for _, seen := range s.found.macs {
-		before[[2]string{seen.vlan, seen.mac}] = seen.port
-	}
+	moves := s.moves()
+	loop := slices.ContainsFunc(moves, func(move macMove) bool {
+		return move.guarded(settings) || move.doubtful(settings) && !s.stayed(move.seen)
+	})
 
-	roaming := true
-
-	for _, seen := range s.later {
-		port, known := before[[2]string{seen.vlan, seen.mac}]
-		if known && port != seen.port {
-			_, assigned := prefixOf(seen.mac)
-			roaming = roaming && !assigned && !strings.HasPrefix(seen.mac, qemuPrefix) && !settings.known("", seen.mac)
-
-			found = append(found, finding{
-				At: now, Severity: severityAlert, Kind: kindMACFlap, IP: "", MAC: seen.mac, Previous: "", Interface: "",
-				Where:  s.name + " " + portName(s.found.ports, seen.port),
-				Detail: "was on " + portName(s.found.ports, port) + " a moment before",
-			})
+	for _, move := range moves {
+		item := finding{
+			At:        now,
+			Severity:  severityAlert,
+			Kind:      kindMACFlap,
+			IP:        "",
+			MAC:       move.seen.mac,
+			Previous:  "",
+			Interface: "",
+			Where:     s.name + " " + portName(s.found.ports, move.seen.port),
+			Detail:    "was on " + portName(s.found.ports, move.from) + " a moment before",
 		}
-	}
 
-	if roaming {
-		for index := range found {
-			found[index].Severity = severityWarning
-			found[index].Detail += "; random or locally administered MAC address, as of a phone that changes access point"
+		switch {
+		case loop:
+		case move.doubtful(settings):
+			item.Severity = severityWarning
+			item.Detail += "; it stayed there, as a device that changes access point"
+		default:
+			item.Severity = severityWarning
+			item.Detail += "; random or locally administered MAC address, as of a phone that changes access point"
 		}
+
+		found = append(found, item)
 	}
 
 	return found

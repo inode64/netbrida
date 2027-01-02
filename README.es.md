@@ -1634,8 +1634,8 @@ separadas por `--interval` (10s por defecto, de 1s a 5m), y avisa de:
   hacen daño con menos tramas, porque todos los equipos las reciben; los contadores no dicen el grupo); un
   puerto sin
   vecino LLDP que devuelve casi tantos broadcasts como recibe, al menos `--reflection` por segundo (10 por
-  defecto), que es como se ve un bucle detrás de un puerto de acceso; una MAC en dos puertos durante el
-  intervalo (`mac-flap`); una MAC de este servidor aprendida en un puerto que no es el camino hacia él
+  defecto), que es como se ve un bucle detrás de un puerto de acceso; una MAC que no deja de cambiar de
+  puerto (`mac-flap`); una MAC de este servidor aprendida en un puerto que no es el camino hacia él
   (`own-mac`); un cambio del spanning tree durante el intervalo; un puerto STP roto; una raíz del spanning
   tree que no es `global.lan.stp_root` (`stp-root`); y un vecino LLDP que anuncia activada la capacidad de
   bridge o de router en un puerto que no listan `global.lan.uplinks` ni `shared_ports` (`lldp-bridge`), salvo
@@ -1644,10 +1644,13 @@ separadas por `--interval` (10s por defecto, de 1s a 5m), y avisa de:
 - avisos: STP apagado en los puertos levantados (un puerto sin enlace se lee desactivado de todos modos,
   y a un miembro de un agregado con STP lo cubre el agregado, según `ifStackTable` o la columna LAG de
   TP-Link; un TP-Link SG3428 da el STP apagado en sus miembros), un cambio del spanning tree dentro de
-  `--recent`, un bridge de este servidor con STP apagado y dos puertos o más, y un `mac-flap` solo de MAC
-  aleatorias o administradas localmente, como las de los teléfonos que cambian de punto de acceso: un bucle
-  mueve también las demás. Las de máquinas virtuales de QEMU (`52:54:00`) y las de los equipos de `global.lan`
-  siguen siendo alerta;
+  `--recent`, un bridge de este servidor con STP apagado y dos puertos o más, y un `mac-flap` de equipos que
+  cambian de punto de acceso. Cuando una MAC se ha movido, su switch se lee dos veces más, separadas por
+  `--interval` y como mucho 10s: en un bucle la MAC sigue moviéndose, y tras un cambio de punto de acceso se
+  queda. Las MAC aleatorias o administradas localmente, como las de los teléfonos, son un aviso sin esas lecturas
+  si no se ha movido ninguna otra, porque un bucle mueve también las demás. Las de máquinas virtuales de QEMU
+  (`52:54:00`) y las de los equipos de `global.lan` son una alerta al primer movimiento, igual que una MAC que
+  una lectura posterior no encuentra;
 - información: los puertos que bloquea el STP, donde estaría un bucle.
 
 Un puerto con vecino LLDP cuenta como enlace entre switches: ahí no se busca reflexión, y puede ser el camino

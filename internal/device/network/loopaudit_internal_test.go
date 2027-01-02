@@ -103,12 +103,23 @@ func TestLoopAuditOfAQuietSwitchFindsNothing(t *testing.T) {
 	}
 }
 
-// During the interval gi1 sends back almost every broadcast it gets, gi2 floods, the laptop moves from gi2
-// to gi3 and the spanning tree changes; gi24 is as busy as gi1, but toward a switch.
+// flapping moves the laptop between gi3 and gi2 at each reading, as a loop does.
+func flapping(agent *snmpfake.Agent) func() {
+	port := "2"
+
+	return func() {
+		port = map[string]string{"2": "3", "3": "2"}[port]
+		agent.Set(fdbLaptop, port)
+	}
+}
+
+// During the interval gi1 sends back almost every broadcast it gets, gi2 floods, the laptop keeps moving between
+// gi2 and gi3 and the spanning tree changes; gi24 is as busy as gi1, but toward a switch.
 func TestLoopAuditFindsAReflectionAStormAndAFlap(t *testing.T) {
 	t.Parallel()
 
 	audit, agent := newLoopAudit(t)
+	flap := flapping(agent)
 	audit.between = func() {
 		agent.Set(sysUpTime, "2000")
 		agent.Set(ifHCInBroadcastPkts+".1", "1260")
@@ -116,8 +127,8 @@ func TestLoopAuditFindsAReflectionAStormAndAFlap(t *testing.T) {
 		agent.Set(ifHCInBroadcastPkts+".2", "7000")
 		agent.Set(ifHCInBroadcastPkts+".24", "1260")
 		agent.Set(ifHCOutBroadcastPkts+".24", "1270")
-		agent.Set(fdbLaptop, "3")
 		agent.Set(stpTopChanges, "4")
+		flap()
 	}
 
 	output, err := audit.loops(map[string]any{paramStrict: true})
@@ -311,8 +322,9 @@ func TestLoopAuditTakesNoTableThatNeverNamesItsPortChannel(t *testing.T) {
 	audit, agent := newAudit(t, loopConfig), snmpfake.With(values)
 	audit.agents = map[string]*snmpfake.Agent{testSwitchAddress: agent}
 
+	flap := flapping(agent)
 	audit.between = func() {
-		agent.Set(fdbLaptop, "3")
+		flap()
 		agent.Set(fdbOwn, "2")
 	}
 
@@ -326,6 +338,8 @@ func TestLoopAuditTakesNoTableThatNeverNamesItsPortChannel(t *testing.T) {
 	agent.Set(ifOperStatus+".32769", "2")
 	agent.Set(fdbLaptop, "2")
 
+	flap = flapping(agent)
+
 	output, err = audit.loops(map[string]any{paramStrict: true})
 	if !errors.Is(err, action.ErrFindings) ||
 		!strings.Contains(output, "alert     mac-flap  -   00:00:5e:00:53:02  -         -          sw-a gi3") {
@@ -334,27 +348,37 @@ func TestLoopAuditTakesNoTableThatNeverNamesItsPortChannel(t *testing.T) {
 }
 
 // Phones make up their MAC address and roam between access points, so theirs moving alone is no loop; those of
-// virtual machines and of the hosts of the configuration are made up too, and one that moves may be stolen.
-func TestLoopAuditTellsARoamingPhoneFromALoop(t *testing.T) {
+// virtual machines and of the hosts of the configuration are made up too, and one that moves may be stolen. Another
+// station is read twice more: in a loop it keeps moving, and one that changed access point stays.
+func TestLoopAuditTellsARoamingStationFromALoop(t *testing.T) {
 	t.Parallel()
 
 	const (
 		phone   = dot1qTpFdbPort + ".1.206.0.94.0.83.1"
 		virtual = dot1qTpFdbPort + ".1.82.84.0.0.83.2"
 		host    = dot1qTpFdbPort + ".1.202.0.94.0.83.3"
+		gone    = "0"
 	)
 
 	withHost := strings.Replace(loopConfig, "devices:\n",
 		"  lan:\n    hosts:\n      - ip: 192.0.2.9\n        mac: 'ca:00:5e:00:53:03'\ndevices:\n", 1)
+	once := []string{"3", "3", "3"}
 
 	for name, test := range map[string]struct {
+		// moved are the ports of each address in the readings after the first one.
+		moved    map[string][]string
 		severity string
-		moved    []string
+		readings int
 	}{
-		"phone":              {severityWarning, []string{phone}},
-		"phone and laptop":   {severityAlert, []string{phone, fdbLaptop}},
-		"virtual machine":    {severityAlert, []string{virtual}},
-		"host of the config": {severityAlert, []string{host}},
+		"phone":                      {map[string][]string{phone: once}, severityWarning, 1},
+		"laptop":                     {map[string][]string{fdbLaptop: once}, severityWarning, 3},
+		"phone and laptop":           {map[string][]string{phone: once, fdbLaptop: once}, severityWarning, 3},
+		"laptop that moves back":     {map[string][]string{fdbLaptop: {"3", "2", "3"}}, severityAlert, 3},
+		"laptop that moves at last":  {map[string][]string{fdbLaptop: {"3", "3", "1"}}, severityAlert, 3},
+		"laptop not in the last one": {map[string][]string{fdbLaptop: {"3", "3", gone}}, severityAlert, 3},
+		"phone and looping laptop":   {map[string][]string{phone: once, fdbLaptop: {"3", "2", "3"}}, severityAlert, 3},
+		"virtual machine":            {map[string][]string{virtual: once}, severityAlert, 1},
+		"host of the config":         {map[string][]string{host: once}, severityAlert, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -366,16 +390,24 @@ func TestLoopAuditTellsARoamingPhoneFromALoop(t *testing.T) {
 
 			audit, agent := newAudit(t, withHost), snmpfake.With(values)
 			audit.agents = map[string]*snmpfake.Agent{testSwitchAddress: agent}
+
+			readings := 0
 			audit.between = func() {
-				for _, entry := range test.moved {
-					agent.Set(entry, "3")
+				for entry, ports := range test.moved {
+					agent.Set(entry, ports[readings])
 				}
+
+				readings++
 			}
 
 			output, err := audit.loops(map[string]any{})
 			if err != nil || strings.Count(output, "mac-flap") != len(test.moved) ||
 				strings.Count(output, "\n"+test.severity+" ") != len(test.moved) {
 				t.Fatalf("moved %v = %v\n%s", test.moved, err, output)
+			}
+
+			if readings != test.readings {
+				t.Errorf("read %d times after the first one, want %d", readings, test.readings)
 			}
 		})
 	}
